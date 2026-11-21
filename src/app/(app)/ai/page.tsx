@@ -1,0 +1,163 @@
+import type { Metadata } from "next";
+import Link from "next/link";
+import { addProvider, saveAiSettings } from "@/app/ai-actions";
+import { AiNav } from "@/components/ai-nav";
+import { Flash, type FlashParams } from "@/components/flash";
+import { getActiveBrand } from "@/lib/brand";
+import { PROVIDER_PRESETS } from "@/lib/ai/presets";
+import { adminConfigured } from "@/lib/supabase/admin";
+import { createClient } from "@/lib/supabase/server";
+
+export const metadata: Metadata = { title: "AI Gateway" };
+
+type ProviderRow = {
+  id: string;
+  name: string;
+  enabled: boolean;
+  priority: number;
+  secret_id: string | null;
+  requests_per_day: number | null;
+  last_status: string | null;
+  last_error: string | null;
+  ai_models: { enabled: boolean; tier: string }[];
+};
+type CallRow = { provider_id: string | null; status: string; cost_usd: number; created_at: string; degraded: boolean };
+
+export default async function AiPage({ searchParams }: { searchParams: FlashParams }) {
+  const flash = await searchParams;
+  const brand = await getActiveBrand();
+  const supabase = await createClient();
+  const monthStart = new Date();
+  monthStart.setUTCDate(1);
+  monthStart.setUTCHours(0, 0, 0, 0);
+  const dayStart = new Date(new Date().setUTCHours(0, 0, 0, 0));
+
+  const [providersResult, callsResult, settings] = await Promise.all([
+    supabase
+      .from("ai_providers")
+      .select("id, name, enabled, priority, secret_id, requests_per_day, last_status, last_error, ai_models(enabled, tier)")
+      .order("priority"),
+    supabase.from("ai_calls").select("provider_id, status, cost_usd, created_at, degraded").gte("created_at", monthStart.toISOString()),
+    supabase.from("brands").select("ai_monthly_budget_usd, ai_paused").eq("id", brand.id).single(),
+  ]);
+  if (providersResult.error) throw new Error(providersResult.error.message);
+  const providers = (providersResult.data ?? []) as ProviderRow[];
+  const calls = (callsResult.data ?? []) as CallRow[];
+  const added = new Set(providers.map((p) => p.name));
+  const spend = calls.reduce((sum, c) => sum + Number(c.cost_usd), 0);
+  const ok = calls.filter((c) => c.status === "ok").length;
+  const failed = calls.filter((c) => c.status === "error" || c.status === "rate_limited").length;
+
+  return (
+    <div>
+      <h1 className="mb-4 text-2xl font-bold">AI Gateway</h1>
+      <AiNav current="/ai" />
+      <Flash {...flash} />
+      {!adminConfigured() && (
+        <div role="alert" className="mb-4 rounded-lg border border-warn px-4 py-3 text-sm">
+          The server is missing the Supabase secret key (SUPABASE_SECRET_KEY), so providers can be set up but no AI
+          call can run yet. Add it to the deployment&apos;s environment variables.
+        </div>
+      )}
+
+      <div className="mb-6 grid gap-4 sm:grid-cols-3">
+        <div className="card">
+          <p className="hint">Calls this month</p>
+          <p className="mt-1 text-2xl font-bold">{ok}</p>
+          <p className="hint">{failed} failed or rate-limited</p>
+        </div>
+        <div className="card">
+          <p className="hint">Cost this month (actual)</p>
+          <p className="mt-1 text-2xl font-bold">${spend.toFixed(2)}</p>
+          <p className="hint">budget ${Number(settings.data?.ai_monthly_budget_usd ?? 0).toFixed(2)}</p>
+        </div>
+        <div className="card">
+          <p className="hint">Status</p>
+          <p className="mt-1 text-2xl font-bold">{settings.data?.ai_paused ? "Paused" : "Active"}</p>
+          <p className="hint">for {brand.name}</p>
+        </div>
+      </div>
+
+      <section className="mb-6">
+        <h2 className="mb-2 text-lg font-semibold">Providers</h2>
+        {providers.length === 0 ? (
+          <p className="hint card">No providers yet. Add one below, save its API key, then choose which models to use.</p>
+        ) : (
+          <ul className="space-y-2">
+            {providers.map((p) => {
+              const today = calls.filter((c) => c.provider_id === p.id && new Date(c.created_at) >= dayStart).length;
+              const enabledModels = p.ai_models.filter((m) => m.enabled);
+              const ready = p.enabled && p.secret_id && enabledModels.length > 0;
+              return (
+                <li key={p.id} className="card flex flex-wrap items-center justify-between gap-3">
+                  <div>
+                    <h3 className="font-semibold">
+                      {p.name} <span className="badge ml-1">{ready ? "Ready" : "Not ready"}</span>
+                      {p.last_status === "error" && <span className="badge ml-1 border-danger text-danger">Last call failed</span>}
+                      {p.last_status === "rate_limited" && <span className="badge ml-1 border-warn text-warn">Rate limited</span>}
+                    </h3>
+                    <p className="hint">
+                      Priority {p.priority} · {p.secret_id ? "key saved" : "no key"} · {enabledModels.length} models on (
+                      {enabledModels.filter((m) => m.tier === "strong").length} strong) · {today}
+                      {p.requests_per_day ? ` of ${p.requests_per_day}` : ""} requests today
+                    </p>
+                    {!ready && (
+                      <p className="hint">
+                        Needs: {[!p.secret_id && "an API key", enabledModels.length === 0 && "at least one model switched on", !p.enabled && "to be enabled"]
+                          .filter(Boolean)
+                          .join(", ")}
+                        .
+                      </p>
+                    )}
+                  </div>
+                  <Link href={`/ai/providers/${p.id}`} className="btn-secondary">Manage</Link>
+                </li>
+              );
+            })}
+          </ul>
+        )}
+      </section>
+
+      <section className="card mb-6">
+        <h2 className="mb-2 font-semibold">Add a provider</h2>
+        <form action={addProvider} className="flex flex-wrap items-end gap-2">
+          <div className="min-w-56 flex-1">
+            <label className="label" htmlFor="preset">Provider</label>
+            <select className="input" id="preset" name="preset">
+              {PROVIDER_PRESETS.filter((p) => p.id === "custom" || !added.has(p.name)).map((p) => (
+                <option key={p.id} value={p.id}>{p.name}</option>
+              ))}
+            </select>
+          </div>
+          <button className="btn">Add</button>
+        </form>
+        <p className="hint mt-2">Every provider here has a free tier. Lower priority numbers are tried first.</p>
+      </section>
+
+      <section className="card">
+        <h2 className="mb-2 font-semibold">Spending limit for {brand.name}</h2>
+        <form action={saveAiSettings} className="space-y-3">
+          <div className="max-w-xs">
+            <label className="label" htmlFor="budget">Monthly budget (USD)</label>
+            <input
+              className="input"
+              id="budget"
+              name="budget"
+              type="number"
+              min={0}
+              step="0.01"
+              defaultValue={Number(settings.data?.ai_monthly_budget_usd ?? 0)}
+              disabled={brand.role !== "owner"}
+            />
+            <p className="hint mt-1">At 0, only free models run. Paid models stop when the budget is reached.</p>
+          </div>
+          <label className="flex items-center gap-2 text-sm">
+            <input type="checkbox" name="paused" defaultChecked={settings.data?.ai_paused ?? false} disabled={brand.role !== "owner"} />
+            Pause all AI work for this brand
+          </label>
+          {brand.role === "owner" && <button className="btn-secondary">Save</button>}
+        </form>
+      </section>
+    </div>
+  );
+}

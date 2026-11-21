@@ -1,0 +1,255 @@
+"use server";
+
+import { redirect } from "next/navigation";
+import { revalidatePath } from "next/cache";
+import { z } from "zod";
+import { createClient } from "@/lib/supabase/server";
+import { adminConfigured } from "@/lib/supabase/admin";
+import { getActiveBrand, getUser } from "@/lib/brand";
+import { PROVIDER_PRESETS } from "@/lib/ai/presets";
+import { runAgent, syncProviderModels, testModel } from "@/lib/ai/gateway";
+
+function fail(path: string, message: string): never {
+  redirect(`${path}?error=${encodeURIComponent(message)}`);
+}
+function done(path: string, message: string): never {
+  redirect(`${path}?notice=${encodeURIComponent(message)}`);
+}
+const NEEDS_SECRET =
+  "The server is missing SUPABASE_SECRET_KEY. Add the Supabase secret key to the deployment's environment variables, then redeploy.";
+
+const optionalInt = z.preprocess((v) => (v === "" || v === null ? null : Number(v)), z.number().int().positive().nullable());
+
+// ------------------------------------------------------------------ providers
+export async function addProvider(formData: FormData) {
+  const preset = PROVIDER_PRESETS.find((p) => p.id === formData.get("preset"));
+  if (!preset) fail("/ai", "Choose a provider.");
+  await getUser();
+  const supabase = await createClient();
+  const { data, error } = await supabase
+    .from("ai_providers")
+    .insert({
+      name: preset.id === "custom" ? `Custom provider ${Date.now().toString().slice(-4)}` : preset.name,
+      base_url: preset.id === "custom" ? "https://example.com/v1" : preset.base_url,
+      requests_per_minute: preset.requests_per_minute,
+      requests_per_day: preset.requests_per_day,
+      notes: preset.note,
+      enabled: false,
+    })
+    .select("id")
+    .single();
+  if (error || !data) fail("/ai", error?.code === "23505" ? `${preset.name} is already added.` : (error?.message ?? "Could not add provider."));
+  redirect(`/ai/providers/${data.id}`);
+}
+
+const providerInput = z.object({
+  name: z.string().trim().min(2).max(60),
+  base_url: z.string().trim().url().startsWith("https://", "The address must start with https://"),
+  priority: z.coerce.number().int().min(0).max(1000),
+  requests_per_minute: optionalInt,
+  requests_per_day: optionalInt,
+});
+
+export async function updateProvider(formData: FormData) {
+  const id = String(formData.get("id"));
+  const path = `/ai/providers/${id}`;
+  const parsed = providerInput.safeParse(Object.fromEntries(formData));
+  if (!parsed.success) fail(path, parsed.error.issues[0].message);
+  const supabase = await createClient();
+  const { error } = await supabase
+    .from("ai_providers")
+    .update({
+      ...parsed.data,
+      enabled: formData.get("enabled") === "on",
+      allow_personal_data: formData.get("allow_personal_data") === "on",
+    })
+    .eq("id", id);
+  if (error) fail(path, error.message);
+  revalidatePath("/ai", "layout");
+  done(path, "Provider saved.");
+}
+
+export async function deleteProvider(formData: FormData) {
+  const supabase = await createClient();
+  const { error } = await supabase.from("ai_providers").delete().eq("id", String(formData.get("id")));
+  if (error) fail("/ai", error.message);
+  revalidatePath("/ai", "layout");
+  done("/ai", "Provider removed and its key deleted.");
+}
+
+export async function saveProviderKey(formData: FormData) {
+  const id = String(formData.get("id"));
+  const path = `/ai/providers/${id}`;
+  const supabase = await createClient();
+  const { error } = await supabase.rpc("set_ai_provider_secret", {
+    p_provider: id,
+    p_secret: String(formData.get("api_key") ?? ""),
+  });
+  if (error) fail(path, error.message);
+  revalidatePath(path);
+  done(path, "API key saved. It is stored encrypted and cannot be viewed again.");
+}
+
+export async function syncModels(formData: FormData) {
+  const id = String(formData.get("id"));
+  const path = `/ai/providers/${id}`;
+  if (!adminConfigured()) fail(path, NEEDS_SECRET);
+  const user = await getUser();
+  let result;
+  try {
+    result = await syncProviderModels(id, user.id);
+  } catch (error) {
+    fail(path, error instanceof Error ? error.message : "Could not load models.");
+  }
+  revalidatePath(path);
+  done(path, `Found ${result.total} models, ${result.added} new. New models start disabled.`);
+}
+
+// ------------------------------------------------------------------ models
+export async function updateModels(formData: FormData) {
+  const providerId = String(formData.get("provider_id"));
+  const path = `/ai/providers/${providerId}`;
+  const supabase = await createClient();
+  const { data: models, error } = await supabase.from("ai_models").select("id").eq("provider_id", providerId);
+  if (error) fail(path, error.message);
+  for (const model of models ?? []) {
+    if (!formData.has(`tier_${model.id}`)) continue;
+    const tier = formData.get(`tier_${model.id}`) === "strong" ? "strong" : "fast";
+    const input = Number(formData.get(`in_${model.id}`) ?? 0);
+    const output = Number(formData.get(`out_${model.id}`) ?? 0);
+    const { error: updateError } = await supabase
+      .from("ai_models")
+      .update({
+        enabled: formData.get(`enabled_${model.id}`) === "on",
+        tier,
+        family: String(formData.get(`family_${model.id}`) ?? "unknown").trim().toLowerCase() || "unknown",
+        input_cost_per_mtok: Number.isFinite(input) && input >= 0 ? input : 0,
+        output_cost_per_mtok: Number.isFinite(output) && output >= 0 ? output : 0,
+      })
+      .eq("id", model.id);
+    if (updateError) fail(path, updateError.message);
+  }
+  revalidatePath(path);
+  done(path, "Models saved.");
+}
+
+export async function testModelAction(formData: FormData) {
+  const providerId = String(formData.get("provider_id"));
+  const path = `/ai/providers/${providerId}`;
+  if (!adminConfigured()) fail(path, NEEDS_SECRET);
+  const user = await getUser();
+  let result;
+  try {
+    result = await testModel(String(formData.get("model_id")), user.id);
+  } catch (error) {
+    fail(path, `Test failed: ${error instanceof Error ? error.message : "unknown error"}`);
+  }
+  revalidatePath(path);
+  done(path, `Test passed in ${result.latencyMs} ms. Reply: "${result.reply}"`);
+}
+
+// ------------------------------------------------------------------ brand AI settings
+export async function saveAiSettings(formData: FormData) {
+  const brand = await getActiveBrand();
+  if (brand.role !== "owner") fail("/ai", "Only the brand owner can change AI settings.");
+  const budget = Number(formData.get("budget"));
+  if (!Number.isFinite(budget) || budget < 0) fail("/ai", "Enter a budget of zero or more.");
+  const supabase = await createClient();
+  const { error } = await supabase
+    .from("brands")
+    .update({ ai_monthly_budget_usd: budget, ai_paused: formData.get("paused") === "on" })
+    .eq("id", brand.id);
+  if (error) fail("/ai", error.message);
+  revalidatePath("/ai", "layout");
+  done("/ai", "AI settings saved.");
+}
+
+// ------------------------------------------------------------------ agents
+const agentInput = z.object({
+  key: z.string().min(1),
+  system_prompt: z.string().trim().min(40, "Instructions are too short to be useful.").max(8000),
+  tier: z.enum(["fast", "strong"]),
+  temperature: z.coerce.number().min(0).max(2),
+});
+
+export async function saveAgentOverride(formData: FormData) {
+  const path = "/ai/agents";
+  const parsed = agentInput.safeParse(Object.fromEntries(formData));
+  if (!parsed.success) fail(path, parsed.error.issues[0].message);
+  const brand = await getActiveBrand();
+  if (brand.role !== "owner") fail(path, "Only the brand owner can change agent instructions.");
+  const supabase = await createClient();
+
+  const { data: rows, error } = await supabase
+    .from("ai_agents")
+    .select("*")
+    .eq("key", parsed.data.key)
+    .or(`brand_id.is.null,brand_id.eq.${brand.id}`);
+  if (error) fail(path, error.message);
+  const own = rows?.find((r) => r.brand_id === brand.id);
+  const base = rows?.find((r) => r.brand_id === null) ?? own;
+  if (!base) fail(path, "Agent not found.");
+
+  const values = {
+    system_prompt: parsed.data.system_prompt,
+    tier: parsed.data.tier,
+    temperature: parsed.data.temperature,
+    enabled: formData.get("enabled") === "on",
+  };
+  const result = own
+    ? await supabase.from("ai_agents").update(values).eq("id", own.id)
+    : await supabase.from("ai_agents").insert({
+        brand_id: brand.id,
+        key: base.key,
+        name: base.name,
+        responsibility: base.responsibility,
+        independent_of: base.independent_of,
+        needs_personal_knowledge: base.needs_personal_knowledge,
+        sort_order: base.sort_order,
+        ...values,
+      });
+  if (result.error) fail(path, result.error.message);
+  revalidatePath(path);
+  done(path, `${base.name} updated for ${brand.name}.`);
+}
+
+export async function resetAgent(formData: FormData) {
+  const path = "/ai/agents";
+  const brand = await getActiveBrand();
+  if (brand.role !== "owner") fail(path, "Only the brand owner can change agent instructions.");
+  const supabase = await createClient();
+  const { error } = await supabase.from("ai_agents").delete().eq("brand_id", brand.id).eq("key", String(formData.get("key")));
+  if (error) fail(path, error.message);
+  revalidatePath(path);
+  done(path, "Agent reset to the default instructions.");
+}
+
+export type TrialState = { output?: string; meta?: string; error?: string } | null;
+
+// Lets the owner try an agent on a real request and see exactly what the
+// gateway did. Uses the same path as automated work.
+export async function tryAgent(_previous: TrialState, formData: FormData): Promise<TrialState> {
+  if (!adminConfigured()) return { error: NEEDS_SECRET };
+  const input = String(formData.get("input") ?? "").trim();
+  if (input.length < 5) return { error: "Enter a request for the agent." };
+  const brand = await getActiveBrand();
+  if (brand.role !== "owner") return { error: "Only the brand owner can run agents manually." };
+  const user = await getUser();
+  const result = await runAgent({
+    brandId: brand.id,
+    ownerId: user.id,
+    agentKey: String(formData.get("key")),
+    task: "manual_trial",
+    input,
+    maxTokens: 1200,
+  });
+  revalidatePath("/ai", "layout");
+  if (!result.ok) {
+    const skipped = result.skipped.map((s) => `${s.provider}${s.model ? `/${s.model}` : ""}: ${s.reason}`).join("; ");
+    return { error: `${result.detail}${skipped ? ` Skipped: ${skipped}.` : ""}` };
+  }
+  return {
+    output: result.text,
+    meta: `${result.provider} / ${result.model} · attempt ${result.attempts} · Brand Constitution version ${result.constitutionVersion}${result.degraded ? " · lower-tier fallback" : ""}`,
+  };
+}

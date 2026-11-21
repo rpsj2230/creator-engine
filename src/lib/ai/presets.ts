@@ -1,0 +1,69 @@
+// Starting values for well-known providers with free tiers. Limits are
+// conservative defaults; free quotas change, so the owner should confirm
+// them on the provider's own limits page and adjust in the app.
+export type ProviderPreset = {
+  id: string;
+  name: string;
+  base_url: string;
+  requests_per_minute: number | null;
+  requests_per_day: number | null;
+  key_url: string;
+  note: string;
+};
+
+export const PROVIDER_PRESETS: ProviderPreset[] = [
+  {
+    id: "gemini",
+    name: "Google Gemini",
+    base_url: "https://generativelanguage.googleapis.com/v1beta/openai",
+    requests_per_minute: 5,
+    requests_per_day: 100,
+    key_url: "https://aistudio.google.com/apikey",
+    note: "Free tier prompts may be used by Google to improve its products.",
+  },
+  {
+    id: "groq",
+    name: "Groq",
+    base_url: "https://api.groq.com/openai/v1",
+    requests_per_minute: 30,
+    requests_per_day: 1000,
+    key_url: "https://console.groq.com/keys",
+    note: "Limits are per model; the values here are a shared safe ceiling.",
+  },
+  {
+    id: "cerebras",
+    name: "Cerebras",
+    base_url: "https://api.cerebras.ai/v1",
+    requests_per_minute: 5,
+    requests_per_day: 500,
+    key_url: "https://cloud.cerebras.ai",
+    note: "Free terms have changed recently; check the current limits.",
+  },
+  {
+    id: "openrouter",
+    name: "OpenRouter",
+    base_url: "https://openrouter.ai/api/v1",
+    requests_per_minute: 20,
+    requests_per_day: 50,
+    key_url: "https://openrouter.ai/keys",
+    note: "Only models ending in :free cost nothing. 50 requests a day without a top-up.",
+  },
+  {
+    id: "cloudflare",
+    name: "Cloudflare Workers AI",
+    base_url: "https://api.cloudflare.com/client/v4/accounts/YOUR_ACCOUNT_ID/ai/v1",
+    requests_per_minute: 20,
+    requests_per_day: 300,
+    key_url: "https://dash.cloudflare.com/profile/api-tokens",
+    note: "Replace YOUR_ACCOUNT_ID in the address with your Cloudflare account ID.",
+  },
+  {
+    id: "custom",
+    name: "Custom provider",
+    base_url: "https://",
+    requests_per_minute: null,
+    requests_per_day: null,
+    key_url: "",
+    note: "Any service with an OpenAI-compatible chat API.",
+  },
+];

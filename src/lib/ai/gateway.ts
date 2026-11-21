@@ -1,0 +1,259 @@
+import "server-only";
+import type { SupabaseClient } from "@supabase/supabase-js";
+import { createAdminClient } from "@/lib/supabase/admin";
+import { ContextIncompleteError, loadBrandContext } from "./context";
+import { chat, listModels, ProviderError } from "./openai-compatible";
+import { estimateCostUsd, guessFamily, planRoute, type Skipped } from "./router";
+import type { Agent, ChatMessage, Model, Provider, ProviderUsage } from "./types";
+
+export type GatewayResult =
+  | {
+      ok: true;
+      text: string;
+      provider: string;
+      model: string;
+      family: string;
+      degraded: boolean;
+      attempts: number;
+      constitutionVersion: number;
+    }
+  | {
+      ok: false;
+      reason: "paused" | "agent_unavailable" | "context_incomplete" | "no_model_available" | "all_attempts_failed";
+      detail: string;
+      skipped: Skipped[];
+    };
+
+export type AgentRequest = {
+  brandId: string;
+  ownerId: string;
+  agentKey: string;
+  task: string;
+  input: string;
+  excludeFamilies?: string[];
+  allowDegraded?: boolean;
+  maxTokens?: number;
+};
+
+type ProviderRow = Omit<Provider, "has_key"> & { secret_id: string | null };
+
+async function loadRouting(admin: SupabaseClient, ownerId: string) {
+  const [providers, models, calls] = await Promise.all([
+    admin
+      .from("ai_providers")
+      .select("id, name, base_url, enabled, priority, requests_per_minute, requests_per_day, allow_personal_data, secret_id")
+      .eq("owner_id", ownerId),
+    admin.from("ai_models").select("*, ai_providers!inner(owner_id)").eq("ai_providers.owner_id", ownerId),
+    admin
+      .from("ai_calls")
+      .select("provider_id, created_at")
+      .eq("owner_id", ownerId)
+      .in("status", ["ok", "error", "rate_limited"])
+      .gte("created_at", new Date(new Date().setUTCHours(0, 0, 0, 0)).toISOString()),
+  ]);
+  const failed = providers.error ?? models.error ?? calls.error;
+  if (failed) throw new Error(`Could not load AI routing data: ${failed.message}`);
+
+  const minuteAgo = Date.now() - 60_000;
+  const usage: Record<string, ProviderUsage> = {};
+  for (const call of calls.data ?? []) {
+    if (!call.provider_id) continue;
+    const entry = (usage[call.provider_id] ??= { lastMinute: 0, today: 0 });
+    entry.today += 1;
+    if (new Date(call.created_at).getTime() >= minuteAgo) entry.lastMinute += 1;
+  }
+  return {
+    providers: ((providers.data ?? []) as ProviderRow[]).map((p) => ({ ...p, has_key: p.secret_id !== null })),
+    models: (models.data ?? []) as Model[],
+    usage,
+  };
+}
+
+async function monthSpend(admin: SupabaseClient, brandId: string) {
+  const start = new Date();
+  start.setUTCDate(1);
+  start.setUTCHours(0, 0, 0, 0);
+  const { data } = await admin.from("ai_calls").select("cost_usd").eq("brand_id", brandId).gte("created_at", start.toISOString());
+  return (data ?? []).reduce((sum, row) => sum + Number(row.cost_usd), 0);
+}
+
+async function notify(admin: SupabaseClient, brandId: string, title: string, body: string, severity: "warning" | "critical") {
+  // Avoid repeating the same unread alert on every retry.
+  const { data } = await admin.from("notifications").select("id").eq("brand_id", brandId).eq("title", title).is("read_at", null).limit(1);
+  if (data && data.length > 0) return;
+  await admin.from("notifications").insert({ brand_id: brandId, type: "ai", severity, title, body, link: "/ai" });
+}
+
+// Runs one agent task: loads the agent's instructions and the brand context,
+// chooses a model, falls back on failure, and records every attempt.
+export async function runAgent(request: AgentRequest): Promise<GatewayResult> {
+  const admin = createAdminClient();
+  const fail = (reason: Extract<GatewayResult, { ok: false }>["reason"], detail: string, skipped: Skipped[] = []): GatewayResult => ({
+    ok: false,
+    reason,
+    detail,
+    skipped,
+  });
+
+  const { data: brand } = await admin.from("brands").select("ai_paused, ai_monthly_budget_usd").eq("id", request.brandId).single();
+  if (!brand) return fail("agent_unavailable", "Brand not found.");
+  if (brand.ai_paused) return fail("paused", "AI work is paused for this brand.");
+
+  const { data: agents } = await admin
+    .from("ai_agents")
+    .select("*")
+    .eq("key", request.agentKey)
+    .or(`brand_id.is.null,brand_id.eq.${request.brandId}`);
+  // A brand's own version of an agent takes precedence over the default.
+  const agent = ((agents ?? []) as (Agent & { brand_id: string | null })[]).sort((a, b) => (a.brand_id ? -1 : 1) - (b.brand_id ? -1 : 1))[0];
+  if (!agent || !agent.enabled) return fail("agent_unavailable", `Agent "${request.agentKey}" is missing or disabled.`);
+
+  let context;
+  try {
+    context = await loadBrandContext(admin, request.brandId, agent.needs_personal_knowledge);
+  } catch (error) {
+    if (error instanceof ContextIncompleteError) {
+      await notify(admin, request.brandId, "AI work paused: brand context incomplete", error.message, "critical");
+      return fail("context_incomplete", error.message);
+    }
+    throw error;
+  }
+
+  const { providers, models, usage } = await loadRouting(admin, request.ownerId);
+  const remaining = Number(brand.ai_monthly_budget_usd) - (await monthSpend(admin, request.brandId));
+  const plan = planRoute(providers, models, usage, {
+    tier: agent.tier,
+    excludeFamilies: request.excludeFamilies,
+    containsPersonalData: context.containsPersonalData,
+    remainingBudgetUsd: remaining,
+    allowDegraded: request.allowDegraded,
+  });
+  if (plan.candidates.length === 0) {
+    const detail = `No ${agent.tier} model is available right now for ${agent.name}.`;
+    await notify(admin, request.brandId, "AI work waiting: no model available", detail, "warning");
+    return fail("no_model_available", detail, plan.skipped);
+  }
+
+  const messages: ChatMessage[] = [
+    { role: "system", content: `${agent.system_prompt}\n\n${context.text}` },
+    { role: "user", content: request.input },
+  ];
+  const errors: string[] = [];
+  // Cap fallbacks so one task cannot burn through every provider's quota.
+  for (const [attempt, candidate] of plan.candidates.slice(0, 4).entries()) {
+    const started = Date.now();
+    const base = {
+      owner_id: request.ownerId,
+      brand_id: request.brandId,
+      agent_key: agent.key,
+      task: request.task,
+      provider_id: candidate.provider.id,
+      provider_name: candidate.provider.name,
+      model_id: candidate.model.model_id,
+      tier: candidate.model.tier,
+      attempt,
+      degraded: candidate.degraded,
+    };
+    try {
+      const { data: secret, error: secretError } = await admin.rpc("get_ai_provider_secret", { p_provider: candidate.provider.id });
+      if (secretError || !secret) throw new ProviderError("API key could not be read", null, false);
+      const result = await chat(candidate.provider.base_url, secret as string, candidate.model.model_id, messages, {
+        temperature: Number(agent.temperature),
+        maxTokens: request.maxTokens,
+      });
+      await admin.from("ai_calls").insert({
+        ...base,
+        status: "ok",
+        latency_ms: Date.now() - started,
+        input_tokens: result.inputTokens,
+        output_tokens: result.outputTokens,
+        cost_usd: estimateCostUsd(candidate.model, result.inputTokens ?? 0, result.outputTokens ?? 0),
+      });
+      return {
+        ok: true,
+        text: result.text,
+        provider: candidate.provider.name,
+        model: candidate.model.model_id,
+        family: candidate.model.family,
+        degraded: candidate.degraded,
+        attempts: attempt + 1,
+        constitutionVersion: context.constitutionVersion,
+      };
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "Unknown error";
+      const rateLimited = error instanceof ProviderError && error.rateLimited;
+      errors.push(`${candidate.provider.name}/${candidate.model.model_id}: ${message}`);
+      await admin.from("ai_calls").insert({
+        ...base,
+        status: rateLimited ? "rate_limited" : "error",
+        latency_ms: Date.now() - started,
+        error: message.slice(0, 500),
+      });
+      await admin
+        .from("ai_providers")
+        .update({ last_status: rateLimited ? "rate_limited" : "error", last_error: message.slice(0, 500), last_checked_at: new Date().toISOString() })
+        .eq("id", candidate.provider.id);
+    }
+  }
+  await notify(admin, request.brandId, "AI provider failures", errors.join(" | ").slice(0, 900), "warning");
+  return fail("all_attempts_failed", errors.join(" | "), plan.skipped);
+}
+
+async function ownedProvider(admin: SupabaseClient, providerId: string, ownerId: string) {
+  const { data } = await admin.from("ai_providers").select("id, name, base_url, secret_id").eq("id", providerId).eq("owner_id", ownerId).single();
+  if (!data) throw new Error("Provider not found.");
+  if (!data.secret_id) throw new Error("Save an API key for this provider first.");
+  const { data: secret } = await admin.rpc("get_ai_provider_secret", { p_provider: providerId });
+  if (!secret) throw new Error("The API key could not be read.");
+  return { ...data, secret: secret as string };
+}
+
+// Imports the provider's model list. New models arrive disabled so nothing
+// is used until the owner has chosen it and set its tier.
+export async function syncProviderModels(providerId: string, ownerId: string) {
+  const admin = createAdminClient();
+  const provider = await ownedProvider(admin, providerId, ownerId);
+  try {
+    const ids = await listModels(provider.base_url, provider.secret);
+    const { data: existing } = await admin.from("ai_models").select("model_id").eq("provider_id", providerId);
+    const known = new Set((existing ?? []).map((m) => m.model_id));
+    const fresh = ids.filter((id) => !known.has(id));
+    if (fresh.length > 0) {
+      const { error } = await admin
+        .from("ai_models")
+        .insert(fresh.map((id) => ({ provider_id: providerId, model_id: id, family: guessFamily(id), enabled: false })));
+      if (error) throw new Error(error.message);
+    }
+    await admin.from("ai_providers").update({ last_status: "ok", last_error: null, last_checked_at: new Date().toISOString() }).eq("id", providerId);
+    return { total: ids.length, added: fresh.length };
+  } catch (error) {
+    const message = error instanceof Error ? error.message : "Unknown error";
+    await admin.from("ai_providers").update({ last_status: "error", last_error: message.slice(0, 500), last_checked_at: new Date().toISOString() }).eq("id", providerId);
+    throw new Error(message);
+  }
+}
+
+// Sends one tiny request to prove the key and model work, and records it.
+export async function testModel(modelRowId: string, ownerId: string) {
+  const admin = createAdminClient();
+  const { data: model } = await admin.from("ai_models").select("*").eq("id", modelRowId).single();
+  if (!model) throw new Error("Model not found.");
+  const provider = await ownedProvider(admin, model.provider_id, ownerId);
+  const started = Date.now();
+  const base = { owner_id: ownerId, task: "connection_test", provider_id: provider.id, provider_name: provider.name, model_id: model.model_id, tier: model.tier };
+  try {
+    const result = await chat(provider.base_url, provider.secret, model.model_id, [{ role: "user", content: "Reply with the single word: ready" }], {
+      temperature: 0,
+      timeoutMs: 30_000,
+    });
+    await admin.from("ai_calls").insert({ ...base, status: "ok", latency_ms: Date.now() - started, input_tokens: result.inputTokens, output_tokens: result.outputTokens });
+    await admin.from("ai_providers").update({ last_status: "ok", last_error: null, last_checked_at: new Date().toISOString() }).eq("id", provider.id);
+    return { latencyMs: Date.now() - started, reply: result.text.trim().slice(0, 80) };
+  } catch (error) {
+    const message = error instanceof Error ? error.message : "Unknown error";
+    const rateLimited = error instanceof ProviderError && error.rateLimited;
+    await admin.from("ai_calls").insert({ ...base, status: rateLimited ? "rate_limited" : "error", latency_ms: Date.now() - started, error: message.slice(0, 500) });
+    await admin.from("ai_providers").update({ last_status: "error", last_error: message.slice(0, 500), last_checked_at: new Date().toISOString() }).eq("id", provider.id);
+    throw new Error(message);
+  }
+}
