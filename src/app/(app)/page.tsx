@@ -93,7 +93,7 @@ export default async function DashboardPage() {
       <section className="card mt-6">
         <h2 className="font-semibold">Build status</h2>
         <p className="mt-1 text-sm">
-          Available now: brands, Brand Discovery, Brand Brain, AI gateway and agent team, notifications. Research, content production,
+          Available now: brands, Brand Discovery, Brand Brain, research sources and idea library, AI gateway and agent team, notifications. AI topic selection, content production,
           approval, publishing, analytics and monetisation are added in later phases and are not shown until they work.
         </p>
       </section>

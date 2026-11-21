@@ -8,7 +8,7 @@ An AI-powered creator business engine. Each brand (for example *The NRI Techie*)
 |---|---|---|
 | 1 | Accounts, multi-brand, Brand Discovery, Brand Brain (versioned Constitution, pillars, personal knowledge, change history), notifications, installable PWA | Built and tested |
 | 2 | AI gateway: providers, encrypted keys, model routing and fallback, quota and budget limits, call ledger, 12-agent team with per-brand instructions | Built and tested; live calls need the server key and provider keys below |
-| 3 | Trend research, topic discovery, strategy | Not started |
+| 3 | Research sources (RSS, Atom, news topics), daily collection, trend radar, idea library | Built and tested. AI topic scoring and strategy selection not started |
 | 4 | Scriptwriting, fact-checking, quality scoring | Not started |
 | 5 | Images and automated video | Not started |
 | 6 | Monthly calendar and Approval Centre | Not started |
@@ -30,7 +30,7 @@ Screens exist only for what works. Later modules are added when they are functio
 2. Add `SUPABASE_SECRET_KEY` (Supabase dashboard → Project Settings → API keys → secret key). It is used only on the server to read provider keys from the vault and to write the AI call ledger. Never expose it to the browser.
 3. `npm install`, then `npm run dev`.
 
-On Vercel, set the same three variables for Production and Preview.
+On Vercel, set the same three variables for Production and Preview, plus `CRON_SECRET` (any long random string). Vercel sends it when it calls the daily research collection at `/api/cron/research` (see `vercel.json`).
 
 In Supabase → Authentication → URL Configuration, set **Site URL** to the deployed address and add `<address>/auth/callback` to **Redirect URLs**, so the sign-up confirmation email returns to the app.
 
@@ -42,7 +42,7 @@ In Supabase → Authentication → URL Configuration, set **Site URL** to the de
 | `npm run build` | Production build |
 | `npm run lint` | Lint |
 | `npm run typecheck` | Type check |
-| `npm test` | Unit tests (routing rules, brand-context completeness, provider client, Constitution proposal) |
+| `npm test` | Unit tests (routing rules, brand-context completeness, provider client, Constitution proposal, feed parsing) |
 
 ## How the pieces fit
 
@@ -56,3 +56,4 @@ In Supabase → Authentication → URL Configuration, set **Site URL** to the de
 ## Database migrations
 
 SQL lives in `supabase/migrations` and has been applied to the hosted project in order. Apply new files in sequence.
+- **Research** (`src/lib/research`, `supabase/migrations/0004`): each brand follows feeds and news topics. Items are collected daily and on demand, de-duplicated by link, and keep their source link and date. Only public https addresses are fetched. Items become ideas in the idea library, tagged with a pillar.
