@@ -114,7 +114,29 @@ export function BrandKitEditor({ kit, images, canEdit }: { kit: BrandKit; images
             />
           )}
         </div>
-        <p className="hint mt-2">The preview updates as you change settings. Save to apply it to new media.</p>
+        <p className="hint mt-2">The watermark shows in the chosen corner. The preview updates as you change settings.</p>
+
+        <h3 className="mb-2 mt-4 text-sm font-semibold text-muted">Your selected assets</h3>
+        <ul className="grid grid-cols-2 gap-2">
+          {([
+            ["Logo", v.logo_asset_id],
+            ["Watermark", v.watermark_asset_id],
+            ["Cover", v.cover_asset_id],
+            ["Avatar", v.avatar_asset_id],
+          ] as [string, string | null][]).map(([label, assetId]) => (
+            <li key={label} className="rounded-lg border border-border p-1.5 text-center">
+              <div className="flex aspect-square items-center justify-center overflow-hidden rounded bg-surface-2">
+                {assetId ? (
+                  // eslint-disable-next-line @next/next/no-img-element
+                  <img src={`/api/media/${assetId}`} alt={label} className="h-full w-full object-contain" />
+                ) : (
+                  <span className="text-[10px] text-muted">not set</span>
+                )}
+              </div>
+              <p className="mt-1 text-[11px] text-muted">{label}</p>
+            </li>
+          ))}
+        </ul>
       </aside>
     </div>
   );
