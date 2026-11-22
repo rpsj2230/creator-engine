@@ -79,4 +79,8 @@ jobs:
           KOKORO_VOICES: ${{ github.workspace }}/kokoro/voices-v1.0.bin
           KOKORO_VOICE_EN: ${{ vars.KOKORO_VOICE_EN || 'af_heart' }}
           KOKORO_VOICE_HI: ${{ vars.KOKORO_VOICE_HI || 'hf_alpha' }}
+          # AI image generation for media-less scenes (optional): set both secrets.
+          CF_ACCOUNT_ID: ${{ secrets.CF_ACCOUNT_ID }}
+          CF_API_TOKEN: ${{ secrets.CF_API_TOKEN }}
+          CF_IMAGE_MODEL: ${{ vars.CF_IMAGE_MODEL }}
         run: npx tsx scripts/render-worker.ts

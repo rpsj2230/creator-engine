@@ -175,7 +175,22 @@ Where: GitHub repo → **Settings → Secrets and variables → Actions → Vari
 
 ---
 
-## Phase 11 — Reconnect the Supabase connector (for Claude) 🟦 ⏱️ 2 min
+## Phase 11 — AI images for media-less scenes 🟦 ⏱️ 10 min
+
+When a scene has none of your clips/images, the renderer can generate a relevant
+image (Cloudflare Workers AI, free tier) instead of a plain caption card.
+
+- [ ] Create a Cloudflare account (dash.cloudflare.com) — no card needed for Workers AI free tier.
+- [ ] Get your **Account ID** (dashboard right sidebar) and create an **API token**
+      with the **Workers AI** permission (My Profile → API Tokens → Create Token).
+- [ ] Add GitHub repo **secrets**: `CF_ACCOUNT_ID` and `CF_API_TOKEN`
+      (Settings → Secrets and variables → Actions → Secrets).
+- [ ] (optional) Variable `CF_IMAGE_MODEL` to change the model
+      (default `@cf/black-forest-labs/flux-1-schnell`).
+
+Without these, media-less scenes simply render as branded caption cards.
+
+## Phase 12 — Reconnect the Supabase connector (for Claude) 🟦 ⏱️ 2 min
 
 So I can run database tasks directly (e.g. curate agent routing precisely, inspect
 data) instead of sending you SQL files.

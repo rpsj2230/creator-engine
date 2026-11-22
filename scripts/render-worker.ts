@@ -16,6 +16,7 @@ import { fileURLToPath } from "node:url";
 import { buildFfmpegArgs, type RenderFiles } from "../src/lib/media/ffmpeg";
 import { piperArgs, piperModelFor, piperText, wavToMp3Args } from "../src/lib/media/piper";
 import { kokoroArgs, kokoroLangCode, kokoroVoiceFor } from "../src/lib/media/kokoro";
+import { generateImage, imagePrompt } from "../src/lib/media/image-gen";
 import type { RenderJob, VoiceJob } from "../src/lib/media/render-job";
 import type { RenderSpec } from "../src/lib/media/render-spec";
 
@@ -85,6 +86,20 @@ function probeSeconds(path: string): number {
   const r = spawnSync("ffprobe", ["-v", "error", "-show_entries", "format=duration", "-of", "default=nw=1:nk=1", path], { encoding: "utf8" });
   const n = Number((r.stdout ?? "").trim());
   return Number.isFinite(n) && n > 0 ? n : 0;
+}
+
+// AI image generation (Cloudflare Workers AI) for scenes with no owner media.
+const CF_ACCOUNT_ID = process.env.CF_ACCOUNT_ID ?? "";
+const CF_API_TOKEN = process.env.CF_API_TOKEN ?? "";
+const CF_IMAGE_MODEL = process.env.CF_IMAGE_MODEL || undefined;
+function imageGenReady(): boolean {
+  return Boolean(CF_ACCOUNT_ID && CF_API_TOKEN);
+}
+async function makeSceneImage(dir: string, index: number, caption: string): Promise<string> {
+  const bytes = await generateImage({ accountId: CF_ACCOUNT_ID, token: CF_API_TOKEN, model: CF_IMAGE_MODEL, prompt: imagePrompt(caption) });
+  const path = join(dir, `scene${index}.png`);
+  writeFileSync(path, Buffer.from(bytes));
+  return path;
 }
 
 function die(message: string): never {
@@ -169,15 +184,29 @@ async function renderJob(job: RenderJob): Promise<void> {
     await downloadAsset(job.audioAssetId, audioPath);
 
     const scenePaths: (string | null)[] = [];
+    const sceneKinds: ("image" | "video" | null)[] = [];
     const captionFiles: (string | null)[] = [];
     for (let i = 0; i < job.scenes.length; i++) {
       const scene = job.scenes[i];
       if (scene.mediaAssetId && scene.mediaKind) {
+        // The owner's own clip/image for this scene.
         const p = join(dir, `scene${i}.media`);
         await downloadAsset(scene.mediaAssetId, p);
         scenePaths.push(p);
+        sceneKinds.push(scene.mediaKind);
+      } else if (imageGenReady()) {
+        // No media: generate a relevant image instead of a plain card.
+        try {
+          scenePaths.push(await makeSceneImage(dir, i, scene.caption));
+          sceneKinds.push("image");
+        } catch (error) {
+          console.error(`image gen scene ${i}: ${error instanceof Error ? error.message : "failed"}`);
+          scenePaths.push(null);
+          sceneKinds.push(null);
+        }
       } else {
         scenePaths.push(null);
+        sceneKinds.push(null);
       }
       if (scene.caption.trim()) {
         const c = join(dir, `caption${i}.txt`);
@@ -213,7 +242,7 @@ async function renderJob(job: RenderJob): Promise<void> {
         caption: s.caption,
         seconds: s.seconds,
         mediaUrl: scenePaths[index],
-        mediaKind: s.mediaKind,
+        mediaKind: sceneKinds[index],
       })),
     };
 

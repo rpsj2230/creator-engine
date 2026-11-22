@@ -1,0 +1,25 @@
+import { describe, expect, it } from "vitest";
+import { cloudflareImageUrl, DEFAULT_IMAGE_MODEL, imagePrompt } from "@/lib/media/image-gen";
+
+describe("imagePrompt", () => {
+  it("builds an on-brand prompt from a caption", () => {
+    const p = imagePrompt("What is an AI agent?");
+    expect(p).toContain("What is an AI agent?");
+    expect(p).toMatch(/9:16/);
+    expect(p).toMatch(/no text/i);
+  });
+  it("falls back to a subject when the caption is empty", () => {
+    expect(imagePrompt("   ", { subject: "Singapore skyline" })).toContain("Singapore skyline");
+  });
+  it("collapses whitespace and newlines", () => {
+    expect(imagePrompt("line one\n\nline two")).toContain("line one line two");
+  });
+});
+
+describe("cloudflareImageUrl", () => {
+  it("targets the account's Workers AI run endpoint", () => {
+    expect(cloudflareImageUrl("acct123", DEFAULT_IMAGE_MODEL)).toBe(
+      "https://api.cloudflare.com/client/v4/accounts/acct123/ai/run/@cf/black-forest-labs/flux-1-schnell",
+    );
+  });
+});
