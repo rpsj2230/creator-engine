@@ -20,6 +20,18 @@ export type RenderOutputTarget = {
   storage_target_id: string | null;
 };
 
+// A job to synthesize a post's voiceover offline with Piper, used only when the
+// online engines (Azure, Edge) have already failed. The worker produces an mp3
+// and uploads it to `output`; the server then registers it and marks the post
+// voiced so it can be rendered.
+export type VoiceJob = {
+  contentId: string;
+  brandId: string;
+  language: string;
+  script: string;
+  output: RenderOutputTarget;
+};
+
 export type RenderJob = {
   contentId: string;
   brandId: string;

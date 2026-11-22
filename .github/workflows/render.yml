@@ -26,10 +26,32 @@ jobs:
         run: npm ci
       - name: Install FFmpeg and a font
         run: sudo apt-get update && sudo apt-get install -y ffmpeg fonts-dejavu-core
+      # Optional offline voice (Piper), used only when the online engines (Azure,
+      # Edge) fail. Enable by setting repository variable ENABLE_PIPER=true. The
+      # English voice downloads by default; set PIPER_HI_MODEL_URL for Hindi.
+      - name: Set up Piper (offline voice)
+        if: ${{ vars.ENABLE_PIPER == 'true' }}
+        run: |
+          set -e
+          curl -fsSL -o piper.tgz "https://github.com/rhasspy/piper/releases/download/2023.11.14-2/piper_linux_x86_64.tar.gz"
+          tar xzf piper.tgz
+          mkdir -p piper-voices
+          EN_URL="${{ vars.PIPER_EN_MODEL_URL }}"
+          EN_URL="${EN_URL:-https://huggingface.co/rhasspy/piper-voices/resolve/main/en/en_US/lessac/medium/en_US-lessac-medium.onnx}"
+          curl -fsSL -o piper-voices/en.onnx "$EN_URL"
+          curl -fsSL -o piper-voices/en.onnx.json "${EN_URL}.json"
+          if [ -n "${{ vars.PIPER_HI_MODEL_URL }}" ]; then
+            curl -fsSL -o piper-voices/hi.onnx "${{ vars.PIPER_HI_MODEL_URL }}"
+            curl -fsSL -o piper-voices/hi.onnx.json "${{ vars.PIPER_HI_MODEL_URL }}.json"
+          fi
       - name: Render pending videos
         env:
           APP_URL: ${{ secrets.APP_URL }}
           CRON_SECRET: ${{ secrets.CRON_SECRET }}
           RENDER_FONT: /usr/share/fonts/truetype/dejavu/DejaVuSans.ttf
           RENDER_MAX_JOBS: "4"
+          PIPER_ENABLED: ${{ vars.ENABLE_PIPER == 'true' && '1' || '' }}
+          PIPER_BIN: ${{ github.workspace }}/piper/piper
+          PIPER_VOICE_EN: ${{ github.workspace }}/piper-voices/en.onnx
+          PIPER_VOICE_HI: ${{ github.workspace }}/piper-voices/hi.onnx
         run: npx tsx scripts/render-worker.ts
