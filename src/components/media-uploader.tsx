@@ -26,11 +26,11 @@ export function MediaUploader() {
     for (let i = 0; i < files.length; i += 1) {
       const file = files[i];
       const mime = file.type || "application/octet-stream";
-      let key: string | null = null;
+      let planned: { key: string; targetId: string | null } | null = null;
       try {
         const plan = await prepareUploadAction({ name: file.name, mime, size: file.size });
         if (!plan.ok) throw new Error(plan.error);
-        key = plan.key;
+        planned = { key: plan.key, targetId: plan.targetId };
 
         if (plan.mode === "s3") {
           let res: Response;
@@ -49,11 +49,18 @@ export function MediaUploader() {
           if (error) throw new Error(error.message);
         }
 
-        const recorded = await recordAsset({ title: file.name, storagePath: plan.key, mime, size: file.size, tags: [] });
+        const recorded = await recordAsset({
+          title: file.name,
+          storagePath: plan.key,
+          storageTargetId: plan.targetId,
+          mime,
+          size: file.size,
+          tags: [],
+        });
         if (!recorded.ok) throw new Error(recorded.error);
         setRow(i, { status: "done" });
       } catch (error) {
-        if (key) await discardUploadAction(key).catch(() => {});
+        if (planned) await discardUploadAction(planned.key, planned.targetId).catch(() => {});
         setRow(i, { status: "error", message: error instanceof Error ? error.message : "Failed" });
       }
     }

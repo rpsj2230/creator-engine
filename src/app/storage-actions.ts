@@ -1,0 +1,124 @@
+"use server";
+
+import { redirect } from "next/navigation";
+import { revalidatePath } from "next/cache";
+import { z } from "zod";
+import { createClient } from "@/lib/supabase/server";
+import { getActiveBrand } from "@/lib/brand";
+import { BUCKET_NAME_PATTERN, GB } from "@/lib/storage/keys";
+import { TARGET_COLUMNS, testTarget, type TargetRow } from "@/lib/storage";
+
+function go(kind: "error" | "notice", message: string): never {
+  redirect(`/storage?${kind}=${encodeURIComponent(message)}`);
+}
+
+const targetInput = z.object({
+  name: z.string().trim().min(2, "Give the target a name.").max(80),
+  provider: z.enum(["cloudflare_r2", "backblaze_b2", "s3_compatible"]),
+  endpoint: z.string().trim().url("Enter the full endpoint address.").startsWith("https://", "The endpoint must start with https://"),
+  region: z.string().trim().max(40).optional(),
+  bucket: z.string().trim().regex(BUCKET_NAME_PATTERN, "Bucket names use lowercase letters, numbers, dots and hyphens."),
+  capacity_gb: z.coerce.number().positive("Enter the free or paid capacity in GB.").max(100000),
+  priority: z.coerce.number().int().min(0).max(1000),
+  access_key_id: z.string().trim().min(8, "Enter the access key ID.").max(200),
+  secret_access_key: z.string().trim().min(16, "Enter the secret access key.").max(400),
+});
+
+export async function addStorageTarget(formData: FormData) {
+  const parsed = targetInput.safeParse(Object.fromEntries(formData));
+  if (!parsed.success) go("error", parsed.error.issues[0].message);
+  const brand = await getActiveBrand();
+  if (brand.role !== "owner") go("error", "Only the brand owner can add storage.");
+  const input = parsed.data;
+  const url = new URL(input.endpoint);
+  const endpoint = `${url.protocol}//${url.host}`;
+
+  const supabase = await createClient();
+  const { data, error } = await supabase
+    .from("storage_targets")
+    .insert({
+      brand_id: brand.id,
+      name: input.name,
+      provider: input.provider,
+      endpoint,
+      region: input.region || "auto",
+      bucket: input.bucket,
+      capacity_bytes: Math.round(input.capacity_gb * GB),
+      priority: input.priority,
+    })
+    .select("id")
+    .single();
+  if (error || !data) {
+    go("error", error?.code === "23505" ? "A target with this name or bucket already exists." : error?.message ?? "Could not add the target.");
+  }
+
+  const { error: secretError } = await supabase.rpc("set_storage_target_secret", {
+    p_target: data.id,
+    p_secret: JSON.stringify({ accessKeyId: input.access_key_id, secretAccessKey: input.secret_access_key }),
+  });
+  if (secretError) {
+    await supabase.from("storage_targets").delete().eq("id", data.id);
+    go("error", `Could not save the credentials: ${secretError.message}`);
+  }
+
+  // Keep the target only if it actually works.
+  const { data: fresh } = await supabase.from("storage_targets").select(TARGET_COLUMNS).eq("id", data.id).single();
+  try {
+    await testTarget(fresh as unknown as TargetRow);
+  } catch (e) {
+    await supabase.from("storage_targets").delete().eq("id", data.id);
+    go("error", `Not saved, because the connection failed. ${e instanceof Error ? e.message : ""}`.trim());
+  }
+
+  revalidatePath("/storage");
+  go("notice", `"${input.name}" connected and tested.`);
+}
+
+export async function testStorageTarget(formData: FormData) {
+  const brand = await getActiveBrand();
+  const supabase = await createClient();
+  const { data } = await supabase
+    .from("storage_targets")
+    .select(TARGET_COLUMNS)
+    .eq("id", String(formData.get("id")))
+    .eq("brand_id", brand.id)
+    .maybeSingle();
+  if (!data) go("error", "Target not found.");
+  try {
+    await testTarget(data as unknown as TargetRow);
+  } catch (e) {
+    go("error", `Test failed: ${e instanceof Error ? e.message : "unknown error"}`);
+  }
+  go("notice", "Connection works. A test file was written and removed.");
+}
+
+export async function toggleStorageTarget(formData: FormData) {
+  const brand = await getActiveBrand();
+  if (brand.role !== "owner") go("error", "Only the brand owner can change storage.");
+  const supabase = await createClient();
+  const { error } = await supabase
+    .from("storage_targets")
+    .update({ enabled: formData.get("enabled") === "true" })
+    .eq("id", String(formData.get("id")))
+    .eq("brand_id", brand.id);
+  if (error) go("error", error.message);
+  revalidatePath("/storage");
+  go("notice", formData.get("enabled") === "true" ? "Target enabled." : "Target paused. New uploads will skip it.");
+}
+
+export async function removeStorageTarget(formData: FormData) {
+  const brand = await getActiveBrand();
+  if (brand.role !== "owner") go("error", "Only the brand owner can remove storage.");
+  const id = String(formData.get("id"));
+  const supabase = await createClient();
+  const { count } = await supabase
+    .from("media_assets")
+    .select("id", { count: "exact", head: true })
+    .eq("storage_target_id", id)
+    .eq("brand_id", brand.id);
+  if ((count ?? 0) > 0) go("error", `This target still holds ${count} files. Remove them from the library first.`);
+  const { error } = await supabase.from("storage_targets").delete().eq("id", id).eq("brand_id", brand.id);
+  if (error) go("error", error.message);
+  revalidatePath("/storage");
+  go("notice", "Target removed.");
+}

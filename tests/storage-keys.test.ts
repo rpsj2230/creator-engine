@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { MAX_DIRECT_UPLOAD_BYTES, objectKey, readS3Config, safeExtension, uploadLimitFor } from "@/lib/storage/keys";
+import { BUCKET_NAME_PATTERN, GB, MAX_DIRECT_UPLOAD_BYTES, MAX_SUPABASE_UPLOAD_BYTES, objectKey, safeExtension } from "@/lib/storage/keys";
 
 const BRAND = "2f1c9a3e-1111-4444-8888-abcdefabcdef";
 const UUID = "9b2d4c1e-2222-4333-8444-0123456789ab";
@@ -17,19 +17,18 @@ describe("objectKey", () => {
   it("refuses a malformed object id", () => expect(() => objectKey(BRAND, "a.jpg", "image/jpeg", "../../etc")).toThrow());
 });
 
-describe("readS3Config", () => {
-  it("returns null when nothing is configured, so Supabase Storage is used", () => expect(readS3Config({})).toBeNull());
-  it("requires https", () =>
-    expect(() =>
-      readS3Config({ S3_ENDPOINT: "http://insecure.example", S3_BUCKET: "b", S3_ACCESS_KEY_ID: "a", S3_SECRET_ACCESS_KEY: "s" }),
-    ).toThrow(/https/));
-  it("defaults the region to auto", () =>
-    expect(
-      readS3Config({ S3_ENDPOINT: "https://s3.example.com/", S3_BUCKET: "b", S3_ACCESS_KEY_ID: "a", S3_SECRET_ACCESS_KEY: "s" })?.region,
-    ).toBe("auto"));
+describe("bucket names", () => {
+  it("accepts valid names", () => expect(BUCKET_NAME_PATTERN.test("creator-media-01")).toBe(true));
+  it("rejects uppercase, slashes and too-short names", () => {
+    expect(BUCKET_NAME_PATTERN.test("Creator")).toBe(false);
+    expect(BUCKET_NAME_PATTERN.test("a/b")).toBe(false);
+    expect(BUCKET_NAME_PATTERN.test("ab")).toBe(false);
+    expect(BUCKET_NAME_PATTERN.test("abc")).toBe(true);
+    expect(BUCKET_NAME_PATTERN.test("a")).toBe(false);
+  });
 });
 
 describe("limits", () => {
-  it("allows files up to 5 GB when stored on S3-compatible storage", () => expect(uploadLimitFor("s3")).toBe(MAX_DIRECT_UPLOAD_BYTES));
-  it("keeps the smaller limit for Supabase Storage", () => expect(uploadLimitFor("supabase")).toBeLessThan(MAX_DIRECT_UPLOAD_BYTES));
+  it("allows up to 5 GB per direct upload", () => expect(MAX_DIRECT_UPLOAD_BYTES).toBe(5 * GB));
+  it("keeps the smaller limit for the fallback store", () => expect(MAX_SUPABASE_UPLOAD_BYTES).toBeLessThan(MAX_DIRECT_UPLOAD_BYTES));
 });

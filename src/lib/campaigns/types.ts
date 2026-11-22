@@ -23,6 +23,7 @@ export type MediaAsset = {
   title: string;
   description: string | null;
   storage_path: string | null;
+  storage_target_id: string | null;
   body: string | null;
   mime_type: string | null;
   size_bytes: number | null;

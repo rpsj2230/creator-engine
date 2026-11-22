@@ -1,0 +1,183 @@
+import type { Metadata } from "next";
+import { HardDrive } from "lucide-react";
+import { addStorageTarget, removeStorageTarget, testStorageTarget, toggleStorageTarget } from "@/app/storage-actions";
+import { Flash, type FlashParams } from "@/components/flash";
+import { canEdit, getActiveBrand } from "@/lib/brand";
+import { tableReady } from "@/lib/guard";
+import { loadTargets, usageByTarget, type TargetRow } from "@/lib/storage";
+import { createClient } from "@/lib/supabase/server";
+import { formatBytes } from "@/lib/campaigns/types";
+
+export const metadata: Metadata = { title: "Storage" };
+
+const PROVIDER_LABEL: Record<string, string> = {
+  cloudflare_r2: "Cloudflare R2",
+  backblaze_b2: "Backblaze B2",
+  s3_compatible: "S3-compatible",
+};
+
+export default async function StoragePage({ searchParams }: { searchParams: FlashParams }) {
+  const flash = await searchParams;
+  const brand = await getActiveBrand();
+  const supabase = await createClient();
+  const editable = canEdit(brand.role);
+  const isOwner = brand.role === "owner";
+
+  if (!(await tableReady(supabase, "storage_targets"))) {
+    return (
+      <div className="max-w-2xl">
+        <h1 className="mb-4 text-2xl font-bold">Storage</h1>
+        <div role="alert" className="card border-warn">
+          <p className="text-sm">
+            This page needs database migration <code>0008_storage_pool.sql</code>, which has not been applied yet. Until then,
+            media is stored in the built-in storage.
+          </p>
+        </div>
+      </div>
+    );
+  }
+
+  const targets: TargetRow[] = await loadTargets(supabase, brand.id);
+  const used = await usageByTarget(supabase, brand.id);
+  const capacity = targets.reduce((sum, t) => sum + Number(t.capacity_bytes), 0);
+  const totalUsed = targets.reduce((sum, t) => sum + (used.get(t.id) ?? 0), 0);
+  const pct = (u: number, c: number) => (c > 0 ? Math.min(100, Math.round((u / c) * 100)) : 0);
+
+  return (
+    <div>
+      <h1 className="text-2xl font-bold">Storage</h1>
+      <p className="hint mb-4 mt-1">
+        Connect one or more storage accounts. The media library shows them as one, and each new file goes to the target with the most room.
+      </p>
+      <Flash {...flash} />
+
+      <section className="mb-6 grid gap-4 sm:grid-cols-3">
+        <div className="card">
+          <p className="hint">Total capacity</p>
+          <p className="mt-1 text-2xl font-bold">{formatBytes(capacity) || "0 B"}</p>
+        </div>
+        <div className="card">
+          <p className="hint">Used</p>
+          <p className="mt-1 text-2xl font-bold">{formatBytes(totalUsed) || "0 B"}</p>
+          <p className="hint">{pct(totalUsed, capacity)}% of total</p>
+        </div>
+        <div className="card">
+          <p className="hint">Targets connected</p>
+          <p className="mt-1 text-2xl font-bold">{targets.filter((t) => t.enabled).length} active</p>
+          <p className="hint">{targets.length} in total</p>
+        </div>
+      </section>
+
+      {targets.length === 0 ? (
+        <p className="hint card mb-6">No storage connected yet. Until one is added, media uses the built-in storage (1 GB, 500 MB per file).</p>
+      ) : (
+        <ul className="mb-6 space-y-3">
+          {targets.map((t) => {
+            const u = used.get(t.id) ?? 0;
+            const c = Number(t.capacity_bytes);
+            const p = pct(u, c);
+            return (
+              <li key={t.id} className="card">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <HardDrive className="h-4 w-4 text-muted" />
+                    <h2 className="font-semibold">{t.name}</h2>
+                    <span className="badge">{PROVIDER_LABEL[t.provider] ?? t.provider}</span>
+                    {!t.enabled && <span className="badge">Paused</span>}
+                    {p >= 90 && <span className="badge border-warn text-warn">Nearly full</span>}
+                  </div>
+                  <span className="hint">
+                    {formatBytes(u)} of {formatBytes(c)} · {p}%
+                  </span>
+                </div>
+                <div className="mt-2 h-2 rounded-full bg-surface-2">
+                  <div className="h-2 rounded-full bg-accent" style={{ width: `${p}%` }} />
+                </div>
+                <p className="hint mt-2">Bucket: {t.bucket} · priority {t.priority}</p>
+                {isOwner && (
+                  <div className="mt-3 flex flex-wrap gap-2">
+                    <form action={testStorageTarget}>
+                      <input type="hidden" name="id" value={t.id} />
+                      <button className="btn-secondary min-h-8 px-3 text-xs">Test connection</button>
+                    </form>
+                    <form action={toggleStorageTarget}>
+                      <input type="hidden" name="id" value={t.id} />
+                      <input type="hidden" name="enabled" value={t.enabled ? "false" : "true"} />
+                      <button className="btn-secondary min-h-8 px-3 text-xs">{t.enabled ? "Pause" : "Enable"}</button>
+                    </form>
+                    <form action={removeStorageTarget}>
+                      <input type="hidden" name="id" value={t.id} />
+                      <button className="btn-secondary min-h-8 px-3 text-xs text-danger">Remove</button>
+                    </form>
+                  </div>
+                )}
+              </li>
+            );
+          })}
+        </ul>
+      )}
+
+      {editable && !isOwner && <p className="hint mb-6">Only the brand owner can connect or change storage.</p>}
+
+      {isOwner && (
+        <section className="card mb-6 space-y-4">
+          <div>
+            <h2 className="font-semibold">Connect a storage account</h2>
+            <p className="hint mt-1">
+              Connect only accounts you are entitled to: your own paid accounts, or one free account per provider. Creating
+              extra free accounts just to stretch free limits breaks most providers&apos; terms, and a suspension would make every
+              file on the account unavailable.
+            </p>
+          </div>
+          <form action={addStorageTarget} className="grid gap-3 sm:grid-cols-2">
+            <div>
+              <label className="label" htmlFor="name">Name</label>
+              <input className="input" id="name" name="name" required minLength={2} maxLength={80} placeholder="R2 main" />
+            </div>
+            <div>
+              <label className="label" htmlFor="provider">Provider</label>
+              <select className="input" id="provider" name="provider" defaultValue="cloudflare_r2">
+                <option value="cloudflare_r2">Cloudflare R2</option>
+                <option value="backblaze_b2">Backblaze B2</option>
+                <option value="s3_compatible">Other S3-compatible</option>
+              </select>
+            </div>
+            <div className="sm:col-span-2">
+              <label className="label" htmlFor="endpoint">Endpoint</label>
+              <input className="input font-mono" id="endpoint" name="endpoint" required placeholder="https://<account-id>.r2.cloudflarestorage.com" />
+            </div>
+            <div>
+              <label className="label" htmlFor="bucket">Bucket</label>
+              <input className="input" id="bucket" name="bucket" required placeholder="creator-media" />
+            </div>
+            <div>
+              <label className="label" htmlFor="region">Region</label>
+              <input className="input" id="region" name="region" defaultValue="auto" placeholder="auto (R2) or e.g. us-west-004 (B2)" />
+            </div>
+            <div>
+              <label className="label" htmlFor="capacity_gb">Capacity (GB)</label>
+              <input className="input" id="capacity_gb" name="capacity_gb" type="number" min={1} step="1" defaultValue={10} required />
+              <p className="hint mt-1">Free tiers are 10 GB for R2 and B2.</p>
+            </div>
+            <div>
+              <label className="label" htmlFor="priority">Priority (lower first)</label>
+              <input className="input" id="priority" name="priority" type="number" min={0} max={1000} defaultValue={100} />
+            </div>
+            <div>
+              <label className="label" htmlFor="access_key_id">Access key ID</label>
+              <input className="input font-mono" id="access_key_id" name="access_key_id" required autoComplete="off" />
+            </div>
+            <div>
+              <label className="label" htmlFor="secret_access_key">Secret access key</label>
+              <input className="input font-mono" id="secret_access_key" name="secret_access_key" type="password" required autoComplete="off" />
+            </div>
+            <div className="sm:col-span-2 flex flex-wrap items-center gap-3">
+              <button className="btn">Connect and test</button>
+              <p className="hint">The credentials are encrypted and never shown again. The target is kept only if the test succeeds.</p>
+            </div>
+          </form>
+        </section>
+      )}
+    </div>
+  );
+}

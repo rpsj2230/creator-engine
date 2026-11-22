@@ -6,7 +6,7 @@ import { z } from "zod";
 import { createClient } from "@/lib/supabase/server";
 import { canEdit, getActiveBrand, getUser } from "@/lib/brand";
 import { kindFromMime } from "@/lib/campaigns/types";
-import { prepareUpload, removeObject } from "@/lib/storage";
+import { prepareUpload, removeStored } from "@/lib/storage";
 
 function go(kind: "error" | "notice", message: string): never {
   redirect(`/library?${kind}=${encodeURIComponent(message)}`);
@@ -18,38 +18,39 @@ const prepareInput = z.object({
   size: z.number().int().positive(),
 });
 
-// Step 1 of an upload: issues a storage key and, for S3-compatible storage, a
-// short-lived upload URL. Only brand editors get one.
+// Step 1 of an upload: picks a storage target with room and, for S3-compatible
+// targets, issues a short-lived upload URL. Only brand editors get one.
 export async function prepareUploadAction(input: z.infer<typeof prepareInput>) {
   const parsed = prepareInput.safeParse(input);
   if (!parsed.success) return { ok: false as const, error: parsed.error.issues[0].message };
   const brand = await getActiveBrand();
   if (!canEdit(brand.role)) return { ok: false as const, error: "You do not have permission to add media." };
   try {
-    const plan = await prepareUpload(brand.id, parsed.data.name, parsed.data.mime, parsed.data.size);
+    const plan = await prepareUpload(await createClient(), brand.id, parsed.data.name, parsed.data.mime, parsed.data.size);
     return { ok: true as const, ...plan };
   } catch (error) {
     return { ok: false as const, error: error instanceof Error ? error.message : "Could not prepare the upload." };
   }
 }
 
-// Removes a file that was uploaded but could not be recorded, so nothing is
-// left behind without a library entry. Only inside the caller's brand folder.
-export async function discardUploadAction(key: string) {
+// Removes a file that was uploaded but could not be recorded, so nothing is left
+// behind without a library entry. Only inside the caller's brand folder.
+export async function discardUploadAction(key: string, targetId: string | null) {
   const brand = await getActiveBrand();
   if (!canEdit(brand.role) || !key.startsWith(`${brand.id}/`)) return;
-  await removeObject(await createClient(), key);
+  await removeStored(await createClient(), brand.id, { storage_path: key, storage_target_id: targetId });
 }
 
 const recordInput = z.object({
   title: z.string().trim().min(1).max(200),
   storagePath: z.string().min(3),
+  storageTargetId: z.string().uuid().nullable(),
   mime: z.string().min(1).max(200),
   size: z.number().int().nonnegative(),
   tags: z.array(z.string()).default([]),
 });
 
-// Step 2 of an upload: records the file's metadata once the bytes are stored.
+// Step 2 of an upload: records the file once its bytes are stored.
 export async function recordAsset(
   input: z.infer<typeof recordInput>,
 ): Promise<{ ok: true; id: string } | { ok: false; error: string }> {
@@ -67,6 +68,7 @@ export async function recordAsset(
       kind: kindFromMime(parsed.data.mime),
       title: parsed.data.title.slice(0, 200),
       storage_path: parsed.data.storagePath,
+      storage_target_id: parsed.data.storageTargetId,
       mime_type: parsed.data.mime,
       size_bytes: parsed.data.size,
       tags: parsed.data.tags.map((t) => t.trim()).filter(Boolean).slice(0, 20),
@@ -112,11 +114,17 @@ export async function deleteAsset(formData: FormData) {
   const supabase = await createClient();
   const { data: asset } = await supabase
     .from("media_assets")
-    .select("storage_path")
+    .select("storage_path, storage_target_id")
     .eq("id", String(formData.get("id")))
     .eq("brand_id", brand.id)
     .maybeSingle();
-  if (asset?.storage_path) await removeObject(supabase, asset.storage_path);
+  if (asset) {
+    try {
+      await removeStored(supabase, brand.id, asset);
+    } catch (error) {
+      go("error", `Could not remove the file from storage: ${error instanceof Error ? error.message : "unknown error"}`);
+    }
+  }
   const { error } = await supabase.from("media_assets").delete().eq("id", String(formData.get("id"))).eq("brand_id", brand.id);
   if (error) go("error", error.message);
   revalidatePath("/library");

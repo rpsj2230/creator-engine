@@ -1,41 +1,48 @@
 import "server-only";
 import { DeleteObjectCommand, GetObjectCommand, PutObjectCommand, S3Client } from "@aws-sdk/client-s3";
 import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
-import { readS3Config, type S3Config } from "./keys";
+
+export type S3Credentials = {
+  endpoint: string;
+  region: string;
+  bucket: string;
+  accessKeyId: string;
+  secretAccessKey: string;
+};
 
 const UPLOAD_TTL_SECONDS = 2 * 60 * 60; // generous, so large clips finish on slow connections
 const READ_TTL_SECONDS = 60 * 60;
 
-function requireConfig(): S3Config {
-  const cfg = readS3Config(process.env);
-  if (!cfg) throw new Error("S3 storage is not configured.");
-  return cfg;
-}
-
-function clientFor(cfg: S3Config) {
+function clientFor(c: S3Credentials) {
   return new S3Client({
-    endpoint: cfg.endpoint,
-    region: cfg.region,
+    endpoint: c.endpoint,
+    region: c.region || "auto",
     forcePathStyle: true,
-    credentials: { accessKeyId: cfg.accessKeyId, secretAccessKey: cfg.secretAccessKey },
+    credentials: { accessKeyId: c.accessKeyId, secretAccessKey: c.secretAccessKey },
   });
 }
 
-// The browser uploads straight to the bucket with this URL, so large video
-// files never pass through the app's server or its request-size limits.
-export async function presignUpload(key: string, contentType: string): Promise<string> {
-  const cfg = requireConfig();
-  return getSignedUrl(clientFor(cfg), new PutObjectCommand({ Bucket: cfg.bucket, Key: key, ContentType: contentType }), {
+// The browser uploads straight to the bucket with this URL, so large files
+// never pass through the app's server or its request-size limits.
+export function presignUpload(c: S3Credentials, key: string, contentType: string): Promise<string> {
+  return getSignedUrl(clientFor(c), new PutObjectCommand({ Bucket: c.bucket, Key: key, ContentType: contentType }), {
     expiresIn: UPLOAD_TTL_SECONDS,
   });
 }
 
-export async function presignRead(key: string): Promise<string> {
-  const cfg = requireConfig();
-  return getSignedUrl(clientFor(cfg), new GetObjectCommand({ Bucket: cfg.bucket, Key: key }), { expiresIn: READ_TTL_SECONDS });
+export function presignRead(c: S3Credentials, key: string): Promise<string> {
+  return getSignedUrl(clientFor(c), new GetObjectCommand({ Bucket: c.bucket, Key: key }), { expiresIn: READ_TTL_SECONDS });
 }
 
-export async function deleteObject(key: string): Promise<void> {
-  const cfg = requireConfig();
-  await clientFor(cfg).send(new DeleteObjectCommand({ Bucket: cfg.bucket, Key: key }));
+export async function deleteObject(c: S3Credentials, key: string): Promise<void> {
+  await clientFor(c).send(new DeleteObjectCommand({ Bucket: c.bucket, Key: key }));
+}
+
+// Proves the credentials and bucket work: writes a tiny file under the brand's
+// folder, then removes it.
+export async function testConnection(c: S3Credentials, brandId: string): Promise<void> {
+  const client = clientFor(c);
+  const key = `${brandId}/.probe/${crypto.randomUUID()}.txt`;
+  await client.send(new PutObjectCommand({ Bucket: c.bucket, Key: key, Body: "ok", ContentType: "text/plain" }));
+  await client.send(new DeleteObjectCommand({ Bucket: c.bucket, Key: key }));
 }

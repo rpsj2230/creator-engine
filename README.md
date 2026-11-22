@@ -60,3 +60,17 @@ SQL lives in `supabase/migrations` and has been applied to the hosted project in
 - **Monthly planning** (`src/lib/content/planner.ts`): the requested number of pieces is split across approved pillars in proportion to their shares and spread over the month, alternating top-level pillars. Only real ideas are used; a pillar with too few ideas is reported as a gap, never filled with invented topics.
 - **Quality loop** (`src/lib/content/produce.ts`, `quality.ts`): the scriptwriter drafts; an independent critic (on a different model family), a fact checker and the brand editor review; the draft is revised up to three times. 85 or more with no blocking issue is eligible for approval; an unsupported claim, a fabricated experience, a copyright risk or a policy violation blocks approval whatever the score. A reviewer reply that cannot be read is never treated as a pass.
 - **Approval** (`supabase/migrations/0005`): enforced by a database trigger, so no code path can bypass it. Only the owner can approve; empty content, a blocking issue or a reviewed score under 85 cannot be approved; changing the words of approved content withdraws the approval; only approved content can be published; published content cannot be changed. Agents and scheduled jobs cannot approve.
+
+## Storage pool
+
+Media is kept in one or more **storage targets** connected per brand under **Storage** (owner only). The library shows them as one, and each new file goes to the target with the most room.
+
+- **Supported:** Cloudflare R2, Backblaze B2, and any S3-compatible bucket.
+- **Placement:** lower priority numbers are used first; within a priority the emptiest target wins, so files spread evenly. A target that would overflow is skipped.
+- **Uploads:** the browser sends each file straight to its target with a short-lived signed URL (up to 5 GB each), so large videos never pass through the app.
+- **Credentials:** access keys are encrypted in Supabase Vault, written only by brand owners, and read back only on the server.
+- **Fallback:** with no target connected, media uses the built-in storage (1 GB, 500 MB per file).
+- **Accounts:** connect only accounts you are entitled to. Extra free accounts created to stretch free limits breach most providers' terms.
+- **Not yet supported:** Google Drive (needs a Google Cloud OAuth client), and uploads above 5 GB.
+
+Setup order for a new database: apply `0007_campaigns_and_media.sql`, then `0008_storage_pool.sql`.

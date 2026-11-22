@@ -31,7 +31,7 @@ export default async function LibraryPage({ searchParams }: { searchParams: Flas
 
   const { data, error } = await supabase
     .from("media_assets")
-    .select("id, kind, title, description, storage_path, body, mime_type, size_bytes, tags, created_at, brand_id, pillar_id")
+    .select("id, kind, title, description, storage_path, storage_target_id, body, mime_type, size_bytes, tags, created_at, brand_id, pillar_id")
     .eq("brand_id", brand.id)
     .order("created_at", { ascending: false })
     .limit(200);
@@ -40,8 +40,7 @@ export default async function LibraryPage({ searchParams }: { searchParams: Flas
   const editable = canEdit(brand.role);
 
   // Signed thumbnails for images (the bucket is private).
-  const imagePaths = assets.filter((a) => a.kind === "image" && a.storage_path).map((a) => a.storage_path!);
-  const thumbs = await readUrls(supabase, imagePaths);
+  const thumbs = await readUrls(supabase, brand.id, assets.filter((a) => a.kind === "image"));
 
   const byKind = (k: string) => assets.filter((a) => a.kind === k).length;
 
