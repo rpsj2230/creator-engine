@@ -132,11 +132,13 @@ export async function updateModels(formData: FormData) {
     const tier = formData.get(`tier_${model.id}`) === "strong" ? "strong" : "fast";
     const input = Number(formData.get(`in_${model.id}`) ?? 0);
     const output = Number(formData.get(`out_${model.id}`) ?? 0);
+    const priorityRaw = Number(formData.get(`priority_${model.id}`));
     const { error: updateError } = await supabase
       .from("ai_models")
       .update({
         enabled: formData.get(`enabled_${model.id}`) === "on",
         tier,
+        priority: Number.isInteger(priorityRaw) && priorityRaw >= 0 && priorityRaw <= 1000 ? priorityRaw : 100,
         family: String(formData.get(`family_${model.id}`) ?? "unknown").trim().toLowerCase() || "unknown",
         input_cost_per_mtok: Number.isFinite(input) && input >= 0 ? input : 0,
         output_cost_per_mtok: Number.isFinite(output) && output >= 0 ? output : 0,

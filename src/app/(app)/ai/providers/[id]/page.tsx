@@ -9,6 +9,7 @@ import { createClient } from "@/lib/supabase/server";
 export const metadata: Metadata = { title: "AI provider" };
 
 type ModelRow = {
+  priority: number;
   id: string;
   model_id: string;
   tier: "fast" | "strong";
@@ -34,6 +35,7 @@ export default async function ProviderPage({
   const models = ((modelData ?? []) as ModelRow[]).sort(
     (a, b) =>
       Number(b.tier === "strong") - Number(a.tier === "strong") ||
+      (a.priority ?? 100) - (b.priority ?? 100) ||
       Number(b.enabled) - Number(a.enabled) ||
       a.model_id.localeCompare(b.model_id),
   );
@@ -139,7 +141,7 @@ export default async function ProviderPage({
         ) : (
           <>
             <p className="hint mb-3">
-              Switch on the models to use. Mark the most capable ones as strong; research, scripts and reviews only use
+              Switch on the models to use. Mark the most capable ones as strong, and set Priority (lower = tried first). Research, scripts and reviews only use
               strong models. Cost is per million tokens; leave at 0 for free models.
             </p>
             <form action={updateModels}>
@@ -151,6 +153,7 @@ export default async function ProviderPage({
                       <th className="py-1 pr-2 font-medium">On</th>
                       <th className="py-1 pr-2 font-medium">Model</th>
                       <th className="py-1 pr-2 font-medium">Tier</th>
+                      <th className="py-1 pr-2 font-medium">Priority</th>
                       <th className="py-1 pr-2 font-medium">Family</th>
                       <th className="py-1 pr-2 font-medium">Input $</th>
                       <th className="py-1 font-medium">Output $</th>
@@ -168,6 +171,9 @@ export default async function ProviderPage({
                             <option value="fast">Fast</option>
                             <option value="strong">Strong</option>
                           </select>
+                        </td>
+                        <td className="py-1 pr-2">
+                          <input className="input w-20 py-1" name={`priority_${m.id}`} type="number" min={0} max={1000} defaultValue={m.priority ?? 100} aria-label={`Priority for ${m.model_id}`} />
                         </td>
                         <td className="py-1 pr-2">
                           <input className="input w-28 py-1" name={`family_${m.id}`} defaultValue={m.family} aria-label={`Family of ${m.model_id}`} />

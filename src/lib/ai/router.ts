@@ -46,7 +46,10 @@ export function planRoute(
   const pick = (tier: ModelTier, degraded: boolean): Candidate[] => {
     const result: Candidate[] = [];
     for (const provider of usable) {
-      for (const model of models.filter((m) => m.provider_id === provider.id && m.tier === tier)) {
+      const provModels = models
+        .filter((m) => m.provider_id === provider.id && m.tier === tier)
+        .sort((a, b) => (a.priority ?? 100) - (b.priority ?? 100) || a.model_id.localeCompare(b.model_id));
+      for (const model of provModels) {
         if (!model.enabled) continue;
         if (exclude.has(model.family.toLowerCase())) {
           skipped.push({ provider: provider.name, model: model.model_id, reason: "same model family as the work under review" });

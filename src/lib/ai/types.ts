@@ -18,6 +18,7 @@ export type Model = {
   model_id: string;
   tier: ModelTier;
   family: string;
+  priority: number;
   enabled: boolean;
   input_cost_per_mtok: number;
   output_cost_per_mtok: number;

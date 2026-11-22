@@ -20,6 +20,7 @@ const model = (over: Partial<Model>): Model => ({
   model_id: "strong-model",
   tier: "strong",
   family: "google",
+  priority: 100,
   enabled: true,
   input_cost_per_mtok: 0,
   output_cost_per_mtok: 0,
