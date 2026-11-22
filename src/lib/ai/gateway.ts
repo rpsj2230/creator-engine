@@ -3,7 +3,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { ContextIncompleteError, loadBrandContext } from "./context";
 import { chat, listModels, ProviderError } from "./openai-compatible";
-import { estimateCostUsd, guessFamily, planRoute, type Skipped } from "./router";
+import { estimateCostUsd, guessFamily, guessTier, isFreeChatModel, isStrongFreeModel, planRoute, type Skipped } from "./router";
 import type { Agent, ChatMessage, Model, Provider, ProviderUsage } from "./types";
 
 export type GatewayResult =
@@ -215,17 +215,19 @@ export async function syncProviderModels(providerId: string, ownerId: string) {
   const provider = await ownedProvider(admin, providerId, ownerId);
   try {
     const ids = await listModels(provider.base_url, provider.secret);
+    const isOpenRouter = /openrouter/i.test(provider.base_url);
+    const usable = ids.filter((id) => isFreeChatModel(id, isOpenRouter));
     const { data: existing } = await admin.from("ai_models").select("model_id").eq("provider_id", providerId);
     const known = new Set((existing ?? []).map((m) => m.model_id));
-    const fresh = ids.filter((id) => !known.has(id));
+    const fresh = usable.filter((id) => !known.has(id));
     if (fresh.length > 0) {
       const { error } = await admin
         .from("ai_models")
-        .insert(fresh.map((id) => ({ provider_id: providerId, model_id: id, family: guessFamily(id), enabled: false })));
+        .insert(fresh.map((id) => ({ provider_id: providerId, model_id: id, family: guessFamily(id), tier: guessTier(id), enabled: false })));
       if (error) throw new Error(error.message);
     }
     await admin.from("ai_providers").update({ last_status: "ok", last_error: null, last_checked_at: new Date().toISOString() }).eq("id", providerId);
-    return { total: ids.length, added: fresh.length };
+    return { total: usable.length, added: fresh.length, hidden: ids.length - usable.length };
   } catch (error) {
     const message = error instanceof Error ? error.message : "Unknown error";
     await admin.from("ai_providers").update({ last_status: "error", last_error: message.slice(0, 500), last_checked_at: new Date().toISOString() }).eq("id", providerId);
@@ -256,4 +258,27 @@ export async function testModel(modelRowId: string, ownerId: string) {
     await admin.from("ai_providers").update({ last_status: "error", last_error: message.slice(0, 500), last_checked_at: new Date().toISOString() }).eq("id", provider.id);
     throw new Error(message);
   }
+}
+
+
+// Cleans up a provider's models: removes utility and non-free models, and
+// re-detects tier and family on the chat models that remain.
+export async function tidyModels(providerId: string, ownerId: string): Promise<{ removed: number; classified: number }> {
+  const admin = createAdminClient();
+  const { data: provider } = await admin.from("ai_providers").select("id, base_url").eq("id", providerId).eq("owner_id", ownerId).maybeSingle();
+  if (!provider) throw new Error("Provider not found.");
+  const isOpenRouter = /openrouter/i.test(provider.base_url);
+  const { data: models } = await admin.from("ai_models").select("id, model_id").eq("provider_id", providerId);
+  let removed = 0;
+  let classified = 0;
+  for (const m of models ?? []) {
+    if (!isStrongFreeModel(m.model_id, isOpenRouter)) {
+      const { error } = await admin.from("ai_models").delete().eq("id", m.id);
+      if (!error) removed += 1;
+      continue;
+    }
+    const { error } = await admin.from("ai_models").update({ tier: "strong", family: guessFamily(m.model_id) }).eq("id", m.id);
+    if (!error) classified += 1;
+  }
+  return { removed, classified };
 }

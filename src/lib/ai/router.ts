@@ -73,6 +73,7 @@ export function estimateCostUsd(model: Model, inputTokens: number, outputTokens:
 
 const FAMILY_PATTERNS: [RegExp, string][] = [
   [/gemini|gemma/i, "google"],
+  [/nemotron|nemo|nvclip|nv-embed/i, "nvidia"],
   [/llama|meta/i, "meta"],
   [/gpt|openai|o[134]-/i, "openai"],
   [/qwen/i, "alibaba"],
@@ -80,9 +81,42 @@ const FAMILY_PATTERNS: [RegExp, string][] = [
   [/mistral|mixtral|codestral/i, "mistral"],
   [/claude/i, "anthropic"],
   [/kimi|moonshot/i, "moonshot"],
+  [/minimax/i, "minimax"],
+  [/stepfun|step-\d/i, "stepfun"],
   [/grok/i, "xai"],
-  [/glm|zhipu/i, "zhipu"],
+  [/glm|zhipu|z-ai/i, "zhipu"],
 ];
+
+// Models that are not general chat models: embeddings, safety, retrieval, code
+// completion, vision utilities. These are kept as "fast" and rarely used.
+const UTILITY = /embed|rerank|retriev|guard|safety|moderation|content-safety|\bpii\b|detector|nvclip|\bclip\b|ocr|translate|riva|calibration|arctic-embed|-vl-embed|nemoretriever|qa-\d|starcoder|laguna|synthetic-video|cosmos-reason/i;
+// Clearly capable chat/reasoning models.
+const CAPABLE = /nemotron.*(ultra|super|nano-omni|lightning)|llama-3\.[13]-?70b|llama-3\.3|deepseek-r1|deepseek-v3|qwen.*(72b|32b|max|235b)|mixtral-8x22|mistral-large|glm-[45]|kimi-k\d|minimax-m|gpt-oss-120b|step-[45]|command-r-plus|gemma-[0-9]+-(12b|27b|31b)/i;
+
+// Best-guess tier for a model id. Utilities are fast; clearly capable or large
+// (>=30B) models are strong; everything else defaults to fast.
+// Whether a model is a usable free chat model, so the list stays to what the
+// agents can actually use. OpenRouter charges for everything except ids ending
+// in ":free"; utility models (embeddings, safety, retrieval) are never chat.
+export function isFreeChatModel(modelId: string, isOpenRouter: boolean): boolean {
+  if (UTILITY.test(modelId)) return false;
+  if (isOpenRouter && !/:free$/i.test(modelId)) return false;
+  return true;
+}
+
+// A model worth keeping in the list: a free chat model that is also strong.
+// Used to trim long provider catalogues to only the models the agents use.
+export function isStrongFreeModel(modelId: string, isOpenRouter: boolean): boolean {
+  return isFreeChatModel(modelId, isOpenRouter) && guessTier(modelId) === "strong";
+}
+
+export function guessTier(modelId: string): "fast" | "strong" {
+  if (UTILITY.test(modelId)) return "fast";
+  if (CAPABLE.test(modelId)) return "strong";
+  const size = modelId.match(/(\d+(?:\.\d+)?)\s*b\b/i);
+  if (size && Number(size[1]) >= 30) return "strong";
+  return "fast";
+}
 
 export function guessFamily(modelId: string) {
   return FAMILY_PATTERNS.find(([pattern]) => pattern.test(modelId))?.[1] ?? "unknown";

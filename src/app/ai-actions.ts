@@ -7,7 +7,7 @@ import { createClient } from "@/lib/supabase/server";
 import { adminConfigured } from "@/lib/supabase/admin";
 import { getActiveBrand, getUser } from "@/lib/brand";
 import { PROVIDER_PRESETS } from "@/lib/ai/presets";
-import { runAgent, syncProviderModels, testModel } from "@/lib/ai/gateway";
+import { runAgent, syncProviderModels, testModel, tidyModels } from "@/lib/ai/gateway";
 
 function fail(path: string, message: string): never {
   redirect(`${path}?error=${encodeURIComponent(message)}`);
@@ -90,6 +90,21 @@ export async function saveProviderKey(formData: FormData) {
   done(path, "API key saved. It is stored encrypted and cannot be viewed again.");
 }
 
+export async function tidyModelsAction(formData: FormData) {
+  const id = String(formData.get("id"));
+  const path = `/ai/providers/${id}`;
+  if (!adminConfigured()) fail(path, NEEDS_SECRET);
+  const user = await getUser();
+  let result;
+  try {
+    result = await tidyModels(id, user.id);
+  } catch (error) {
+    fail(path, error instanceof Error ? error.message : "Could not tidy the model list.");
+  }
+  revalidatePath(path);
+  done(path, `Kept ${result.classified} strong free model${result.classified === 1 ? "" : "s"} and removed ${result.removed} other${result.removed === 1 ? "" : "s"} (fast, paid, or utility).`);
+}
+
 export async function syncModels(formData: FormData) {
   const id = String(formData.get("id"));
   const path = `/ai/providers/${id}`;
@@ -102,7 +117,7 @@ export async function syncModels(formData: FormData) {
     fail(path, error instanceof Error ? error.message : "Could not load models.");
   }
   revalidatePath(path);
-  done(path, `Found ${result.total} models, ${result.added} new. New models start disabled.`);
+  done(path, `Found ${result.total} free chat models, ${result.added} new${result.hidden ? ` (${result.hidden} embedding/utility models hidden)` : ""}. New models start disabled; strong ones are marked automatically.`);
 }
 
 // ------------------------------------------------------------------ models

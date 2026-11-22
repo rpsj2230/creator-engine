@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { deleteProvider, saveProviderKey, syncModels, testModelAction, updateModels, updateProvider } from "@/app/ai-actions";
+import { deleteProvider, saveProviderKey, syncModels, testModelAction, tidyModelsAction, updateModels, updateProvider } from "@/app/ai-actions";
 import { Flash, type FlashParams } from "@/components/flash";
 import { PROVIDER_PRESETS } from "@/lib/ai/presets";
 import { createClient } from "@/lib/supabase/server";
@@ -30,8 +30,13 @@ export default async function ProviderPage({
   const supabase = await createClient();
   const { data: provider } = await supabase.from("ai_providers").select("*").eq("id", id).maybeSingle();
   if (!provider) notFound();
-  const { data: modelData } = await supabase.from("ai_models").select("*").eq("provider_id", id).order("enabled", { ascending: false }).order("model_id");
-  const models = (modelData ?? []) as ModelRow[];
+  const { data: modelData } = await supabase.from("ai_models").select("*").eq("provider_id", id).order("model_id");
+  const models = ((modelData ?? []) as ModelRow[]).sort(
+    (a, b) =>
+      Number(b.tier === "strong") - Number(a.tier === "strong") ||
+      Number(b.enabled) - Number(a.enabled) ||
+      a.model_id.localeCompare(b.model_id),
+  );
   const preset = PROVIDER_PRESETS.find((p) => p.name === provider.name);
 
   return (
@@ -116,10 +121,18 @@ export default async function ProviderPage({
       <section className="card mb-6">
         <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
           <h2 className="font-semibold">3. Models ({models.filter((m) => m.enabled).length} on of {models.length})</h2>
-          <form action={syncModels}>
-            <input type="hidden" name="id" value={id} />
-            <button className="btn-secondary">Load model list from provider</button>
-          </form>
+          <div className="flex flex-wrap gap-2">
+            <form action={syncModels}>
+              <input type="hidden" name="id" value={id} />
+              <button className="btn-secondary">Load model list</button>
+            </form>
+            {models.length > 0 && (
+              <form action={tidyModelsAction}>
+                <input type="hidden" name="id" value={id} />
+                <button className="btn-secondary">Keep only strong free models</button>
+              </form>
+            )}
+          </div>
         </div>
         {models.length === 0 ? (
           <p className="hint">Save a key, then load the model list.</p>
