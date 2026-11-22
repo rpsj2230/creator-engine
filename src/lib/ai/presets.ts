@@ -46,7 +46,7 @@ export const PROVIDER_PRESETS: ProviderPreset[] = [
     requests_per_minute: 20,
     requests_per_day: 50,
     key_url: "https://openrouter.ai/keys",
-    note: "Only models ending in :free cost nothing. 50 requests a day without a top-up.",
+    note: "Strong free models end in :free (e.g. deepseek, llama-3.3-70b, qwen). 50 requests a day without a top-up.",
   },
   {
     id: "cloudflare",
@@ -56,6 +56,15 @@ export const PROVIDER_PRESETS: ProviderPreset[] = [
     requests_per_day: 300,
     key_url: "https://dash.cloudflare.com/profile/api-tokens",
     note: "Replace YOUR_ACCOUNT_ID in the address with your Cloudflare account ID.",
+  },
+  {
+    id: "nvidia",
+    name: "NVIDIA NIM",
+    base_url: "https://integrate.api.nvidia.com/v1",
+    requests_per_minute: 40,
+    requests_per_day: null,
+    key_url: "https://build.nvidia.com",
+    note: "Free API access to strong open models (Llama, DeepSeek, Qwen, Nemotron). Create a key at build.nvidia.com.",
   },
   {
     id: "custom",
