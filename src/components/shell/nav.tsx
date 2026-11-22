@@ -11,6 +11,7 @@ import {
   Compass,
   LayoutDashboard,
   Megaphone,
+  Send,
   Settings,
   type LucideIcon,
 } from "lucide-react";
@@ -23,6 +24,7 @@ const ITEMS: { href: string; label: string; icon: LucideIcon }[] = [
   { href: "/campaigns", label: "Campaigns", icon: Megaphone },
   { href: "/content", label: "Content", icon: CalendarDays },
   { href: "/schedule", label: "Schedule", icon: CalendarClock },
+  { href: "/publish", label: "Publishing", icon: Send },
   { href: "/ai", label: "AI Gateway", icon: Bot },
   { href: "/notifications", label: "Notifications", icon: Bell },
   { href: "/settings", label: "Settings", icon: Settings },

@@ -8,6 +8,7 @@ import { adminConfigured } from "@/lib/supabase/admin";
 import { canEdit, getActiveBrand, getUser } from "@/lib/brand";
 import { planMonth, type PlannerIdea } from "@/lib/content/planner";
 import { enqueue } from "@/lib/content/queue";
+import { normalizePlatform, type SocialPlatform } from "@/lib/social/core";
 import type { Pillar } from "@/lib/types";
 
 function go(path: string, kind: "error" | "notice", message: string): never {
@@ -272,6 +273,60 @@ export async function generateVoiceoverAction(formData: FormData) {
   const result = await generateVoiceover(id, user.id);
   revalidatePath(path);
   go(path, result.ok ? "notice" : "error", result.ok ? `Voiceover ready (about ${Math.round(result.seconds)} seconds).` : result.error);
+}
+
+// Schedules the post to auto-publish to its connected platforms at its date.
+export async function schedulePublish(formData: FormData) {
+  const id = String(formData.get("id"));
+  const path = `/content/${id}`;
+  const brand = await getActiveBrand();
+  if (brand.role !== "owner") go(path, "error", "Only the brand owner can schedule publishing.");
+  const supabase = await createClient();
+  const { data: item } = await supabase
+    .from("content_items")
+    .select("status, platforms, proposed_date, video_asset_id")
+    .eq("id", id)
+    .eq("brand_id", brand.id)
+    .maybeSingle();
+  if (!item) go(path, "error", "Content not found.");
+  if (item.status !== "approved") go(path, "error", "Approve the post before scheduling it to publish.");
+  if (!item.video_asset_id) go(path, "error", "Create the video before scheduling it to publish.");
+
+  const { data: conns } = await supabase.from("social_connections").select("platform").eq("brand_id", brand.id).eq("enabled", true);
+  const connected = new Set((conns ?? []).map((c) => c.platform as string));
+  const wanted = [
+    ...new Set(
+      ((item.platforms ?? []) as string[])
+        .map((p) => normalizePlatform(p))
+        .filter((p): p is SocialPlatform => p !== null && connected.has(p)),
+    ),
+  ];
+  if (wanted.length === 0) go(path, "error", "No matching connected account. Connect YouTube/Facebook/Instagram in Publishing and set the post's platforms.");
+
+  const when = item.proposed_date ? new Date(`${item.proposed_date}T09:00:00Z`).toISOString() : new Date().toISOString();
+  const rows = wanted.map((platform) => ({ brand_id: brand.id, content_id: id, platform, scheduled_at: when, status: "queued", error: null, external_post_id: null }));
+  const { error } = await supabase.from("publish_jobs").upsert(rows, { onConflict: "content_id,platform" });
+  if (error) go(path, "error", error.message);
+  revalidatePath(path);
+  go(path, "notice", `Scheduled to publish on ${wanted.join(", ")}${item.proposed_date ? ` (${item.proposed_date})` : " now"}.`);
+}
+
+// Cancels any queued or failed publish jobs for the post.
+export async function cancelPublish(formData: FormData) {
+  const id = String(formData.get("id"));
+  const path = `/content/${id}`;
+  const brand = await getActiveBrand();
+  if (brand.role !== "owner") go(path, "error", "Only the brand owner can cancel publishing.");
+  const supabase = await createClient();
+  const { error } = await supabase
+    .from("publish_jobs")
+    .update({ status: "canceled" })
+    .eq("content_id", id)
+    .eq("brand_id", brand.id)
+    .in("status", ["queued", "failed"]);
+  if (error) go(path, "error", error.message);
+  revalidatePath(path);
+  go(path, "notice", "Publishing canceled.");
 }
 
 // Marks an approved post as published (the owner posted it manually from the

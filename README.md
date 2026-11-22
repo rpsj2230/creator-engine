@@ -165,7 +165,16 @@ When a scene has no owner media and Cloudflare Workers AI credentials are set, t
 
 **Schedule** (`/schedule`) is one shared month calendar across every campaign, showing each approved/scheduled post on its date with a status colour. **Download month (CSV)** exports the month's posts (`/api/export/schedule`) to plan or bulk-schedule in each platform's own tools.
 
-Each approved post has a **Download kit** (`/api/export/content/[id]`): a zip with the final video, `caption.txt`, `hashtags.txt` and `post.json` — everything needed to post by hand on any platform. After posting, **Mark as published** moves it to the published state (enforced by the database trigger: published only from approved, and published content is then immutable). CSV and kit assembly are pure, tested functions (`src/lib/content/export.ts`). Direct auto-posting to Meta/YouTube is a separate connector layer that needs the owner's platform apps.
+Each approved post has a **Download kit** (`/api/export/content/[id]`): a zip with the final video, `caption.txt`, `hashtags.txt` and `post.json` — everything needed to post by hand on any platform. After posting, **Mark as published** moves it to the published state (enforced by the database trigger: published only from approved, and published content is then immutable). CSV and kit assembly are pure, tested functions (`src/lib/content/export.ts`).
+
+### Auto-publishing (connectors)
+
+**Publishing** (`/publish`) connects accounts and auto-posts approved videos on their scheduled date:
+- **YouTube** — Google OAuth (`youtube.upload`), resumable upload (`src/lib/social/youtube.ts`). Needs `GOOGLE_CLIENT_ID`/`GOOGLE_CLIENT_SECRET` with the YouTube Data API enabled. Unaudited projects upload as private until Google's audit.
+- **Facebook Page + Instagram** — one Meta login (`src/lib/social/meta.ts`): FB Page video by public URL, IG Reel via container → status poll → publish. Needs `META_APP_ID`/`META_APP_SECRET` and Meta **App Review** of the publishing permissions. IG must be a Business/Creator account on the Page, and the video must be on Supabase/S3 (a public URL).
+- **X** is omitted (its posting API is paid); **WhatsApp** goes via Meta cross-posting.
+
+Tokens are stored in Vault (`social_connections`, migration `0020`). A post's platforms become `publish_jobs` on **Schedule to publish**; the publisher workflow (`.github/workflows/publish.yml` → `/api/cron/publish`) drains due jobs via `processPublishQueue`. Platform mapping, captions and the YouTube snippet are pure, tested functions (`src/lib/social/core.ts`).
 
 Setup order for a new database: `0007` → ... → `0014`.
 

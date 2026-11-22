@@ -9,6 +9,27 @@ import { isSafeBoxId } from "@/lib/storage/box-core";
 
 export type AssetBytes = { bytes: ArrayBuffer; mime: string };
 
+// A temporary public URL for an asset, for services that pull the file
+// themselves (Meta's video publishing). Works for Supabase and S3-compatible
+// storage; returns null for Drive/Box (not publicly fetchable without auth).
+export async function signedAssetUrl(supabase: SupabaseClient, assetId: string, expirySeconds = 3600): Promise<string | null> {
+  const { data: asset } = await supabase
+    .from("media_assets")
+    .select("storage_path, storage_target_id")
+    .eq("id", assetId)
+    .maybeSingle();
+  if (!asset || !asset.storage_path) return null;
+  if (!asset.storage_target_id) {
+    const { data } = await supabase.storage.from("media").createSignedUrl(asset.storage_path, expirySeconds);
+    return data?.signedUrl ?? null;
+  }
+  const { data: target } = await supabase.from("storage_targets").select(TARGET_COLUMNS).eq("id", asset.storage_target_id).maybeSingle();
+  if (!target) return null;
+  const row = target as unknown as TargetRow;
+  if (row.provider === "google_drive" || row.provider === "box") return null;
+  return presignRead(await credentialsFor(row), asset.storage_path);
+}
+
 // Fetches one media asset's bytes server-side, from whichever provider holds it.
 // Used to bundle a post's video into a downloadable kit. Returns null if the
 // asset is missing or unreadable. Respects the caller's row-level security.

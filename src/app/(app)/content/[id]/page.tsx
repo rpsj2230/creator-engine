@@ -2,7 +2,8 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { Download } from "lucide-react";
-import { approveContent, deleteContent, generateContent, generateVoiceoverAction, markPublished, recreateWithFeedback, rejectContent, renderVideoAction, reopenContent, saveContent } from "@/app/content-actions";
+import { approveContent, cancelPublish, deleteContent, generateContent, generateVoiceoverAction, markPublished, recreateWithFeedback, rejectContent, renderVideoAction, reopenContent, saveContent, schedulePublish } from "@/app/content-actions";
+import { tableReady } from "@/lib/guard";
 import { Flash, type FlashParams } from "@/components/flash";
 import { canEdit, getActiveBrand } from "@/lib/brand";
 import { FORMAT_LABEL, PLATFORMS, STATUS_LABEL, STATUS_TONE } from "@/lib/content/labels";
@@ -40,6 +41,10 @@ export default async function ContentItemPage({ params, searchParams }: { params
   const isOwner = brand.role === "owner";
   const approvable = ["draft", "ready_for_approval", "needs_revision"].includes(item.status) && !item.quality_blocked && (item.quality_score === null || item.quality_score >= 85);
   const { data: job } = await supabase.from("generation_jobs").select("status, attempts, next_attempt_at, last_error").eq("content_id", id).maybeSingle();
+  const publishReady = await tableReady(supabase, "publish_jobs");
+  const publishJobs = publishReady
+    ? ((await supabase.from("publish_jobs").select("platform, status, error, scheduled_at").eq("content_id", id)).data ?? [])
+    : [];
   const { data: usedRows } = await supabase.from("content_assets").select("media_assets(id, kind, title)").eq("content_id", id).order("sort_order");
   const usedMedia = (usedRows ?? [])
     .map((r) => (Array.isArray(r.media_assets) ? r.media_assets[0] : r.media_assets) as { id: string; kind: string; title: string } | null)
@@ -77,6 +82,45 @@ export default async function ContentItemPage({ params, searchParams }: { params
           )}
           {item.status === "published" && <span className="badge">Published</span>}
           <span className="hint w-full">Video, caption and hashtags in one zip — post it on any platform, then mark it published.</span>
+
+          {publishReady && (
+            <div className="mt-2 w-full border-t border-border pt-2">
+              <div className="mb-1 flex flex-wrap items-center gap-2">
+                <span className="text-sm font-semibold">Auto-publish</span>
+                {isOwner && item.status === "approved" && (
+                  <form action={schedulePublish}>
+                    <input type="hidden" name="id" value={id} />
+                    <button className="btn-secondary min-h-9 px-3">{publishJobs.length ? "Reschedule" : "Schedule to publish"}</button>
+                  </form>
+                )}
+                {isOwner && publishJobs.some((j) => j.status === "queued" || j.status === "failed") && (
+                  <form action={cancelPublish}>
+                    <input type="hidden" name="id" value={id} />
+                    <button className="btn-secondary min-h-9 px-3 text-danger">Cancel</button>
+                  </form>
+                )}
+                <Link href="/publish" className="text-sm font-medium text-accent">Manage connections</Link>
+              </div>
+              {publishJobs.length === 0 ? (
+                <p className="hint">Auto-publishes to your connected accounts (YouTube/Facebook/Instagram) on the scheduled date. Connect accounts in Publishing and set the post&apos;s platforms.</p>
+              ) : (
+                <ul className="space-y-1 text-sm">
+                  {publishJobs.map((j) => (
+                    <li key={j.platform} className="flex items-center justify-between gap-2">
+                      <span className="capitalize">{j.platform}</span>
+                      <span className="hint">
+                        {j.status === "queued" && `scheduled ${new Date(j.scheduled_at).toLocaleString("en-SG", { dateStyle: "medium", timeStyle: "short" })}`}
+                        {j.status === "publishing" && "publishing…"}
+                        {j.status === "published" && "published ✓"}
+                        {j.status === "failed" && `failed: ${j.error ?? "unknown"}`}
+                        {j.status === "canceled" && "canceled"}
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+          )}
         </div>
       )}
       {item.rejection_reason && (

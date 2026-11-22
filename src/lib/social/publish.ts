@@ -1,0 +1,115 @@
+import "server-only";
+import { createAdminClient } from "@/lib/supabase/admin";
+import { fetchAssetBytes, signedAssetUrl } from "@/lib/storage/fetch";
+import { parseTokens, socialCaption, youtubeSnippet, type SocialPlatform } from "./core";
+import { refreshIfNeeded } from "./oauth";
+import { uploadYouTubeVideo } from "./youtube";
+import { publishFacebookVideo, publishInstagramReel } from "./meta";
+
+type Admin = ReturnType<typeof createAdminClient>;
+
+type JobRow = { id: string; brand_id: string; content_id: string; platform: SocialPlatform; attempts: number };
+
+// Publishes one post to one platform. Throws on failure with a readable message.
+async function publishOne(admin: Admin, job: JobRow): Promise<string> {
+  const { data: item } = await admin
+    .from("content_items")
+    .select("id, title, caption, hashtags, status, video_asset_id")
+    .eq("id", job.content_id)
+    .maybeSingle();
+  if (!item) throw new Error("Post not found.");
+  if (item.status !== "approved" && item.status !== "published") throw new Error("Only approved posts are published.");
+  if (!item.video_asset_id) throw new Error("No assembled video to publish yet.");
+
+  const { data: conn } = await admin
+    .from("social_connections")
+    .select("id, external_id, enabled")
+    .eq("brand_id", job.brand_id)
+    .eq("platform", job.platform)
+    .maybeSingle();
+  if (!conn || !conn.enabled) throw new Error(`No connected ${job.platform} account.`);
+
+  const { data: secret } = await admin.rpc("get_social_secret", { p_conn: conn.id });
+  let tokens = parseTokens((secret as string) ?? null);
+  if (!tokens) throw new Error(`The ${job.platform} connection needs to be reconnected.`);
+  // Refresh (YouTube) and persist if it changed.
+  const refreshed = await refreshIfNeeded(job.platform, tokens);
+  if (refreshed.accessToken !== tokens.accessToken) {
+    await admin.rpc("set_social_secret", { p_conn: conn.id, p_secret: JSON.stringify(refreshed) });
+    tokens = refreshed;
+  }
+
+  const hashtags = (item.hashtags ?? []) as string[];
+  const caption = socialCaption(item.caption ?? "", hashtags);
+
+  if (job.platform === "youtube") {
+    const video = await fetchAssetBytes(admin, item.video_asset_id);
+    if (!video) throw new Error("Could not read the video file.");
+    const { snippet, status } = youtubeSnippet({ title: item.title, caption: item.caption ?? "", hashtags });
+    return uploadYouTubeVideo({ accessToken: tokens.accessToken, video: video.bytes, snippet, status });
+  }
+
+  // Facebook / Instagram pull the file from a public URL.
+  const url = await signedAssetUrl(admin, item.video_asset_id);
+  if (!url) throw new Error("This platform needs the video on Supabase or S3-compatible storage (a public URL); Drive/Box are not supported here.");
+  if (!conn.external_id) throw new Error(`The ${job.platform} connection is missing its account id; reconnect it.`);
+
+  if (job.platform === "facebook") {
+    return publishFacebookVideo({ pageId: conn.external_id, pageToken: tokens.accessToken, videoUrl: url, caption });
+  }
+  return publishInstagramReel({ igUserId: conn.external_id, token: tokens.accessToken, videoUrl: url, caption });
+}
+
+// Drains due publish jobs. Each job is claimed, attempted, and marked
+// published or failed. Called on a schedule by /api/cron/publish.
+export async function processPublishQueue(limit = 3): Promise<{ attempted: number; published: number; failed: number }> {
+  const admin = createAdminClient();
+  const { data: due } = await admin
+    .from("publish_jobs")
+    .select("id, brand_id, content_id, platform, attempts")
+    .eq("status", "queued")
+    .lte("scheduled_at", new Date().toISOString())
+    .order("scheduled_at", { ascending: true })
+    .limit(limit);
+  const jobs = (due ?? []) as JobRow[];
+
+  let published = 0;
+  let failed = 0;
+  for (const job of jobs) {
+    // Claim it so two runs never publish the same job.
+    const { data: claimed } = await admin
+      .from("publish_jobs")
+      .update({ status: "publishing", attempts: job.attempts + 1 })
+      .eq("id", job.id)
+      .eq("status", "queued")
+      .select("id")
+      .maybeSingle();
+    if (!claimed) continue;
+
+    try {
+      const externalId = await publishOne(admin, job);
+      await admin.from("publish_jobs").update({ status: "published", external_post_id: externalId, error: null }).eq("id", job.id);
+      await admin.from("notifications").insert({
+        brand_id: job.brand_id,
+        type: "publish",
+        title: `Published to ${job.platform}`,
+        body: `Your post is live on ${job.platform}.`,
+        link: `/content/${job.content_id}`,
+      });
+      published++;
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "Publish failed";
+      await admin.from("publish_jobs").update({ status: "failed", error: message.slice(0, 500) }).eq("id", job.id);
+      await admin.from("notifications").insert({
+        brand_id: job.brand_id,
+        type: "publish",
+        severity: "warning",
+        title: `Could not publish to ${job.platform}`,
+        body: message.slice(0, 300),
+        link: `/content/${job.content_id}`,
+      });
+      failed++;
+    }
+  }
+  return { attempted: jobs.length, published, failed };
+}

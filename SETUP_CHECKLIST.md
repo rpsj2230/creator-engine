@@ -190,7 +190,40 @@ image (Cloudflare Workers AI, free tier) instead of a plain caption card.
 
 Without these, media-less scenes simply render as branded caption cards.
 
-## Phase 12 — Reconnect the Supabase connector (for Claude) 🟦 ⏱️ 2 min
+## Phase 12 — Auto-publishing connectors 🟦 ⏱️ 30–60 min + review wait
+
+Optional. Lets approved posts auto-publish on their scheduled date. You can skip
+all of this and use the $0 path (Schedule → Download kit → post by hand).
+
+First: **run migration `0020_social_publishing.sql`** (Supabase SQL Editor).
+
+**YouTube** (free, but uploads are private until Google audits the project):
+- [ ] In Google Cloud Console, enable **YouTube Data API v3** on the same project
+      as your OAuth client; add scope `youtube.upload` to the consent screen.
+- [ ] Ensure `GOOGLE_CLIENT_ID` + `GOOGLE_CLIENT_SECRET` are in Vercel (same ones
+      Drive can use) and the redirect URI `https://<your-app>/api/social/youtube/callback`
+      is added to the OAuth client.
+- [ ] In the app → **Publishing** → **Connect YouTube**.
+
+**Facebook + Instagram** (needs a Meta app + App Review):
+- [ ] Create a Meta app (developers.facebook.com), add **Facebook Login**, and the
+      redirect URI `https://<your-app>/api/social/meta/callback`.
+- [ ] Add `META_APP_ID` + `META_APP_SECRET` in Vercel (optional `META_GRAPH_VERSION`).
+- [ ] Your Instagram must be a **Business/Creator** account linked to a Facebook **Page**.
+- [ ] Submit the app for **App Review** of `pages_manage_posts`,
+      `instagram_content_publish` (and related) — required before it works live.
+- [ ] In the app → **Publishing** → **Connect Facebook + Instagram**.
+
+**Turn on the publisher:**
+- [ ] The `publisher` workflow is already in the repo; it uses the same `APP_URL`
+      and `CRON_SECRET` secrets as the other workers (Phase 8). Make sure Actions
+      are enabled.
+
+Notes: **X (Twitter)** is not offered — its posting API requires a paid tier.
+**WhatsApp** posts via Meta cross-posting from Facebook/Instagram. For auto-publish,
+the video must be on Supabase or S3-compatible storage (a public URL) — not Drive/Box.
+
+## Phase 13 — Reconnect the Supabase connector (for Claude) 🟦 ⏱️ 2 min
 
 So I can run database tasks directly (e.g. curate agent routing precisely, inspect
 data) instead of sending you SQL files.
