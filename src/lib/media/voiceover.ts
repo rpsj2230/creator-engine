@@ -3,14 +3,14 @@ import { createAdminClient } from "@/lib/supabase/admin";
 import { uploadGenerated } from "@/lib/storage";
 import { planScenes, totalSeconds } from "./scenes";
 import { buildSsml, voiceFor } from "./ssml";
-import { azureConfigured, synthesize } from "./azure-tts";
+import { engineLabel, synthesizeSpeech, voiceAvailable, type TtsEngine } from "./tts";
 
 export type VoiceOutcome = { ok: true; seconds: number } | { ok: false; error: string };
 
 // Narrates a post's script and stores the audio. Also saves the scene plan the
 // video will use. Leaves approval and publishing untouched.
 export async function generateVoiceover(contentId: string, ownerId: string): Promise<VoiceOutcome> {
-  if (!azureConfigured()) return { ok: false, error: "Voice is not set up on the server: AZURE_SPEECH_KEY and AZURE_SPEECH_REGION are missing." };
+  if (!voiceAvailable()) return { ok: false, error: "No voice engine is available: set AZURE_SPEECH_KEY and AZURE_SPEECH_REGION, or leave the free fallback enabled." };
   const admin = createAdminClient();
   const { data: item } = await admin
     .from("content_items")
@@ -34,8 +34,11 @@ export async function generateVoiceover(contentId: string, ownerId: string): Pro
   const ssml = buildSsml(item.script, { locale, voice, rate: kit.voice_rate });
 
   let audio: ArrayBuffer;
+  let engine: TtsEngine;
   try {
-    audio = await synthesize(ssml);
+    const result = await synthesizeSpeech(ssml);
+    audio = result.audio;
+    engine = result.engine;
   } catch (error) {
     const message = error instanceof Error ? error.message : "Voice generation failed.";
     await admin.from("content_items").update({ render_status: "failed", render_error: message.slice(0, 500) }).eq("id", contentId);
@@ -61,7 +64,7 @@ export async function generateVoiceover(contentId: string, ownerId: string): Pro
     brand_id: item.brand_id,
     type: "voice",
     title: "Voiceover ready to review",
-    body: `About ${Math.round(seconds)} seconds. Listen and approve, or edit the script and regenerate.`,
+    body: `About ${Math.round(seconds)} seconds, ${engineLabel(engine)}. Listen and approve, or edit the script and regenerate.`,
     link: `/content/${contentId}`,
   });
   return { ok: true, seconds };

@@ -1,0 +1,71 @@
+import { afterEach, describe, expect, it, vi } from "vitest";
+
+vi.mock("server-only", () => ({}));
+
+// Hoisted so the vi.mock factories below can reference them.
+const h = vi.hoisted(() => ({
+  synthesize: vi.fn<(ssml: string) => Promise<ArrayBuffer>>(),
+  synthesizeEdge: vi.fn<(ssml: string) => Promise<ArrayBuffer>>(),
+  state: { azure: true },
+}));
+
+vi.mock("@/lib/media/azure-tts", () => ({
+  azureConfigured: () => h.state.azure,
+  synthesize: h.synthesize,
+}));
+vi.mock("@/lib/media/edge-tts", () => ({ synthesizeEdge: h.synthesizeEdge }));
+
+import { synthesizeSpeech } from "@/lib/media/tts";
+
+const bytes = (n: number): ArrayBuffer => new Uint8Array(n).fill(1).buffer;
+
+afterEach(() => {
+  vi.clearAllMocks();
+  h.state.azure = true;
+  delete process.env.DISABLE_FREE_TTS;
+});
+
+describe("synthesizeSpeech fallback", () => {
+  it("uses Azure when it succeeds, without touching the fallback", async () => {
+    h.synthesize.mockResolvedValue(bytes(10));
+    const r = await synthesizeSpeech("<speak/>");
+    expect(r.engine).toBe("azure");
+    expect(h.synthesizeEdge).not.toHaveBeenCalled();
+  });
+
+  it("falls back to the free engine when Azure fails (e.g. monthly cap)", async () => {
+    h.synthesize.mockRejectedValue(new Error("The free voice quota is used up for now."));
+    h.synthesizeEdge.mockResolvedValue(bytes(10));
+    const r = await synthesizeSpeech("<speak/>");
+    expect(r.engine).toBe("edge");
+    expect(h.synthesize).toHaveBeenCalledOnce();
+  });
+
+  it("uses the free engine directly when Azure is not configured", async () => {
+    h.state.azure = false;
+    h.synthesizeEdge.mockResolvedValue(bytes(10));
+    const r = await synthesizeSpeech("<speak/>");
+    expect(r.engine).toBe("edge");
+    expect(h.synthesize).not.toHaveBeenCalled();
+  });
+
+  it("treats empty audio as a failure and moves on", async () => {
+    h.synthesize.mockResolvedValue(bytes(0));
+    h.synthesizeEdge.mockResolvedValue(bytes(10));
+    const r = await synthesizeSpeech("<speak/>");
+    expect(r.engine).toBe("edge");
+  });
+
+  it("throws an aggregated error when every engine fails", async () => {
+    h.synthesize.mockRejectedValue(new Error("azure down"));
+    h.synthesizeEdge.mockRejectedValue(new Error("edge down"));
+    await expect(synthesizeSpeech("<speak/>")).rejects.toThrow(/azure down.*edge down/);
+  });
+
+  it("runs Azure-only when the free fallback is disabled", async () => {
+    process.env.DISABLE_FREE_TTS = "1";
+    h.state.azure = false;
+    await expect(synthesizeSpeech("<speak/>")).rejects.toThrow(/No voice engine/);
+    expect(h.synthesizeEdge).not.toHaveBeenCalled();
+  });
+});

@@ -140,9 +140,11 @@ Setup order for a new database: `0007` → `0008` → `0009` → `0010` → `001
 
 ## Voice
 
-Each post's script is narrated with Azure AI Speech neural voices (English primary, Hindi too), chosen in the Brand Kit. When a script passes review, the voiceover is generated automatically, and the owner reviews script and voice together before approving. On the post page: a player, the scene plan, **Regenerate voiceover** (after editing the script), and **Recreate with feedback** (the AI rewrites the whole post from your note and re-voices it).
+Each post's script is narrated with neural voices (English primary, Hindi too), chosen in the Brand Kit. When a script passes review, the voiceover is generated automatically, and the owner reviews script and voice together before approving. On the post page: a player, the scene plan, **Regenerate voiceover** (after editing the script), and **Recreate with feedback** (the AI rewrites the whole post from your note and re-voices it).
 
-Set `AZURE_SPEECH_KEY` and `AZURE_SPEECH_REGION` in Vercel. Scene planning, the speaking script (SSML) and the render spec are pure, tested functions (`src/lib/media`). Video assembly from scenes, clips, captions and the watermark is the next stage, run in the GitHub Actions worker.
+**Engines and fallback** (`src/lib/media/tts.ts`): Azure AI Speech (the Free F0 tier) is the primary engine for quality. A free fallback — Microsoft Edge's "Read Aloud" neural voices (`src/lib/media/edge-tts.ts`), the same voice ids, with no key, account or card — stands in automatically when Azure is not configured, is rate-limited (the monthly cap), or fails. The owner sees which engine produced each clip. So voiceovers work at $0 out of the box, and get Azure quality once its key is set. Set `AZURE_SPEECH_KEY` and `AZURE_SPEECH_REGION` in Vercel to use Azure; set `DISABLE_FREE_TTS=1` to run Azure-only. The Edge endpoint is unofficial, so it is used only behind Azure; a fully offline Piper engine in the GitHub Actions worker is the planned deeper fallback. Scene planning, the speaking script (SSML), engine selection and the render spec are pure, tested functions.
+
+Video assembly from scenes, clips, captions and the watermark is the next stage, run in the GitHub Actions worker.
 
 Setup order for a new database: `0007` → ... → `0014`.
 
