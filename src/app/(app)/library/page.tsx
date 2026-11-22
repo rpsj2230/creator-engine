@@ -6,6 +6,7 @@ import { Flash, type FlashParams } from "@/components/flash";
 import { canEdit, getActiveBrand } from "@/lib/brand";
 import { tableReady } from "@/lib/guard";
 import { createClient } from "@/lib/supabase/server";
+import { readUrls } from "@/lib/storage";
 import { ASSET_KIND_LABEL, formatBytes, type MediaAsset } from "@/lib/campaigns/types";
 
 export const metadata: Metadata = { title: "Media library" };
@@ -40,11 +41,7 @@ export default async function LibraryPage({ searchParams }: { searchParams: Flas
 
   // Signed thumbnails for images (the bucket is private).
   const imagePaths = assets.filter((a) => a.kind === "image" && a.storage_path).map((a) => a.storage_path!);
-  const thumbs = new Map<string, string>();
-  if (imagePaths.length > 0) {
-    const { data: signed } = await supabase.storage.from("media").createSignedUrls(imagePaths, 3600);
-    for (const s of signed ?? []) if (s.signedUrl && s.path) thumbs.set(s.path, s.signedUrl);
-  }
+  const thumbs = await readUrls(supabase, imagePaths);
 
   const byKind = (k: string) => assets.filter((a) => a.kind === k).length;
 
@@ -59,7 +56,7 @@ export default async function LibraryPage({ searchParams }: { searchParams: Flas
 
       {editable && (
         <div className="mb-6 grid gap-4 lg:grid-cols-2">
-          <MediaUploader brandId={brand.id} />
+          <MediaUploader />
           <form action={addTextAsset} className="card space-y-3">
             <h2 className="font-semibold">Add a note or script</h2>
             <p className="hint">Rough ideas, scripts, facts or context an agent can use.</p>

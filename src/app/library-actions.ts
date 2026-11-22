@@ -6,9 +6,39 @@ import { z } from "zod";
 import { createClient } from "@/lib/supabase/server";
 import { canEdit, getActiveBrand, getUser } from "@/lib/brand";
 import { kindFromMime } from "@/lib/campaigns/types";
+import { prepareUpload, removeObject } from "@/lib/storage";
 
 function go(kind: "error" | "notice", message: string): never {
   redirect(`/library?${kind}=${encodeURIComponent(message)}`);
+}
+
+const prepareInput = z.object({
+  name: z.string().trim().min(1).max(260),
+  mime: z.string().trim().min(1).max(200),
+  size: z.number().int().positive(),
+});
+
+// Step 1 of an upload: issues a storage key and, for S3-compatible storage, a
+// short-lived upload URL. Only brand editors get one.
+export async function prepareUploadAction(input: z.infer<typeof prepareInput>) {
+  const parsed = prepareInput.safeParse(input);
+  if (!parsed.success) return { ok: false as const, error: parsed.error.issues[0].message };
+  const brand = await getActiveBrand();
+  if (!canEdit(brand.role)) return { ok: false as const, error: "You do not have permission to add media." };
+  try {
+    const plan = await prepareUpload(brand.id, parsed.data.name, parsed.data.mime, parsed.data.size);
+    return { ok: true as const, ...plan };
+  } catch (error) {
+    return { ok: false as const, error: error instanceof Error ? error.message : "Could not prepare the upload." };
+  }
+}
+
+// Removes a file that was uploaded but could not be recorded, so nothing is
+// left behind without a library entry. Only inside the caller's brand folder.
+export async function discardUploadAction(key: string) {
+  const brand = await getActiveBrand();
+  if (!canEdit(brand.role) || !key.startsWith(`${brand.id}/`)) return;
+  await removeObject(await createClient(), key);
 }
 
 const recordInput = z.object({
@@ -19,9 +49,7 @@ const recordInput = z.object({
   tags: z.array(z.string()).default([]),
 });
 
-// Called by the uploader after a file lands in storage, to record its
-// metadata. Returns a result rather than redirecting, so the client can show
-// per-file progress.
+// Step 2 of an upload: records the file's metadata once the bytes are stored.
 export async function recordAsset(
   input: z.infer<typeof recordInput>,
 ): Promise<{ ok: true; id: string } | { ok: false; error: string }> {
@@ -29,7 +57,6 @@ export async function recordAsset(
   if (!parsed.success) return { ok: false, error: parsed.error.issues[0].message };
   const brand = await getActiveBrand();
   if (!canEdit(brand.role)) return { ok: false, error: "You do not have permission to add media." };
-  // The path must sit under this brand's folder, matching the storage policy.
   if (!parsed.data.storagePath.startsWith(`${brand.id}/`)) return { ok: false, error: "Unexpected upload path." };
   const user = await getUser();
   const supabase = await createClient();
@@ -89,9 +116,7 @@ export async function deleteAsset(formData: FormData) {
     .eq("id", String(formData.get("id")))
     .eq("brand_id", brand.id)
     .maybeSingle();
-  if (asset?.storage_path) {
-    await supabase.storage.from("media").remove([asset.storage_path]);
-  }
+  if (asset?.storage_path) await removeObject(supabase, asset.storage_path);
   const { error } = await supabase.from("media_assets").delete().eq("id", String(formData.get("id"))).eq("brand_id", brand.id);
   if (error) go("error", error.message);
   revalidatePath("/library");
