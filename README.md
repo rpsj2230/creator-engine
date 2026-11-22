@@ -131,3 +131,9 @@ Writing a post runs in the background, so the app doesn't wait for it. Approving
 - **Planning:** on the 1st of each month the strategist plans the next calendar month, so approvals and writing happen a month ahead.
 
 Setup order for a new database: `0007` → `0008` → `0009` → `0010` → `0011` → `0012`.
+
+## Brand Kit
+
+Each brand has a Brand Kit (Brand Brain → Brand Kit) that defines the look of every generated image and video: logo, a transparent watermark, cover, content colours, fonts, and watermark position, size and opacity, with a live 9:16 preview. The watermark is placed by `src/lib/brand-kit/overlay.ts`, whose numbers drive both the preview and the renderer. These are the content brand's colours, separate from this app's own interface theme. Change the kit and all new media follows.
+
+Setup order for a new database: `0007` → `0008` → `0009` → `0010` → `0011` → `0012` → `0013`.
