@@ -35,7 +35,10 @@ export default async function AppLayout({ children }: { children: React.ReactNod
   return (
     <div className="mx-auto max-w-5xl px-4 pb-16">
       <header className="flex flex-wrap items-center justify-between gap-3 py-4">
-        <Link href="/" className="text-lg font-bold">Creator Engine</Link>
+        <Link href="/" className="flex items-center gap-2 text-lg font-bold">
+          <span className="logo h-7" aria-hidden="true" />
+          Creator Engine
+        </Link>
         <div className="flex flex-wrap items-center gap-2">
           {brands.length > 0 && (
             <form action={switchBrand} className="flex items-center gap-2">

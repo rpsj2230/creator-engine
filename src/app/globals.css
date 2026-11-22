@@ -6,7 +6,7 @@
   --text: #14181f;
   --muted: #5d6675;
   --border: #dfe3ea;
-  --accent: #0f766e;
+  --accent: #1d4ed8;
   --accent-text: #ffffff;
   --warn: #b45309;
   --danger: #b91c1c;
@@ -19,8 +19,8 @@
     --text: #e8ebf0;
     --muted: #98a2b3;
     --border: #2a303b;
-    --accent: #2dd4bf;
-    --accent-text: #06201d;
+    --accent: #60a5fa;
+    --accent-text: #0b1b3f;
     --warn: #fbbf24;
     --danger: #f87171;
   }
@@ -45,6 +45,13 @@ body {
 }
 
 @layer components {
+  .logo {
+    display: inline-block;
+    aspect-ratio: 192 / 133;
+    background-color: var(--accent);
+    -webkit-mask: url("/logo-mask.png") center / contain no-repeat;
+    mask: url("/logo-mask.png") center / contain no-repeat;
+  }
   .card {
     @apply rounded-xl border border-border bg-surface p-5;
   }

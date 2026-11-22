@@ -8,6 +8,7 @@ export default async function LoginPage({ searchParams }: { searchParams: FlashP
   const flash = await searchParams;
   return (
     <main className="mx-auto flex min-h-screen max-w-sm flex-col justify-center px-4 py-10">
+      <span className="logo mb-4 h-12 self-start" aria-hidden="true" />
       <h1 className="text-2xl font-bold">Creator Engine</h1>
       <p className="hint mb-6 mt-1">Sign in to manage your brands.</p>
       <Flash {...flash} />

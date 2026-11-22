@@ -7,11 +7,10 @@ export const metadata: Metadata = {
   description: "AI-powered creator business engine: brand brain, content, publishing and growth.",
   applicationName: "Creator Engine",
   appleWebApp: { capable: true, title: "Creator Engine", statusBarStyle: "default" },
-  icons: { icon: "/icons/icon-192.png", apple: "/icons/icon-192.png" },
-};
+  };
 
 export const viewport: Viewport = {
-  themeColor: "#0f766e",
+  themeColor: "#1d4ed8",
   width: "device-width",
   initialScale: 1,
 };
