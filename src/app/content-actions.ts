@@ -245,3 +245,39 @@ export async function generateContent(formData: FormData) {
   revalidatePath("/", "layout");
   go(path, "notice", "Queued. It will be written and reviewed in the background, and you will be notified when it is ready.");
 }
+
+// Generates or regenerates the voiceover for a post, from its current script.
+export async function generateVoiceoverAction(formData: FormData) {
+  const id = String(formData.get("id"));
+  const path = `/content/${id}`;
+  const brand = await getActiveBrand();
+  if (brand.role !== "owner") go(path, "error", "Only the brand owner can generate the voiceover.");
+  const user = await getUser();
+  const supabase = await createClient();
+  const { data } = await supabase.from("content_items").select("id").eq("id", id).eq("brand_id", brand.id).maybeSingle();
+  if (!data) go(path, "error", "Content not found.");
+  const { generateVoiceover } = await import("@/lib/media/voiceover");
+  const result = await generateVoiceover(id, user.id);
+  revalidatePath(path);
+  go(path, result.ok ? "notice" : "error", result.ok ? `Voiceover ready (about ${Math.round(result.seconds)} seconds).` : result.error);
+}
+
+// "Recreate with feedback": stores the owner's note and re-queues writing.
+export async function recreateWithFeedback(formData: FormData) {
+  const id = String(formData.get("id"));
+  const path = `/content/${id}`;
+  const note = String(formData.get("note") ?? "").trim();
+  if (note.length < 3) go(path, "error", "Say what you would like changed.");
+  const brand = await getActiveBrand();
+  if (brand.role !== "owner") go(path, "error", "Only the brand owner can do this.");
+  if (!adminConfigured()) go(path, "error", "The server is missing SUPABASE_SECRET_KEY, so AI production cannot run yet.");
+  const supabase = await createClient();
+  const { data } = await supabase.from("content_items").select("status").eq("id", id).eq("brand_id", brand.id).maybeSingle();
+  if (!data) go(path, "error", "Content not found.");
+  if (data.status === "published") go(path, "error", "Published content cannot be recreated.");
+  await supabase.from("content_items").update({ revision_note: note.slice(0, 2000), render_status: "none" }).eq("id", id);
+  const { enqueue } = await import("@/lib/content/queue");
+  await enqueue(supabase, brand.id, [id]);
+  revalidatePath("/", "layout");
+  go(path, "notice", "Thanks. It is being rewritten with your feedback, and re-voiced when ready. You will be notified.");
+}

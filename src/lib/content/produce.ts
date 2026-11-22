@@ -22,6 +22,7 @@ export type Brief = {
   campaign?: CampaignBrief | null;
   media?: MediaItem[];
   styleExamples?: string[];
+  revisionNote?: string | null;
 };
 
 export type CampaignBrief = {
@@ -143,6 +144,7 @@ export async function produceContent(brief: Brief, run: RunAgent): Promise<Produ
       maxTokens: 1800,
       input:
         `${briefText(brief)}\n\n` +
+        (attempt === 1 && brief.revisionNote ? `The owner asked for this to be redone. Their feedback:\n${brief.revisionNote}\n\n` : "") +
         (drafts.length > 0 ? `Previous draft:\n${draftText(drafts[drafts.length - 1])}\n\nFix every one of these review points:\n${feedback}\n\n` : "") +
         'Reply with only a JSON object: {"hook": string, "script": string, "caption": string, "hashtags": string[], "media": string[]}. "media" lists the ids of the library items you used, chosen only from the list provided; use an empty list if none fit.',
     });

@@ -1,0 +1,70 @@
+import "server-only";
+import { createAdminClient } from "@/lib/supabase/admin";
+import { uploadGenerated } from "@/lib/storage";
+import { planScenes, totalSeconds } from "./scenes";
+import { buildSsml, voiceFor } from "./ssml";
+import { azureConfigured, synthesize } from "./azure-tts";
+
+export type VoiceOutcome = { ok: true; seconds: number } | { ok: false; error: string };
+
+// Narrates a post's script and stores the audio. Also saves the scene plan the
+// video will use. Leaves approval and publishing untouched.
+export async function generateVoiceover(contentId: string, ownerId: string): Promise<VoiceOutcome> {
+  if (!azureConfigured()) return { ok: false, error: "Voice is not set up on the server: AZURE_SPEECH_KEY and AZURE_SPEECH_REGION are missing." };
+  const admin = createAdminClient();
+  const { data: item } = await admin
+    .from("content_items")
+    .select("id, brand_id, script, language, status")
+    .eq("id", contentId)
+    .single();
+  if (!item) return { ok: false, error: "Content not found." };
+  if (!item.script || item.script.trim().length < 20) return { ok: false, error: "Write or generate the script first." };
+  if (item.status === "published") return { ok: false, error: "Published content is not re-voiced." };
+
+  const { data: kitRow } = await admin.from("brand_kits").select("voice_locale, voice_name, hindi_voice_name, voice_rate").eq("brand_id", item.brand_id).maybeSingle();
+  const kit = {
+    voice_locale: kitRow?.voice_locale ?? DEFAULT_KIT_VOICE.voice_locale,
+    voice_name: kitRow?.voice_name ?? DEFAULT_KIT_VOICE.voice_name,
+    hindi_voice_name: kitRow?.hindi_voice_name ?? DEFAULT_KIT_VOICE.hindi_voice_name,
+    voice_rate: Number(kitRow?.voice_rate ?? 1),
+  };
+
+  await admin.from("content_items").update({ render_status: "voicing", render_error: null }).eq("id", contentId);
+  const { locale, voice } = voiceFor(item.language, kit);
+  const ssml = buildSsml(item.script, { locale, voice, rate: kit.voice_rate });
+
+  let audio: ArrayBuffer;
+  try {
+    audio = await synthesize(ssml);
+  } catch (error) {
+    const message = error instanceof Error ? error.message : "Voice generation failed.";
+    await admin.from("content_items").update({ render_status: "failed", render_error: message.slice(0, 500) }).eq("id", contentId);
+    return { ok: false, error: message };
+  }
+
+  const scenes = planScenes(item.script);
+  const seconds = totalSeconds(scenes);
+  let assetId: string;
+  try {
+    assetId = await uploadGenerated(admin, item.brand_id, `voiceover-${contentId}.mp3`, "audio/mpeg", audio, ownerId);
+  } catch (error) {
+    const message = error instanceof Error ? error.message : "Could not store the voiceover.";
+    await admin.from("content_items").update({ render_status: "failed", render_error: message.slice(0, 500) }).eq("id", contentId);
+    return { ok: false, error: message };
+  }
+
+  await admin
+    .from("content_items")
+    .update({ voiceover_asset_id: assetId, voice_seconds: seconds, scene_plan: scenes, render_status: "voiced", render_error: null })
+    .eq("id", contentId);
+  await admin.from("notifications").insert({
+    brand_id: item.brand_id,
+    type: "voice",
+    title: "Voiceover ready to review",
+    body: `About ${Math.round(seconds)} seconds. Listen and approve, or edit the script and regenerate.`,
+    link: `/content/${contentId}`,
+  });
+  return { ok: true, seconds };
+}
+
+const DEFAULT_KIT_VOICE = { voice_locale: "en-IN", voice_name: "en-IN-NeerjaNeural", hindi_voice_name: "hi-IN-SwaraNeural" };

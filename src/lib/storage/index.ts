@@ -232,3 +232,54 @@ export async function removeStored(supabase: SupabaseClient, brandId: string, re
   }
   await deleteObject(await credentialsFor(target), ref.storage_path);
 }
+
+import { kindFromMime } from "@/lib/campaigns/types";
+import { uploadSmallToBox } from "./box-upload-server";
+
+// Uploads bytes the server generated (a voiceover, a rendered video) to the
+// chosen storage, and records a media asset. Returns the new asset id.
+export async function uploadGenerated(
+  supabase: SupabaseClient,
+  brandId: string,
+  filename: string,
+  mime: string,
+  bytes: ArrayBuffer,
+  uploadedBy: string | null,
+): Promise<string> {
+  const size = bytes.byteLength;
+  const plan = await prepareUpload(supabase, brandId, filename, mime, size);
+  let externalId: string | null = null;
+
+  if (plan.mode === "supabase") {
+    const { error } = await supabase.storage.from("media").upload(plan.key, bytes, { contentType: mime, upsert: false });
+    if (error) throw new Error(error.message);
+  } else if (plan.mode === "s3") {
+    const res = await fetch(plan.url, { method: "PUT", headers: { "Content-Type": plan.contentType }, body: bytes });
+    if (!res.ok) throw new Error(`Storage refused the upload (HTTP ${res.status}).`);
+  } else if (plan.mode === "drive") {
+    const res = await fetch(plan.url, { method: "PUT", headers: { "Content-Type": plan.contentType }, body: bytes });
+    if (!res.ok) throw new Error(`Google Drive refused the upload (HTTP ${res.status}).`);
+    externalId = ((await res.json()) as { id?: string }).id ?? null;
+    if (!externalId) throw new Error("Google Drive did not return the file.");
+  } else {
+    externalId = await uploadSmallToBox(plan.accessToken, plan.folderId, plan.name, mime, bytes);
+  }
+
+  const { data, error } = await supabase
+    .from("media_assets")
+    .insert({
+      brand_id: brandId,
+      kind: kindFromMime(mime),
+      title: filename,
+      storage_path: plan.key,
+      storage_target_id: plan.mode === "supabase" ? null : plan.targetId,
+      external_id: externalId,
+      mime_type: mime,
+      size_bytes: size,
+      uploaded_by: uploadedBy,
+    })
+    .select("id")
+    .single();
+  if (error || !data) throw new Error(error?.message ?? "Could not record the generated file.");
+  return data.id;
+}

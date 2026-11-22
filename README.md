@@ -137,3 +137,11 @@ Setup order for a new database: `0007` → `0008` → `0009` → `0010` → `001
 Each brand has a Brand Kit (Brand Brain → Brand Kit) that defines the look of every generated image and video: logo, a transparent watermark, cover, content colours, fonts, and watermark position, size and opacity, with a live 9:16 preview. The watermark is placed by `src/lib/brand-kit/overlay.ts`, whose numbers drive both the preview and the renderer. These are the content brand's colours, separate from this app's own interface theme. Change the kit and all new media follows.
 
 Setup order for a new database: `0007` → `0008` → `0009` → `0010` → `0011` → `0012` → `0013`.
+
+## Voice
+
+Each post's script is narrated with Azure AI Speech neural voices (English primary, Hindi too), chosen in the Brand Kit. When a script passes review, the voiceover is generated automatically, and the owner reviews script and voice together before approving. On the post page: a player, the scene plan, **Regenerate voiceover** (after editing the script), and **Recreate with feedback** (the AI rewrites the whole post from your note and re-voices it).
+
+Set `AZURE_SPEECH_KEY` and `AZURE_SPEECH_REGION` in Vercel. Scene planning, the speaking script (SSML) and the render spec are pure, tested functions (`src/lib/media`). Video assembly from scenes, clips, captions and the watermark is the next stage, run in the GitHub Actions worker.
+
+Setup order for a new database: `0007` → ... → `0014`.

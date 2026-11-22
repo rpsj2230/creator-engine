@@ -2,6 +2,8 @@ import "server-only";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { runAgent } from "@/lib/ai/gateway";
 import { isRetryable, produceContent, type Brief, type CampaignBrief, type MediaItem } from "./produce";
+import { generateVoiceover } from "@/lib/media/voiceover";
+import { azureConfigured } from "@/lib/media/azure-tts";
 
 export type ProductionOutcome = { ok: boolean; message: string; retryable?: boolean };
 
@@ -12,7 +14,7 @@ export async function produceForItem(contentId: string, ownerId: string): Promis
   const admin = createAdminClient();
   const { data: item } = await admin
     .from("content_items")
-    .select("id, brand_id, title, format, language, status, idea_id, pillar_id, campaign_id, sources, content_pillars(name), ideas(angle, source_url, research_items(title, url, published_at))")
+    .select("id, brand_id, title, format, language, status, idea_id, pillar_id, campaign_id, revision_note, sources, content_pillars(name), ideas(angle, source_url, research_items(title, url, published_at))")
     .eq("id", contentId)
     .single();
   if (!item) return { ok: false, message: "Content not found." };
@@ -80,6 +82,7 @@ export async function produceForItem(contentId: string, ownerId: string): Promis
     campaign,
     media,
     styleExamples,
+    revisionNote: (item as { revision_note?: string | null }).revision_note ?? null,
   };
 
   const previousStatus = item.status;
@@ -161,6 +164,7 @@ export async function produceForItem(contentId: string, ownerId: string): Promis
   if (error) return { ok: false, message: error.message };
 
   if (status === "ready_for_approval") {
+    await admin.from("content_items").update({ revision_note: null }).eq("id", contentId);
     await admin.from("notifications").insert({
       brand_id: item.brand_id,
       type: "approval",
@@ -168,6 +172,14 @@ export async function produceForItem(contentId: string, ownerId: string): Promis
       body: `Scored ${result.score}/100.`,
       link: `/content/${contentId}`,
     });
+    // Make the voiceover now, so the owner reviews script and voice together.
+    if (azureConfigured()) {
+      try {
+        await generateVoiceover(contentId, ownerId);
+      } catch {
+        // Best effort: a voice failure does not block the written post.
+      }
+    }
   }
   return {
     ok: true,

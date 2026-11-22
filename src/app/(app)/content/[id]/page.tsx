@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { approveContent, deleteContent, generateContent, rejectContent, reopenContent, saveContent } from "@/app/content-actions";
+import { approveContent, deleteContent, generateContent, generateVoiceoverAction, recreateWithFeedback, rejectContent, reopenContent, saveContent } from "@/app/content-actions";
 import { Flash, type FlashParams } from "@/components/flash";
 import { canEdit, getActiveBrand } from "@/lib/brand";
 import { FORMAT_LABEL, PLATFORMS, STATUS_LABEL, STATUS_TONE } from "@/lib/content/labels";
@@ -188,6 +188,69 @@ export default async function ContentItemPage({ params, searchParams }: { params
               <li key={m.id}>{m.title} <span className="hint">({m.kind})</span></li>
             ))}
           </ul>
+        </section>
+      )}
+
+      {item.script && item.script.trim().length > 0 && (
+        <section className="card mb-6">
+          <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+            <h2 className="font-semibold">Voice and video</h2>
+            {item.render_status && item.render_status !== "none" && (
+              <span className="badge">
+                {item.render_status === "voicing" && "Making voiceover…"}
+                {item.render_status === "voiced" && "Voiceover ready"}
+                {item.render_status === "rendering" && "Rendering video…"}
+                {item.render_status === "ready" && "Video ready"}
+                {item.render_status === "failed" && "Last attempt failed"}
+              </span>
+            )}
+          </div>
+          {item.render_error && <p className="mb-3 rounded-lg border border-danger px-3 py-2 text-sm text-danger">{item.render_error}</p>}
+
+          {item.voiceover_asset_id ? (
+            <div className="mb-3">
+              <audio controls preload="none" className="w-full" src={`/api/media/${item.voiceover_asset_id}`} />
+              {item.voice_seconds && <p className="hint mt-1">About {Math.round(Number(item.voice_seconds))} seconds.</p>}
+            </div>
+          ) : (
+            <p className="hint mb-3">No voiceover yet. Generate it from the script, then listen and approve.</p>
+          )}
+
+          {Array.isArray(item.scene_plan) && item.scene_plan.length > 0 && (
+            <details className="mb-3">
+              <summary className="cursor-pointer text-sm font-medium">Scene plan ({item.scene_plan.length} scenes)</summary>
+              <ol className="mt-2 space-y-1 text-sm">
+                {(item.scene_plan as { caption: string; seconds: number }[]).map((scene, i) => (
+                  <li key={i} className="flex justify-between gap-2 border-b border-border py-1">
+                    <span className="whitespace-pre-line">{scene.caption}</span>
+                    <span className="hint shrink-0">{scene.seconds}s</span>
+                  </li>
+                ))}
+              </ol>
+            </details>
+          )}
+
+          {isOwner && item.status !== "published" && (
+            <div className="flex flex-wrap gap-2 border-t border-border pt-3">
+              <form action={generateVoiceoverAction}>
+                <input type="hidden" name="id" value={id} />
+                <button className="btn-secondary">{item.voiceover_asset_id ? "Regenerate voiceover" : "Generate voiceover"}</button>
+              </form>
+            </div>
+          )}
+          <p className="hint mt-3">To change the words, edit the script above and save, then regenerate the voiceover. Video assembly (your clips, captions, watermark) is added in the next build stage.</p>
+        </section>
+      )}
+
+      {isOwner && item.status !== "published" && (
+        <section className="card mb-6">
+          <h2 className="mb-2 font-semibold">Not happy with it?</h2>
+          <p className="hint mb-3">Say what you want changed and the AI rewrites the whole post, then re-voices it. For a small wording fix, edit the script above instead.</p>
+          <form action={recreateWithFeedback} className="space-y-2">
+            <input type="hidden" name="id" value={id} />
+            <textarea className="input" name="note" rows={2} maxLength={2000} placeholder="e.g. Make the hook punchier, add a real Singapore rent figure, and end with a clearer call to action." required />
+            <button className="btn-secondary">Recreate with this feedback</button>
+          </form>
         </section>
       )}
 
