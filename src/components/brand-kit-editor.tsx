@@ -23,10 +23,11 @@ export function BrandKitEditor({ kit, images, canEdit }: { kit: BrandKit; images
           <section className="card space-y-4">
             <h2 className="font-semibold">Logo and cover</h2>
             <p className="hint">Pick from your media library. Upload them there first if they are not listed.</p>
-            <div className="grid gap-3 sm:grid-cols-3">
+            <div className="grid gap-3 sm:grid-cols-2">
               <Select label="Display logo" name="logo_asset_id" value={v.logo_asset_id} onChange={(x) => set("logo_asset_id", x)} images={images} />
               <Select label="Watermark (transparent)" name="watermark_asset_id" value={v.watermark_asset_id} onChange={(x) => set("watermark_asset_id", x)} images={images} />
               <Select label="Cover / banner" name="cover_asset_id" value={v.cover_asset_id} onChange={(x) => set("cover_asset_id", x)} images={images} />
+              <Select label="Profile avatar (square)" name="avatar_asset_id" value={v.avatar_asset_id} onChange={(x) => set("avatar_asset_id", x)} images={images} />
             </div>
           </section>
 

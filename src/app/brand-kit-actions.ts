@@ -18,6 +18,7 @@ const kitInput = z.object({
   logo_asset_id: optId,
   watermark_asset_id: optId,
   cover_asset_id: optId,
+  avatar_asset_id: optId,
   primary_color: hex,
   accent_color: hex,
   background_color: hex,
