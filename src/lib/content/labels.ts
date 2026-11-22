@@ -24,3 +24,23 @@ export const FORMAT_LABEL: Record<string, string> = {
 };
 
 export const PLATFORMS = ["YouTube", "Instagram", "Facebook", "WhatsApp"];
+
+// Dot colour per status for the calendar chips (readable on light and dark).
+export const STATUS_DOT: Record<string, string> = {
+  draft: "#94a3b8",
+  in_review: "#3b82f6",
+  needs_revision: "#ef4444",
+  ready_for_approval: "#f59e0b",
+  approved: "#22c55e",
+  published: "#14b8a6",
+  rejected: "#cbd5e1",
+};
+
+// The pipeline, in order, for the summary strip.
+export const PIPELINE: { key: string; label: string }[] = [
+  { key: "planned", label: "Planned" },
+  { key: "in_review", label: "In AI review" },
+  { key: "ready_for_approval", label: "Awaiting approval" },
+  { key: "approved", label: "Approved" },
+  { key: "published", label: "Published" },
+];

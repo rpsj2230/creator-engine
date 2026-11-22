@@ -1,9 +1,10 @@
 import type { Metadata } from "next";
 import Link from "next/link";
+import { ChevronLeft, ChevronRight } from "lucide-react";
 import { approveContent, planMonthAction } from "@/app/content-actions";
 import { Flash } from "@/components/flash";
 import { canEdit, getActiveBrand } from "@/lib/brand";
-import { FORMAT_LABEL, STATUS_LABEL, STATUS_TONE } from "@/lib/content/labels";
+import { FORMAT_LABEL, PIPELINE, STATUS_DOT, STATUS_LABEL, STATUS_TONE } from "@/lib/content/labels";
 import { createClient } from "@/lib/supabase/server";
 import type { Pillar } from "@/lib/types";
 
@@ -27,16 +28,19 @@ function shift(month: string, by: number) {
   return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, "0")}`;
 }
 
+const WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+
 export default async function ContentPage({
   searchParams,
 }: {
-  searchParams: Promise<{ error?: string; notice?: string; month?: string }>;
+  searchParams: Promise<{ error?: string; notice?: string; month?: string; view?: string }>;
 }) {
   const params = await searchParams;
   const now = new Date();
   const month = /^\d{4}-(0[1-9]|1[0-2])$/.test(params.month ?? "")
     ? params.month!
     : `${now.getUTCFullYear()}-${String(now.getUTCMonth() + 1).padStart(2, "0")}`;
+  const view = params.view === "list" ? "list" : "calendar";
   const [year, monthNumber] = month.split("-").map(Number);
   const lastDay = new Date(Date.UTC(year, monthNumber, 0)).getUTCDate();
   const brand = await getActiveBrand();
@@ -75,6 +79,11 @@ export default async function ContentPage({
   const editable = canEdit(brand.role);
   const monthLabel = new Date(Date.UTC(year, monthNumber - 1, 1)).toLocaleDateString("en-SG", { month: "long", year: "numeric", timeZone: "UTC" });
 
+  // Pipeline counts for the whole month (planned = anything not yet rejected).
+  const allMonth = [...items];
+  const pipelineCount = (key: string) =>
+    key === "planned" ? allMonth.filter((i) => i.status !== "rejected").length : allMonth.filter((i) => i.status === key).length;
+
   const row = (item: Item, selectable: boolean) => (
     <li key={item.id} className="card flex flex-wrap items-center gap-3">
       {selectable && <input type="checkbox" name="ids" value={item.id} aria-label={`Select ${item.title}`} />}
@@ -93,16 +102,58 @@ export default async function ContentPage({
     </li>
   );
 
+  // Calendar grid: 6 weeks of cells, aligned Sunday-first.
+  const firstWeekday = new Date(Date.UTC(year, monthNumber - 1, 1)).getUTCDay();
+  const weeks = Math.ceil((firstWeekday + lastDay) / 7);
+  const byDay = new Map<number, Item[]>();
+  for (const item of items) {
+    if (!item.proposed_date) continue;
+    const day = Number(item.proposed_date.slice(8, 10));
+    byDay.set(day, [...(byDay.get(day) ?? []), item]);
+  }
+  const todayNum = now.getUTCFullYear() === year && now.getUTCMonth() + 1 === monthNumber ? now.getUTCDate() : -1;
+
   return (
     <div>
-      <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
-        <h1 className="text-2xl font-bold">Content: {monthLabel}</h1>
-        <div className="flex gap-2">
-          <Link href={`/content?month=${shift(month, -1)}`} className="btn-secondary">← Previous</Link>
-          <Link href={`/content?month=${shift(month, 1)}`} className="btn-secondary">Next →</Link>
+      <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+        <h1 className="text-2xl font-bold">Content calendar</h1>
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="flex items-center overflow-hidden rounded-lg border border-border">
+            <Link href={`/content?month=${shift(month, -1)}&view=${view}`} className="flex min-h-9 items-center bg-surface px-2 hover:bg-surface-2" aria-label="Previous month">
+              <ChevronLeft className="h-4 w-4" />
+            </Link>
+            <span className="min-w-36 bg-surface px-3 text-center text-sm font-semibold leading-9">{monthLabel}</span>
+            <Link href={`/content?month=${shift(month, 1)}&view=${view}`} className="flex min-h-9 items-center bg-surface px-2 hover:bg-surface-2" aria-label="Next month">
+              <ChevronRight className="h-4 w-4" />
+            </Link>
+          </div>
+          <div className="flex items-center overflow-hidden rounded-lg border border-border text-sm font-semibold">
+            <Link href={`/content?month=${month}&view=calendar`} className={`min-h-9 px-3 leading-9 ${view === "calendar" ? "bg-accent text-accent-text" : "bg-surface hover:bg-surface-2"}`}>Calendar</Link>
+            <Link href={`/content?month=${month}&view=list`} className={`min-h-9 px-3 leading-9 ${view === "list" ? "bg-accent text-accent-text" : "bg-surface hover:bg-surface-2"}`}>List</Link>
+          </div>
         </div>
       </div>
       <Flash error={params.error} notice={params.notice} />
+
+      {/* Pipeline: plan → review → approve → schedule → publish */}
+      <section className="card mb-6">
+        <h2 className="mb-3 font-semibold">This month&apos;s pipeline</h2>
+        <ol className="flex flex-wrap items-center gap-2 text-sm">
+          {PIPELINE.map((stage, index) => (
+            <li key={stage.key} className="flex items-center gap-2">
+              <span className="flex items-center gap-2 rounded-lg border border-border bg-surface-2 px-3 py-1.5">
+                <span className="font-semibold">{pipelineCount(stage.key)}</span>
+                <span className="text-muted">{stage.label}</span>
+              </span>
+              {index < PIPELINE.length - 1 && <ChevronRight className="h-4 w-4 text-muted" />}
+            </li>
+          ))}
+        </ol>
+        <p className="hint mt-3">
+          Plan the month from your ideas, let AI draft and review each piece, approve what you like, then it is scheduled
+          on its date. Publishing to platforms is added once your accounts are connected.
+        </p>
+      </section>
 
       <section className="card mb-6">
         <h2 className="mb-3 font-semibold">Content mix this month ({counted.length} pieces)</h2>
@@ -121,7 +172,7 @@ export default async function ContentPage({
                       <span className="font-semibold">{actual}% planned</span> <span className="text-muted">· target {Number(pillar.target_share)}%</span>
                     </span>
                   </div>
-                  <div className="h-2 rounded-full bg-bg">
+                  <div className="h-2 rounded-full bg-surface-2">
                     <div className="h-2 rounded-full bg-accent" style={{ width: `${actual}%` }} />
                   </div>
                 </li>
@@ -150,10 +201,10 @@ export default async function ContentPage({
       )}
 
       {awaiting.length > 0 && brand.role === "owner" && (
-        <section className="mb-8">
+        <section className="mb-6">
           <h2 className="mb-2 text-lg font-semibold">Awaiting your approval ({awaiting.length})</h2>
           <form action={approveContent}>
-            <input type="hidden" name="back" value={`/content?month=${month}`} />
+            <input type="hidden" name="back" value={`/content?month=${month}&view=${view}`} />
             <ul className="mb-3 space-y-2">{awaiting.map((item) => row(item, true))}</ul>
             <button className="btn">Approve selected</button>
             <p className="hint mt-2">Approval locks the wording. Any later change to the words needs approval again.</p>
@@ -161,10 +212,73 @@ export default async function ContentPage({
         </section>
       )}
 
-      <section className="mb-8">
-        <h2 className="mb-2 text-lg font-semibold">Calendar</h2>
-        {items.length === 0 ? <p className="hint card">Nothing planned for {monthLabel}.</p> : <ul className="space-y-2">{items.map((item) => row(item, false))}</ul>}
-      </section>
+      {view === "list" ? (
+        <section className="mb-8">
+          <h2 className="mb-2 text-lg font-semibold">{monthLabel}</h2>
+          {items.length === 0 ? <p className="hint card">Nothing planned for {monthLabel}.</p> : <ul className="space-y-2">{items.map((item) => row(item, false))}</ul>}
+        </section>
+      ) : (
+        <section className="mb-8">
+          <div className="overflow-hidden rounded-xl border border-border bg-surface">
+            <div className="grid grid-cols-7 border-b border-border bg-surface-2 text-center text-xs font-semibold text-muted">
+              {WEEKDAYS.map((d) => (
+                <div key={d} className="py-2">{d}</div>
+              ))}
+            </div>
+            <div className="grid grid-cols-7">
+              {Array.from({ length: weeks * 7 }).map((_, cell) => {
+                const dayNum = cell - firstWeekday + 1;
+                const inMonth = dayNum >= 1 && dayNum <= lastDay;
+                const dayItems = inMonth ? (byDay.get(dayNum) ?? []) : [];
+                const isToday = dayNum === todayNum;
+                return (
+                  <div
+                    key={cell}
+                    className={`min-h-24 border-b border-r border-border p-1.5 ${inMonth ? "" : "bg-surface-2/40"} ${cell % 7 === 6 ? "border-r-0" : ""}`}
+                  >
+                    {inMonth && (
+                      <>
+                        <div className={`mb-1 text-right text-xs ${isToday ? "font-bold text-accent" : "text-muted"}`}>
+                          {isToday ? <span className="inline-flex h-5 w-5 items-center justify-center rounded-full bg-accent text-accent-text">{dayNum}</span> : dayNum}
+                        </div>
+                        <div className="space-y-1">
+                          {dayItems.slice(0, 4).map((item) => (
+                            <Link
+                              key={item.id}
+                              href={`/content/${item.id}`}
+                              title={`${item.title} — ${STATUS_LABEL[item.status]}`}
+                              className="flex items-center gap-1 rounded bg-surface-2 px-1 py-0.5 text-[11px] leading-tight hover:bg-border"
+                            >
+                              <span className="h-2 w-2 shrink-0 rounded-full" style={{ backgroundColor: STATUS_DOT[item.status] ?? "#94a3b8" }} />
+                              <span className="truncate">{item.title}</span>
+                            </Link>
+                          ))}
+                          {dayItems.length > 4 && (
+                            <Link href={`/content?month=${month}&view=list`} className="block px-1 text-[11px] font-medium text-accent">
+                              +{dayItems.length - 4} more
+                            </Link>
+                          )}
+                        </div>
+                      </>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+          {/* Legend */}
+          <div className="mt-3 flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted">
+            {Object.entries(STATUS_LABEL)
+              .filter(([key]) => key !== "rejected")
+              .map(([key, label]) => (
+                <span key={key} className="flex items-center gap-1.5">
+                  <span className="h-2 w-2 rounded-full" style={{ backgroundColor: STATUS_DOT[key] ?? "#94a3b8" }} />
+                  {label}
+                </span>
+              ))}
+          </div>
+        </section>
+      )}
 
       {undated.length > 0 && (
         <section>
