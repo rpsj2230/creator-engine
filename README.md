@@ -150,4 +150,6 @@ Setup order for a new database: `0007` → ... → `0014`.
 
 By default each agent runs on its tier (strong or fast), picking the highest-priority available model across the owner's providers and falling back on failure. The owner can override this per agent (AI Gateway → Agent team → an agent → **Model routing**): pin an explicit, ordered list of up to ten models drawn from any provider — the first (★) is the default, and the rest are tried in turn when a model fails or has used up its free quota. Routing is a pure, tested function (`planAgentRoute` in `src/lib/ai/router.ts`) that applies the same provider-availability, quota, review-family-exclusion and budget rules as automatic routing. Routes are stored per brand in `agent_routes` (`supabase/migrations/0018`); clearing the list returns the agent to automatic tier routing.
 
-Setup order for a new database: `0007` → ... → `0018`.
+`supabase/migrations/0019` is an optional one-time seed: it pre-fills every agent's routing with the owner's enabled strong models, in the router's own order, so no agent starts empty. It only fills agents that have no route yet, so hand-tuned routes are preserved, and it is safe to re-run after enabling more models.
+
+Setup order for a new database: `0007` → ... → `0018`, then optionally `0019` once providers, models and keys are in place.
