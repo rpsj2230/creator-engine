@@ -105,3 +105,19 @@ Box rotates its refresh token on every use. The app saves each new token before 
 Files of 20 MB or more use Box's upload sessions, sent in parts from the browser, with SHA-1 digests. Smaller files use one request. Library files are served through `/api/media/[id]`.
 
 Setup order for a new database: `0007` → `0008` → `0009` → `0010`.
+
+## Automation
+
+Brand Brain is the brand's memory: constitution, pillars, verified knowledge, media, research and storage. Campaigns draw on it. Three scheduled jobs run without you (all need `CRON_SECRET` and `SUPABASE_SECRET_KEY`):
+
+| Job | When | What it does |
+|---|---|---|
+| `/api/cron/research` | Daily | Collects new items from every research source |
+| `/api/cron/produce` | Daily | Writes and reviews up to three campaign posts due within two weeks |
+| `/api/cron/strategy` | Monthly | Asks the Campaign Strategist for up to three campaign suggestions per brand |
+
+The strategist reads the approved constitution, pillar shares, recent research, posts from the last six months, existing campaigns and the media library. Its suggestions wait on the Campaigns page. Accepting one creates the campaign, attaches the media it chose, follows its research topics, adds its ideas, and plans posts across its dates.
+
+Nothing is published or scheduled without your approval. Each post still goes through approval before it appears as ready on the calendar. For a campaign you create yourself, **Generate ideas** fills it from the brief, its research and its media.
+
+Setup order for a new database: `0007` → `0008` → `0009` → `0010` → `0011`.

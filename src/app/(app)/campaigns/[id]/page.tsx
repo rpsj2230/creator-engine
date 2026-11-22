@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { attachAsset, createCampaignPost, deleteCampaign, detachAsset, planCampaignPosts, updateCampaign } from "@/app/campaign-actions";
+import { requestIdeasAction } from "@/app/campaign-proposal-actions";
 import { CampaignFields } from "@/components/campaign-form";
 import { Flash, type FlashParams } from "@/components/flash";
 import { ResearchPanel, type PanelIdea, type PanelItem, type PanelSource } from "@/components/research-panel";
@@ -85,6 +86,16 @@ export default async function CampaignPage({ params, searchParams }: { params: P
         <div className="space-y-8">
           <section>
             <h2 className="mb-2 text-lg font-semibold">Posts ({posts.length})</h2>
+          {editable && (
+                <form action={requestIdeasAction} className="card mb-3 flex flex-wrap items-center justify-between gap-3">
+                  <input type="hidden" name="campaign_id" value={c.id} />
+                  <div>
+                  <h3 className="font-semibold">Let AI fill this campaign</h3>
+                  <p className="hint">Generates ideas from the brief, this campaign&apos;s research and its media.</p>
+                </div>
+                  <button className="btn-secondary">Generate ideas</button>
+              </form>
+          )}
             {editable && (
               <div className="card mb-3 space-y-3">
                 <form action={planCampaignPosts} className="flex flex-wrap items-end gap-2">

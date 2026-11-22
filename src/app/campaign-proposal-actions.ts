@@ -1,0 +1,144 @@
+"use server";
+
+import { redirect } from "next/navigation";
+import { revalidatePath } from "next/cache";
+import { createClient } from "@/lib/supabase/server";
+import { getActiveBrand, getUser } from "@/lib/brand";
+import { spreadDates } from "@/lib/campaigns/schedule";
+import type { Proposal } from "@/lib/campaigns/strategy";
+import { requestIdeas, requestProposals } from "@/lib/campaigns/proposals";
+import { googleNewsFeedUrl } from "@/lib/research/feed";
+
+function go(path: string, kind: "error" | "notice", message: string): never {
+  const sep = path.includes("?") ? "&" : "?";
+  redirect(`${path}${sep}${kind}=${encodeURIComponent(message)}`);
+}
+
+// Accepting a suggestion creates the campaign with its media, research topics,
+// ideas and planned posts. The posts are then written and reviewed automatically,
+// and still need your approval before they are scheduled.
+export async function acceptProposal(formData: FormData) {
+  const id = String(formData.get("id"));
+  const brand = await getActiveBrand();
+  if (brand.role !== "owner") go("/campaigns", "error", "Only the brand owner can accept campaigns.");
+  const user = await getUser();
+  const supabase = await createClient();
+
+  const { data: row } = await supabase.from("campaign_proposals").select("id, payload, status").eq("id", id).eq("brand_id", brand.id).maybeSingle();
+  if (!row || row.status !== "proposed") go("/campaigns", "error", "This suggestion is no longer open.");
+  const p = row.payload as Proposal;
+
+  const { data: campaign, error } = await supabase
+    .from("campaigns")
+    .insert({
+      brand_id: brand.id,
+      name: p.name,
+      objective: p.objective || null,
+      brief: p.brief || null,
+      status: "planning",
+      pillar_id: p.pillarId,
+      starts_on: p.startDate,
+      ends_on: p.endDate,
+      target_count: p.targetCount,
+      created_by: user.id,
+    })
+    .select("id")
+    .single();
+  if (error || !campaign) go("/campaigns", "error", error?.message ?? "Could not create the campaign.");
+
+  if (p.mediaIds.length > 0) {
+    const { data: assets } = await supabase.from("media_assets").select("id").eq("brand_id", brand.id).in("id", p.mediaIds);
+    if (assets && assets.length > 0) {
+      await supabase.from("campaign_assets").insert(assets.map((a) => ({ campaign_id: campaign.id, asset_id: a.id, added_by: user.id })));
+    }
+  }
+
+  for (const topic of p.researchTopics) {
+    await supabase.from("research_sources").insert({
+      brand_id: brand.id,
+      campaign_id: campaign.id,
+      pillar_id: p.pillarId,
+      name: `News: ${topic}`.slice(0, 120),
+      url: googleNewsFeedUrl(topic, "IN"),
+    });
+  }
+
+  const { data: ideas } = await supabase
+    .from("ideas")
+    .insert(
+      p.ideaTitles.map((title) => ({
+        brand_id: brand.id,
+        campaign_id: campaign.id,
+        pillar_id: p.pillarId,
+        title,
+        origin: "agent",
+        status: "new",
+        created_by: user.id,
+      })),
+    )
+    .select("id, title");
+
+  const available = ideas ?? [];
+  const dates = spreadDates(p.startDate, p.endDate, Math.min(p.targetCount, available.length));
+  const pick = available.slice(0, dates.length);
+  if (pick.length > 0) {
+    await supabase.from("content_items").insert(
+      pick.map((idea, i) => ({
+        brand_id: brand.id,
+        campaign_id: campaign.id,
+        idea_id: idea.id,
+        pillar_id: p.pillarId,
+        title: idea.title,
+        language: brand.primary_language,
+        proposed_date: dates[i],
+        created_by: user.id,
+      })),
+    );
+    await supabase.from("ideas").update({ status: "used" }).in("id", pick.map((i) => i.id));
+  }
+
+  await supabase
+    .from("campaign_proposals")
+    .update({ status: "accepted", campaign_id: campaign.id, decided_by: user.id, decided_at: new Date().toISOString() })
+    .eq("id", id);
+  revalidatePath("/", "layout");
+  go(`/campaigns/${campaign.id}`, "notice", `Campaign created with ${pick.length} planned post${pick.length === 1 ? "" : "s"}. They will be written and reviewed for you; approve each one before it is scheduled.`);
+}
+
+export async function rejectProposal(formData: FormData) {
+  const id = String(formData.get("id"));
+  const brand = await getActiveBrand();
+  if (brand.role !== "owner") go("/campaigns", "error", "Only the brand owner can reject suggestions.");
+  const user = await getUser();
+  const supabase = await createClient();
+  const { error } = await supabase
+    .from("campaign_proposals")
+    .update({ status: "rejected", decided_by: user.id, decided_at: new Date().toISOString() })
+    .eq("id", id)
+    .eq("brand_id", brand.id);
+  if (error) go("/campaigns", "error", error.message);
+  revalidatePath("/campaigns");
+  go("/campaigns", "notice", "Suggestion dismissed.");
+}
+
+export async function requestProposalsAction() {
+  const brand = await getActiveBrand();
+  if (brand.role !== "owner") go("/campaigns", "error", "Only the brand owner can ask for suggestions.");
+  const user = await getUser();
+  const result = await requestProposals(brand.id, user.id);
+  revalidatePath("/campaigns");
+  if (!result.ok) go("/campaigns", "error", result.error);
+  go("/campaigns", "notice", `${result.count} new suggestion${result.count === 1 ? "" : "s"} ready for review.`);
+}
+
+export async function requestIdeasAction(formData: FormData) {
+  const id = String(formData.get("campaign_id"));
+  const path = `/campaigns/${id}`;
+  const brand = await getActiveBrand();
+  if (brand.role !== "owner") go(path, "error", "Only the brand owner can ask the AI to fill a campaign.");
+  const user = await getUser();
+  const result = await requestIdeas(brand.id, user.id, id);
+  revalidatePath(path);
+  if (!result.ok) go(path, "error", result.error);
+  go(path, "notice", `${result.count} ideas generated. Plan posts from them when ready.`);
+}

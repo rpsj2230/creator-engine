@@ -1,0 +1,158 @@
+import "server-only";
+import type { SupabaseClient } from "@supabase/supabase-js";
+import { runAgent } from "@/lib/ai/gateway";
+import { extractJson } from "@/lib/content/quality";
+import { createAdminClient } from "@/lib/supabase/admin";
+import { buildStrategyPrompt, parseIdeas, parseProposals, type GeneratedIdea, type Proposal, type StrategyContext } from "./strategy";
+
+const SIX_MONTHS_MS = 183 * 86_400_000;
+
+// Gathers everything the strategist should weigh: the approved constitution,
+// pillars, recent research, what has already been posted or planned, existing
+// campaigns, and the owner's media library.
+export async function gatherContext(admin: SupabaseClient, brandId: string, campaignId?: string): Promise<StrategyContext> {
+  const today = new Date().toISOString().slice(0, 10);
+  const sixMonthsAgo = new Date(Date.now() - SIX_MONTHS_MS).toISOString();
+
+  const [brandR, docR, pillarsR, researchR, historyR, campaignsR, mediaR] = await Promise.all([
+    admin.from("brands").select("name").eq("id", brandId).single(),
+    admin.from("brand_documents").select("content").eq("brand_id", brandId).eq("kind", "constitution").eq("status", "approved").maybeSingle(),
+    admin.from("content_pillars").select("id, name, target_share, parent_id").eq("brand_id", brandId).eq("status", "approved"),
+    admin
+      .from("research_items")
+      .select("title, published_at, research_sources(name)")
+      .eq("brand_id", brandId)
+      .eq("dismissed", false)
+      .order("published_at", { ascending: false, nullsFirst: false })
+      .limit(30),
+    admin
+      .from("content_items")
+      .select("title, status, proposed_date, pillar_id, campaign_id")
+      .eq("brand_id", brandId)
+      .gte("created_at", sixMonthsAgo)
+      .order("created_at", { ascending: false })
+      .limit(80),
+    admin.from("campaigns").select("id, name, status, starts_on, ends_on").eq("brand_id", brandId).order("created_at", { ascending: false }).limit(30),
+    admin.from("media_assets").select("id, kind, title, description, tags").eq("brand_id", brandId).order("created_at", { ascending: false }).limit(120),
+  ]);
+
+  const pillars = (pillarsR.data ?? []) as { id: string; name: string; target_share: number; parent_id: string | null }[];
+  const pillarName = (id: string | null) => pillars.find((p) => p.id === id)?.name ?? null;
+  const campaigns = (campaignsR.data ?? []) as { id: string; name: string; status: string; starts_on: string | null; ends_on: string | null }[];
+  const campaignName = (id: string | null) => campaigns.find((c) => c.id === id)?.name ?? null;
+
+  const sections = (docR.data?.content as { sections?: { title: string; body: string }[] } | undefined)?.sections ?? [];
+  const constitutionSummary = sections.map((s) => `${s.title}: ${s.body.slice(0, 240)}`).join("\n");
+
+  const ctx: StrategyContext = {
+    brandName: brandR.data?.name ?? "Brand",
+    today,
+    constitutionSummary,
+    pillars: pillars.map((p) => ({
+      id: p.id,
+      name: p.name,
+      share: Number(p.target_share),
+      parentName: p.parent_id ? pillars.find((x) => x.id === p.parent_id)?.name ?? null : null,
+    })),
+    research: ((researchR.data ?? []) as { title: string; published_at: string | null; research_sources: { name: string } | { name: string }[] | null }[]).map((r) => ({
+      title: r.title,
+      source: (Array.isArray(r.research_sources) ? r.research_sources[0]?.name : r.research_sources?.name) ?? "source",
+      publishedAt: r.published_at,
+    })),
+    history: ((historyR.data ?? []) as { title: string; status: string; proposed_date: string | null; pillar_id: string | null; campaign_id: string | null }[]).map((h) => ({
+      title: h.title,
+      status: h.status,
+      date: h.proposed_date,
+      pillar: pillarName(h.pillar_id),
+      campaign: campaignName(h.campaign_id),
+    })),
+    campaigns: campaigns.map((c) => ({ name: c.name, status: c.status, startsOn: c.starts_on, endsOn: c.ends_on })),
+    media: ((mediaR.data ?? []) as { id: string; kind: string; title: string; description: string | null; tags: string[] | null }[]).map((m) => ({
+      id: m.id,
+      kind: m.kind,
+      title: m.title,
+      description: m.description,
+      tags: m.tags ?? [],
+    })),
+  };
+
+  if (campaignId) {
+    const campaign = campaigns.find((c) => c.id === campaignId);
+    const { data: full } = await admin.from("campaigns").select("name, brief, objective").eq("id", campaignId).maybeSingle();
+    const { data: sources } = await admin.from("research_sources").select("id").eq("campaign_id", campaignId);
+    const sourceIds = (sources ?? []).map((s) => s.id);
+    let research: string[] = [];
+    if (sourceIds.length > 0) {
+      const { data: items } = await admin.from("research_items").select("title").in("source_id", sourceIds).eq("dismissed", false).limit(30);
+      research = (items ?? []).map((i) => i.title);
+    }
+    const { data: attached } = await admin.from("campaign_assets").select("asset_id").eq("campaign_id", campaignId);
+    ctx.focus = {
+      name: campaign?.name ?? full?.name ?? "Campaign",
+      brief: full?.brief ?? null,
+      objective: full?.objective ?? null,
+      research,
+      mediaIds: (attached ?? []).map((a) => a.asset_id),
+    };
+  }
+  return ctx;
+}
+
+export type AiResult = { ok: true; count: number } | { ok: false; error: string };
+
+async function notifyOwner(admin: SupabaseClient, brandId: string, title: string, body: string) {
+  await admin.from("notifications").insert({ brand_id: brandId, type: "campaign", severity: "info", title, body, link: "/campaigns" });
+}
+
+// Asks the strategist for new campaign suggestions. They are stored as proposals
+// for the owner to accept or reject; nothing is created until then.
+export async function requestProposals(brandId: string, ownerId: string): Promise<AiResult> {
+  const admin = createAdminClient();
+  const ctx = await gatherContext(admin, brandId);
+  const result = await runAgent({
+    brandId,
+    ownerId,
+    agentKey: "campaign_strategist",
+    task: "propose_campaigns",
+    input: buildStrategyPrompt(ctx, "propose"),
+    maxTokens: 3000,
+  });
+  if (!result.ok) {
+    await notifyOwner(admin, brandId, "Campaign suggestions could not be made", result.detail);
+    return { ok: false, error: result.detail };
+  }
+  const proposals = parseProposals(result.text, ctx, extractJson);
+  if (proposals.length === 0) {
+    await notifyOwner(admin, brandId, "No usable campaign suggestions this time", "The strategist's reply did not contain valid suggestions. It will try again next month.");
+    return { ok: false, error: "The strategist's reply did not contain valid suggestions." };
+  }
+  const { error } = await admin.from("campaign_proposals").insert(proposals.map((p) => ({ brand_id: brandId, status: "proposed", payload: p })));
+  if (error) return { ok: false, error: error.message };
+  await notifyOwner(admin, brandId, `${proposals.length} campaign suggestion${proposals.length === 1 ? "" : "s"} ready`, "Review them on the Campaigns page.");
+  return { ok: true, count: proposals.length };
+}
+
+// Fills a campaign the owner created: generates its ideas from the brief,
+// its research and its media.
+export async function requestIdeas(brandId: string, ownerId: string, campaignId: string): Promise<AiResult> {
+  const admin = createAdminClient();
+  const ctx = await gatherContext(admin, brandId, campaignId);
+  const result = await runAgent({
+    brandId,
+    ownerId,
+    agentKey: "campaign_strategist",
+    task: "generate_ideas",
+    input: buildStrategyPrompt(ctx, "ideas"),
+    maxTokens: 2000,
+  });
+  if (!result.ok) return { ok: false, error: result.detail };
+  const ideas: GeneratedIdea[] = parseIdeas(result.text, ctx, extractJson);
+  if (ideas.length === 0) return { ok: false, error: "The strategist's reply did not contain usable ideas." };
+  const { error } = await admin.from("ideas").insert(
+    ideas.map((i) => ({ brand_id: brandId, campaign_id: campaignId, pillar_id: i.pillarId, title: i.title, angle: i.angle, origin: "agent", status: "new" })),
+  );
+  if (error) return { ok: false, error: error.message };
+  return { ok: true, count: ideas.length };
+}
+
+export type { Proposal };

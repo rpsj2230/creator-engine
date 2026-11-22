@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { Plus } from "lucide-react";
 import { Flash, type FlashParams } from "@/components/flash";
+import { CampaignProposals } from "@/components/campaign-proposals";
 import { canEdit, getActiveBrand } from "@/lib/brand";
 import { tableReady } from "@/lib/guard";
 import { createClient } from "@/lib/supabase/server";
@@ -49,6 +50,7 @@ export default async function CampaignsPage({ searchParams }: { searchParams: Fl
       </div>
       <p className="hint mb-4">Each campaign draws on the Brand Brain, its own research and your media library to create posts. All approved posts share one calendar.</p>
       <Flash {...flash} />
+      <CampaignProposals />
       {campaigns.length === 0 ? (
         <p className="hint card">No campaigns yet. Create your first one to start producing posts around a theme.</p>
       ) : (
