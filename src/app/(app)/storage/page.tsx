@@ -15,6 +15,7 @@ const PROVIDER_LABEL: Record<string, string> = {
   backblaze_b2: "Backblaze B2",
   s3_compatible: "S3-compatible",
   google_drive: "Google Drive",
+  box: "Box",
 };
 
 export default async function StoragePage({ searchParams }: { searchParams: FlashParams }) {
@@ -119,6 +120,18 @@ export default async function StoragePage({ searchParams }: { searchParams: Flas
       )}
 
       {editable && !isOwner && <p className="hint mb-6">Only the brand owner can connect or change storage.</p>}
+
+      {isOwner && !targets.some((t) => t.provider === "box") && (
+        <section className="card mb-6 flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h2 className="font-semibold">Box</h2>
+            <p className="hint mt-1">
+              Uses your own Box account, with 10 GB free on the personal plan. The app only works inside its own folder.
+            </p>
+          </div>
+          <a href="/api/box/connect" className="btn">Connect Box</a>
+        </section>
+      )}
 
       {isOwner && !targets.some((t) => t.provider === "google_drive") && (
         <section className="card mb-6 flex flex-wrap items-center justify-between gap-3">

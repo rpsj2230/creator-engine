@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { UploadCloud } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
 import { discardUploadAction, prepareUploadAction, recordAsset } from "@/app/library-actions";
+import { uploadToBox } from "@/lib/storage/box-upload";
 
 type Row = { name: string; status: "uploading" | "done" | "error"; message?: string };
 
@@ -51,6 +52,12 @@ export function MediaUploader() {
           const created = (await res.json()) as { id?: string };
           if (!created.id) throw new Error("Google Drive did not return the file.");
           planned.externalId = created.id;
+        } else if (plan.mode === "box") {
+          const boxId = await uploadToBox(
+            { accessToken: plan.accessToken, folderId: plan.folderId, name: plan.name, size: plan.size, uploadMode: plan.uploadMode },
+            file,
+          );
+          planned.externalId = boxId;
         } else {
           const { error } = await supabase.storage.from("media").upload(plan.key, file, {
             cacheControl: "3600",

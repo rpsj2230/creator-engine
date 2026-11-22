@@ -6,6 +6,8 @@ import { pickTarget, type PoolTarget } from "./pool";
 import { deleteObject, presignUpload, testConnection, type S3Credentials } from "./s3";
 import { accessTokenFor, deleteFile, fileMeta, folderCheck, startUpload } from "./drive";
 import { isSafeDriveId, metadataMatches } from "./drive-core";
+import { basename, boxMetadataMatches, isSafeBoxId, uploadModeFor } from "./box-core";
+import { boxFileMeta, boxFolderCheck, deleteBoxFile, refreshBox } from "./box";
 
 export type TargetRow = {
   id: string;
@@ -83,25 +85,70 @@ async function driveToken(target: TargetRow): Promise<string> {
   return accessTokenFor(secret.refreshToken);
 }
 
+// Box rotates its refresh token on every use. The new one is saved before the
+// access token is used, so the connection keeps working.
+export async function boxAccessToken(target: TargetRow): Promise<string> {
+  const secret = await secretFor(target);
+  if (!secret.refreshToken) throw new Error(`"${target.name}" is not connected to Box. Connect it again.`);
+  let renewed;
+  try {
+    renewed = await refreshBox(secret.refreshToken);
+  } catch (error) {
+    throw new Error(`The Box connection has expired. Connect Box again in Storage. (${error instanceof Error ? error.message : ""})`.trim());
+  }
+  const admin = createAdminClient();
+  const { error } = await admin.rpc("set_storage_target_secret_service", {
+    p_target: target.id,
+    p_secret: JSON.stringify({ refreshToken: renewed.refreshToken }),
+  });
+  if (error) throw new Error("Could not save the renewed Box connection. Connect Box again in Storage.");
+  return renewed.accessToken;
+}
+
 export async function testTarget(target: TargetRow): Promise<void> {
   if (target.provider === "google_drive") {
     await folderCheck(await driveToken(target), target.bucket);
     return;
   }
+  if (target.provider === "box") {
+    await boxFolderCheck(await boxAccessToken(target), target.bucket);
+    return;
+  }
   await testConnection(await credentialsFor(target), target.brand_id);
 }
 
-// Confirms a browser upload to Drive really created the expected file in the
-// app's folder before it is recorded.
-export async function verifyDriveUpload(target: TargetRow, fileId: string, expectedName: string): Promise<void> {
-  if (!isSafeDriveId(fileId)) throw new Error("The upload returned an invalid file id.");
-  const meta = await fileMeta(await driveToken(target), fileId);
-  if (!metadataMatches(meta, target.bucket, expectedName)) throw new Error("The uploaded file does not match this upload.");
+// Confirms a browser upload to Google Drive or Box created the expected file in
+// the app's folder before it is recorded.
+export async function verifyExternalUpload(target: TargetRow, fileId: string, storagePath: string): Promise<void> {
+  if (target.provider === "google_drive") {
+    if (!isSafeDriveId(fileId)) throw new Error("The upload returned an invalid file id.");
+    const meta = await fileMeta(await driveToken(target), fileId);
+    if (!metadataMatches(meta, target.bucket, storagePath)) throw new Error("The uploaded file does not match this upload.");
+    return;
+  }
+  if (target.provider === "box") {
+    if (!isSafeBoxId(fileId)) throw new Error("The upload returned an invalid file id.");
+    const meta = await boxFileMeta(await boxAccessToken(target), fileId);
+    if (!boxMetadataMatches(meta, target.bucket, basename(storagePath))) throw new Error("The uploaded file does not match this upload.");
+    return;
+  }
+  throw new Error("This storage target does not use external file ids.");
 }
 
 export type UploadPlan =
   | { mode: "s3"; key: string; url: string; contentType: string; targetId: string }
   | { mode: "drive"; key: string; url: string; contentType: string; targetId: string }
+  | {
+      mode: "box";
+      key: string;
+      contentType: string;
+      targetId: string;
+      accessToken: string;
+      folderId: string;
+      name: string;
+      size: number;
+      uploadMode: "small" | "chunked";
+    }
   | { mode: "supabase"; key: string; url: null; contentType: string; targetId: null };
 
 // Chooses a target with room and prepares the upload for it. With no targets
@@ -143,6 +190,19 @@ export async function prepareUpload(
     const url = await startUpload(await driveToken(target), target.bucket, key, mime, size);
     return { mode: "drive", key, url, contentType: mime, targetId: target.id };
   }
+  if (target.provider === "box") {
+    return {
+      mode: "box",
+      key,
+      contentType: mime,
+      targetId: target.id,
+      accessToken: await boxAccessToken(target),
+      folderId: target.bucket,
+      name: basename(key),
+      size,
+      uploadMode: uploadModeFor(size),
+    };
+  }
   const url = await presignUpload(await credentialsFor(target), key, mime);
   return { mode: "s3", key, url, contentType: mime, targetId: target.id };
 }
@@ -164,6 +224,10 @@ export async function removeStored(supabase: SupabaseClient, brandId: string, re
   if (!target) return;
   if (target.provider === "google_drive") {
     if (ref.external_id) await deleteFile(await driveToken(target), ref.external_id);
+    return;
+  }
+  if (target.provider === "box") {
+    if (ref.external_id && isSafeBoxId(ref.external_id)) await deleteBoxFile(await boxAccessToken(target), ref.external_id);
     return;
   }
   await deleteObject(await credentialsFor(target), ref.storage_path);

@@ -6,7 +6,7 @@ import { z } from "zod";
 import { createClient } from "@/lib/supabase/server";
 import { canEdit, getActiveBrand, getUser } from "@/lib/brand";
 import { kindFromMime } from "@/lib/campaigns/types";
-import { TARGET_COLUMNS, prepareUpload, removeStored, verifyDriveUpload, type TargetRow } from "@/lib/storage";
+import { TARGET_COLUMNS, prepareUpload, removeStored, verifyExternalUpload, type TargetRow } from "@/lib/storage";
 
 function go(kind: "error" | "notice", message: string): never {
   redirect(`/library?${kind}=${encodeURIComponent(message)}`);
@@ -72,12 +72,13 @@ export async function recordAsset(
       .eq("brand_id", brand.id)
       .maybeSingle();
     if (!target) return { ok: false, error: "That storage target no longer exists." };
-    if ((target as unknown as TargetRow).provider === "google_drive") {
-      if (!parsed.data.externalId) return { ok: false, error: "The Drive upload did not return a file id." };
+    const provider = (target as unknown as TargetRow).provider;
+    if (provider === "google_drive" || provider === "box") {
+      if (!parsed.data.externalId) return { ok: false, error: "The upload did not return a file id." };
       try {
-        await verifyDriveUpload(target as unknown as TargetRow, parsed.data.externalId, parsed.data.storagePath);
+        await verifyExternalUpload(target as unknown as TargetRow, parsed.data.externalId, parsed.data.storagePath);
       } catch (error) {
-        return { ok: false, error: error instanceof Error ? error.message : "Could not verify the Drive upload." };
+        return { ok: false, error: error instanceof Error ? error.message : "Could not verify the upload." };
       }
       externalId = parsed.data.externalId;
     }

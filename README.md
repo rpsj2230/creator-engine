@@ -89,3 +89,19 @@ Setup (once):
 Uploads go straight from the browser to Google's resumable upload address. Library files are served through `/api/media/[id]`, which checks membership before streaming the file.
 
 Setup order for a new database: `0007` → `0008` → `0009`.
+
+## Box storage
+
+Box is an optional storage target: one Box account per user, with the app working only inside the folder it creates.
+
+Setup (once):
+1. Box Developer Console → create a Custom App with **OAuth 2.0 with user authentication**.
+2. Under Configuration, add the redirect URI `https://<your-domain>/api/box/callback`, and enable the scope **Read and write all files and folders**. Box has no narrower scope for this kind of app, so the app's access covers the whole account, though the code touches only its own folder.
+3. In Vercel, add `BOX_CLIENT_ID` and `BOX_CLIENT_SECRET` for Production and Preview, then redeploy.
+4. In the app: Storage → Connect Box.
+
+Box rotates its refresh token on every use. The app saves each new token before using it. If the save fails, the connection must be made again.
+
+Files of 20 MB or more use Box's upload sessions, sent in parts from the browser, with SHA-1 digests. Smaller files use one request. Library files are served through `/api/media/[id]`.
+
+Setup order for a new database: `0007` → `0008` → `0009` → `0010`.

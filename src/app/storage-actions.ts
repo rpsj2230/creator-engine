@@ -8,6 +8,7 @@ import { getActiveBrand } from "@/lib/brand";
 import { BUCKET_NAME_PATTERN, GB } from "@/lib/storage/keys";
 import { TARGET_COLUMNS, secretFor, testTarget, type TargetRow } from "@/lib/storage";
 import { revokeToken } from "@/lib/storage/drive";
+import { revokeBox } from "@/lib/storage/box";
 
 function go(kind: "error" | "notice", message: string): never {
   redirect(`/storage?${kind}=${encodeURIComponent(message)}`);
@@ -125,6 +126,14 @@ export async function removeStorageTarget(formData: FormData) {
       if (secret.refreshToken) await revokeToken(secret.refreshToken);
     } catch {
       // Revoking is best effort; the connection is still removed below.
+    }
+  }
+  if (row && (row as unknown as TargetRow).provider === "box") {
+    try {
+      const secret = await secretFor(row as unknown as TargetRow);
+      if (secret.refreshToken) await revokeBox(secret.refreshToken);
+    } catch {
+      // Best effort.
     }
   }
   const { error } = await supabase.from("storage_targets").delete().eq("id", id).eq("brand_id", brand.id);
