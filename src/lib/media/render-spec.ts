@@ -16,6 +16,9 @@ export type RenderSpec = {
   width: number;
   height: number;
   fps: number;
+  // Apply an automatic colour grade + sharpen to the owner's clips/images so
+  // they look polished and on-brand rather than raw. Defaults to on.
+  enhance?: boolean;
   backgroundColor: string;
   accentColor: string;
   textColor: string;

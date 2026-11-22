@@ -82,6 +82,26 @@ describe("buildFfmpegArgs", () => {
     expect(tl.join(" ")).toContain("overlay=54:54:format=auto");
   });
 
+  it("colour-grades and sharpens the owner's media by default", () => {
+    const graph = (() => {
+      const a = buildFfmpegArgs(baseSpec(), files());
+      return a[a.indexOf("-filter_complex") + 1];
+    })();
+    expect(graph).toContain("eq=contrast=1.06:saturation=1.12");
+    expect(graph).toContain("unsharp=");
+  });
+
+  it("skips the grade when enhance is off", () => {
+    const a = buildFfmpegArgs(baseSpec({ enhance: false }), files());
+    expect(a[a.indexOf("-filter_complex") + 1]).not.toContain("eq=contrast");
+  });
+
+  it("never grades a solid branded background", () => {
+    const spec = baseSpec({ scenes: [{ index: 0, caption: "", seconds: 2, mediaUrl: null, mediaKind: null }], watermark: null });
+    const a = buildFfmpegArgs(spec, files({ scenePaths: [null], captionFiles: [null], watermarkPath: null }));
+    expect(a[a.indexOf("-filter_complex") + 1]).not.toContain("eq=contrast");
+  });
+
   it("rejects mismatched inputs and empty scene lists", () => {
     expect(() => buildFfmpegArgs(baseSpec(), files({ scenePaths: ["/only-one.jpg"] }))).toThrow(/match the scene count/);
     expect(() => buildFfmpegArgs(baseSpec({ scenes: [] }), files({ scenePaths: [], captionFiles: [] }))).toThrow(/no scenes/);

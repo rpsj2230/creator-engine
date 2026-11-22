@@ -61,9 +61,16 @@ export function buildFfmpegArgs(spec: RenderSpec, files: RenderFiles): string[] 
     }
     const idx = inputIndex++;
     const pre = `s${i}pre`;
-    filters.push(
-      `[${idx}:v]scale=${W}:${H}:force_original_aspect_ratio=increase,crop=${W}:${H},setsar=1,fps=${fps},format=yuv420p,trim=duration=${dur},setpts=PTS-STARTPTS[${pre}]`,
-    );
+    const hasMedia = Boolean(path) && kind !== null;
+    // Scale to cover and crop to the vertical frame.
+    const chain = [`scale=${W}:${H}:force_original_aspect_ratio=increase`, `crop=${W}:${H}`, `setsar=1`, `fps=${fps}`, `format=yuv420p`];
+    // Improve the owner's raw media: a subtle, consistent colour grade and a
+    // light sharpen. Skipped for solid branded backgrounds (nothing to grade).
+    if (hasMedia && spec.enhance !== false) {
+      chain.push("eq=contrast=1.06:saturation=1.12:brightness=0.02", "unsharp=5:5:0.4:5:5:0.0");
+    }
+    chain.push(`trim=duration=${dur}`, `setpts=PTS-STARTPTS`);
+    filters.push(`[${idx}:v]${chain.join(",")}[${pre}]`);
     const caption = files.captionFiles[i];
     if (caption) {
       const fontSize = Math.round(W * 0.05);

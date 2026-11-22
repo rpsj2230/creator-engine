@@ -157,7 +157,7 @@ Once a post has a voiceover (`render_status = 'voiced'`), the render worker asse
 
 FFmpeg is heavy and needs a real binary, so the render runs in GitHub Actions (`.github/workflows/render.yml`), not on Vercel. The worker (`scripts/render-worker.ts`, run with `tsx`) claims a post via `POST /api/render/claim`, downloads its assets through the cron-secret-protected `/api/render/asset/[id]`, runs FFmpeg, uploads the MP4 straight to storage (a presigned S3 PUT or a Supabase signed upload URL from the claim), and reports back to `/api/render/complete`. The FFmpeg command itself is a pure, tested function (`buildFfmpegArgs` in `src/lib/media/ffmpeg.ts`). All three routes require the same `CRON_SECRET` as the content worker; set `APP_URL` and `CRON_SECRET` as repository secrets.
 
-Per-scene media mapping uses the post's attached assets as-is; trimming/colour grading of clips and AI-generated images for scenes with no media are the next refinements.
+The owner's clips/images are improved rather than used raw: each is scaled/cropped to the vertical frame, trimmed to the scene length, and given a subtle, consistent colour grade and sharpen (the `enhance` flag, on by default). Solid branded backgrounds are left ungraded.
 
 Setup order for a new database: `0007` → ... → `0014`.
 
