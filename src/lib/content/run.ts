@@ -1,7 +1,7 @@
 import "server-only";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { runAgent } from "@/lib/ai/gateway";
-import { formatTarget, isRetryable, produceContent, type Brief, type CampaignBrief, type MediaItem } from "./produce";
+import { isRetryable, produceContent, type Brief, type CampaignBrief, type MediaItem } from "./produce";
 
 export type ProductionOutcome = { ok: boolean; message: string; retryable?: boolean };
 

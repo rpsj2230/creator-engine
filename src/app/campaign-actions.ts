@@ -156,7 +156,7 @@ export async function planCampaignPosts(formData: FormData) {
       proposed_date: dates[i],
       created_by: user.id,
     })),
-  );
+  ).select("id");
   if (error) go(path, "error", error.message);
   await supabase.from("ideas").update({ status: "used" }).in("id", pick.map((i) => i.id));
   await enqueue(supabase, brand.id, (planned ?? []).map((post) => post.id));
