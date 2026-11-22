@@ -31,7 +31,7 @@ export function buildSsml(script: string, opts: { locale: string; voice: string;
 
 // Which voice to use, by the post's language and the brand's voice settings.
 export function voiceFor(language: string, kit: { voice_locale: string; voice_name: string; hindi_voice_name: string }): { locale: string; voice: string } {
-  if (/hindi|हिन/i.test(language)) return { locale: "hi-IN", voice: kit.hindi_voice_name };
+  if (/hindi|[ऀ-ॿ]/i.test(language)) return { locale: "hi-IN", voice: kit.hindi_voice_name };
   return { locale: kit.voice_locale, voice: kit.voice_name };
 }
 

@@ -26,6 +26,7 @@ export function wavToMp3Args(inWav: string, outMp3: string): string[] {
 // model when one is configured; everything else uses the English model. Returns
 // null when no suitable model is available, so the caller can report it clearly.
 export function piperModelFor(language: string, models: { en: string | null; hi: string | null }): string | null {
-  if (/hindi|हिन/i.test(language)) return models.hi || null;
+  // Match the word "hindi" or any Devanagari text (covers हिंदी and हिन्दी).
+  if (/hindi|[ऀ-ॿ]/i.test(language)) return models.hi || null;
   return models.en || null;
 }
