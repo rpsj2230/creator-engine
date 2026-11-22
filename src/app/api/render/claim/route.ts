@@ -1,0 +1,109 @@
+import { NextResponse, type NextRequest } from "next/server";
+import { cronAuthorized } from "@/lib/cron-auth";
+import { adminConfigured, createAdminClient } from "@/lib/supabase/admin";
+import { prepareGeneratedUpload } from "@/lib/storage";
+import { FRAME_SIZES, type WatermarkPosition } from "@/lib/brand-kit/overlay";
+import type { RenderJob } from "@/lib/media/render-job";
+
+export const maxDuration = 60;
+
+type ScenePlanRow = { caption?: string; seconds?: number };
+
+// The render worker calls this to claim the next post that has a voiceover but
+// no assembled video. It atomically marks the post "rendering" and returns a
+// self-contained job: the scene plan, brand colours and watermark, the audio
+// asset id, and a direct upload destination for the finished MP4.
+export async function POST(request: NextRequest) {
+  if (!cronAuthorized(request)) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  if (!adminConfigured()) return NextResponse.json({ error: "SUPABASE_SECRET_KEY is not set" }, { status: 503 });
+  const admin = createAdminClient();
+
+  const { data: candidate } = await admin
+    .from("content_items")
+    .select("id, brand_id, title, voiceover_asset_id, scene_plan")
+    .eq("render_status", "voiced")
+    .not("voiceover_asset_id", "is", null)
+    .order("updated_at", { ascending: true })
+    .limit(1)
+    .maybeSingle();
+  if (!candidate) return NextResponse.json({ empty: true });
+
+  // Claim it only if it is still "voiced", so two workers never take the same post.
+  const { data: claimed } = await admin
+    .from("content_items")
+    .update({ render_status: "rendering", render_error: null })
+    .eq("id", candidate.id)
+    .eq("render_status", "voiced")
+    .select("id")
+    .maybeSingle();
+  if (!claimed) return NextResponse.json({ empty: true });
+
+  const fail = async (message: string) => {
+    await admin.from("content_items").update({ render_status: "failed", render_error: message.slice(0, 500) }).eq("id", candidate.id);
+    return NextResponse.json({ error: message }, { status: 200 });
+  };
+
+  const scenePlan = (Array.isArray(candidate.scene_plan) ? candidate.scene_plan : []) as ScenePlanRow[];
+  if (scenePlan.length === 0) return fail("No scene plan to render. Regenerate the voiceover first.");
+
+  const { data: kit } = await admin.from("brand_kits").select("*").eq("brand_id", candidate.brand_id).maybeSingle();
+
+  // The owner's clips/images attached to this post become the scene visuals,
+  // in order; scenes beyond the media list cycle back through it, and if there
+  // is no media the scenes render as branded caption cards.
+  type AssetJoin = { sort_order: number; media_assets: { id: string; kind: string } | { id: string; kind: string }[] | null };
+  const { data: assetRows } = await admin
+    .from("content_assets")
+    .select("sort_order, media_assets!inner(id, kind)")
+    .eq("content_id", candidate.id)
+    .in("media_assets.kind", ["image", "video"])
+    .order("sort_order", { ascending: true });
+  const media = ((assetRows ?? []) as AssetJoin[])
+    .map((row) => {
+      const m = Array.isArray(row.media_assets) ? row.media_assets[0] : row.media_assets;
+      return m && (m.kind === "image" || m.kind === "video") ? { id: m.id, kind: m.kind as "image" | "video" } : null;
+    })
+    .filter((m): m is { id: string; kind: "image" | "video" } => m !== null);
+
+  let output;
+  try {
+    output = await prepareGeneratedUpload(admin, candidate.brand_id, `video-${candidate.id}.mp4`, "video/mp4");
+  } catch (error) {
+    return fail(error instanceof Error ? error.message : "Could not prepare the upload destination.");
+  }
+
+  const job: RenderJob = {
+    contentId: candidate.id,
+    brandId: candidate.brand_id,
+    frame: FRAME_SIZES.vertical,
+    fps: 30,
+    colors: {
+      background: kit?.background_color ?? "#04050c",
+      accent: kit?.accent_color ?? "#38bdf8",
+      text: kit?.text_color ?? "#ffffff",
+    },
+    headingFont: kit?.heading_font ?? "Inter",
+    audioAssetId: candidate.voiceover_asset_id as string,
+    watermark:
+      kit?.watermark_enabled && kit?.watermark_asset_id
+        ? {
+            assetId: kit.watermark_asset_id as string,
+            position: kit.watermark_position as WatermarkPosition,
+            opacity: Number(kit.watermark_opacity),
+            scale: Number(kit.watermark_scale),
+            margin: Number(kit.watermark_margin),
+          }
+        : null,
+    scenes: scenePlan.map((s, i) => {
+      const asset = media.length > 0 ? media[i % media.length] : null;
+      return {
+        caption: typeof s.caption === "string" ? s.caption : "",
+        seconds: Number(s.seconds) > 0 ? Number(s.seconds) : 3,
+        mediaAssetId: asset?.id ?? null,
+        mediaKind: asset?.kind ?? null,
+      };
+    }),
+    output,
+  };
+  return NextResponse.json({ job });
+}

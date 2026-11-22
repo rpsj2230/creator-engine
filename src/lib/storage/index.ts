@@ -283,3 +283,68 @@ export async function uploadGenerated(
   if (error || !data) throw new Error(error?.message ?? "Could not record the generated file.");
   return data.id;
 }
+
+// An upload destination for a file produced by an external worker (the video
+// renderer), so the worker can PUT the bytes directly instead of posting them
+// through the app (which has a small request-body limit). Prefers an
+// S3-compatible target; otherwise a Supabase signed upload URL. Drive/Box are
+// skipped here because they need the size or a chunked session up front.
+export type GeneratedUploadTarget = {
+  method: "PUT";
+  url: string;
+  headers: Record<string, string>;
+  storage_path: string;
+  storage_target_id: string | null;
+};
+
+export async function prepareGeneratedUpload(
+  supabase: SupabaseClient,
+  brandId: string,
+  name: string,
+  mime: string,
+): Promise<GeneratedUploadTarget> {
+  const key = objectKey(brandId, name, mime, crypto.randomUUID());
+  const targets = await loadTargets(supabase, brandId);
+  const used = await usageByTarget(supabase, brandId);
+  const s3 = targets.find(
+    (t) => t.enabled && t.provider !== "google_drive" && t.provider !== "box" && Number(t.capacity_bytes) - (used.get(t.id) ?? 0) > 0,
+  );
+  if (s3) {
+    const url = await presignUpload(await credentialsFor(s3), key, mime);
+    return { method: "PUT", url, headers: { "Content-Type": mime }, storage_path: key, storage_target_id: s3.id };
+  }
+
+  const { data, error } = await supabase.storage.from("media").createSignedUploadUrl(key);
+  if (error || !data) throw new Error(error?.message ?? "Could not create an upload URL.");
+  const base = process.env.NEXT_PUBLIC_SUPABASE_URL;
+  const signed = data.signedUrl.startsWith("http")
+    ? data.signedUrl
+    : `${base?.replace(/\/$/, "")}/storage/v1${data.signedUrl.startsWith("/") ? "" : "/"}${data.signedUrl}`;
+  if (!base && !data.signedUrl.startsWith("http")) throw new Error("NEXT_PUBLIC_SUPABASE_URL is not set.");
+  return { method: "PUT", url: signed, headers: { "Content-Type": mime, "x-upsert": "true" }, storage_path: key, storage_target_id: null };
+}
+
+// Records a media asset for a file a worker uploaded with prepareGeneratedUpload.
+export async function registerGeneratedAsset(
+  supabase: SupabaseClient,
+  brandId: string,
+  asset: { storage_path: string; storage_target_id: string | null; external_id?: string | null; name: string; mime: string; size: number; uploadedBy?: string | null },
+): Promise<string> {
+  const { data, error } = await supabase
+    .from("media_assets")
+    .insert({
+      brand_id: brandId,
+      kind: kindFromMime(asset.mime),
+      title: asset.name,
+      storage_path: asset.storage_path,
+      storage_target_id: asset.storage_target_id,
+      external_id: asset.external_id ?? null,
+      mime_type: asset.mime,
+      size_bytes: asset.size,
+      uploaded_by: asset.uploadedBy ?? null,
+    })
+    .select("id")
+    .single();
+  if (error || !data) throw new Error(error?.message ?? "Could not record the file.");
+  return data.id;
+}

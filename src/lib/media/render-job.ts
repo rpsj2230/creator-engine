@@ -1,0 +1,34 @@
+import type { WatermarkPosition } from "@/lib/brand-kit/overlay";
+
+// The job the render worker claims and executes. It carries asset *ids* (the
+// worker fetches their bytes through the authenticated /api/render/asset route)
+// and a direct upload destination for the finished MP4 — no secrets, no
+// provider details. Pure types, shared by the claim route and the worker.
+
+export type RenderJobScene = {
+  caption: string;
+  seconds: number;
+  mediaAssetId: string | null;
+  mediaKind: "image" | "video" | null;
+};
+
+export type RenderOutputTarget = {
+  method: "PUT";
+  url: string;
+  headers: Record<string, string>;
+  storage_path: string;
+  storage_target_id: string | null;
+};
+
+export type RenderJob = {
+  contentId: string;
+  brandId: string;
+  frame: { width: number; height: number };
+  fps: number;
+  colors: { background: string; accent: string; text: string };
+  headingFont: string;
+  audioAssetId: string;
+  watermark: { assetId: string; position: WatermarkPosition; opacity: number; scale: number; margin: number } | null;
+  scenes: RenderJobScene[];
+  output: RenderOutputTarget;
+};

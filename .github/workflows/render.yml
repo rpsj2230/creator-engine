@@ -1,0 +1,35 @@
+name: video-renderer
+
+# Assembles pending posts into vertical MP4s with FFmpeg. Posts reach this stage
+# once their voiceover is ready. Uses the same two repository secrets as the
+# content worker: APP_URL and CRON_SECRET.
+on:
+  schedule:
+    - cron: "7,27,47 * * * *" # three times an hour, offset from the content worker
+  workflow_dispatch:
+
+concurrency:
+  group: video-renderer
+  cancel-in-progress: false
+
+jobs:
+  render:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+      - name: Install dependencies
+        run: npm ci
+      - name: Install FFmpeg and a font
+        run: sudo apt-get update && sudo apt-get install -y ffmpeg fonts-dejavu-core
+      - name: Render pending videos
+        env:
+          APP_URL: ${{ secrets.APP_URL }}
+          CRON_SECRET: ${{ secrets.CRON_SECRET }}
+          RENDER_FONT: /usr/share/fonts/truetype/dejavu/DejaVuSans.ttf
+          RENDER_MAX_JOBS: "4"
+        run: npx tsx scripts/render-worker.ts

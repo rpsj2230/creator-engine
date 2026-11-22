@@ -274,6 +274,34 @@ export async function generateVoiceoverAction(formData: FormData) {
   go(path, result.ok ? "notice" : "error", result.ok ? `Voiceover ready (about ${Math.round(result.seconds)} seconds).` : result.error);
 }
 
+// Queues the post for video assembly by the render worker. The post must have a
+// voiceover; setting render_status back to "voiced" makes the worker pick it up.
+export async function renderVideoAction(formData: FormData) {
+  const id = String(formData.get("id"));
+  const path = `/content/${id}`;
+  const brand = await getActiveBrand();
+  if (brand.role !== "owner") go(path, "error", "Only the brand owner can create the video.");
+  const supabase = await createClient();
+  const { data: item } = await supabase
+    .from("content_items")
+    .select("id, voiceover_asset_id, status, render_status")
+    .eq("id", id)
+    .eq("brand_id", brand.id)
+    .maybeSingle();
+  if (!item) go(path, "error", "Content not found.");
+  if (!item.voiceover_asset_id) go(path, "error", "Generate the voiceover first, then create the video.");
+  if (item.status === "published") go(path, "error", "Published content is not re-rendered.");
+  if (item.render_status === "rendering") go(path, "error", "A video is already being rendered for this post.");
+  const { error } = await supabase
+    .from("content_items")
+    .update({ render_status: "voiced", render_error: null })
+    .eq("id", id)
+    .eq("brand_id", brand.id);
+  if (error) go(path, "error", error.message);
+  revalidatePath(path);
+  go(path, "notice", "Queued for video assembly. The renderer runs a few times an hour; you will be notified when the video is ready.");
+}
+
 // "Recreate with feedback": stores the owner's note and re-queues writing.
 export async function recreateWithFeedback(formData: FormData) {
   const id = String(formData.get("id"));

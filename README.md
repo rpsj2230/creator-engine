@@ -144,7 +144,13 @@ Each post's script is narrated with neural voices (English primary, Hindi too), 
 
 **Engines and fallback** (`src/lib/media/tts.ts`): Azure AI Speech (the Free F0 tier) is the primary engine for quality. A free fallback — Microsoft Edge's "Read Aloud" neural voices (`src/lib/media/edge-tts.ts`), the same voice ids, with no key, account or card — stands in automatically when Azure is not configured, is rate-limited (the monthly cap), or fails. The owner sees which engine produced each clip. So voiceovers work at $0 out of the box, and get Azure quality once its key is set. Set `AZURE_SPEECH_KEY` and `AZURE_SPEECH_REGION` in Vercel to use Azure; set `DISABLE_FREE_TTS=1` to run Azure-only. The Edge endpoint is unofficial, so it is used only behind Azure; a fully offline Piper engine in the GitHub Actions worker is the planned deeper fallback. Scene planning, the speaking script (SSML), engine selection and the render spec are pure, tested functions.
 
-Video assembly from scenes, clips, captions and the watermark is the next stage, run in the GitHub Actions worker.
+## Video assembly
+
+Once a post has a voiceover (`render_status = 'voiced'`), the render worker assembles a vertical 9:16 MP4: each scene's clip or image is scaled to cover and cropped to frame, the caption is burned in, scenes are concatenated, the brand watermark is overlaid, and the voiceover is muxed in. The owner's attached clips/images become the scene visuals in order (cycling); scenes without media render as branded caption cards. The finished video appears on the post page for review before approval, with a **Create video** / **Re-render video** button.
+
+FFmpeg is heavy and needs a real binary, so the render runs in GitHub Actions (`.github/workflows/render.yml`), not on Vercel. The worker (`scripts/render-worker.ts`, run with `tsx`) claims a post via `POST /api/render/claim`, downloads its assets through the cron-secret-protected `/api/render/asset/[id]`, runs FFmpeg, uploads the MP4 straight to storage (a presigned S3 PUT or a Supabase signed upload URL from the claim), and reports back to `/api/render/complete`. The FFmpeg command itself is a pure, tested function (`buildFfmpegArgs` in `src/lib/media/ffmpeg.ts`). All three routes require the same `CRON_SECRET` as the content worker; set `APP_URL` and `CRON_SECRET` as repository secrets.
+
+Per-scene media mapping uses the post's attached assets as-is; trimming/colour grading of clips and AI-generated images for scenes with no media are the next refinements.
 
 Setup order for a new database: `0007` → ... → `0014`.
 

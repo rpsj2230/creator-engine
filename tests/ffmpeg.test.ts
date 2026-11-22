@@ -1,0 +1,89 @@
+import { describe, expect, it } from "vitest";
+import { buildFfmpegArgs, ffColor, type RenderFiles } from "@/lib/media/ffmpeg";
+import type { RenderSpec } from "@/lib/media/render-spec";
+
+const baseSpec = (over: Partial<RenderSpec> = {}): RenderSpec => ({
+  width: 1080,
+  height: 1920,
+  fps: 30,
+  backgroundColor: "#04050c",
+  accentColor: "#38bdf8",
+  textColor: "#ffffff",
+  headingFont: "Inter",
+  audioUrl: "audio",
+  musicUrl: null,
+  watermark: { url: "wm", position: "bottom_right", opacity: 0.85, scale: 0.14, margin: 0.04 },
+  scenes: [
+    { index: 0, caption: "Hook line", seconds: 3, mediaUrl: "a", mediaKind: "image" },
+    { index: 1, caption: "Second", seconds: 4, mediaUrl: "b", mediaKind: "video" },
+  ],
+  ...over,
+});
+
+const files = (over: Partial<RenderFiles> = {}): RenderFiles => ({
+  scenePaths: ["/t/a.jpg", "/t/b.mp4"],
+  captionFiles: ["/t/c0.txt", "/t/c1.txt"],
+  audioPath: "/t/voice.mp3",
+  watermarkPath: "/t/wm.png",
+  fontPath: "/t/font.ttf",
+  outPath: "/t/out.mp4",
+  ...over,
+});
+
+describe("ffColor", () => {
+  it("maps #RRGGBB to FFmpeg 0xRRGGBB and rejects junk", () => {
+    expect(ffColor("#38bdf8")).toBe("0x38bdf8");
+    expect(ffColor("not-a-color")).toBe("0x000000");
+  });
+});
+
+describe("buildFfmpegArgs", () => {
+  it("produces a valid-looking two-scene graph with audio and watermark", () => {
+    const args = buildFfmpegArgs(baseSpec(), files());
+    const joined = args.join(" ");
+    const graph = args[args.indexOf("-filter_complex") + 1];
+
+    // Image scene loops; video scene is duration-limited.
+    expect(joined).toContain("-loop 1 -t 3 -i /t/a.jpg");
+    expect(joined).toContain("-t 4 -i /t/b.mp4");
+    // Both scenes scaled/cropped to the frame and concatenated.
+    expect(graph).toContain("scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920");
+    expect(graph).toContain("concat=n=2:v=1:a=0[vcat]");
+    // Captions burned from files, colors converted.
+    expect(graph).toContain("textfile='/t/c0.txt'");
+    expect(graph).toContain("fontcolor=0xffffff");
+    // Watermark overlaid bottom-right with opacity.
+    expect(graph).toContain("colorchannelmixer=aa=0.85");
+    expect(graph).toContain("overlay=main_w-overlay_w-43:main_h-overlay_h-43:format=auto[vout]");
+    // Final mapping: composited video + the voiceover (input index 2).
+    expect(joined).toContain("-map [vout]");
+    expect(joined).toContain("-map 2:a");
+    expect(joined).toContain("-shortest");
+    expect(args[0]).toBe("-y");
+    expect(args[args.length - 1]).toBe("/t/out.mp4");
+  });
+
+  it("uses a branded background input when a scene has no media", () => {
+    const spec = baseSpec({
+      scenes: [{ index: 0, caption: "", seconds: 2, mediaUrl: null, mediaKind: null }],
+      watermark: null,
+    });
+    const args = buildFfmpegArgs(spec, files({ scenePaths: [null], captionFiles: [null], watermarkPath: null }));
+    const joined = args.join(" ");
+    expect(joined).toContain("-f lavfi -t 2 -i color=c=0x04050c:s=1080x1920:r=30");
+    // No caption → a passthrough; no watermark → map the concatenated stream.
+    expect(args[args.indexOf("-filter_complex") + 1]).toContain("null[v0]");
+    expect(joined).toContain("-map [vcat]");
+    expect(joined).toContain("-map 1:a");
+  });
+
+  it("places the watermark per position", () => {
+    const tl = buildFfmpegArgs(baseSpec({ watermark: { url: "w", position: "top_left", opacity: 0.5, scale: 0.1, margin: 0.05 } }), files());
+    expect(tl.join(" ")).toContain("overlay=54:54:format=auto");
+  });
+
+  it("rejects mismatched inputs and empty scene lists", () => {
+    expect(() => buildFfmpegArgs(baseSpec(), files({ scenePaths: ["/only-one.jpg"] }))).toThrow(/match the scene count/);
+    expect(() => buildFfmpegArgs(baseSpec({ scenes: [] }), files({ scenePaths: [], captionFiles: [] }))).toThrow(/no scenes/);
+  });
+});

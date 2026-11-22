@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { approveContent, deleteContent, generateContent, generateVoiceoverAction, recreateWithFeedback, rejectContent, reopenContent, saveContent } from "@/app/content-actions";
+import { approveContent, deleteContent, generateContent, generateVoiceoverAction, recreateWithFeedback, rejectContent, renderVideoAction, reopenContent, saveContent } from "@/app/content-actions";
 import { Flash, type FlashParams } from "@/components/flash";
 import { canEdit, getActiveBrand } from "@/lib/brand";
 import { FORMAT_LABEL, PLATFORMS, STATUS_LABEL, STATUS_TONE } from "@/lib/content/labels";
@@ -207,6 +207,19 @@ export default async function ContentItemPage({ params, searchParams }: { params
           </div>
           {item.render_error && <p className="mb-3 rounded-lg border border-danger px-3 py-2 text-sm text-danger">{item.render_error}</p>}
 
+          {item.render_status === "ready" && item.video_asset_id && (
+            <div className="mb-3">
+              <video
+                controls
+                preload="none"
+                playsInline
+                className="mx-auto max-h-[70vh] w-auto rounded-lg border border-border bg-black"
+                src={`/api/media/${item.video_asset_id}`}
+              />
+              <p className="hint mt-1">Final 9:16 video with captions, watermark and voiceover. Approve the post to use it.</p>
+            </div>
+          )}
+
           {item.voiceover_asset_id ? (
             <div className="mb-3">
               <audio controls preload="none" className="w-full" src={`/api/media/${item.voiceover_asset_id}`} />
@@ -236,9 +249,25 @@ export default async function ContentItemPage({ params, searchParams }: { params
                 <input type="hidden" name="id" value={id} />
                 <button className="btn-secondary">{item.voiceover_asset_id ? "Regenerate voiceover" : "Generate voiceover"}</button>
               </form>
+              {item.voiceover_asset_id && (
+                <form action={renderVideoAction}>
+                  <input type="hidden" name="id" value={id} />
+                  <button className="btn-secondary" disabled={item.render_status === "rendering"}>
+                    {item.render_status === "rendering"
+                      ? "Rendering…"
+                      : item.video_asset_id
+                        ? "Re-render video"
+                        : "Create video"}
+                  </button>
+                </form>
+              )}
             </div>
           )}
-          <p className="hint mt-3">To change the words, edit the script above and save, then regenerate the voiceover. Video assembly (your clips, captions, watermark) is added in the next build stage.</p>
+          <p className="hint mt-3">
+            To change the words, edit the script above and save, then regenerate the voiceover. Create the video to assemble
+            captions, your watermark and the voiceover into a 9:16 MP4 — it renders in the background and you are notified when
+            it is ready.
+          </p>
         </section>
       )}
 
