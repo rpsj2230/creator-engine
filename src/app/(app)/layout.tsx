@@ -1,20 +1,11 @@
 import Link from "next/link";
-import { signOut, switchBrand } from "@/app/actions";
-import { getBrands, getUser } from "@/lib/brand";
 import { cookies } from "next/headers";
-import { ACTIVE_BRAND_COOKIE } from "@/lib/brand";
+import { Bell, Plus } from "lucide-react";
+import { signOut, switchBrand } from "@/app/actions";
+import { ACTIVE_BRAND_COOKIE, getBrands, getUser } from "@/lib/brand";
 import { createClient } from "@/lib/supabase/server";
-
-const NAV = [
-  { href: "/", label: "Dashboard" },
-  { href: "/discovery", label: "Brand Discovery" },
-  { href: "/brain", label: "Brand Brain" },
-  { href: "/research", label: "Research" },
-  { href: "/content", label: "Content" },
-  { href: "/ai", label: "AI Gateway" },
-  { href: "/notifications", label: "Notifications" },
-  { href: "/settings", label: "Settings" },
-];
+import { SidebarNav } from "@/components/shell/nav";
+import { MobileNav } from "@/components/shell/mobile-nav";
 
 export default async function AppLayout({ children }: { children: React.ReactNode }) {
   const user = await getUser();
@@ -33,44 +24,79 @@ export default async function AppLayout({ children }: { children: React.ReactNod
     unread = count ?? 0;
   }
 
+  const brandSwitcher =
+    brands.length > 0 ? (
+      <form action={switchBrand} className="flex items-center gap-2">
+        <label htmlFor="brand_id" className="sr-only">Active brand</label>
+        <select id="brand_id" name="brand_id" defaultValue={active?.id} className="input h-9 w-auto max-w-44 py-1.5">
+          {brands.map((b) => (
+            <option key={b.id} value={b.id}>{b.name}</option>
+          ))}
+        </select>
+        <button className="btn-secondary min-h-9 px-3">Switch</button>
+      </form>
+    ) : null;
+
+  const signOutButton = (
+    <form action={signOut}>
+      <button className="btn-secondary min-h-9 px-3" title={user.email ?? undefined}>Sign out</button>
+    </form>
+  );
+
+  // First run: no brand yet. Show a minimal shell around the new-brand form.
+  if (!active) {
+    return (
+      <div className="min-h-screen">
+        <header className="flex items-center justify-between border-b border-border bg-surface px-4 py-3">
+          <span className="flex items-center gap-2 font-bold">
+            <span className="logo h-6" aria-hidden="true" />
+            Creator Engine
+          </span>
+          {signOutButton}
+        </header>
+        <main className="mx-auto max-w-2xl px-4 py-8">{children}</main>
+      </div>
+    );
+  }
+
   return (
-    <div className="mx-auto max-w-5xl px-4 pb-16">
-      <header className="flex flex-wrap items-center justify-between gap-3 py-4">
-        <Link href="/" className="flex items-center gap-2 text-lg font-bold">
-          <span className="logo h-7" aria-hidden="true" />
+    <div className="flex min-h-screen">
+      <aside className="hidden w-60 shrink-0 flex-col border-r border-border bg-surface md:flex">
+        <Link href="/" className="flex h-14 items-center gap-2 border-b border-border px-5 text-base font-bold">
+          <span className="logo h-6" aria-hidden="true" />
           Creator Engine
         </Link>
-        <div className="flex flex-wrap items-center gap-2">
-          {brands.length > 0 && (
-            <form action={switchBrand} className="flex items-center gap-2">
-              <label htmlFor="brand_id" className="sr-only">Active brand</label>
-              <select id="brand_id" name="brand_id" defaultValue={active?.id} className="input w-auto">
-                {brands.map((b) => (
-                  <option key={b.id} value={b.id}>{b.name}</option>
-                ))}
-              </select>
-              <button className="btn-secondary">Switch</button>
-            </form>
-          )}
-          <Link href="/brands/new" className="btn-secondary">New brand</Link>
-          <form action={signOut}>
-            <button className="btn-secondary" title={user.email ?? undefined}>Sign out</button>
-          </form>
+        <div className="flex-1 overflow-y-auto p-3">
+          <SidebarNav unread={unread} />
         </div>
-      </header>
-      {active && (
-        <nav className="mb-6 flex gap-1 overflow-x-auto border-b border-border" aria-label="Main">
-          {NAV.map((item) => (
-            <Link key={item.href} href={item.href} className="whitespace-nowrap px-3 py-2 text-sm font-medium text-muted hover:text-text">
-              {item.label}
-              {item.href === "/notifications" && unread > 0 && (
-                <span className="ml-1 rounded-full bg-accent px-1.5 py-0.5 text-xs text-accent-text">{unread}</span>
+        <div className="border-t border-border p-3">
+          <Link href="/brands/new" className="btn-secondary w-full justify-start min-h-9 px-3">
+            <Plus className="h-4 w-4" /> New brand
+          </Link>
+          <p className="mt-3 truncate px-1 text-xs text-muted" title={user.email ?? undefined}>{user.email}</p>
+        </div>
+      </aside>
+
+      <div className="flex min-w-0 flex-1 flex-col">
+        <header className="sticky top-0 z-20 flex h-14 items-center gap-3 border-b border-border bg-surface/85 px-4 backdrop-blur">
+          <MobileNav unread={unread} />
+          {brandSwitcher}
+          <div className="ml-auto flex items-center gap-2">
+            <Link href="/notifications" className="btn-secondary relative min-h-9 px-2.5" aria-label={`Notifications${unread > 0 ? `, ${unread} unread` : ""}`}>
+              <Bell className="h-[18px] w-[18px]" />
+              {unread > 0 && (
+                <span className="absolute -right-1 -top-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-accent px-1 text-[10px] font-semibold text-accent-text">
+                  {unread}
+                </span>
               )}
             </Link>
-          ))}
-        </nav>
-      )}
-      <main>{children}</main>
+            {signOutButton}
+          </div>
+        </header>
+        <main className="flex-1 px-4 py-6 md:px-8">
+          <div className="mx-auto max-w-5xl">{children}</div>
+        </main>
+      </div>
     </div>
   );
 }
