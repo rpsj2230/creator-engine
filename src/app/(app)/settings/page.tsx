@@ -1,9 +1,9 @@
 import type { Metadata } from "next";
 import { headers } from "next/headers";
-import { saveAppUrl } from "@/app/settings-actions";
+import { saveAppUrl, updateBrandSettings } from "@/app/settings-actions";
 import { Flash, type FlashParams } from "@/components/flash";
 import { UseCurrentAddress } from "@/components/use-current-address";
-import { getBrands } from "@/lib/brand";
+import { getActiveBrand, getBrands } from "@/lib/brand";
 import { createClient } from "@/lib/supabase/server";
 
 export const metadata: Metadata = { title: "Settings" };
@@ -11,6 +11,7 @@ export const metadata: Metadata = { title: "Settings" };
 export default async function SettingsPage({ searchParams }: { searchParams: FlashParams }) {
   const flash = await searchParams;
   const brands = await getBrands();
+  const active = await getActiveBrand();
   const isOwner = brands.some((b) => b.role === "owner");
   const supabase = await createClient();
   const { data, error } = await supabase.from("app_settings").select("app_url").maybeSingle();
@@ -23,6 +24,43 @@ export default async function SettingsPage({ searchParams }: { searchParams: Fla
     <div className="max-w-3xl">
       <h1 className="mb-4 text-2xl font-bold">Settings</h1>
       <Flash {...flash} />
+      <section className="card mb-6">
+        <h2 className="mb-3 text-lg font-semibold">Brand: {active.name}</h2>
+        <form action={updateBrandSettings} className="space-y-4">
+          <fieldset disabled={active.role !== "owner"} className="space-y-4">
+            <div>
+              <label className="label" htmlFor="brand_name">Name</label>
+              <input className="input" id="brand_name" name="name" defaultValue={active.name} required minLength={2} maxLength={80} />
+            </div>
+            <div className="grid gap-3 sm:grid-cols-2">
+              <div>
+                <label className="label" htmlFor="primary_language">Primary language</label>
+                <select className="input" id="primary_language" name="primary_language" defaultValue={active.primary_language}>
+                  {["English", "Hindi", "Hinglish"].map((l) => (
+                    <option key={l} value={l}>{l}</option>
+                  ))}
+                </select>
+                <p className="hint mt-1">New posts default to this language, and the Hindi voice is used when it is Hindi.</p>
+              </div>
+              <div>
+                <label className="label" htmlFor="timezone">Time zone</label>
+                <input className="input" id="timezone" name="timezone" defaultValue={active.timezone} maxLength={64} />
+              </div>
+            </div>
+            <fieldset>
+              <legend className="label">Languages used</legend>
+              <div className="flex flex-wrap gap-4">
+                {["English", "Hindi", "Hinglish"].map((l) => (
+                  <label key={l} className="flex items-center gap-2 text-sm">
+                    <input type="checkbox" name="languages" value={l} defaultChecked={active.languages.includes(l)} /> {l}
+                  </label>
+                ))}
+              </div>
+            </fieldset>
+            {active.role === "owner" && <button className="btn">Save brand settings</button>}
+          </fieldset>
+        </form>
+      </section>
       <section className="card">
         <div className="mb-2 flex items-center justify-between gap-2">
           <h2 className="text-lg font-semibold">This app&apos;s web address</h2>
