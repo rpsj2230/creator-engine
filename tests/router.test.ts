@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { estimateCostUsd, guessFamily, planRoute } from "@/lib/ai/router";
+import { estimateCostUsd, guessFamily, planAgentRoute, planRoute } from "@/lib/ai/router";
 import type { Model, Provider } from "@/lib/ai/types";
 
 const provider = (over: Partial<Provider>): Provider => ({
@@ -91,6 +91,49 @@ describe("planRoute", () => {
   it("does not send personal knowledge to providers that are not cleared for it", () => {
     const plan = planRoute([provider({ allow_personal_data: false })], [model({})], {}, { ...base, containsPersonalData: true });
     expect(plan.candidates).toHaveLength(0);
+  });
+});
+
+describe("planAgentRoute", () => {
+  const providers = [
+    provider({ id: "a", name: "A", priority: 50 }),
+    provider({ id: "b", name: "B", priority: 1 }),
+  ];
+  const models = [
+    model({ id: "m1", provider_id: "a", model_id: "alpha", family: "google", tier: "fast" }),
+    model({ id: "m2", provider_id: "b", model_id: "bravo", family: "meta", tier: "strong" }),
+    model({ id: "m3", provider_id: "a", model_id: "charlie", family: "qwen", tier: "strong" }),
+  ];
+  const req = { remainingBudgetUsd: 0 as number };
+
+  it("tries models in the exact order given, ignoring tier and provider priority", () => {
+    const plan = planAgentRoute(providers, models, {}, ["m1", "m2", "m3"], req);
+    expect(plan.candidates.map((c) => c.model.model_id)).toEqual(["alpha", "bravo", "charlie"]);
+    expect(plan.candidates.every((c) => !c.degraded)).toBe(true);
+  });
+
+  it("skips an unknown or disabled model but keeps the rest of the chain", () => {
+    const withOff = [...models, model({ id: "m4", provider_id: "b", model_id: "delta", enabled: false })];
+    const plan = planAgentRoute(providers, withOff, {}, ["missing", "m4", "m2"], req);
+    expect(plan.candidates.map((c) => c.model.model_id)).toEqual(["bravo"]);
+    expect(plan.skipped).toHaveLength(2);
+  });
+
+  it("skips a model whose provider is over quota", () => {
+    const plan = planAgentRoute(providers, models, { a: { lastMinute: 0, today: 100 } }, ["m1", "m2"], req);
+    expect(plan.candidates.map((c) => c.model.model_id)).toEqual(["bravo"]);
+    expect(plan.skipped[0].reason).toBe("daily request quota used");
+  });
+
+  it("excludes models of the family under review", () => {
+    const plan = planAgentRoute(providers, models, {}, ["m1", "m2", "m3"], { ...req, excludeFamilies: ["Meta"] });
+    expect(plan.candidates.map((c) => c.model.family)).toEqual(["google", "qwen"]);
+  });
+
+  it("blocks paid models when no budget remains and allows them when it does", () => {
+    const paid = [model({ id: "p", provider_id: "a", model_id: "paid", input_cost_per_mtok: 1, output_cost_per_mtok: 4 })];
+    expect(planAgentRoute(providers, paid, {}, ["p"], req).candidates).toHaveLength(0);
+    expect(planAgentRoute(providers, paid, {}, ["p"], { ...req, remainingBudgetUsd: 5 }).candidates).toHaveLength(1);
   });
 });
 

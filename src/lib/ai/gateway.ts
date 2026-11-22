@@ -3,7 +3,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { ContextIncompleteError, loadBrandContext } from "./context";
 import { chat, listModels, ProviderError } from "./openai-compatible";
-import { estimateCostUsd, guessFamily, guessTier, isFreeChatModel, isStrongFreeModel, planRoute, type Skipped } from "./router";
+import { estimateCostUsd, guessFamily, guessTier, isFreeChatModel, isStrongFreeModel, planAgentRoute, planRoute, type Skipped } from "./router";
 import type { Agent, ChatMessage, Model, Provider, ProviderUsage } from "./types";
 
 export type GatewayResult =
@@ -121,15 +121,35 @@ export async function runAgent(request: AgentRequest): Promise<GatewayResult> {
 
   const { providers, models, usage } = await loadRouting(admin, request.ownerId);
   const remaining = Number(brand.ai_monthly_budget_usd) - (await monthSpend(admin, request.brandId));
-  const plan = planRoute(providers, models, usage, {
-    tier: agent.tier,
-    excludeFamilies: request.excludeFamilies,
-    containsPersonalData: context.containsPersonalData,
-    remainingBudgetUsd: remaining,
-    allowDegraded: request.allowDegraded,
-  });
+  // A brand can pin an explicit, ordered list of models to an agent (a default
+  // plus up to nine fallbacks, across any provider). When set, that list wins
+  // over tier-based routing. The query is tolerant of the table not yet being
+  // migrated: a missing table yields no rows, so routing falls back to tiers.
+  const { data: routeRows } = await admin
+    .from("agent_routes")
+    .select("model_id, position")
+    .eq("brand_id", request.brandId)
+    .eq("agent_key", agent.key)
+    .order("position", { ascending: true });
+  const orderedModelIds = (routeRows ?? []).map((row) => row.model_id as string);
+  const usingRoute = orderedModelIds.length > 0;
+  const plan = usingRoute
+    ? planAgentRoute(providers, models, usage, orderedModelIds, {
+        excludeFamilies: request.excludeFamilies,
+        containsPersonalData: context.containsPersonalData,
+        remainingBudgetUsd: remaining,
+      })
+    : planRoute(providers, models, usage, {
+        tier: agent.tier,
+        excludeFamilies: request.excludeFamilies,
+        containsPersonalData: context.containsPersonalData,
+        remainingBudgetUsd: remaining,
+        allowDegraded: request.allowDegraded,
+      });
   if (plan.candidates.length === 0) {
-    const detail = `No ${agent.tier} model is available right now for ${agent.name}.`;
+    const detail = usingRoute
+      ? `None of the models pinned to ${agent.name} are available right now.`
+      : `No ${agent.tier} model is available right now for ${agent.name}.`;
     await notify(admin, request.brandId, "AI work waiting: no model available", detail, "warning");
     return fail("no_model_available", detail, plan.skipped);
   }
@@ -139,8 +159,9 @@ export async function runAgent(request: AgentRequest): Promise<GatewayResult> {
     { role: "user", content: request.input },
   ];
   const errors: string[] = [];
-  // Cap fallbacks so one task cannot burn through every provider's quota.
-  for (const [attempt, candidate] of plan.candidates.slice(0, 4).entries()) {
+  // Cap fallbacks so one task cannot burn through every provider's quota. A
+  // pinned route may list up to ten models; tier routing stays conservative.
+  for (const [attempt, candidate] of plan.candidates.slice(0, usingRoute ? 10 : 4).entries()) {
     const started = Date.now();
     const base = {
       owner_id: request.ownerId,

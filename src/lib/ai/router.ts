@@ -20,6 +20,65 @@ const isFree = (m: Model) => Number(m.input_cost_per_mtok) === 0 && Number(m.out
 
 // Decides which models to try and in what order. Pure, so the routing rules
 // can be tested without any network or database.
+// Why a provider cannot take work right now, or null if it can.
+export function providerSkipReason(
+  provider: Provider,
+  usage: Record<string, ProviderUsage>,
+  containsPersonalData: boolean,
+): string | null {
+  const used = usage[provider.id] ?? { lastMinute: 0, today: 0 };
+  if (!provider.enabled) return "provider disabled";
+  if (!provider.has_key) return "no API key saved";
+  if (containsPersonalData && !provider.allow_personal_data) return "not allowed to receive personal knowledge";
+  if (provider.requests_per_day !== null && used.today >= provider.requests_per_day) return "daily request quota used";
+  if (provider.requests_per_minute !== null && used.lastMinute >= provider.requests_per_minute) return "per-minute request quota used";
+  return null;
+}
+
+// Routes an agent through an explicit, ordered list of model ids from any
+// provider, trying each in turn and skipping ones that are unavailable, over
+// quota, over budget, or of a family the caller excludes.
+export function planAgentRoute(
+  providers: Provider[],
+  models: Model[],
+  usage: Record<string, ProviderUsage>,
+  orderedModelIds: string[],
+  request: Omit<RouteRequest, "tier" | "allowDegraded">,
+): RoutePlan {
+  const skipped: Skipped[] = [];
+  const exclude = new Set((request.excludeFamilies ?? []).map((f) => f.toLowerCase()));
+  const providerById = new Map(providers.map((p) => [p.id, p]));
+  const modelById = new Map(models.map((m) => [m.id, m]));
+  const candidates: Candidate[] = [];
+  for (const id of orderedModelIds) {
+    const model = modelById.get(id);
+    if (!model || !model.enabled) {
+      skipped.push({ provider: "?", model: id, reason: "model is off or no longer exists" });
+      continue;
+    }
+    const provider = providerById.get(model.provider_id);
+    if (!provider) {
+      skipped.push({ provider: "?", model: model.model_id, reason: "provider missing" });
+      continue;
+    }
+    const reason = providerSkipReason(provider, usage, request.containsPersonalData ?? false);
+    if (reason) {
+      skipped.push({ provider: provider.name, model: model.model_id, reason });
+      continue;
+    }
+    if (exclude.has(model.family.toLowerCase())) {
+      skipped.push({ provider: provider.name, model: model.model_id, reason: "same model family as the work under review" });
+      continue;
+    }
+    if (!isFree(model) && request.remainingBudgetUsd <= 0) {
+      skipped.push({ provider: provider.name, model: model.model_id, reason: "paid model and no budget remaining" });
+      continue;
+    }
+    candidates.push({ provider, model, degraded: false });
+  }
+  return { candidates, skipped };
+}
+
 export function planRoute(
   providers: Provider[],
   models: Model[],
@@ -31,15 +90,8 @@ export function planRoute(
   const usable: Provider[] = [];
 
   for (const provider of [...providers].sort((a, b) => a.priority - b.priority || a.name.localeCompare(b.name))) {
-    const used = usage[provider.id] ?? { lastMinute: 0, today: 0 };
-    if (!provider.enabled) skipped.push({ provider: provider.name, reason: "provider disabled" });
-    else if (!provider.has_key) skipped.push({ provider: provider.name, reason: "no API key saved" });
-    else if (request.containsPersonalData && !provider.allow_personal_data)
-      skipped.push({ provider: provider.name, reason: "not allowed to receive personal knowledge" });
-    else if (provider.requests_per_day !== null && used.today >= provider.requests_per_day)
-      skipped.push({ provider: provider.name, reason: "daily request quota used" });
-    else if (provider.requests_per_minute !== null && used.lastMinute >= provider.requests_per_minute)
-      skipped.push({ provider: provider.name, reason: "per-minute request quota used" });
+    const reason = providerSkipReason(provider, usage, request.containsPersonalData ?? false);
+    if (reason) skipped.push({ provider: provider.name, reason });
     else usable.push(provider);
   }
 

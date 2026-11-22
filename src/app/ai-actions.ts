@@ -230,6 +230,45 @@ export async function saveAgentOverride(formData: FormData) {
   done(path, `${base.name} updated for ${brand.name}.`);
 }
 
+// Pins an explicit, ordered list of models to one agent: the default plus up
+// to nine fallbacks, drawn from any provider. Replaces the agent's whole route.
+export async function saveAgentRoute(formData: FormData) {
+  const path = "/ai/agents";
+  const brand = await getActiveBrand();
+  if (brand.role !== "owner") fail(path, "Only the brand owner can change agent routing.");
+  const agentKey = String(formData.get("key") ?? "").trim();
+  if (!agentKey) fail(path, "Missing agent.");
+  // getAll preserves the order of the hidden inputs, which is the chosen order.
+  const ids = [...new Set(formData.getAll("model_ids").map((v) => String(v)).filter(Boolean))].slice(0, 10);
+  const supabase = await createClient();
+
+  // Keep only models the owner actually has (RLS already limits visibility),
+  // preserving the chosen order.
+  let clean: string[] = [];
+  if (ids.length > 0) {
+    const { data: owned, error } = await supabase.from("ai_models").select("id").in("id", ids);
+    if (error) fail(path, error.message);
+    const valid = new Set((owned ?? []).map((m) => m.id as string));
+    clean = ids.filter((id) => valid.has(id));
+  }
+
+  // Replace the agent's route atomically: clear, then insert the new order.
+  const del = await supabase.from("agent_routes").delete().eq("brand_id", brand.id).eq("agent_key", agentKey);
+  if (del.error) fail(path, del.error.message);
+  if (clean.length > 0) {
+    const rows = clean.map((model_id, position) => ({ brand_id: brand.id, agent_key: agentKey, model_id, position }));
+    const ins = await supabase.from("agent_routes").insert(rows);
+    if (ins.error) fail(path, ins.error.message);
+  }
+  revalidatePath(path);
+  done(
+    path,
+    clean.length > 0
+      ? `Routing saved: ${clean.length} model${clean.length === 1 ? "" : "s"} in order for this agent.`
+      : "Routing cleared. This agent will use automatic tier-based routing.",
+  );
+}
+
 export async function resetAgent(formData: FormData) {
   const path = "/ai/agents";
   const brand = await getActiveBrand();

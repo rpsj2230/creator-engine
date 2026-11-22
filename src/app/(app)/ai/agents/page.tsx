@@ -1,10 +1,12 @@
 import type { Metadata } from "next";
 import { resetAgent, saveAgentOverride } from "@/app/ai-actions";
 import { AgentTrial } from "@/components/agent-trial";
+import { AgentRouteEditor, type RouteModel } from "@/components/agent-route-editor";
 import { AiNav } from "@/components/ai-nav";
 import { Flash, type FlashParams } from "@/components/flash";
 import { getActiveBrand } from "@/lib/brand";
 import { createClient } from "@/lib/supabase/server";
+import { tableReady } from "@/lib/guard";
 
 export const metadata: Metadata = { title: "Agent team" };
 
@@ -36,6 +38,45 @@ export default async function AgentsPage({ searchParams }: { searchParams: Flash
     return { agent: own ?? rows.find((r) => r.key === key)!, customised: Boolean(own) };
   });
   const isOwner = brand.role === "owner";
+
+  // Enabled models across every enabled provider, offered as routing choices.
+  type ModelJoin = {
+    id: string;
+    model_id: string;
+    family: string;
+    tier: "fast" | "strong";
+    ai_providers: { name: string; enabled: boolean } | { name: string; enabled: boolean }[] | null;
+  };
+  const { data: modelRows } = await supabase
+    .from("ai_models")
+    .select("id, model_id, family, tier, ai_providers!inner(name, enabled)")
+    .eq("enabled", true);
+  const routeModels: RouteModel[] = ((modelRows ?? []) as ModelJoin[])
+    .map((r) => {
+      const prov = Array.isArray(r.ai_providers) ? r.ai_providers[0] : r.ai_providers;
+      return prov && prov.enabled
+        ? { id: r.id, label: r.model_id, family: r.family, tier: r.tier, provider: prov.name }
+        : null;
+    })
+    .filter((m): m is RouteModel => m !== null)
+    .sort(
+      (a, b) =>
+        (a.tier === "strong" ? 0 : 1) - (b.tier === "strong" ? 0 : 1) ||
+        a.provider.localeCompare(b.provider) ||
+        a.label.localeCompare(b.label),
+    );
+
+  // Existing per-agent routes, if the table has been migrated.
+  const routesReady = await tableReady(supabase, "agent_routes");
+  const routesByAgent: Record<string, string[]> = {};
+  if (routesReady) {
+    const { data: routeRows } = await supabase
+      .from("agent_routes")
+      .select("agent_key, model_id, position")
+      .eq("brand_id", brand.id)
+      .order("position", { ascending: true });
+    for (const r of routeRows ?? []) (routesByAgent[r.agent_key as string] ??= []).push(r.model_id as string);
+  }
 
   return (
     <div>
@@ -91,6 +132,14 @@ export default async function AgentsPage({ searchParams }: { searchParams: Flash
                   <button className="text-sm font-medium text-danger">Reset to default instructions</button>
                 </form>
               )}
+              {isOwner &&
+                (routesReady ? (
+                  <AgentRouteEditor agentKey={agent.key} models={routeModels} initial={routesByAgent[agent.key] ?? []} />
+                ) : (
+                  <p className="hint mt-4 rounded-lg border border-border bg-bg/40 p-3">
+                    Per-agent model routing is available once migration <code>0018_agent_routes</code> has been applied.
+                  </p>
+                ))}
               {isOwner && <AgentTrial agentKey={agent.key} />}
             </details>
           </li>
