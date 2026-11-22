@@ -1,0 +1,109 @@
+"use server";
+
+import { redirect } from "next/navigation";
+import { revalidatePath } from "next/cache";
+import { z } from "zod";
+import { createClient } from "@/lib/supabase/server";
+import { canEdit, getActiveBrand, getUser } from "@/lib/brand";
+
+function go(path: string, kind: "error" | "notice", message: string): never {
+  const sep = path.includes("?") ? "&" : "?";
+  redirect(`${path}${sep}${kind}=${encodeURIComponent(message)}`);
+}
+
+async function editorContext(path: string) {
+  const brand = await getActiveBrand();
+  if (!canEdit(brand.role)) go(path, "error", "You do not have permission to edit this brand.");
+  return { brand, user: await getUser(), supabase: await createClient() };
+}
+
+const dateish = z.preprocess((v) => (v === "" || v == null ? null : v), z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable());
+const optId = z.preprocess((v) => (v === "" ? null : v), z.string().uuid().nullable());
+
+const campaignInput = z.object({
+  name: z.string().trim().min(2, "Give the campaign a name.").max(120),
+  brief: z.string().trim().max(5000).optional(),
+  objective: z.string().trim().max(2000).optional(),
+  status: z.enum(["planning", "active", "paused", "done", "archived"]),
+  starts_on: dateish,
+  ends_on: dateish,
+  target_count: z.preprocess((v) => (v === "" || v == null ? null : Number(v)), z.number().int().positive().max(500).nullable()),
+});
+
+export async function createCampaign(formData: FormData) {
+  const parsed = campaignInput.safeParse(Object.fromEntries(formData));
+  if (!parsed.success) go("/campaigns/new", "error", parsed.error.issues[0].message);
+  const pillar = optId.safeParse(formData.get("pillar_id"));
+  const { brand, user, supabase } = await editorContext("/campaigns/new");
+  const { data, error } = await supabase
+    .from("campaigns")
+    .insert({ brand_id: brand.id, ...parsed.data, brief: parsed.data.brief || null, objective: parsed.data.objective || null, pillar_id: pillar.success ? pillar.data : null, created_by: user.id })
+    .select("id")
+    .single();
+  if (error || !data) go("/campaigns/new", "error", error?.message ?? "Could not create the campaign.");
+  revalidatePath("/campaigns");
+  redirect(`/campaigns/${data.id}`);
+}
+
+export async function updateCampaign(formData: FormData) {
+  const id = String(formData.get("id"));
+  const path = `/campaigns/${id}`;
+  const parsed = campaignInput.safeParse(Object.fromEntries(formData));
+  if (!parsed.success) go(path, "error", parsed.error.issues[0].message);
+  const pillar = optId.safeParse(formData.get("pillar_id"));
+  const { brand, supabase } = await editorContext(path);
+  const { error } = await supabase
+    .from("campaigns")
+    .update({ ...parsed.data, brief: parsed.data.brief || null, objective: parsed.data.objective || null, pillar_id: pillar.success ? pillar.data : null })
+    .eq("id", id)
+    .eq("brand_id", brand.id);
+  if (error) go(path, "error", error.message);
+  revalidatePath("/campaigns");
+  go(path, "notice", "Campaign saved.");
+}
+
+export async function deleteCampaign(formData: FormData) {
+  const { brand, supabase } = await editorContext("/campaigns");
+  const { error } = await supabase.from("campaigns").delete().eq("id", String(formData.get("id"))).eq("brand_id", brand.id);
+  if (error) go("/campaigns", "error", error.message);
+  revalidatePath("/campaigns");
+  go("/campaigns", "notice", "Campaign removed. Its posts were kept, now without a campaign.");
+}
+
+export async function attachAsset(formData: FormData) {
+  const campaignId = String(formData.get("campaign_id"));
+  const path = `/campaigns/${campaignId}`;
+  const { user, supabase } = await editorContext(path);
+  const { error } = await supabase.from("campaign_assets").insert({ campaign_id: campaignId, asset_id: String(formData.get("asset_id")), added_by: user.id });
+  if (error && error.code !== "23505") go(path, "error", error.message);
+  revalidatePath(path);
+  redirect(path);
+}
+
+export async function detachAsset(formData: FormData) {
+  const campaignId = String(formData.get("campaign_id"));
+  const path = `/campaigns/${campaignId}`;
+  const { supabase } = await editorContext(path);
+  await supabase.from("campaign_assets").delete().eq("campaign_id", campaignId).eq("asset_id", String(formData.get("asset_id")));
+  revalidatePath(path);
+  redirect(path);
+}
+
+const postInput = z.object({ title: z.string().trim().min(3, "Give the post a title.").max(200) });
+
+export async function createCampaignPost(formData: FormData) {
+  const campaignId = String(formData.get("campaign_id"));
+  const path = `/campaigns/${campaignId}`;
+  const parsed = postInput.safeParse(Object.fromEntries(formData));
+  if (!parsed.success) go(path, "error", parsed.error.issues[0].message);
+  const pillar = optId.safeParse(formData.get("pillar_id"));
+  const { brand, user, supabase } = await editorContext(path);
+  const { data, error } = await supabase
+    .from("content_items")
+    .insert({ brand_id: brand.id, campaign_id: campaignId, pillar_id: pillar.success ? pillar.data : null, title: parsed.data.title, language: brand.primary_language, created_by: user.id })
+    .select("id")
+    .single();
+  if (error || !data) go(path, "error", error?.message ?? "Could not create the post.");
+  revalidatePath("/", "layout");
+  redirect(`/content/${data.id}`);
+}

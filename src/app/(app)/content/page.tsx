@@ -5,7 +5,9 @@ import { approveContent, planMonthAction } from "@/app/content-actions";
 import { Flash } from "@/components/flash";
 import { canEdit, getActiveBrand } from "@/lib/brand";
 import { FORMAT_LABEL, PIPELINE, STATUS_DOT, STATUS_LABEL, STATUS_TONE } from "@/lib/content/labels";
+import { tableReady } from "@/lib/guard";
 import { createClient } from "@/lib/supabase/server";
+import { campaignColor, type Campaign } from "@/lib/campaigns/types";
 import type { Pillar } from "@/lib/types";
 
 export const metadata: Metadata = { title: "Content and approval" };
@@ -17,10 +19,13 @@ type Item = {
   status: string;
   format: string;
   pillar_id: string | null;
+  campaign_id: string | null;
   proposed_date: string | null;
   quality_score: number | null;
   quality_blocked: boolean;
 };
+
+const SELECT = "id, title, status, format, pillar_id, campaign_id, proposed_date, quality_score, quality_blocked";
 
 function shift(month: string, by: number) {
   const [y, m] = month.split("-").map(Number);
@@ -33,7 +38,7 @@ const WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 export default async function ContentPage({
   searchParams,
 }: {
-  searchParams: Promise<{ error?: string; notice?: string; month?: string; view?: string }>;
+  searchParams: Promise<{ error?: string; notice?: string; month?: string; view?: string; campaign?: string }>;
 }) {
   const params = await searchParams;
   const now = new Date();
@@ -46,27 +51,27 @@ export default async function ContentPage({
   const brand = await getActiveBrand();
   const supabase = await createClient();
 
-  const [monthR, undatedR, pillarsR] = await Promise.all([
-    supabase
-      .from("content_items")
-      .select("id, title, status, format, pillar_id, proposed_date, quality_score, quality_blocked")
-      .eq("brand_id", brand.id)
-      .gte("proposed_date", `${month}-01`)
-      .lte("proposed_date", `${month}-${lastDay}`)
-      .order("proposed_date"),
-    supabase
-      .from("content_items")
-      .select("id, title, status, format, pillar_id, proposed_date, quality_score, quality_blocked")
-      .eq("brand_id", brand.id)
-      .is("proposed_date", null)
-      .order("created_at", { ascending: false })
-      .limit(50),
+  const hasCampaigns = await tableReady(supabase, "campaigns");
+  const [monthR, undatedR, pillarsR, campaignsR] = await Promise.all([
+    supabase.from("content_items").select(SELECT).eq("brand_id", brand.id).gte("proposed_date", `${month}-01`).lte("proposed_date", `${month}-${lastDay}`).order("proposed_date"),
+    supabase.from("content_items").select(SELECT).eq("brand_id", brand.id).is("proposed_date", null).order("created_at", { ascending: false }).limit(50),
     supabase.from("content_pillars").select("*").eq("brand_id", brand.id).order("sort_order"),
+    hasCampaigns
+      ? supabase.from("campaigns").select("id, name, color, status, brand_id, brief, objective, pillar_id, starts_on, ends_on, target_count, created_at").eq("brand_id", brand.id).order("created_at")
+      : Promise.resolve({ data: [], error: null }),
   ]);
-  const failed = monthR.error ?? undatedR.error ?? pillarsR.error;
+  const failed = monthR.error ?? undatedR.error ?? pillarsR.error ?? campaignsR.error;
   if (failed) throw new Error(failed.message);
-  const items = (monthR.data ?? []) as Item[];
-  const undated = (undatedR.data ?? []) as Item[];
+
+  const campaigns = (campaignsR.data ?? []) as Campaign[];
+  const campaignById = new Map(campaigns.map((c) => [c.id, c]));
+  const selectedCampaign = params.campaign && campaignById.has(params.campaign) ? params.campaign : null;
+  const keep = (i: Item) => !selectedCampaign || i.campaign_id === selectedCampaign;
+
+  let items = (monthR.data ?? []) as Item[];
+  let undated = (undatedR.data ?? []) as Item[];
+  items = items.filter(keep);
+  undated = undated.filter(keep);
   const pillars = (pillarsR.data ?? []) as Pillar[];
   const top = pillars.filter((p) => !p.parent_id && p.status === "approved");
   const topOf = (id: string | null) => {
@@ -78,20 +83,24 @@ export default async function ContentPage({
   const awaiting = [...items, ...undated].filter((i) => i.status === "ready_for_approval");
   const editable = canEdit(brand.role);
   const monthLabel = new Date(Date.UTC(year, monthNumber - 1, 1)).toLocaleDateString("en-SG", { month: "long", year: "numeric", timeZone: "UTC" });
+  const qs = (over: Record<string, string>) => {
+    const sp = new URLSearchParams({ month, view, ...(selectedCampaign ? { campaign: selectedCampaign } : {}), ...over });
+    return `/content?${sp.toString()}`;
+  };
+  const campaignBorder = (i: Item) => (i.campaign_id && campaignById.has(i.campaign_id) ? { borderLeft: `3px solid ${campaignColor(campaignById.get(i.campaign_id)!)}` } : undefined);
 
-  // Pipeline counts for the whole month (planned = anything not yet rejected).
-  const allMonth = [...items];
   const pipelineCount = (key: string) =>
-    key === "planned" ? allMonth.filter((i) => i.status !== "rejected").length : allMonth.filter((i) => i.status === key).length;
+    key === "planned" ? items.filter((i) => i.status !== "rejected").length : items.filter((i) => i.status === key).length;
 
   const row = (item: Item, selectable: boolean) => (
-    <li key={item.id} className="card flex flex-wrap items-center gap-3">
+    <li key={item.id} className="card flex flex-wrap items-center gap-3" style={campaignBorder(item)}>
       {selectable && <input type="checkbox" name="ids" value={item.id} aria-label={`Select ${item.title}`} />}
       <div className="min-w-0 flex-1">
         <Link href={`/content/${item.id}`} className="font-semibold hover:underline">{item.title}</Link>
         <p className="hint mt-1">
           {item.proposed_date ? new Date(`${item.proposed_date}T00:00:00Z`).toLocaleDateString("en-SG", { day: "numeric", month: "short", weekday: "short", timeZone: "UTC" }) : "No date"} ·{" "}
           {pillarName(item.pillar_id)} · {FORMAT_LABEL[item.format]}
+          {item.campaign_id && campaignById.has(item.campaign_id) ? ` · ${campaignById.get(item.campaign_id)!.name}` : ""}
         </p>
       </div>
       <span className="flex items-center gap-2">
@@ -102,7 +111,6 @@ export default async function ContentPage({
     </li>
   );
 
-  // Calendar grid: 6 weeks of cells, aligned Sunday-first.
   const firstWeekday = new Date(Date.UTC(year, monthNumber - 1, 1)).getUTCDay();
   const weeks = Math.ceil((firstWeekday + lastDay) / 7);
   const byDay = new Map<number, Item[]>();
@@ -119,25 +127,32 @@ export default async function ContentPage({
         <h1 className="text-2xl font-bold">Content calendar</h1>
         <div className="flex flex-wrap items-center gap-2">
           <div className="flex items-center overflow-hidden rounded-lg border border-border">
-            <Link href={`/content?month=${shift(month, -1)}&view=${view}`} className="flex min-h-9 items-center bg-surface px-2 hover:bg-surface-2" aria-label="Previous month">
-              <ChevronLeft className="h-4 w-4" />
-            </Link>
+            <Link href={qs({ month: shift(month, -1) })} className="flex min-h-9 items-center bg-surface px-2 hover:bg-surface-2" aria-label="Previous month"><ChevronLeft className="h-4 w-4" /></Link>
             <span className="min-w-36 bg-surface px-3 text-center text-sm font-semibold leading-9">{monthLabel}</span>
-            <Link href={`/content?month=${shift(month, 1)}&view=${view}`} className="flex min-h-9 items-center bg-surface px-2 hover:bg-surface-2" aria-label="Next month">
-              <ChevronRight className="h-4 w-4" />
-            </Link>
+            <Link href={qs({ month: shift(month, 1) })} className="flex min-h-9 items-center bg-surface px-2 hover:bg-surface-2" aria-label="Next month"><ChevronRight className="h-4 w-4" /></Link>
           </div>
           <div className="flex items-center overflow-hidden rounded-lg border border-border text-sm font-semibold">
-            <Link href={`/content?month=${month}&view=calendar`} className={`min-h-9 px-3 leading-9 ${view === "calendar" ? "bg-accent text-accent-text" : "bg-surface hover:bg-surface-2"}`}>Calendar</Link>
-            <Link href={`/content?month=${month}&view=list`} className={`min-h-9 px-3 leading-9 ${view === "list" ? "bg-accent text-accent-text" : "bg-surface hover:bg-surface-2"}`}>List</Link>
+            <Link href={qs({ view: "calendar" })} className={`min-h-9 px-3 leading-9 ${view === "calendar" ? "bg-accent text-accent-text" : "bg-surface hover:bg-surface-2"}`}>Calendar</Link>
+            <Link href={qs({ view: "list" })} className={`min-h-9 px-3 leading-9 ${view === "list" ? "bg-accent text-accent-text" : "bg-surface hover:bg-surface-2"}`}>List</Link>
           </div>
         </div>
       </div>
       <Flash error={params.error} notice={params.notice} />
 
-      {/* Pipeline: plan → review → approve → schedule → publish */}
+      {campaigns.length > 0 && (
+        <div className="mb-4 flex flex-wrap items-center gap-2">
+          <Link href={qs({ campaign: "" })} className={`rounded-full border px-3 py-1 text-sm font-medium ${!selectedCampaign ? "border-accent bg-accent text-accent-text" : "border-border bg-surface hover:bg-surface-2"}`}>All campaigns</Link>
+          {campaigns.map((c) => (
+            <Link key={c.id} href={qs({ campaign: c.id })} className={`flex items-center gap-1.5 rounded-full border px-3 py-1 text-sm font-medium ${selectedCampaign === c.id ? "border-accent bg-accent text-accent-text" : "border-border bg-surface hover:bg-surface-2"}`}>
+              <span className="h-2 w-2 rounded-full" style={{ backgroundColor: campaignColor(c) }} />
+              {c.name}
+            </Link>
+          ))}
+        </div>
+      )}
+
       <section className="card mb-6">
-        <h2 className="mb-3 font-semibold">This month&apos;s pipeline</h2>
+        <h2 className="mb-3 font-semibold">{selectedCampaign ? `${campaignById.get(selectedCampaign)!.name} — pipeline` : "This month's pipeline"}</h2>
         <ol className="flex flex-wrap items-center gap-2 text-sm">
           {PIPELINE.map((stage, index) => (
             <li key={stage.key} className="flex items-center gap-2">
@@ -149,10 +164,7 @@ export default async function ContentPage({
             </li>
           ))}
         </ol>
-        <p className="hint mt-3">
-          Plan the month from your ideas, let AI draft and review each piece, approve what you like, then it is scheduled
-          on its date. Publishing to platforms is added once your accounts are connected.
-        </p>
+        <p className="hint mt-3">Plan the month from your ideas, let AI draft and review each piece, approve what you like, then it is scheduled on its date. Publishing to platforms is added once your accounts are connected.</p>
       </section>
 
       <section className="card mb-6">
@@ -168,13 +180,9 @@ export default async function ContentPage({
                 <li key={pillar.id}>
                   <div className="mb-1 flex justify-between gap-2 text-sm">
                     <span>{pillar.name}</span>
-                    <span>
-                      <span className="font-semibold">{actual}% planned</span> <span className="text-muted">· target {Number(pillar.target_share)}%</span>
-                    </span>
+                    <span><span className="font-semibold">{actual}% planned</span> <span className="text-muted">· target {Number(pillar.target_share)}%</span></span>
                   </div>
-                  <div className="h-2 rounded-full bg-surface-2">
-                    <div className="h-2 rounded-full bg-accent" style={{ width: `${actual}%` }} />
-                  </div>
+                  <div className="h-2 rounded-full bg-surface-2"><div className="h-2 rounded-full bg-accent" style={{ width: `${actual}%` }} /></div>
                 </li>
               );
             })}
@@ -182,7 +190,7 @@ export default async function ContentPage({
         )}
       </section>
 
-      {editable && counted.length === 0 && (
+      {editable && counted.length === 0 && !selectedCampaign && (
         <section className="card mb-6">
           <h2 className="mb-2 font-semibold">Plan this month</h2>
           <form action={planMonthAction} className="flex flex-wrap items-end gap-2">
@@ -193,10 +201,7 @@ export default async function ContentPage({
             </div>
             <button className="btn">Plan from the idea library</button>
           </form>
-          <p className="hint mt-2">
-            Pieces are split across the approved pillars by their target shares and spread over the month. Only real
-            ideas are used; if a pillar has too few, you are told instead of getting filler.
-          </p>
+          <p className="hint mt-2">Pieces are split across the approved pillars by their target shares and spread over the month. Only real ideas are used; if a pillar has too few, you are told instead of getting filler.</p>
         </section>
       )}
 
@@ -204,7 +209,7 @@ export default async function ContentPage({
         <section className="mb-6">
           <h2 className="mb-2 text-lg font-semibold">Awaiting your approval ({awaiting.length})</h2>
           <form action={approveContent}>
-            <input type="hidden" name="back" value={`/content?month=${month}&view=${view}`} />
+            <input type="hidden" name="back" value={qs({})} />
             <ul className="mb-3 space-y-2">{awaiting.map((item) => row(item, true))}</ul>
             <button className="btn">Approve selected</button>
             <p className="hint mt-2">Approval locks the wording. Any later change to the words needs approval again.</p>
@@ -221,9 +226,7 @@ export default async function ContentPage({
         <section className="mb-8">
           <div className="overflow-hidden rounded-xl border border-border bg-surface">
             <div className="grid grid-cols-7 border-b border-border bg-surface-2 text-center text-xs font-semibold text-muted">
-              {WEEKDAYS.map((d) => (
-                <div key={d} className="py-2">{d}</div>
-              ))}
+              {WEEKDAYS.map((d) => <div key={d} className="py-2">{d}</div>)}
             </div>
             <div className="grid grid-cols-7">
               {Array.from({ length: weeks * 7 }).map((_, cell) => {
@@ -232,10 +235,7 @@ export default async function ContentPage({
                 const dayItems = inMonth ? (byDay.get(dayNum) ?? []) : [];
                 const isToday = dayNum === todayNum;
                 return (
-                  <div
-                    key={cell}
-                    className={`min-h-24 border-b border-r border-border p-1.5 ${inMonth ? "" : "bg-surface-2/40"} ${cell % 7 === 6 ? "border-r-0" : ""}`}
-                  >
+                  <div key={cell} className={`min-h-24 border-b border-r border-border p-1.5 ${inMonth ? "" : "bg-surface-2/40"} ${cell % 7 === 6 ? "border-r-0" : ""}`}>
                     {inMonth && (
                       <>
                         <div className={`mb-1 text-right text-xs ${isToday ? "font-bold text-accent" : "text-muted"}`}>
@@ -243,21 +243,12 @@ export default async function ContentPage({
                         </div>
                         <div className="space-y-1">
                           {dayItems.slice(0, 4).map((item) => (
-                            <Link
-                              key={item.id}
-                              href={`/content/${item.id}`}
-                              title={`${item.title} — ${STATUS_LABEL[item.status]}`}
-                              className="flex items-center gap-1 rounded bg-surface-2 px-1 py-0.5 text-[11px] leading-tight hover:bg-border"
-                            >
+                            <Link key={item.id} href={`/content/${item.id}`} title={`${item.title} — ${STATUS_LABEL[item.status]}`} className="flex items-center gap-1 rounded bg-surface-2 px-1 py-0.5 text-[11px] leading-tight hover:bg-border" style={campaignBorder(item)}>
                               <span className="h-2 w-2 shrink-0 rounded-full" style={{ backgroundColor: STATUS_DOT[item.status] ?? "#94a3b8" }} />
                               <span className="truncate">{item.title}</span>
                             </Link>
                           ))}
-                          {dayItems.length > 4 && (
-                            <Link href={`/content?month=${month}&view=list`} className="block px-1 text-[11px] font-medium text-accent">
-                              +{dayItems.length - 4} more
-                            </Link>
-                          )}
+                          {dayItems.length > 4 && <Link href={qs({ view: "list" })} className="block px-1 text-[11px] font-medium text-accent">+{dayItems.length - 4} more</Link>}
                         </div>
                       </>
                     )}
@@ -266,16 +257,10 @@ export default async function ContentPage({
               })}
             </div>
           </div>
-          {/* Legend */}
           <div className="mt-3 flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted">
-            {Object.entries(STATUS_LABEL)
-              .filter(([key]) => key !== "rejected")
-              .map(([key, label]) => (
-                <span key={key} className="flex items-center gap-1.5">
-                  <span className="h-2 w-2 rounded-full" style={{ backgroundColor: STATUS_DOT[key] ?? "#94a3b8" }} />
-                  {label}
-                </span>
-              ))}
+            {Object.entries(STATUS_LABEL).filter(([key]) => key !== "rejected").map(([key, label]) => (
+              <span key={key} className="flex items-center gap-1.5"><span className="h-2 w-2 rounded-full" style={{ backgroundColor: STATUS_DOT[key] ?? "#94a3b8" }} />{label}</span>
+            ))}
           </div>
         </section>
       )}

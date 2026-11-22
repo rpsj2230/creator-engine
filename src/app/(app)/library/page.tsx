@@ -1,0 +1,123 @@
+import type { Metadata } from "next";
+import { FileText, Film, Music, StickyNote } from "lucide-react";
+import { addTextAsset, deleteAsset } from "@/app/library-actions";
+import { MediaUploader } from "@/components/media-uploader";
+import { Flash, type FlashParams } from "@/components/flash";
+import { canEdit, getActiveBrand } from "@/lib/brand";
+import { tableReady } from "@/lib/guard";
+import { createClient } from "@/lib/supabase/server";
+import { ASSET_KIND_LABEL, formatBytes, type MediaAsset } from "@/lib/campaigns/types";
+
+export const metadata: Metadata = { title: "Media library" };
+
+const KIND_ICON = { video: Film, audio: Music, document: FileText, text: StickyNote } as const;
+
+export default async function LibraryPage({ searchParams }: { searchParams: FlashParams }) {
+  const flash = await searchParams;
+  const brand = await getActiveBrand();
+  const supabase = await createClient();
+
+  if (!(await tableReady(supabase, "media_assets"))) {
+    return (
+      <div className="max-w-2xl">
+        <h1 className="mb-4 text-2xl font-bold">Media &amp; knowledge library</h1>
+        <div role="alert" className="card border-warn">
+          <p className="text-sm">This feature needs database migration <code>0007_campaigns_and_media.sql</code>, which has not been applied yet. Run it in Supabase and this page will come to life.</p>
+        </div>
+      </div>
+    );
+  }
+
+  const { data, error } = await supabase
+    .from("media_assets")
+    .select("id, kind, title, description, storage_path, body, mime_type, size_bytes, tags, created_at, brand_id, pillar_id")
+    .eq("brand_id", brand.id)
+    .order("created_at", { ascending: false })
+    .limit(200);
+  if (error) throw new Error(error.message);
+  const assets = (data ?? []) as MediaAsset[];
+  const editable = canEdit(brand.role);
+
+  // Signed thumbnails for images (the bucket is private).
+  const imagePaths = assets.filter((a) => a.kind === "image" && a.storage_path).map((a) => a.storage_path!);
+  const thumbs = new Map<string, string>();
+  if (imagePaths.length > 0) {
+    const { data: signed } = await supabase.storage.from("media").createSignedUrls(imagePaths, 3600);
+    for (const s of signed ?? []) if (s.signedUrl && s.path) thumbs.set(s.path, s.signedUrl);
+  }
+
+  const byKind = (k: string) => assets.filter((a) => a.kind === k).length;
+
+  return (
+    <div>
+      <h1 className="text-2xl font-bold">Media &amp; knowledge library</h1>
+      <p className="hint mb-4 mt-1">
+        Your photos, videos, audio and notes for {brand.name}. Upload once; reuse across any campaign.
+        {assets.length > 0 && ` · ${assets.length} items (${byKind("image")} images, ${byKind("video")} videos, ${byKind("text")} notes)`}
+      </p>
+      <Flash {...flash} />
+
+      {editable && (
+        <div className="mb-6 grid gap-4 lg:grid-cols-2">
+          <MediaUploader brandId={brand.id} />
+          <form action={addTextAsset} className="card space-y-3">
+            <h2 className="font-semibold">Add a note or script</h2>
+            <p className="hint">Rough ideas, scripts, facts or context an agent can use.</p>
+            <div>
+              <label className="label" htmlFor="title">Title</label>
+              <input className="input" id="title" name="title" required minLength={2} maxLength={200} />
+            </div>
+            <div>
+              <label className="label" htmlFor="body">Text</label>
+              <textarea className="input" id="body" name="body" rows={4} required minLength={3} maxLength={20000} />
+            </div>
+            <div>
+              <label className="label" htmlFor="tags">Tags (optional)</label>
+              <input className="input" id="tags" name="tags" placeholder="singapore, cost-of-living" maxLength={400} />
+            </div>
+            <button className="btn-secondary">Add note</button>
+          </form>
+        </div>
+      )}
+
+      {assets.length === 0 ? (
+        <p className="hint card">Nothing in the library yet. Upload your first photos or clips above.</p>
+      ) : (
+        <ul className="grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-4">
+          {assets.map((asset) => {
+            const Icon = KIND_ICON[asset.kind as keyof typeof KIND_ICON];
+            const thumb = asset.storage_path ? thumbs.get(asset.storage_path) : undefined;
+            return (
+              <li key={asset.id} className="card overflow-hidden p-0">
+                <div className="flex aspect-video items-center justify-center bg-surface-2">
+                  {thumb ? (
+                    // eslint-disable-next-line @next/next/no-img-element
+                    <img src={thumb} alt={asset.title} className="h-full w-full object-cover" />
+                  ) : asset.kind === "text" ? (
+                    <p className="line-clamp-4 p-3 text-xs text-muted">{asset.body}</p>
+                  ) : (
+                    Icon && <Icon className="h-8 w-8 text-muted" />
+                  )}
+                </div>
+                <div className="p-3">
+                  <p className="truncate text-sm font-medium" title={asset.title}>{asset.title}</p>
+                  <p className="hint mt-0.5 flex items-center gap-1.5">
+                    <span className="badge">{ASSET_KIND_LABEL[asset.kind]}</span>
+                    {asset.size_bytes ? formatBytes(asset.size_bytes) : null}
+                  </p>
+                  {asset.tags.length > 0 && <p className="hint mt-1 truncate">{asset.tags.map((t) => `#${t}`).join(" ")}</p>}
+                  {editable && (
+                    <form action={deleteAsset} className="mt-2">
+                      <input type="hidden" name="id" value={asset.id} />
+                      <button className="text-xs font-medium text-danger">Remove</button>
+                    </form>
+                  )}
+                </div>
+              </li>
+            );
+          })}
+        </ul>
+      )}
+    </div>
+  );
+}
