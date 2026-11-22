@@ -50,7 +50,7 @@ In Supabase → Authentication → URL Configuration, set **Site URL** to the de
 - **Brand Discovery** (`src/app/(app)/discovery`): staged questions; any can be skipped. The proposal is assembled only from the owner's answers (`src/lib/constitution.ts`); unanswered questions become open items, never guesses.
 - **Brand context** (`src/lib/ai/context.ts`): every agent call starts by loading the approved Constitution, approved pillars and, where the agent needs it, verified personal knowledge. If any essential part is missing the call does not run and the owner is notified.
 - **Routing** (`src/lib/ai/router.ts`): providers are tried in priority order; a provider is skipped when disabled, keyless, over its per-minute or per-day quota, or not cleared to receive personal knowledge. Paid models are blocked when no budget remains. A strong-tier task never falls back to a fast model unless the caller allows it. Reviewers can be kept off the writer's model family.
-- **Gateway** (`src/lib/ai/gateway.ts`): runs an agent, falls back on failure (at most four attempts) and records every attempt in `ai_calls` with latency, tokens and cost.
+- **Gateway** (`src/lib/ai/gateway.ts`): runs an agent, falls back on failure (up to four attempts on automatic routing, up to ten when the agent is pinned to an explicit route) and records every attempt in `ai_calls` with latency, tokens and cost.
 - **Keys** (`supabase/migrations/0003`): saved through `set_ai_provider_secret` into Supabase Vault; readable only by the service role.
 
 ## Database migrations
@@ -145,3 +145,9 @@ Each post's script is narrated with Azure AI Speech neural voices (English prima
 Set `AZURE_SPEECH_KEY` and `AZURE_SPEECH_REGION` in Vercel. Scene planning, the speaking script (SSML) and the render spec are pure, tested functions (`src/lib/media`). Video assembly from scenes, clips, captions and the watermark is the next stage, run in the GitHub Actions worker.
 
 Setup order for a new database: `0007` → ... → `0014`.
+
+## Model routing
+
+By default each agent runs on its tier (strong or fast), picking the highest-priority available model across the owner's providers and falling back on failure. The owner can override this per agent (AI Gateway → Agent team → an agent → **Model routing**): pin an explicit, ordered list of up to ten models drawn from any provider — the first (★) is the default, and the rest are tried in turn when a model fails or has used up its free quota. Routing is a pure, tested function (`planAgentRoute` in `src/lib/ai/router.ts`) that applies the same provider-availability, quota, review-family-exclusion and budget rules as automatic routing. Routes are stored per brand in `agent_routes` (`supabase/migrations/0018`); clearing the list returns the agent to automatic tier routing.
+
+Setup order for a new database: `0007` → ... → `0018`.
