@@ -1,0 +1,123 @@
+import "server-only";
+import { createAdminClient } from "@/lib/supabase/admin";
+import { runAgent } from "@/lib/ai/gateway";
+import { produceContent, type Brief } from "./produce";
+
+export type ProductionOutcome = { ok: boolean; message: string };
+
+// Runs the write-review-revise loop for one content item and stores every
+// draft and review. Agents can never approve: the best outcome is "ready
+// for the owner's approval".
+export async function produceForItem(contentId: string, ownerId: string): Promise<ProductionOutcome> {
+  const admin = createAdminClient();
+  const { data: item } = await admin
+    .from("content_items")
+    .select("id, brand_id, title, format, language, status, idea_id, pillar_id, sources, content_pillars(name), ideas(angle, source_url, research_items(title, url, published_at))")
+    .eq("id", contentId)
+    .single();
+  if (!item) return { ok: false, message: "Content not found." };
+  if (item.status === "approved" || item.status === "published") {
+    return { ok: false, message: "Approved or published content is not regenerated. Send it back for changes first." };
+  }
+
+  const one = <T,>(value: T | T[] | null): T | null => (Array.isArray(value) ? (value[0] ?? null) : value);
+  const idea = one(item.ideas as unknown) as { angle: string | null; source_url: string | null; research_items: unknown } | null;
+  const research = one((idea?.research_items ?? null) as unknown) as { title: string; url: string; published_at: string | null } | null;
+  const sources = [
+    ...((item.sources ?? []) as { title: string; url: string; date: string | null }[]),
+    ...(research ? [{ title: research.title, url: research.url, date: research.published_at?.slice(0, 10) ?? null }] : []),
+  ];
+  const brief: Brief = {
+    title: item.title,
+    pillar: (one(item.content_pillars as unknown) as { name: string } | null)?.name ?? "General",
+    format: item.format.replace("_", " "),
+    language: item.language,
+    angle: idea?.angle ?? null,
+    sources,
+  };
+
+  const previousStatus = item.status;
+  await admin.from("content_items").update({ status: "in_review" }).eq("id", contentId);
+  const { data: last } = await admin.from("content_versions").select("version").eq("content_id", contentId).order("version", { ascending: false }).limit(1);
+  let version = last?.[0]?.version ?? 0;
+  const { data: lastReview } = await admin.from("content_reviews").select("attempt").eq("content_id", contentId).order("attempt", { ascending: false }).limit(1);
+  const attemptOffset = lastReview?.[0]?.attempt ?? 0;
+
+  const result = await produceContent(brief, (request) => runAgent({ brandId: item.brand_id, ownerId, ...request }));
+
+  if (result.drafts.length > 0) {
+    await admin.from("content_versions").insert(
+      result.drafts.map((draft, index) => ({
+        content_id: contentId,
+        brand_id: item.brand_id,
+        version: (version += 1),
+        title: item.title,
+        hook: draft.hook,
+        script: draft.script,
+        caption: draft.caption,
+        author: "agent",
+        note: `AI draft, attempt ${index + 1}`,
+      })),
+    );
+  }
+  if (result.reviews.length > 0) {
+    await admin.from("content_reviews").insert(
+      result.reviews.map((review) => ({
+        content_id: contentId,
+        brand_id: item.brand_id,
+        attempt: attemptOffset + review.attempt,
+        reviewer: review.reviewer,
+        model: review.model,
+        score: review.score,
+        breakdown: review.breakdown,
+        issues: review.issues,
+        blocking: review.blocking,
+      })),
+    );
+  }
+
+  if (!result.ok) {
+    // An agent could not run: no verdict is recorded and nothing is
+    // presented as reviewed.
+    await admin.from("content_items").update({ status: previousStatus === "in_review" ? "draft" : previousStatus }).eq("id", contentId);
+    return { ok: false, message: `Stopped at ${result.stage.replace("_", " ")}: ${result.detail}` };
+  }
+
+  const status = result.outcome === "eligible" ? "ready_for_approval" : result.outcome === "revise" ? "needs_revision" : "rejected";
+  const { error } = await admin
+    .from("content_items")
+    .update({
+      status,
+      hook: result.draft.hook,
+      script: result.draft.script,
+      caption: result.draft.caption,
+      hashtags: result.draft.hashtags,
+      sources,
+      quality_score: result.score,
+      quality_blocked: result.blocking,
+      quality_summary: result.summary,
+      review_attempts: attemptOffset + result.attempts,
+      rejection_reason: status === "rejected" ? "Did not pass quality review after three attempts." : null,
+    })
+    .eq("id", contentId);
+  if (error) return { ok: false, message: error.message };
+
+  if (status === "ready_for_approval") {
+    await admin.from("notifications").insert({
+      brand_id: item.brand_id,
+      type: "approval",
+      title: `Ready for approval: ${item.title}`,
+      body: `Scored ${result.score}/100.`,
+      link: `/content/${contentId}`,
+    });
+  }
+  return {
+    ok: true,
+    message:
+      status === "ready_for_approval"
+        ? `Ready for your approval. Score ${result.score}/100 after ${result.attempts} attempt${result.attempts === 1 ? "" : "s"}.`
+        : status === "needs_revision"
+          ? `Scored ${result.score}/100 after three attempts, below the 85 needed. It needs your edits.`
+          : `Rejected by quality review (score ${result.score}/100${result.blocking ? ", with a blocking issue" : ""}).`,
+  };
+}

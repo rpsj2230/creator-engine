@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { createFromIdea } from "@/app/content-actions";
 import { addIdea, addSource, collectNow, deleteSource, dismissItem, saveItemAsIdea, setIdeaStatus, toggleSource } from "@/app/research-actions";
 import { Flash, type FlashParams } from "@/components/flash";
 import { canEdit, getActiveBrand } from "@/lib/brand";
@@ -87,6 +88,11 @@ export default async function ResearchPage({ searchParams }: { searchParams: Fla
                     </p>
                   </div>
                   {editable && idea.status !== "used" && (
+                    <div className="flex flex-wrap gap-2">
+                    <form action={createFromIdea}>
+                      <input type="hidden" name="idea_id" value={idea.id} />
+                      <button className="btn-secondary">Create content</button>
+                    </form>
                     <form action={setIdeaStatus} className="flex gap-2">
                       <input type="hidden" name="id" value={idea.id} />
                       <button className="btn-secondary" name="status" value={idea.status === "shortlisted" ? "new" : "shortlisted"}>
@@ -94,6 +100,7 @@ export default async function ResearchPage({ searchParams }: { searchParams: Fla
                       </button>
                       <button className="btn-secondary" name="status" value="rejected">Reject</button>
                     </form>
+                    </div>
                   )}
                 </div>
               </li>

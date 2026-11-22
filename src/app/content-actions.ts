@@ -1,0 +1,245 @@
+"use server";
+
+import { redirect } from "next/navigation";
+import { revalidatePath } from "next/cache";
+import { z } from "zod";
+import { createClient } from "@/lib/supabase/server";
+import { adminConfigured } from "@/lib/supabase/admin";
+import { canEdit, getActiveBrand, getUser } from "@/lib/brand";
+import { planMonth, type PlannerIdea } from "@/lib/content/planner";
+import { produceForItem } from "@/lib/content/run";
+import type { Pillar } from "@/lib/types";
+
+function go(path: string, kind: "error" | "notice", message: string): never {
+  const separator = path.includes("?") ? "&" : "?";
+  redirect(`${path}${separator}${kind}=${encodeURIComponent(message)}`);
+}
+
+async function editorContext(path: string) {
+  const brand = await getActiveBrand();
+  if (!canEdit(brand.role)) go(path, "error", "You do not have permission to edit this brand.");
+  return { brand, user: await getUser(), supabase: await createClient() };
+}
+
+const monthPattern = /^\d{4}-(0[1-9]|1[0-2])$/;
+
+// ------------------------------------------------------------------ planning
+export async function planMonthAction(formData: FormData) {
+  const month = String(formData.get("month"));
+  const path = `/content?month=${month}`;
+  if (!monthPattern.test(month)) go("/content", "error", "Choose a valid month.");
+  const count = Number(formData.get("count"));
+  if (!Number.isInteger(count) || count < 1 || count > 60) go(path, "error", "Enter between 1 and 60 pieces.");
+  const { brand, user, supabase } = await editorContext(path);
+  const [year, monthNumber] = month.split("-").map(Number);
+
+  const [pillarsR, ideasR, existingR] = await Promise.all([
+    supabase.from("content_pillars").select("*").eq("brand_id", brand.id),
+    supabase.from("ideas").select("id, title, pillar_id, status").eq("brand_id", brand.id).in("status", ["new", "shortlisted"]),
+    supabase
+      .from("content_items")
+      .select("id", { count: "exact", head: true })
+      .eq("brand_id", brand.id)
+      .gte("proposed_date", `${month}-01`)
+      .lte("proposed_date", `${month}-31`)
+      .neq("status", "rejected"),
+  ]);
+  const failed = pillarsR.error ?? ideasR.error ?? existingR.error;
+  if (failed) go(path, "error", failed.message);
+  if ((existingR.count ?? 0) > 0) go(path, "error", "This month already has planned content. Remove it first or add pieces one at a time from ideas.");
+
+  // Plan from tomorrow when planning the current month, so nothing lands in the past.
+  const now = new Date();
+  const isCurrent = now.getUTCFullYear() === year && now.getUTCMonth() + 1 === monthNumber;
+  const plan = planMonth({
+    pillars: (pillarsR.data ?? []) as Pillar[],
+    ideas: (ideasR.data ?? []) as PlannerIdea[],
+    year,
+    month: monthNumber,
+    count,
+    firstDay: isCurrent ? now.getUTCDate() + 1 : 1,
+  });
+  if (plan.allocation.length === 0) go(path, "error", "Approve the Brand Constitution and content pillars before planning a month.");
+  if (plan.items.length === 0) go(path, "error", "No ideas are available for the approved pillars. Add or shortlist ideas in Research first.");
+
+  const { error } = await supabase.from("content_items").insert(
+    plan.items.map((item) => ({
+      brand_id: brand.id,
+      idea_id: item.ideaId,
+      pillar_id: item.pillarId,
+      title: item.title,
+      language: brand.primary_language,
+      proposed_date: item.date,
+      created_by: user.id,
+    })),
+  );
+  if (error) go(path, "error", error.message);
+  await supabase.from("ideas").update({ status: "used" }).in("id", plan.items.map((i) => i.ideaId));
+
+  revalidatePath("/", "layout");
+  const gaps = plan.gaps.map((g) => `${g.pillarName} needs ${g.missing} more`).join("; ");
+  go(path, "notice", `Planned ${plan.items.length} of ${count} pieces.${gaps ? ` Not enough ideas: ${gaps}. No filler was added.` : ""}`);
+}
+
+export async function createFromIdea(formData: FormData) {
+  const { brand, user, supabase } = await editorContext("/research");
+  const { data: idea, error } = await supabase
+    .from("ideas")
+    .select("id, title, pillar_id")
+    .eq("id", String(formData.get("idea_id")))
+    .eq("brand_id", brand.id)
+    .single();
+  if (error || !idea) go("/research", "error", error?.message ?? "Idea not found.");
+  const { data: item, error: insertError } = await supabase
+    .from("content_items")
+    .insert({ brand_id: brand.id, idea_id: idea.id, pillar_id: idea.pillar_id, title: idea.title, language: brand.primary_language, created_by: user.id })
+    .select("id")
+    .single();
+  if (insertError || !item) go("/research", "error", insertError?.message ?? "Could not create content.");
+  await supabase.from("ideas").update({ status: "used" }).eq("id", idea.id);
+  revalidatePath("/", "layout");
+  redirect(`/content/${item.id}`);
+}
+
+// ------------------------------------------------------------------ editing
+const contentInput = z.object({
+  title: z.string().trim().min(3, "Give the piece a title.").max(200),
+  hook: z.string().trim().max(500),
+  script: z.string().trim().max(20000),
+  caption: z.string().trim().max(5000),
+  hashtags: z.string().trim().max(600),
+  format: z.enum(["short_video", "carousel", "image", "text"]),
+  language: z.string().trim().min(2).max(30),
+  proposed_date: z.preprocess((v) => (v === "" ? null : v), z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable()),
+});
+
+export async function saveContent(formData: FormData) {
+  const id = String(formData.get("id"));
+  const path = `/content/${id}`;
+  const parsed = contentInput.safeParse(Object.fromEntries(formData));
+  if (!parsed.success) go(path, "error", parsed.error.issues[0].message);
+  const { brand, user, supabase } = await editorContext(path);
+  const input = parsed.data;
+  const hashtags = [...new Set(input.hashtags.split(/[\s,]+/).map((h) => h.replace(/^#/, "")).filter(Boolean))].slice(0, 30);
+  const platforms = formData.getAll("platforms").map(String);
+
+  const { data: current, error } = await supabase.from("content_items").select("*").eq("id", id).eq("brand_id", brand.id).single();
+  if (error || !current) go(path, "error", error?.message ?? "Content not found.");
+  if (current.status === "published") go(path, "error", "Published content cannot be changed.");
+
+  const wordsChanged =
+    input.title !== current.title ||
+    input.hook !== (current.hook ?? "") ||
+    input.script !== current.script ||
+    input.caption !== current.caption ||
+    hashtags.join(" ") !== (current.hashtags ?? []).join(" ");
+
+  const update: Record<string, unknown> = { ...input, hook: input.hook || null, hashtags, platforms };
+  if (wordsChanged && current.status !== "approved") {
+    // An earlier review no longer describes the new words.
+    update.quality_score = null;
+    update.quality_blocked = false;
+    update.quality_summary = null;
+    update.rejection_reason = null;
+    update.status = input.script || input.caption ? "ready_for_approval" : "draft";
+  }
+  const { error: updateError } = await supabase.from("content_items").update(update).eq("id", id);
+  if (updateError) go(path, "error", updateError.message);
+
+  if (wordsChanged) {
+    const { data: last } = await supabase.from("content_versions").select("version").eq("content_id", id).order("version", { ascending: false }).limit(1);
+    await supabase.from("content_versions").insert({
+      content_id: id,
+      brand_id: brand.id,
+      version: (last?.[0]?.version ?? 0) + 1,
+      title: input.title,
+      hook: input.hook || null,
+      script: input.script,
+      caption: input.caption,
+      author: "owner",
+      note: current.status === "approved" ? "Edited after approval; approval withdrawn" : "Edited",
+      created_by: user.id,
+    });
+  }
+  revalidatePath("/", "layout");
+  go(
+    path,
+    "notice",
+    wordsChanged && current.status === "approved" ? "Saved. The approved version was changed, so this piece needs your approval again." : "Saved.",
+  );
+}
+
+export async function deleteContent(formData: FormData) {
+  const { brand, supabase } = await editorContext("/content");
+  const { error } = await supabase.from("content_items").delete().eq("id", String(formData.get("id"))).eq("brand_id", brand.id);
+  if (error) go("/content", "error", error.message);
+  revalidatePath("/", "layout");
+  go("/content", "notice", "Content removed.");
+}
+
+// ------------------------------------------------------------------ approval
+export async function approveContent(formData: FormData) {
+  const back = String(formData.get("back") || "/content");
+  const brand = await getActiveBrand();
+  if (brand.role !== "owner") go(back, "error", "Only the brand owner can approve content.");
+  const ids = formData.getAll("ids").map(String).filter(Boolean);
+  if (ids.length === 0) go(back, "error", "Select at least one piece to approve.");
+  const supabase = await createClient();
+  const user = await getUser();
+
+  let approved = 0;
+  const problems: string[] = [];
+  for (const id of ids) {
+    const { data, error } = await supabase.from("content_items").update({ status: "approved" }).eq("id", id).eq("brand_id", brand.id).select("title").maybeSingle();
+    if (error) problems.push(error.message);
+    else if (data) approved += 1;
+  }
+  if (approved > 0) {
+    await supabase.from("audit_logs").insert({ brand_id: brand.id, actor_id: user.id, action: "content.approved", entity_type: "content_item", details: { count: approved, ids } });
+  }
+  revalidatePath("/", "layout");
+  if (problems.length > 0) go(back, "error", `${approved} approved. ${problems.length} could not be approved: ${[...new Set(problems)].join("; ")}.`);
+  go(back, "notice", `${approved} piece${approved === 1 ? "" : "s"} approved and locked.`);
+}
+
+export async function rejectContent(formData: FormData) {
+  const id = String(formData.get("id"));
+  const path = `/content/${id}`;
+  const reason = String(formData.get("reason") ?? "").trim();
+  if (reason.length < 3) go(path, "error", "Say briefly why, so future content can learn from it.");
+  const brand = await getActiveBrand();
+  if (brand.role !== "owner") go(path, "error", "Only the brand owner can reject content.");
+  const supabase = await createClient();
+  const { error } = await supabase.from("content_items").update({ status: "rejected", rejection_reason: reason }).eq("id", id).eq("brand_id", brand.id);
+  if (error) go(path, "error", error.message);
+  revalidatePath("/", "layout");
+  go(path, "notice", "Rejected. The reason is saved as feedback.");
+}
+
+export async function reopenContent(formData: FormData) {
+  const id = String(formData.get("id"));
+  const path = `/content/${id}`;
+  const brand = await getActiveBrand();
+  if (brand.role !== "owner") go(path, "error", "Only the brand owner can withdraw an approval.");
+  const supabase = await createClient();
+  const { error } = await supabase.from("content_items").update({ status: "ready_for_approval", rejection_reason: null }).eq("id", id).eq("brand_id", brand.id);
+  if (error) go(path, "error", error.message);
+  revalidatePath("/", "layout");
+  go(path, "notice", "Sent back for approval.");
+}
+
+// ------------------------------------------------------------------ AI production
+export async function generateContent(formData: FormData) {
+  const id = String(formData.get("id"));
+  const path = `/content/${id}`;
+  if (!adminConfigured()) go(path, "error", "The server is missing SUPABASE_SECRET_KEY, so AI production cannot run yet.");
+  const brand = await getActiveBrand();
+  if (brand.role !== "owner") go(path, "error", "Only the brand owner can start AI production.");
+  const user = await getUser();
+  const supabase = await createClient();
+  const { data } = await supabase.from("content_items").select("id").eq("id", id).eq("brand_id", brand.id).maybeSingle();
+  if (!data) go(path, "error", "Content not found.");
+  const result = await produceForItem(id, user.id);
+  revalidatePath("/", "layout");
+  go(path, result.ok ? "notice" : "error", result.message);
+}

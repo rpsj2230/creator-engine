@@ -1,0 +1,241 @@
+import type { Metadata } from "next";
+import Link from "next/link";
+import { notFound } from "next/navigation";
+import { approveContent, deleteContent, generateContent, rejectContent, reopenContent, saveContent } from "@/app/content-actions";
+import { Flash, type FlashParams } from "@/components/flash";
+import { canEdit, getActiveBrand } from "@/lib/brand";
+import { FORMAT_LABEL, PLATFORMS, STATUS_LABEL, STATUS_TONE } from "@/lib/content/labels";
+import { RUBRIC, type RubricKey } from "@/lib/content/quality";
+import { createClient } from "@/lib/supabase/server";
+
+export const metadata: Metadata = { title: "Content" };
+// AI production runs several model calls in one request.
+export const maxDuration = 300;
+
+type Review = { id: number; attempt: number; reviewer: string; model: string | null; score: number | null; breakdown: Record<string, number>; issues: string[]; blocking: boolean };
+type Version = { id: number; version: number; author: string; note: string | null; script: string; created_at: string };
+
+const REVIEWER: Record<string, string> = { critic: "Independent critic", fact_checker: "Fact checker", brand_editor: "Brand editor" };
+
+export default async function ContentItemPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: FlashParams }) {
+  const { id } = await params;
+  const flash = await searchParams;
+  const brand = await getActiveBrand();
+  const supabase = await createClient();
+  const { data: item } = await supabase.from("content_items").select("*, content_pillars(name)").eq("id", id).eq("brand_id", brand.id).maybeSingle();
+  if (!item) notFound();
+  const [reviewsR, versionsR] = await Promise.all([
+    supabase.from("content_reviews").select("*").eq("content_id", id).order("attempt", { ascending: false }).order("id"),
+    supabase.from("content_versions").select("id, version, author, note, script, created_at").eq("content_id", id).order("version", { ascending: false }).limit(20),
+  ]);
+  const reviews = (reviewsR.data ?? []) as Review[];
+  const versions = (versionsR.data ?? []) as Version[];
+  const latestAttempt = reviews[0]?.attempt;
+  const latest = reviews.filter((r) => r.attempt === latestAttempt);
+  const critic = latest.find((r) => r.reviewer === "critic");
+  const sources = (item.sources ?? []) as { title: string; url: string; date: string | null }[];
+  const pillar = (Array.isArray(item.content_pillars) ? item.content_pillars[0] : item.content_pillars) as { name: string } | null;
+  const editable = canEdit(brand.role) && item.status !== "published" && item.status !== "in_review";
+  const isOwner = brand.role === "owner";
+  const approvable = ["draft", "ready_for_approval", "needs_revision"].includes(item.status) && !item.quality_blocked && (item.quality_score === null || item.quality_score >= 85);
+  const month = item.proposed_date ? `?month=${String(item.proposed_date).slice(0, 7)}` : "";
+
+  return (
+    <div>
+      <Link href={`/content${month}`} className="hint">← Content</Link>
+      <div className="mb-4 mt-2 flex flex-wrap items-center justify-between gap-2">
+        <h1 className="text-2xl font-bold">{item.title}</h1>
+        <span className={`badge ${STATUS_TONE[item.status] ?? ""}`}>{STATUS_LABEL[item.status]}</span>
+      </div>
+      <Flash {...flash} />
+      <p className="hint mb-4">
+        {pillar?.name ?? "No pillar"} · {FORMAT_LABEL[item.format]}
+        {item.approved_at ? ` · approved ${new Date(item.approved_at).toLocaleString("en-SG", { dateStyle: "medium", timeStyle: "short" })}` : ""}
+      </p>
+      {item.status === "approved" && (
+        <p className="mb-4 rounded-lg border border-accent px-4 py-3 text-sm">
+          This version is approved and locked. If you change the title, hook, script, caption or hashtags, the approval is withdrawn and it must be approved again. The date and platforms can change freely.
+        </p>
+      )}
+      {item.rejection_reason && (
+        <p className="mb-4 rounded-lg border border-danger px-4 py-3 text-sm"><span className="font-semibold">Rejected:</span> {item.rejection_reason}</p>
+      )}
+
+      <form action={saveContent} className="card mb-6 space-y-4">
+        <input type="hidden" name="id" value={id} />
+        <fieldset disabled={!editable} className="space-y-4">
+          <div>
+            <label className="label" htmlFor="title">Title</label>
+            <input className="input" id="title" name="title" defaultValue={item.title} required />
+          </div>
+          <div>
+            <label className="label" htmlFor="hook">Opening hook</label>
+            <textarea className="input" id="hook" name="hook" rows={2} defaultValue={item.hook ?? ""} />
+          </div>
+          <div>
+            <label className="label" htmlFor="script">Script</label>
+            <textarea className="input" id="script" name="script" rows={12} defaultValue={item.script} />
+          </div>
+          <div>
+            <label className="label" htmlFor="caption">Caption</label>
+            <textarea className="input" id="caption" name="caption" rows={4} defaultValue={item.caption} />
+          </div>
+          <div>
+            <label className="label" htmlFor="hashtags">Hashtags</label>
+            <input className="input" id="hashtags" name="hashtags" defaultValue={(item.hashtags ?? []).map((h: string) => `#${h}`).join(" ")} />
+          </div>
+          <div className="grid gap-3 sm:grid-cols-3">
+            <div>
+              <label className="label" htmlFor="format">Format</label>
+              <select className="input" id="format" name="format" defaultValue={item.format}>
+                {Object.entries(FORMAT_LABEL).map(([value, label]) => (
+                  <option key={value} value={value}>{label}</option>
+                ))}
+              </select>
+            </div>
+            <div>
+              <label className="label" htmlFor="language">Language</label>
+              <select className="input" id="language" name="language" defaultValue={item.language}>
+                {[...new Set(["English", "Hindi", "Hinglish", item.language])].map((l) => (
+                  <option key={l}>{l}</option>
+                ))}
+              </select>
+            </div>
+            <div>
+              <label className="label" htmlFor="proposed_date">Proposed date</label>
+              <input className="input" id="proposed_date" name="proposed_date" type="date" defaultValue={item.proposed_date ?? ""} />
+            </div>
+          </div>
+          <fieldset>
+            <legend className="label">Platforms</legend>
+            <div className="flex flex-wrap gap-4">
+              {PLATFORMS.map((platform) => (
+                <label key={platform} className="flex items-center gap-2 text-sm">
+                  <input type="checkbox" name="platforms" value={platform} defaultChecked={(item.platforms ?? []).includes(platform)} /> {platform}
+                </label>
+              ))}
+            </div>
+          </fieldset>
+          {editable && <button className="btn-secondary">Save</button>}
+        </fieldset>
+      </form>
+
+      <section className="card mb-6">
+        <h2 className="mb-2 font-semibold">Quality review</h2>
+        {item.quality_score === null ? (
+          <p className="hint">Not reviewed. {item.script ? "These words have not been through the AI quality review." : "Write a script or start AI production."}</p>
+        ) : (
+          <>
+            <p className="mb-3 text-sm">
+              <span className="text-2xl font-bold">{item.quality_score}</span> / 100 after {item.review_attempts} attempt{item.review_attempts === 1 ? "" : "s"}.{" "}
+              {item.quality_score >= 90 ? "Excellent." : item.quality_score >= 85 ? "Eligible for approval." : item.quality_score >= 70 ? "Needs revision before it can be approved." : "Below the minimum."}
+              {item.quality_blocked && <span className="font-semibold text-danger"> A blocking issue prevents approval.</span>}
+            </p>
+            {critic && (
+              <ul className="mb-3 grid gap-x-6 gap-y-1 text-sm sm:grid-cols-2">
+                {(Object.keys(RUBRIC) as RubricKey[]).map((key) => (
+                  <li key={key} className="flex justify-between gap-2">
+                    <span>{RUBRIC[key].label}</span>
+                    <span className="font-semibold">{critic.breakdown[key] ?? 0} / {RUBRIC[key].max}</span>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </>
+        )}
+        {latest.map((review) => (
+          <div key={review.id} className="mt-3 border-t border-border pt-3 text-sm">
+            <p className="font-semibold">
+              {REVIEWER[review.reviewer] ?? review.reviewer}
+              {review.blocking && <span className="badge ml-2 border-danger text-danger">Blocking</span>}
+              {review.model && <span className="hint ml-2 font-normal">{review.model}</span>}
+            </p>
+            {review.issues.length === 0 ? <p className="hint">No issues raised.</p> : (
+              <ul className="list-disc pl-5">{review.issues.map((issue, index) => <li key={index}>{issue}</li>)}</ul>
+            )}
+          </div>
+        ))}
+        {isOwner && !["approved", "published", "in_review"].includes(item.status) && (
+          <form action={generateContent} className="mt-4 border-t border-border pt-4">
+            <input type="hidden" name="id" value={id} />
+            <button className="btn-secondary">{item.script ? "Rewrite and review with AI" : "Write and review with AI"}</button>
+            <p className="hint mt-2">Writes a draft, has it reviewed by an independent critic, a fact checker and the brand editor, and revises up to three times. This can take a few minutes and replaces the current words.</p>
+          </form>
+        )}
+      </section>
+
+      {sources.length > 0 && (
+        <section className="card mb-6">
+          <h2 className="mb-2 font-semibold">Sources</h2>
+          <ul className="list-disc pl-5 text-sm">
+            {sources.map((source) => (
+              <li key={source.url}>
+                <a className="font-semibold text-accent" href={source.url} target="_blank" rel="noreferrer">{source.title}</a>
+                {source.date ? ` · ${source.date}` : ""}
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+
+      {isOwner && (
+        <section className="card mb-6 space-y-4">
+          <h2 className="font-semibold">Decision</h2>
+          {approvable && (
+            <form action={approveContent}>
+              <input type="hidden" name="ids" value={id} />
+              <input type="hidden" name="back" value={`/content/${id}`} />
+              <button className="btn">Approve and lock this version</button>
+              <p className="hint mt-2">Save any edits first.</p>
+            </form>
+          )}
+          {!approvable && !["approved", "published", "rejected", "in_review"].includes(item.status) && (
+            <p className="hint">This piece cannot be approved until its quality issues are resolved. Edit it, or run the AI review again.</p>
+          )}
+          {(item.status === "approved" || item.status === "rejected") && (
+            <form action={reopenContent}>
+              <input type="hidden" name="id" value={id} />
+              <button className="btn-secondary">{item.status === "approved" ? "Withdraw approval" : "Reopen"}</button>
+            </form>
+          )}
+          {!["rejected", "published"].includes(item.status) && (
+            <form action={rejectContent} className="flex flex-wrap items-end gap-2">
+              <input type="hidden" name="id" value={id} />
+              <div className="min-w-56 flex-1">
+                <label className="label" htmlFor="reason">Reason for rejecting</label>
+                <input className="input" id="reason" name="reason" maxLength={300} />
+              </div>
+              <button className="btn-secondary text-danger">Reject</button>
+            </form>
+          )}
+        </section>
+      )}
+
+      {versions.length > 0 && (
+        <section className="mb-6">
+          <h2 className="mb-2 text-lg font-semibold">Version history</h2>
+          <ul className="space-y-2">
+            {versions.map((version) => (
+              <li key={version.id} className="card">
+                <details>
+                  <summary className="cursor-pointer text-sm">
+                    <span className="font-semibold">Version {version.version}</span> · {version.author === "agent" ? "AI" : "You"} · {version.note ?? ""} ·{" "}
+                    {new Date(version.created_at).toLocaleString("en-SG", { dateStyle: "medium", timeStyle: "short" })}
+                  </summary>
+                  <p className="mt-2 whitespace-pre-wrap text-sm">{version.script || "(no script)"}</p>
+                </details>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+
+      {canEdit(brand.role) && item.status !== "published" && (
+        <form action={deleteContent}>
+          <input type="hidden" name="id" value={id} />
+          <button className="text-sm font-medium text-danger">Delete this piece</button>
+        </form>
+      )}
+    </div>
+  );
+}

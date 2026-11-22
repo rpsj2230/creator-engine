@@ -9,9 +9,9 @@ An AI-powered creator business engine. Each brand (for example *The NRI Techie*)
 | 1 | Accounts, multi-brand, Brand Discovery, Brand Brain (versioned Constitution, pillars, personal knowledge, change history), notifications, installable PWA | Built and tested |
 | 2 | AI gateway: providers, encrypted keys, model routing and fallback, quota and budget limits, call ledger, 12-agent team with per-brand instructions | Built and tested; live calls need the server key and provider keys below |
 | 3 | Research sources (RSS, Atom, news topics), daily collection, trend radar, idea library | Built and tested. AI topic scoring and strategy selection not started |
-| 4 | Scriptwriting, fact-checking, quality scoring | Not started |
+| 4 | Write, review and revise loop: scriptwriter, independent critic, fact checker, brand editor, 100-point score, three attempts | Built; logic tested with simulated agents. Not yet run against real models |
 | 5 | Images and automated video | Not started |
-| 6 | Monthly calendar and Approval Centre | Not started |
+| 6 | Monthly planning by pillar share, content calendar, editing with version history, single and bulk approval, version locking | Built and tested |
 | 7 | Publishing to social platforms | Not started |
 | 8 | Analytics, monetisation, learning | Not started |
 | 9 | Hardening and monitoring | Not started |
@@ -42,7 +42,7 @@ In Supabase → Authentication → URL Configuration, set **Site URL** to the de
 | `npm run build` | Production build |
 | `npm run lint` | Lint |
 | `npm run typecheck` | Type check |
-| `npm test` | Unit tests (routing rules, brand-context completeness, provider client, Constitution proposal, feed parsing) |
+| `npm test` | Unit tests (routing rules, brand-context completeness, provider client, Constitution proposal, feed parsing, month planning, quality loop) |
 
 ## How the pieces fit
 
@@ -57,3 +57,6 @@ In Supabase → Authentication → URL Configuration, set **Site URL** to the de
 
 SQL lives in `supabase/migrations` and has been applied to the hosted project in order. Apply new files in sequence.
 - **Research** (`src/lib/research`, `supabase/migrations/0004`): each brand follows feeds and news topics. Items are collected daily and on demand, de-duplicated by link, and keep their source link and date. Only public https addresses are fetched. Items become ideas in the idea library, tagged with a pillar.
+- **Monthly planning** (`src/lib/content/planner.ts`): the requested number of pieces is split across approved pillars in proportion to their shares and spread over the month, alternating top-level pillars. Only real ideas are used; a pillar with too few ideas is reported as a gap, never filled with invented topics.
+- **Quality loop** (`src/lib/content/produce.ts`, `quality.ts`): the scriptwriter drafts; an independent critic (on a different model family), a fact checker and the brand editor review; the draft is revised up to three times. 85 or more with no blocking issue is eligible for approval; an unsupported claim, a fabricated experience, a copyright risk or a policy violation blocks approval whatever the score. A reviewer reply that cannot be read is never treated as a pass.
+- **Approval** (`supabase/migrations/0005`): enforced by a database trigger, so no code path can bypass it. Only the owner can approve; empty content, a blocking issue or a reviewed score under 85 cannot be approved; changing the words of approved content withdraws the approval; only approved content can be published; published content cannot be changed. Agents and scheduled jobs cannot approve.
