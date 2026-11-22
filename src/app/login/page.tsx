@@ -1,16 +1,20 @@
 import type { Metadata } from "next";
 import { signIn, signUp } from "@/app/actions";
 import { Flash, type FlashParams } from "@/components/flash";
+import { signUpOpen } from "@/lib/first-run";
 
 export const metadata: Metadata = { title: "Sign in" };
 
 export default async function LoginPage({ searchParams }: { searchParams: FlashParams }) {
   const flash = await searchParams;
+  const firstRun = await signUpOpen();
   return (
     <main className="mx-auto flex min-h-screen max-w-sm flex-col justify-center px-4 py-10">
       <span className="logo mb-4 h-12 self-start" aria-hidden="true" />
       <h1 className="text-2xl font-bold">Creator Engine</h1>
-      <p className="hint mb-6 mt-1">Sign in to manage your brands.</p>
+      <p className="hint mb-6 mt-1">
+        {firstRun ? "No account exists yet. Create the owner account to get started." : "Sign in to manage your brands."}
+      </p>
       <Flash {...flash} />
       <form className="card space-y-4">
         <div>
@@ -31,7 +35,7 @@ export default async function LoginPage({ searchParams }: { searchParams: FlashP
         </div>
         <div className="flex flex-wrap gap-2">
           <button className="btn" formAction={signIn}>Sign in</button>
-          <button className="btn-secondary" formAction={signUp}>Create account</button>
+          {firstRun && <button className="btn-secondary" formAction={signUp}>Create owner account</button>}
         </div>
       </form>
     </main>

@@ -8,6 +8,7 @@ import { createClient } from "@/lib/supabase/server";
 import { ACTIVE_BRAND_COOKIE, canEdit, getActiveBrand, getUser } from "@/lib/brand";
 import { BRAND_TEMPLATES } from "@/lib/templates";
 import { buildConstitutionProposal } from "@/lib/constitution";
+import { signUpOpen } from "@/lib/first-run";
 import type {
   BrandDocument,
   DiscoveryAnswer,
@@ -42,6 +43,7 @@ export async function signIn(formData: FormData) {
 export async function signUp(formData: FormData) {
   const parsed = credentials.safeParse(Object.fromEntries(formData));
   if (!parsed.success) fail("/login", parsed.error.issues[0].message);
+  if (!(await signUpOpen())) fail("/login", "Sign-up is closed. This app already has its owner account.");
   const origin = (await headers()).get("origin") ?? "";
   const supabase = await createClient();
   const { data, error } = await supabase.auth.signUp({
