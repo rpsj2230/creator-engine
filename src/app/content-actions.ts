@@ -274,6 +274,24 @@ export async function generateVoiceoverAction(formData: FormData) {
   go(path, result.ok ? "notice" : "error", result.ok ? `Voiceover ready (about ${Math.round(result.seconds)} seconds).` : result.error);
 }
 
+// Marks an approved post as published (the owner posted it manually from the
+// download kit). The database trigger allows published only from approved.
+export async function markPublished(formData: FormData) {
+  const id = String(formData.get("id"));
+  const path = `/content/${id}`;
+  const brand = await getActiveBrand();
+  if (brand.role !== "owner") go(path, "error", "Only the brand owner can mark a post published.");
+  const supabase = await createClient();
+  const { data: item } = await supabase.from("content_items").select("status").eq("id", id).eq("brand_id", brand.id).maybeSingle();
+  if (!item) go(path, "error", "Content not found.");
+  if (item.status !== "approved") go(path, "error", "Approve the post before marking it published.");
+  const { error } = await supabase.from("content_items").update({ status: "published" }).eq("id", id).eq("brand_id", brand.id);
+  if (error) go(path, "error", error.message);
+  revalidatePath(path);
+  revalidatePath("/schedule");
+  go(path, "notice", "Marked as published.");
+}
+
 // Queues the post for video assembly by the render worker. The post must have a
 // voiceover; setting render_status back to "voiced" makes the worker pick it up.
 export async function renderVideoAction(formData: FormData) {

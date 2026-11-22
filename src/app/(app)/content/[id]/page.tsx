@@ -1,7 +1,8 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { approveContent, deleteContent, generateContent, generateVoiceoverAction, recreateWithFeedback, rejectContent, renderVideoAction, reopenContent, saveContent } from "@/app/content-actions";
+import { Download } from "lucide-react";
+import { approveContent, deleteContent, generateContent, generateVoiceoverAction, markPublished, recreateWithFeedback, rejectContent, renderVideoAction, reopenContent, saveContent } from "@/app/content-actions";
 import { Flash, type FlashParams } from "@/components/flash";
 import { canEdit, getActiveBrand } from "@/lib/brand";
 import { FORMAT_LABEL, PLATFORMS, STATUS_LABEL, STATUS_TONE } from "@/lib/content/labels";
@@ -61,6 +62,22 @@ export default async function ContentItemPage({ params, searchParams }: { params
         <p className="mb-4 rounded-lg border border-accent px-4 py-3 text-sm">
           This version is approved and locked. If you change the title, hook, script, caption or hashtags, the approval is withdrawn and it must be approved again. The date and platforms can change freely.
         </p>
+      )}
+      {(item.status === "approved" || item.status === "published") && (
+        <div className="mb-4 flex flex-wrap items-center gap-2 rounded-lg border border-border px-4 py-3">
+          <span className="text-sm font-semibold">Publishing kit</span>
+          <a href={`/api/export/content/${id}`} className="btn-secondary min-h-9 px-3">
+            <Download className="h-4 w-4" /> Download kit (.zip)
+          </a>
+          {isOwner && item.status === "approved" && (
+            <form action={markPublished}>
+              <input type="hidden" name="id" value={id} />
+              <button className="btn-secondary min-h-9 px-3">Mark as published</button>
+            </form>
+          )}
+          {item.status === "published" && <span className="badge">Published</span>}
+          <span className="hint w-full">Video, caption and hashtags in one zip — post it on any platform, then mark it published.</span>
+        </div>
       )}
       {item.rejection_reason && (
         <p className="mb-4 rounded-lg border border-danger px-4 py-3 text-sm"><span className="font-semibold">Rejected:</span> {item.rejection_reason}</p>

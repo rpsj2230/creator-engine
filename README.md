@@ -161,6 +161,12 @@ The owner's clips/images are improved rather than used raw: each is scaled/cropp
 
 When a scene has no owner media and Cloudflare Workers AI credentials are set, the worker **generates a relevant image** for it (from the caption) instead of a plain card (`src/lib/media/image-gen.ts`). Set the repository secrets `CF_ACCOUNT_ID` and `CF_API_TOKEN` (optional `CF_IMAGE_MODEL`); without them, media-less scenes stay as branded caption cards.
 
+## Schedule and publishing (the $0 path)
+
+**Schedule** (`/schedule`) is one shared month calendar across every campaign, showing each approved/scheduled post on its date with a status colour. **Download month (CSV)** exports the month's posts (`/api/export/schedule`) to plan or bulk-schedule in each platform's own tools.
+
+Each approved post has a **Download kit** (`/api/export/content/[id]`): a zip with the final video, `caption.txt`, `hashtags.txt` and `post.json` — everything needed to post by hand on any platform. After posting, **Mark as published** moves it to the published state (enforced by the database trigger: published only from approved, and published content is then immutable). CSV and kit assembly are pure, tested functions (`src/lib/content/export.ts`). Direct auto-posting to Meta/YouTube is a separate connector layer that needs the owner's platform apps.
+
 Setup order for a new database: `0007` → ... → `0014`.
 
 ## Model routing
