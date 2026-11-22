@@ -121,3 +121,13 @@ The strategist reads the approved constitution, pillar shares, recent research, 
 Nothing is published or scheduled without your approval. Each post still goes through approval before it appears as ready on the calendar. For a campaign you create yourself, **Generate ideas** fills it from the brief, its research and its media.
 
 Setup order for a new database: `0007` → `0008` → `0009` → `0010` → `0011`.
+
+## Background generation
+
+Writing a post runs in the background, so the app doesn't wait for it. Approving a campaign or planning posts queues each post; a worker writes and reviews them in order, and you are notified when each is ready.
+
+- **Model fallback:** each step tries the configured providers and models in priority order. If free quotas run out, the post waits and is retried within the hour; after six tries it retries at 00:30 UTC the next day. Content problems are not retried this way.
+- **Worker:** `.github/workflows/worker.yml` calls `/api/cron/worker` every fifteen minutes. Add two GitHub repository secrets: `APP_URL` (your site address) and `CRON_SECRET`, the same value as in Vercel. Vercel's own scheduled jobs run daily as a backup.
+- **Planning:** on the 1st of each month the strategist plans the next calendar month, so approvals and writing happen a month ahead.
+
+Setup order for a new database: `0007` → `0008` → `0009` → `0010` → `0011` → `0012`.

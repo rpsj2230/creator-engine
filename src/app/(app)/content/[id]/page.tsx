@@ -38,6 +38,7 @@ export default async function ContentItemPage({ params, searchParams }: { params
   const editable = canEdit(brand.role) && item.status !== "published" && item.status !== "in_review";
   const isOwner = brand.role === "owner";
   const approvable = ["draft", "ready_for_approval", "needs_revision"].includes(item.status) && !item.quality_blocked && (item.quality_score === null || item.quality_score >= 85);
+  const { data: job } = await supabase.from("generation_jobs").select("status, attempts, next_attempt_at, last_error").eq("content_id", id).maybeSingle();
   const { data: usedRows } = await supabase.from("content_assets").select("media_assets(id, kind, title)").eq("content_id", id).order("sort_order");
   const usedMedia = (usedRows ?? [])
     .map((r) => (Array.isArray(r.media_assets) ? r.media_assets[0] : r.media_assets) as { id: string; kind: string; title: string } | null)
@@ -63,6 +64,17 @@ export default async function ContentItemPage({ params, searchParams }: { params
       )}
       {item.rejection_reason && (
         <p className="mb-4 rounded-lg border border-danger px-4 py-3 text-sm"><span className="font-semibold">Rejected:</span> {item.rejection_reason}</p>
+      )}
+
+      {job && (
+        <p className="mb-4 rounded-lg border border-border px-4 py-3 text-sm">
+          <span className="font-semibold">AI status:</span>{" "}
+          {job.status === "queued" && "Queued. It will be written in the background shortly."}
+          {job.status === "running" && "Being written and reviewed now."}
+          {job.status === "waiting" && `Waiting for free AI quota. Next try ${new Date(job.next_attempt_at).toLocaleString("en-SG", { dateStyle: "medium", timeStyle: "short" })}.`}
+          {job.status === "done" && "Written and reviewed. Check it, then approve."}
+          {job.status === "failed" && `Could not be written: ${job.last_error ?? "unknown reason"}`}
+        </p>
       )}
 
       <form action={saveContent} className="card mb-6 space-y-4">

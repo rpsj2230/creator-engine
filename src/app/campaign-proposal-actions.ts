@@ -8,6 +8,7 @@ import { spreadDates } from "@/lib/campaigns/schedule";
 import type { Proposal } from "@/lib/campaigns/strategy";
 import { requestIdeas, requestProposals } from "@/lib/campaigns/proposals";
 import { googleNewsFeedUrl } from "@/lib/research/feed";
+import { enqueue } from "@/lib/content/queue";
 
 function go(path: string, kind: "error" | "notice", message: string): never {
   const sep = path.includes("?") ? "&" : "?";
@@ -40,6 +41,11 @@ export async function acceptProposal(formData: FormData) {
       starts_on: p.startDate,
       ends_on: p.endDate,
       target_count: p.targetCount,
+      audience: p.audience || null,
+      key_points: p.keyPoints || null,
+      examples: p.examples || null,
+      avoid_notes: p.avoidNotes || null,
+      call_to_action: p.callToAction || null,
       created_by: user.id,
     })
     .select("id")
@@ -82,7 +88,7 @@ export async function acceptProposal(formData: FormData) {
   const dates = spreadDates(p.startDate, p.endDate, Math.min(p.targetCount, available.length));
   const pick = available.slice(0, dates.length);
   if (pick.length > 0) {
-    await supabase.from("content_items").insert(
+    const { data: posts } = await supabase.from("content_items").insert(
       pick.map((idea, i) => ({
         brand_id: brand.id,
         campaign_id: campaign.id,
@@ -93,8 +99,10 @@ export async function acceptProposal(formData: FormData) {
         proposed_date: dates[i],
         created_by: user.id,
       })),
-    );
+    ).select("id");
     await supabase.from("ideas").update({ status: "used" }).in("id", pick.map((i) => i.id));
+    // Every planned post starts being written now, in the background.
+    await enqueue(supabase, brand.id, (posts ?? []).map((post) => post.id));
   }
 
   await supabase
@@ -102,7 +110,7 @@ export async function acceptProposal(formData: FormData) {
     .update({ status: "accepted", campaign_id: campaign.id, decided_by: user.id, decided_at: new Date().toISOString() })
     .eq("id", id);
   revalidatePath("/", "layout");
-  go(`/campaigns/${campaign.id}`, "notice", `Campaign created with ${pick.length} planned post${pick.length === 1 ? "" : "s"}. They will be written and reviewed for you; approve each one before it is scheduled.`);
+  go(`/campaigns/${campaign.id}`, "notice", `Campaign created with ${pick.length} planned post${pick.length === 1 ? "" : "s"}. They are being written in the background, and you will be notified as each is ready for review.`);
 }
 
 export async function rejectProposal(formData: FormData) {

@@ -39,6 +39,34 @@ export function CampaignFields({ campaign, pillars }: { campaign?: Campaign; pil
           </select>
         </div>
       </div>
+      <div className="space-y-4 rounded-xl border border-border p-4">
+        <div>
+          <h3 className="font-semibold">Brief for the writer</h3>
+          <p className="hint mt-1">The more detail here, the better every post. The AI uses all of it, and it is what lets smaller models write well.</p>
+        </div>
+        <div>
+          <label className="label" htmlFor="audience">Who it is for</label>
+          <textarea className="input" id="audience" name="audience" rows={2} maxLength={500} defaultValue={campaign?.audience ?? ""} placeholder="e.g. Indian IT professionals in their late twenties, first six months in Singapore, budgeting for the first time" />
+        </div>
+        <div>
+          <label className="label" htmlFor="key_points">Must cover</label>
+          <textarea className="input" id="key_points" name="key_points" rows={3} maxLength={3000} defaultValue={campaign?.key_points ?? ""} placeholder="The points every post should make, one per line" />
+        </div>
+        <div>
+          <label className="label" htmlFor="examples">Examples and local details</label>
+          <textarea className="input" id="examples" name="examples" rows={3} maxLength={3000} defaultValue={campaign?.examples ?? ""} placeholder="Real places, prices with their units and dates, everyday situations, mistakes people make. Only what you know is true." />
+        </div>
+        <div className="grid gap-3 sm:grid-cols-2">
+          <div>
+            <label className="label" htmlFor="avoid_notes">Avoid</label>
+            <textarea className="input" id="avoid_notes" name="avoid_notes" rows={2} maxLength={1500} defaultValue={campaign?.avoid_notes ?? ""} placeholder="Topics, phrases or claims to leave out" />
+          </div>
+          <div>
+            <label className="label" htmlFor="call_to_action">Call to action</label>
+            <input className="input" id="call_to_action" name="call_to_action" maxLength={500} defaultValue={campaign?.call_to_action ?? ""} placeholder="e.g. Save this for your first week in Singapore" />
+          </div>
+        </div>
+      </div>
       <div className="grid gap-3 sm:grid-cols-3">
         <div>
           <label className="label" htmlFor="starts_on">Starts (optional)</label>

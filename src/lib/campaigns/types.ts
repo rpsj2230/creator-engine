@@ -14,6 +14,11 @@ export type Campaign = {
   target_count: number | null;
   color: string | null;
   created_at: string;
+  audience?: string | null;
+  key_points?: string | null;
+  examples?: string | null;
+  avoid_notes?: string | null;
+  call_to_action?: string | null;
 };
 
 export type MediaAsset = {

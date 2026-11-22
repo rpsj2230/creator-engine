@@ -7,7 +7,7 @@ import { createClient } from "@/lib/supabase/server";
 import { adminConfigured } from "@/lib/supabase/admin";
 import { canEdit, getActiveBrand, getUser } from "@/lib/brand";
 import { planMonth, type PlannerIdea } from "@/lib/content/planner";
-import { produceForItem } from "@/lib/content/run";
+import { enqueue } from "@/lib/content/queue";
 import type { Pillar } from "@/lib/types";
 
 function go(path: string, kind: "error" | "notice", message: string): never {
@@ -235,11 +235,13 @@ export async function generateContent(formData: FormData) {
   if (!adminConfigured()) go(path, "error", "The server is missing SUPABASE_SECRET_KEY, so AI production cannot run yet.");
   const brand = await getActiveBrand();
   if (brand.role !== "owner") go(path, "error", "Only the brand owner can start AI production.");
-  const user = await getUser();
   const supabase = await createClient();
-  const { data } = await supabase.from("content_items").select("id").eq("id", id).eq("brand_id", brand.id).maybeSingle();
+  const { data } = await supabase.from("content_items").select("id, status").eq("id", id).eq("brand_id", brand.id).maybeSingle();
   if (!data) go(path, "error", "Content not found.");
-  const result = await produceForItem(id, user.id);
+  if (data.status === "approved" || data.status === "published") {
+    go(path, "error", "Approved or published content is not rewritten. Withdraw the approval first.");
+  }
+  await enqueue(supabase, brand.id, [id]);
   revalidatePath("/", "layout");
-  go(path, result.ok ? "notice" : "error", result.message);
+  go(path, "notice", "Queued. It will be written and reviewed in the background, and you will be notified when it is ready.");
 }

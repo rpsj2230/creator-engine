@@ -1,0 +1,20 @@
+name: content-worker
+
+# Runs the app's generation queue every fifteen minutes. Set two repository
+# secrets: APP_URL (for example https://creator-engine-beta.vercel.app) and
+# CRON_SECRET (the same value as in Vercel).
+on:
+  schedule:
+    - cron: "*/15 * * * *"
+  workflow_dispatch:
+
+jobs:
+  tick:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Run the generation queue
+        run: |
+          curl -fsS -m 280 \
+            -H "Authorization: Bearer ${{ secrets.CRON_SECRET }}" \
+            "${{ secrets.APP_URL }}/api/cron/worker"

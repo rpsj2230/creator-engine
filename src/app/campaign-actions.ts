@@ -6,6 +6,7 @@ import { z } from "zod";
 import { createClient } from "@/lib/supabase/server";
 import { canEdit, getActiveBrand, getUser } from "@/lib/brand";
 import { defaultWindow, spreadDates } from "@/lib/campaigns/schedule";
+import { enqueue } from "@/lib/content/queue";
 
 function go(path: string, kind: "error" | "notice", message: string): never {
   const sep = path.includes("?") ? "&" : "?";
@@ -29,6 +30,11 @@ const campaignInput = z.object({
   starts_on: dateish,
   ends_on: dateish,
   target_count: z.preprocess((v) => (v === "" || v == null ? null : Number(v)), z.number().int().positive().max(500).nullable()),
+  audience: z.string().trim().max(500).optional(),
+  key_points: z.string().trim().max(3000).optional(),
+  examples: z.string().trim().max(3000).optional(),
+  avoid_notes: z.string().trim().max(1500).optional(),
+  call_to_action: z.string().trim().max(500).optional(),
 });
 
 export async function createCampaign(formData: FormData) {
@@ -139,7 +145,7 @@ export async function planCampaignPosts(formData: FormData) {
 
   const window = defaultWindow(new Date(), campaign.starts_on, campaign.ends_on);
   const dates = spreadDates(window.start, window.end, pick.length);
-  const { error } = await supabase.from("content_items").insert(
+  const { data: planned, error } = await supabase.from("content_items").insert(
     pick.map((idea, i) => ({
       brand_id: brand.id,
       campaign_id: id,
@@ -153,6 +159,7 @@ export async function planCampaignPosts(formData: FormData) {
   );
   if (error) go(path, "error", error.message);
   await supabase.from("ideas").update({ status: "used" }).in("id", pick.map((i) => i.id));
+  await enqueue(supabase, brand.id, (planned ?? []).map((post) => post.id));
 
   revalidatePath("/", "layout");
   const short = count - pick.length;

@@ -1,9 +1,9 @@
 import "server-only";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { runAgent } from "@/lib/ai/gateway";
-import { produceContent, type Brief, type MediaItem } from "./produce";
+import { formatTarget, isRetryable, produceContent, type Brief, type CampaignBrief, type MediaItem } from "./produce";
 
-export type ProductionOutcome = { ok: boolean; message: string };
+export type ProductionOutcome = { ok: boolean; message: string; retryable?: boolean };
 
 // Runs the write-review-revise loop for one content item and stores every
 // draft and review. Agents can never approve: the best outcome is "ready
@@ -23,11 +23,27 @@ export async function produceForItem(contentId: string, ownerId: string): Promis
   const one = <T,>(value: T | T[] | null): T | null => (Array.isArray(value) ? (value[0] ?? null) : value);
 
   // The campaign's brief, and the Brand Brain media attached to it.
-  let campaign: { name: string; brief: string | null; objective: string | null } | null = null;
+  let campaign: CampaignBrief | null = null;
   let media: MediaItem[] = [];
   if (item.campaign_id) {
-    const { data: c } = await admin.from("campaigns").select("name, brief, objective").eq("id", item.campaign_id).maybeSingle();
-    campaign = (c as typeof campaign) ?? null;
+    const { data: c } = await admin
+      .from("campaigns")
+      .select("name, brief, objective, audience, key_points, examples, avoid_notes, call_to_action")
+      .eq("id", item.campaign_id)
+      .maybeSingle();
+    const row = c as Record<string, string | null> | null;
+    campaign = row
+      ? {
+          name: row.name ?? "Campaign",
+          brief: row.brief,
+          objective: row.objective,
+          audience: row.audience,
+          keyPoints: row.key_points,
+          examples: row.examples,
+          avoidNotes: row.avoid_notes,
+          callToAction: row.call_to_action,
+        }
+      : null;
     const { data: rows } = await admin
       .from("campaign_assets")
       .select("media_assets(id, kind, title, description, tags)")
@@ -43,6 +59,17 @@ export async function produceForItem(contentId: string, ownerId: string): Promis
     ...((item.sources ?? []) as { title: string; url: string; date: string | null }[]),
     ...(research ? [{ title: research.title, url: research.url, date: research.published_at?.slice(0, 10) ?? null }] : []),
   ];
+  // Approved posts from this brand, as style references for the writer.
+  const { data: approved } = await admin
+    .from("content_items")
+    .select("script")
+    .eq("brand_id", item.brand_id)
+    .eq("status", "approved")
+    .neq("script", "")
+    .order("approved_at", { ascending: false })
+    .limit(2);
+  const styleExamples = (approved ?? []).map((a) => String(a.script).slice(0, 900));
+
   const brief: Brief = {
     title: item.title,
     pillar: (one(item.content_pillars as unknown) as { name: string } | null)?.name ?? "General",
@@ -52,6 +79,7 @@ export async function produceForItem(contentId: string, ownerId: string): Promis
     sources,
     campaign,
     media,
+    styleExamples,
   };
 
   const previousStatus = item.status;
@@ -98,7 +126,11 @@ export async function produceForItem(contentId: string, ownerId: string): Promis
     // An agent could not run: no verdict is recorded and nothing is
     // presented as reviewed.
     await admin.from("content_items").update({ status: previousStatus === "in_review" ? "draft" : previousStatus }).eq("id", contentId);
-    return { ok: false, message: `Stopped at ${result.stage.replace("_", " ")}: ${result.detail}` };
+    return {
+      ok: false,
+      message: `Stopped at ${result.stage.replace("_", " ")}: ${result.detail}`,
+      retryable: isRetryable(result.detail),
+    };
   }
 
   // Record which library media the writer used, keeping only ids that were offered.

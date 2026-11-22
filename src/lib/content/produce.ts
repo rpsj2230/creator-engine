@@ -19,9 +19,43 @@ export type Brief = {
   language: string;
   angle: string | null;
   sources: { title: string; url: string; date: string | null }[];
-  campaign?: { name: string; brief: string | null; objective: string | null } | null;
+  campaign?: CampaignBrief | null;
   media?: MediaItem[];
+  styleExamples?: string[];
 };
+
+export type CampaignBrief = {
+  name: string;
+  brief: string | null;
+  objective: string | null;
+  audience: string | null;
+  keyPoints: string | null;
+  examples: string | null;
+  avoidNotes: string | null;
+  callToAction: string | null;
+};
+
+// How long and how structured each format should be, so even small models aim right.
+export function formatTarget(format: string): string {
+  switch (format) {
+    case "short_video":
+      return "A spoken script of 110 to 160 words (about 60 to 75 seconds). Open with a hook under 15 words. Include two or three concrete details (a real place, a price with its unit and date, a practical step, or a common mistake). Finish with the call to action.";
+    case "carousel":
+      return "6 to 8 slides. Each slide is one short point, written on its own line and separated by a line containing only ---. Slide one is the hook; the last slide is the call to action.";
+    case "image":
+      return "One striking headline line, then a caption of two to three sentences.";
+    case "text":
+      return "A post of 250 to 400 words with a clear opening line, short paragraphs and one concrete example.";
+    default:
+      return "A clear, specific piece of about 150 words.";
+  }
+}
+
+// Failures that a later attempt can succeed at: free quota used up, a provider
+// down or slow. Content problems are not retried this way.
+export function isRetryable(detail: string): boolean {
+  return /no .*model is available|http 429|\brate limit|\bquota\b|timed out|could not reach|http 5\d\d/i.test(detail);
+}
 export type ReviewRecord = {
   attempt: number;
   reviewer: "critic" | "fact_checker" | "brand_editor";
@@ -43,15 +77,42 @@ function briefText(brief: Brief) {
   const sources = brief.sources.length
     ? brief.sources.map((s) => `- ${s.title} | ${s.url}${s.date ? ` | ${s.date}` : ""}`).join("\n")
     : "None supplied. Make no factual claims that would need a source; keep to explanation and the owner's recorded experience.";
-  const campaign = brief.campaign
-    ? `Campaign: ${brief.campaign.name}\n${brief.campaign.objective ? `Campaign objective: ${brief.campaign.objective}\n` : ""}${brief.campaign.brief ? `Campaign brief: ${brief.campaign.brief}\n` : ""}`
+  const c = brief.campaign;
+  const campaign = c
+    ? [
+        `Campaign: ${c.name}`,
+        c.objective ? `Objective: ${c.objective}` : null,
+        c.audience ? `Who it is for: ${c.audience}` : null,
+        c.brief ? `Brief: ${c.brief}` : null,
+        c.keyPoints ? `Must cover: ${c.keyPoints}` : null,
+        c.examples ? `Examples and local details to use: ${c.examples}` : null,
+        c.avoidNotes ? `Avoid: ${c.avoidNotes}` : null,
+        c.callToAction ? `Call to action: ${c.callToAction}` : null,
+      ]
+        .filter(Boolean)
+        .join("\n") + "\n"
     : "";
   const media = brief.media && brief.media.length
-    ? `Media available from the owner's library (you may use some; refer to them only by these ids):\n${brief.media
+    ? `Media available from the owner's library (use only if it fits; refer to them only by these ids):\n${brief.media
         .map((m) => `- id ${m.id} | ${m.kind} | ${m.title}${m.description ? ` | ${m.description}` : ""}${m.tags.length ? ` | tags: ${m.tags.join(", ")}` : ""}`)
         .join("\n")}`
-    : "No owner media is attached to this campaign. Do not describe any photo or video of the owner.";
-  return `Topic: ${brief.title}\nPillar: ${brief.pillar}\nFormat: ${brief.format}\nLanguage: ${brief.language}\n${brief.angle ? `Angle: ${brief.angle}\n` : ""}${campaign}Sources:\n${sources}\n${media}`;
+    : "No owner media is attached. Do not describe any photo or video of the owner.";
+  const style = brief.styleExamples && brief.styleExamples.length
+    ? `Style references from this brand's approved posts (match the voice and rhythm; do not copy wording):\n${brief.styleExamples.map((e, i) => `Reference ${i + 1}:\n${e}`).join("\n\n")}`
+    : "No approved posts yet: write in plain, warm, direct English.";
+  return `Topic: ${brief.title}
+Pillar: ${brief.pillar}
+Format: ${brief.format}
+Language: ${brief.language}
+Format target: ${formatTarget(brief.format)}
+${brief.angle ? `Angle: ${brief.angle}\n` : ""}${campaign}Sources:
+${sources}
+
+${media}
+
+${style}
+
+Quality rules: use specific, verifiable details rather than generic phrases; never invent personal experiences, prices or statistics; avoid filler such as "in today's fast-paced world" or "unlock the power of"; every point must help the viewer act or understand something new.`;
 }
 
 export function parseDraft(text: string): Draft | null {

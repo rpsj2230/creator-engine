@@ -17,6 +17,11 @@ export type Proposal = {
   name: string;
   objective: string;
   brief: string;
+  audience: string;
+  keyPoints: string;
+  examples: string;
+  avoidNotes: string;
+  callToAction: string;
   pillarId: string | null;
   startDate: string;
   endDate: string;
@@ -30,6 +35,15 @@ export type Proposal = {
 export type GeneratedIdea = { title: string; angle: string | null; pillarId: string | null };
 
 const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
+
+// Campaigns are planned a month ahead: the monthly run covers the next calendar month.
+export function nextMonthWindow(todayIso: string): { start: string; end: string } {
+  const [y, m] = todayIso.split("-").map(Number);
+  return {
+    start: new Date(Date.UTC(y, m, 1)).toISOString().slice(0, 10),
+    end: new Date(Date.UTC(y, m + 1, 0)).toISOString().slice(0, 10),
+  };
+}
 
 function clean(value: unknown, max: number): string {
   return typeof value === "string" ? value.trim().slice(0, max) : "";
@@ -105,8 +119,8 @@ Generate 8 to 15 distinct post ideas for this campaign. Reply with only a JSON o
 
   return `${shared}
 
-Propose up to 3 new campaigns for the next 30 to 60 days. Each must fit the approved pillar shares overall, build on the research above where possible, avoid repeating recent posts, and use owner media only where it fits. Reply with only a JSON object:
-{"campaigns": [{"name": string, "objective": string, "brief": string, "pillar": string, "start_date": "YYYY-MM-DD", "end_date": "YYYY-MM-DD", "target_count": number, "rationale": string, "idea_titles": string[], "media_ids": string[], "research_topics": string[]}]}
+Plan for next month. Propose up to 3 campaigns whose dates fall within ${nextMonthWindow(ctx.today).start} to ${nextMonthWindow(ctx.today).end}. Each must fit the approved pillar shares overall, build on the research above, avoid repeating recent posts, and use owner media only where it fits. Make the brief detailed: who it is for, what must be covered, concrete examples and local details to use, what to avoid, and the call to action. Reply with only a JSON object:
+{"campaigns": [{"name": string, "objective": string, "brief": string, "audience": string, "key_points": string, "examples": string, "avoid": string, "call_to_action": string, "pillar": string, "start_date": "YYYY-MM-DD", "end_date": "YYYY-MM-DD", "target_count": number, "rationale": string, "idea_titles": string[], "media_ids": string[], "research_topics": string[]}]}
 "pillar" must be an exact approved pillar name. "media_ids" only from the library list. "research_topics" are short news search topics to follow for this campaign.`;
 }
 
@@ -120,8 +134,8 @@ export function parseProposals(text: string, ctx: StrategyContext, extractJson: 
     const c = raw as Record<string, unknown>;
     const name = clean(c.name, 120);
     if (name.length < 2) continue;
-    const today = ctx.today;
-    const start = typeof c.start_date === "string" && ISO_DATE.test(c.start_date) ? c.start_date : today;
+    const window = nextMonthWindow(ctx.today);
+    const start = typeof c.start_date === "string" && ISO_DATE.test(c.start_date) && c.start_date >= window.start ? c.start_date : window.start;
     let end = typeof c.end_date === "string" && ISO_DATE.test(c.end_date) ? c.end_date : "";
     if (!end || end < start) {
       end = new Date(Date.parse(`${start}T00:00:00Z`) + 29 * 86_400_000).toISOString().slice(0, 10);
@@ -131,6 +145,11 @@ export function parseProposals(text: string, ctx: StrategyContext, extractJson: 
       name,
       objective: clean(c.objective, 300),
       brief: clean(c.brief, 2000),
+      audience: clean(c.audience, 300),
+      keyPoints: clean(c.key_points, 1500),
+      examples: clean(c.examples, 1500),
+      avoidNotes: clean(c.avoid, 800),
+      callToAction: clean(c.call_to_action, 300),
       pillarId: pillarIdByName(c.pillar, ctx),
       startDate: start,
       endDate: end,
