@@ -44,6 +44,26 @@ jobs:
             curl -fsSL -o piper-voices/hi.onnx "${{ vars.PIPER_HI_MODEL_URL }}"
             curl -fsSL -o piper-voices/hi.onnx.json "${{ vars.PIPER_HI_MODEL_URL }}.json"
           fi
+      # Optional offline voice (Kokoro) — preferred over Piper, better English,
+      # Apache-2.0. Enable by setting repository variable ENABLE_KOKORO=true.
+      - name: Set up Python (for Kokoro)
+        if: ${{ vars.ENABLE_KOKORO == 'true' }}
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Set up Kokoro (offline voice)
+        if: ${{ vars.ENABLE_KOKORO == 'true' }}
+        run: |
+          set -e
+          sudo apt-get update && sudo apt-get install -y espeak-ng
+          python3 -m pip install --quiet kokoro-onnx soundfile
+          mkdir -p kokoro
+          MODEL_URL="${{ vars.KOKORO_MODEL_URL }}"
+          MODEL_URL="${MODEL_URL:-https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.0/kokoro-v1.0.onnx}"
+          VOICES_URL="${{ vars.KOKORO_VOICES_URL }}"
+          VOICES_URL="${VOICES_URL:-https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.0/voices-v1.0.bin}"
+          curl -fsSL -o kokoro/kokoro-v1.0.onnx "$MODEL_URL"
+          curl -fsSL -o kokoro/voices-v1.0.bin "$VOICES_URL"
       - name: Render pending videos
         env:
           APP_URL: ${{ secrets.APP_URL }}
@@ -54,4 +74,9 @@ jobs:
           PIPER_BIN: ${{ github.workspace }}/piper/piper
           PIPER_VOICE_EN: ${{ github.workspace }}/piper-voices/en.onnx
           PIPER_VOICE_HI: ${{ github.workspace }}/piper-voices/hi.onnx
+          KOKORO_ENABLED: ${{ vars.ENABLE_KOKORO == 'true' && '1' || '' }}
+          KOKORO_MODEL: ${{ github.workspace }}/kokoro/kokoro-v1.0.onnx
+          KOKORO_VOICES: ${{ github.workspace }}/kokoro/voices-v1.0.bin
+          KOKORO_VOICE_EN: ${{ vars.KOKORO_VOICE_EN || 'af_heart' }}
+          KOKORO_VOICE_HI: ${{ vars.KOKORO_VOICE_HI || 'hf_alpha' }}
         run: npx tsx scripts/render-worker.ts

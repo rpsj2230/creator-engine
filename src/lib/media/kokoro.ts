@@ -1,0 +1,21 @@
+// Helpers for Kokoro — a small, high-quality open-source neural TTS (Apache-2.0).
+// Like Piper it runs offline in the render worker, but English (the channel's
+// primary language) is where it sounds best. Only the pure, testable parts live
+// here; inference runs via scripts/kokoro_tts.py (kokoro-onnx, CPU).
+
+const DEVANAGARI = /hindi|[ऀ-ॿ]/i;
+
+// The Kokoro voice to use for a post's language.
+export function kokoroVoiceFor(language: string, voices: { en: string; hi: string }): string {
+  return DEVANAGARI.test(language) ? voices.hi : voices.en;
+}
+
+// Kokoro's language code used for phonemization.
+export function kokoroLangCode(language: string): string {
+  return DEVANAGARI.test(language) ? "hi" : "en-us";
+}
+
+// Arguments for scripts/kokoro_tts.py; the text itself is passed on stdin.
+export function kokoroArgs(opts: { script: string; model: string; voices: string; voice: string; lang: string; out: string }): string[] {
+  return [opts.script, "--model", opts.model, "--voices", opts.voices, "--voice", opts.voice, "--lang", opts.lang, "--out", opts.out];
+}

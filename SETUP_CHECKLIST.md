@@ -159,16 +159,19 @@ the account (≈$1 refundable hold).
 
 ---
 
-## Phase 10 — Piper offline voice 🟦 ⏱️ 5 min
+## Phase 10 — Offline voice (Kokoro / Piper) 🟦 ⏱️ 5 min
 
 A fully offline voice that only engages if both Azure and Edge fail (a rare safety
-net). Off by default.
+net). Off by default. **Kokoro** is preferred (better English); Piper is an
+alternative.
 
 Where: GitHub repo → **Settings → Secrets and variables → Actions → Variables** tab.
 
-- [ ] `ENABLE_PIPER` = `true` (the English voice downloads automatically).
-- [ ] (optional) `PIPER_HI_MODEL_URL` = a Hindi `.onnx` voice URL from the
-      `rhasspy/piper-voices` collection (ask me to pin a good one).
+- [ ] `ENABLE_KOKORO` = `true` (the English model downloads automatically).
+- [ ] (optional) `KOKORO_VOICE_EN` / `KOKORO_VOICE_HI` to choose voices
+      (defaults `af_heart` / `hf_alpha`).
+- [ ] (alternative) `ENABLE_PIPER` = `true` + optional `PIPER_HI_MODEL_URL` for a
+      Hindi Piper voice. If both are enabled, Kokoro is used.
 
 ---
 

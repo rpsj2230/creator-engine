@@ -144,7 +144,12 @@ Each post's script is narrated with neural voices (English primary, Hindi too), 
 
 **Engines and fallback** (`src/lib/media/tts.ts`): Azure AI Speech (the Free F0 tier) is the primary engine for quality. A free fallback — Microsoft Edge's "Read Aloud" neural voices (`src/lib/media/edge-tts.ts`), the same voice ids, with no key, account or card — stands in automatically when Azure is not configured, is rate-limited (the monthly cap), or fails. The owner sees which engine produced each clip. So voiceovers work at $0 out of the box, and get Azure quality once its key is set. Set `AZURE_SPEECH_KEY` and `AZURE_SPEECH_REGION` in Vercel to use Azure; set `DISABLE_FREE_TTS=1` to run Azure-only. The Edge endpoint is unofficial, so it is used only behind Azure.
 
-The deepest tier is **Piper** — a fully offline, open-source neural voice that runs in the render worker (`src/lib/media/piper.ts`, `/api/render/voice-claim` + `/api/render/voice-complete`). It only engages for a post whose online voice (Azure, then Edge) failed: the worker synthesizes an mp3 with the Piper binary, uploads it, and the post is marked voiced and then rendered. Piper is off by default; enable it by setting the repository variable `ENABLE_PIPER=true` (the English voice downloads automatically; set `PIPER_HI_MODEL_URL` for a Hindi voice). Scene planning, the speaking script (SSML), engine selection, the Piper helpers and the render spec are pure, tested functions.
+The deepest tier is an **offline open-source voice** that runs in the render worker and only engages for a post whose online voice (Azure, then Edge) failed: the worker synthesizes an mp3, uploads it, and the post is marked voiced and then rendered (`/api/render/voice-claim` + `/api/render/voice-complete`). Two engines are supported, both off by default:
+
+- **Kokoro** (preferred — better English, Apache-2.0; `src/lib/media/kokoro.ts` + `scripts/kokoro_tts.py`). Enable with repository variable `ENABLE_KOKORO=true`; the English model downloads automatically. Set `KOKORO_VOICE_EN` / `KOKORO_VOICE_HI` to pick voices.
+- **Piper** (alternative; `src/lib/media/piper.ts`). Enable with `ENABLE_PIPER=true`; set `PIPER_HI_MODEL_URL` for a Hindi voice.
+
+When both are enabled Kokoro is used. Scene planning, the speaking script (SSML), engine selection, and the voice helpers are pure, tested functions.
 
 ## Video assembly
 

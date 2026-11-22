@@ -12,8 +12,10 @@ import { spawnSync } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { buildFfmpegArgs, type RenderFiles } from "../src/lib/media/ffmpeg";
 import { piperArgs, piperModelFor, piperText, wavToMp3Args } from "../src/lib/media/piper";
+import { kokoroArgs, kokoroLangCode, kokoroVoiceFor } from "../src/lib/media/kokoro";
 import type { RenderJob, VoiceJob } from "../src/lib/media/render-job";
 import type { RenderSpec } from "../src/lib/media/render-spec";
 
@@ -23,7 +25,9 @@ const FONT = process.env.RENDER_FONT ?? "/usr/share/fonts/truetype/dejavu/DejaVu
 const MAX_JOBS = Number(process.env.RENDER_MAX_JOBS ?? "3") || 3;
 const auth = { Authorization: `Bearer ${SECRET}` };
 
-// Piper (offline voice) is optional and off unless the workflow set it up.
+// Offline voice engines are optional and off unless the workflow set them up.
+// Kokoro (preferred: better English, Apache-2.0) runs via a small Python script;
+// Piper is the alternative. Either only engages when the online engines failed.
 const PIPER_BIN = process.env.PIPER_BIN ?? "";
 const PIPER_VOICE_EN = process.env.PIPER_VOICE_EN ?? "";
 const PIPER_VOICE_HI = process.env.PIPER_VOICE_HI ?? "";
@@ -34,6 +38,48 @@ function piperReady(): boolean {
     existsSync(PIPER_BIN) &&
     (existsSync(PIPER_VOICE_EN) || existsSync(PIPER_VOICE_HI))
   );
+}
+
+const PYTHON_BIN = process.env.PYTHON_BIN || "python3";
+const KOKORO_MODEL = process.env.KOKORO_MODEL ?? "";
+const KOKORO_VOICES = process.env.KOKORO_VOICES ?? "";
+const KOKORO_VOICE_EN = process.env.KOKORO_VOICE_EN || "af_heart";
+const KOKORO_VOICE_HI = process.env.KOKORO_VOICE_HI || "hf_alpha";
+const KOKORO_SCRIPT = process.env.KOKORO_SCRIPT || join(dirname(fileURLToPath(import.meta.url)), "kokoro_tts.py");
+function kokoroReady(): boolean {
+  return process.env.KOKORO_ENABLED === "1" && existsSync(KOKORO_MODEL) && existsSync(KOKORO_VOICES) && existsSync(KOKORO_SCRIPT);
+}
+function offlineReady(): boolean {
+  return kokoroReady() || piperReady();
+}
+
+// Synthesizes the voiceover to a wav with whichever offline engine is set up
+// (Kokoro preferred), and returns which engine ran. Throws on failure.
+function synthOffline(job: VoiceJob, outWav: string): string {
+  const text = piperText(job.script); // generic markup stripper, fine for both
+  if (kokoroReady()) {
+    const voice = kokoroVoiceFor(job.language, { en: KOKORO_VOICE_EN, hi: KOKORO_VOICE_HI });
+    const run = spawnSync(
+      PYTHON_BIN,
+      kokoroArgs({ script: KOKORO_SCRIPT, model: KOKORO_MODEL, voices: KOKORO_VOICES, voice, lang: kokoroLangCode(job.language), out: outWav }),
+      { input: text, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 },
+    );
+    if (run.status !== 0) throw new Error(`kokoro exited ${run.status}: ${(run.stderr ?? "").slice(-400)}`);
+    return "kokoro";
+  }
+  const model = piperModelFor(job.language, {
+    en: existsSync(PIPER_VOICE_EN) ? PIPER_VOICE_EN : null,
+    hi: existsSync(PIPER_VOICE_HI) ? PIPER_VOICE_HI : null,
+  });
+  if (!model) throw new Error(`No offline voice model configured for ${job.language}.`);
+  const run = spawnSync(PIPER_BIN, piperArgs(model, outWav), {
+    input: text,
+    cwd: dirname(PIPER_BIN), // so bundled espeak-ng-data is found
+    encoding: "utf8",
+    maxBuffer: 64 * 1024 * 1024,
+  });
+  if (run.status !== 0) throw new Error(`piper exited ${run.status}: ${(run.stderr ?? "").slice(-400)}`);
+  return "piper";
 }
 function probeSeconds(path: string): number {
   const r = spawnSync("ffprobe", ["-v", "error", "-show_entries", "format=duration", "-of", "default=nw=1:nk=1", path], { encoding: "utf8" });
@@ -86,21 +132,9 @@ async function voiceClaim(): Promise<{ voiceJob?: VoiceJob; empty?: boolean; err
 async function runVoiceJob(job: VoiceJob): Promise<void> {
   const dir = mkdtempSync(join(tmpdir(), "voice-"));
   try {
-    const model = piperModelFor(job.language, {
-      en: existsSync(PIPER_VOICE_EN) ? PIPER_VOICE_EN : null,
-      hi: existsSync(PIPER_VOICE_HI) ? PIPER_VOICE_HI : null,
-    });
-    if (!model) throw new Error(`No offline (Piper) voice model configured for ${job.language}.`);
-
     const wav = join(dir, "voice.wav");
     const mp3 = join(dir, "voice.mp3");
-    const synth = spawnSync(PIPER_BIN, piperArgs(model, wav), {
-      input: piperText(job.script),
-      cwd: dirname(PIPER_BIN), // so bundled espeak-ng-data is found
-      encoding: "utf8",
-      maxBuffer: 64 * 1024 * 1024,
-    });
-    if (synth.status !== 0) throw new Error(`piper exited ${synth.status}: ${(synth.stderr ?? "").slice(-400)}`);
+    const engine = synthOffline(job, wav);
 
     const enc = spawnSync("ffmpeg", wavToMp3Args(wav, mp3), { encoding: "utf8" });
     if (enc.status !== 0) throw new Error(`mp3 encode failed: ${(enc.stderr ?? "").slice(-300)}`);
@@ -117,7 +151,7 @@ async function runVoiceJob(job: VoiceJob): Promise<void> {
       size: statSync(mp3).size,
       seconds: probeSeconds(mp3),
     });
-    console.log(`voiced ${job.contentId} (offline)`);
+    console.log(`voiced ${job.contentId} (offline: ${engine})`);
   } catch (error) {
     const message = error instanceof Error ? error.message : "offline voice failed";
     console.error(`voice ${job.contentId} failed: ${message}`);
@@ -217,8 +251,8 @@ async function main(): Promise<void> {
   let voiced = 0;
   let rendered = 0;
 
-  // Offline voice first, so a post Piper voices in this run is also rendered.
-  if (piperReady()) {
+  // Offline voice first, so a post voiced in this run is also rendered.
+  if (offlineReady()) {
     for (let i = 0; i < MAX_JOBS; i++) {
       let result;
       try {
@@ -237,8 +271,8 @@ async function main(): Promise<void> {
       await runVoiceJob(result.voiceJob);
       voiced++;
     }
-  } else if (process.env.PIPER_ENABLED === "1") {
-    console.error("Piper is enabled but its binary or voice model is missing; skipping offline voice.");
+  } else if (process.env.KOKORO_ENABLED === "1" || process.env.PIPER_ENABLED === "1") {
+    console.error("An offline voice engine is enabled but its model or binary is missing; skipping offline voice.");
   }
 
   for (let i = 0; i < MAX_JOBS; i++) {
