@@ -74,3 +74,18 @@ Media is kept in one or more **storage targets** connected per brand under **Sto
 - **Not yet supported:** Google Drive (needs a Google Cloud OAuth client), and uploads above 5 GB.
 
 Setup order for a new database: apply `0007_campaigns_and_media.sql`, then `0008_storage_pool.sql`.
+
+## Google Drive storage
+
+Google Drive is an optional storage target: one Google account per user, using only the folder the app creates (`drive.file` scope).
+
+Setup (once):
+1. Google Cloud Console → create a project, enable the **Google Drive API**.
+2. OAuth consent screen → External, add the scope `drive.file`, then **Publish app**. Staying in "Testing" makes refresh tokens expire after seven days.
+3. Credentials → OAuth client ID → Web application → authorised redirect URI `https://<your-domain>/api/google/callback`.
+4. In Vercel, add `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` for Production and Preview, then redeploy.
+5. In the app: Storage → Connect Google Drive.
+
+Uploads go straight from the browser to Google's resumable upload address. Library files are served through `/api/media/[id]`, which checks membership before streaming the file.
+
+Setup order for a new database: `0007` → `0008` → `0009`.

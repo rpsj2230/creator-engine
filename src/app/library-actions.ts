@@ -6,7 +6,7 @@ import { z } from "zod";
 import { createClient } from "@/lib/supabase/server";
 import { canEdit, getActiveBrand, getUser } from "@/lib/brand";
 import { kindFromMime } from "@/lib/campaigns/types";
-import { prepareUpload, removeStored } from "@/lib/storage";
+import { TARGET_COLUMNS, prepareUpload, removeStored, verifyDriveUpload, type TargetRow } from "@/lib/storage";
 
 function go(kind: "error" | "notice", message: string): never {
   redirect(`/library?${kind}=${encodeURIComponent(message)}`);
@@ -35,16 +35,17 @@ export async function prepareUploadAction(input: z.infer<typeof prepareInput>) {
 
 // Removes a file that was uploaded but could not be recorded, so nothing is left
 // behind without a library entry. Only inside the caller's brand folder.
-export async function discardUploadAction(key: string, targetId: string | null) {
+export async function discardUploadAction(key: string, targetId: string | null, externalId: string | null) {
   const brand = await getActiveBrand();
   if (!canEdit(brand.role) || !key.startsWith(`${brand.id}/`)) return;
-  await removeStored(await createClient(), brand.id, { storage_path: key, storage_target_id: targetId });
+  await removeStored(await createClient(), brand.id, { storage_path: key, storage_target_id: targetId, external_id: externalId });
 }
 
 const recordInput = z.object({
   title: z.string().trim().min(1).max(200),
   storagePath: z.string().min(3),
   storageTargetId: z.string().uuid().nullable(),
+  externalId: z.string().max(200).nullable().optional(),
   mime: z.string().min(1).max(200),
   size: z.number().int().nonnegative(),
   tags: z.array(z.string()).default([]),
@@ -61,6 +62,26 @@ export async function recordAsset(
   if (!parsed.data.storagePath.startsWith(`${brand.id}/`)) return { ok: false, error: "Unexpected upload path." };
   const user = await getUser();
   const supabase = await createClient();
+
+  let externalId: string | null = null;
+  if (parsed.data.storageTargetId) {
+    const { data: target } = await supabase
+      .from("storage_targets")
+      .select(TARGET_COLUMNS)
+      .eq("id", parsed.data.storageTargetId)
+      .eq("brand_id", brand.id)
+      .maybeSingle();
+    if (!target) return { ok: false, error: "That storage target no longer exists." };
+    if ((target as unknown as TargetRow).provider === "google_drive") {
+      if (!parsed.data.externalId) return { ok: false, error: "The Drive upload did not return a file id." };
+      try {
+        await verifyDriveUpload(target as unknown as TargetRow, parsed.data.externalId, parsed.data.storagePath);
+      } catch (error) {
+        return { ok: false, error: error instanceof Error ? error.message : "Could not verify the Drive upload." };
+      }
+      externalId = parsed.data.externalId;
+    }
+  }
   const { data, error } = await supabase
     .from("media_assets")
     .insert({
@@ -69,6 +90,7 @@ export async function recordAsset(
       title: parsed.data.title.slice(0, 200),
       storage_path: parsed.data.storagePath,
       storage_target_id: parsed.data.storageTargetId,
+      external_id: externalId,
       mime_type: parsed.data.mime,
       size_bytes: parsed.data.size,
       tags: parsed.data.tags.map((t) => t.trim()).filter(Boolean).slice(0, 20),
@@ -114,7 +136,7 @@ export async function deleteAsset(formData: FormData) {
   const supabase = await createClient();
   const { data: asset } = await supabase
     .from("media_assets")
-    .select("storage_path, storage_target_id")
+    .select("storage_path, storage_target_id, external_id")
     .eq("id", String(formData.get("id")))
     .eq("brand_id", brand.id)
     .maybeSingle();

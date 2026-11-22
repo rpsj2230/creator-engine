@@ -6,7 +6,8 @@ import { z } from "zod";
 import { createClient } from "@/lib/supabase/server";
 import { getActiveBrand } from "@/lib/brand";
 import { BUCKET_NAME_PATTERN, GB } from "@/lib/storage/keys";
-import { TARGET_COLUMNS, testTarget, type TargetRow } from "@/lib/storage";
+import { TARGET_COLUMNS, secretFor, testTarget, type TargetRow } from "@/lib/storage";
+import { revokeToken } from "@/lib/storage/drive";
 
 function go(kind: "error" | "notice", message: string): never {
   redirect(`/storage?${kind}=${encodeURIComponent(message)}`);
@@ -111,12 +112,21 @@ export async function removeStorageTarget(formData: FormData) {
   if (brand.role !== "owner") go("error", "Only the brand owner can remove storage.");
   const id = String(formData.get("id"));
   const supabase = await createClient();
+  const { data: row } = await supabase.from("storage_targets").select(TARGET_COLUMNS).eq("id", id).eq("brand_id", brand.id).maybeSingle();
   const { count } = await supabase
     .from("media_assets")
     .select("id", { count: "exact", head: true })
     .eq("storage_target_id", id)
     .eq("brand_id", brand.id);
   if ((count ?? 0) > 0) go("error", `This target still holds ${count} files. Remove them from the library first.`);
+  if (row && (row as unknown as TargetRow).provider === "google_drive") {
+    try {
+      const secret = await secretFor(row as unknown as TargetRow);
+      if (secret.refreshToken) await revokeToken(secret.refreshToken);
+    } catch {
+      // Revoking is best effort; the connection is still removed below.
+    }
+  }
   const { error } = await supabase.from("storage_targets").delete().eq("id", id).eq("brand_id", brand.id);
   if (error) go("error", error.message);
   revalidatePath("/storage");

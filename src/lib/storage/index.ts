@@ -3,7 +3,9 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { MAX_DIRECT_UPLOAD_BYTES, MAX_SUPABASE_UPLOAD_BYTES, objectKey } from "./keys";
 import { pickTarget, type PoolTarget } from "./pool";
-import { deleteObject, presignRead, presignUpload, testConnection, type S3Credentials } from "./s3";
+import { deleteObject, presignUpload, testConnection, type S3Credentials } from "./s3";
+import { accessTokenFor, deleteFile, fileMeta, folderCheck, startUpload } from "./drive";
+import { isSafeDriveId, metadataMatches } from "./drive-core";
 
 export type TargetRow = {
   id: string;
@@ -51,37 +53,59 @@ export async function usageByTarget(supabase: SupabaseClient, brandId: string): 
 }
 
 // Credentials are read on the server only, from Vault, through the service role.
-export async function credentialsFor(target: TargetRow): Promise<S3Credentials> {
+export async function secretFor(target: TargetRow): Promise<Record<string, string>> {
   if (!target.secret_id) throw new Error(`"${target.name}" has no saved credentials.`);
   const admin = createAdminClient();
   const { data, error } = await admin.rpc("get_storage_target_secret", { p_target: target.id });
   if (error || typeof data !== "string") throw new Error(`Credentials for "${target.name}" could not be read.`);
-  let parsed: { accessKeyId?: string; secretAccessKey?: string };
   try {
-    parsed = JSON.parse(data);
+    return JSON.parse(data) as Record<string, string>;
   } catch {
     throw new Error(`Credentials for "${target.name}" are not in the expected format.`);
   }
-  if (!parsed.accessKeyId || !parsed.secretAccessKey) throw new Error(`Credentials for "${target.name}" are incomplete.`);
+}
+
+export async function credentialsFor(target: TargetRow): Promise<S3Credentials> {
+  const secret = await secretFor(target);
+  if (!secret.accessKeyId || !secret.secretAccessKey) throw new Error(`Credentials for "${target.name}" are incomplete.`);
   return {
     endpoint: target.endpoint,
     region: target.region,
     bucket: target.bucket,
-    accessKeyId: parsed.accessKeyId,
-    secretAccessKey: parsed.secretAccessKey,
+    accessKeyId: secret.accessKeyId,
+    secretAccessKey: secret.secretAccessKey,
   };
 }
 
+async function driveToken(target: TargetRow): Promise<string> {
+  const secret = await secretFor(target);
+  if (!secret.refreshToken) throw new Error(`"${target.name}" is not connected to Google. Connect it again.`);
+  return accessTokenFor(secret.refreshToken);
+}
+
 export async function testTarget(target: TargetRow): Promise<void> {
+  if (target.provider === "google_drive") {
+    await folderCheck(await driveToken(target), target.bucket);
+    return;
+  }
   await testConnection(await credentialsFor(target), target.brand_id);
+}
+
+// Confirms a browser upload to Drive really created the expected file in the
+// app's folder before it is recorded.
+export async function verifyDriveUpload(target: TargetRow, fileId: string, expectedName: string): Promise<void> {
+  if (!isSafeDriveId(fileId)) throw new Error("The upload returned an invalid file id.");
+  const meta = await fileMeta(await driveToken(target), fileId);
+  if (!metadataMatches(meta, target.bucket, expectedName)) throw new Error("The uploaded file does not match this upload.");
 }
 
 export type UploadPlan =
   | { mode: "s3"; key: string; url: string; contentType: string; targetId: string }
+  | { mode: "drive"; key: string; url: string; contentType: string; targetId: string }
   | { mode: "supabase"; key: string; url: null; contentType: string; targetId: null };
 
-// Chooses a target with room and issues a short-lived upload URL for it. With
-// no targets connected, the original Supabase Storage path is used.
+// Chooses a target with room and prepares the upload for it. With no targets
+// connected, the original Supabase Storage path is used.
 export async function prepareUpload(
   supabase: SupabaseClient,
   brandId: string,
@@ -114,41 +138,22 @@ export async function prepareUpload(
     throw new Error("Every storage target is full or disabled. Free up space or add a target in Storage.");
   }
   const target = targets.find((t) => t.id === chosen.id)!;
+
+  if (target.provider === "google_drive") {
+    const url = await startUpload(await driveToken(target), target.bucket, key, mime, size);
+    return { mode: "drive", key, url, contentType: mime, targetId: target.id };
+  }
   const url = await presignUpload(await credentialsFor(target), key, mime);
   return { mode: "s3", key, url, contentType: mime, targetId: target.id };
 }
 
-export type StoredRef = { storage_path: string | null; storage_target_id: string | null };
+export type StoredRef = {
+  storage_path: string | null;
+  storage_target_id: string | null;
+  external_id?: string | null;
+};
 
-// Short-lived viewing links for files in any target, plus Supabase for files
-// stored before the pool existed.
-export async function readUrls(supabase: SupabaseClient, brandId: string, refs: StoredRef[]): Promise<Map<string, string>> {
-  const out = new Map<string, string>();
-  const withPath = refs.filter((r): r is { storage_path: string; storage_target_id: string | null } => !!r.storage_path);
-  const targets = await loadTargets(supabase, brandId);
-  const byId = new Map(targets.map((t) => [t.id, t]));
-
-  const creds = new Map<string, S3Credentials>();
-  for (const id of new Set(withPath.map((r) => r.storage_target_id).filter((id): id is string => !!id))) {
-    const target = byId.get(id);
-    if (target) creds.set(id, await credentialsFor(target));
-  }
-
-  const legacy: string[] = [];
-  for (const ref of withPath) {
-    if (!ref.storage_target_id) {
-      legacy.push(ref.storage_path);
-    } else if (creds.has(ref.storage_target_id)) {
-      out.set(ref.storage_path, await presignRead(creds.get(ref.storage_target_id)!, ref.storage_path));
-    }
-  }
-  if (legacy.length > 0) {
-    const { data } = await supabase.storage.from("media").createSignedUrls(legacy, 3600);
-    for (const s of data ?? []) if (s.signedUrl && s.path) out.set(s.path, s.signedUrl);
-  }
-  return out;
-}
-
+// Removes a stored file from whichever place holds it.
 export async function removeStored(supabase: SupabaseClient, brandId: string, ref: StoredRef): Promise<void> {
   if (!ref.storage_path) return;
   if (!ref.storage_target_id) {
@@ -157,5 +162,9 @@ export async function removeStored(supabase: SupabaseClient, brandId: string, re
   }
   const target = (await loadTargets(supabase, brandId)).find((t) => t.id === ref.storage_target_id);
   if (!target) return;
+  if (target.provider === "google_drive") {
+    if (ref.external_id) await deleteFile(await driveToken(target), ref.external_id);
+    return;
+  }
   await deleteObject(await credentialsFor(target), ref.storage_path);
 }

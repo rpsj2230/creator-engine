@@ -6,7 +6,6 @@ import { Flash, type FlashParams } from "@/components/flash";
 import { canEdit, getActiveBrand } from "@/lib/brand";
 import { tableReady } from "@/lib/guard";
 import { createClient } from "@/lib/supabase/server";
-import { readUrls } from "@/lib/storage";
 import { ASSET_KIND_LABEL, formatBytes, type MediaAsset } from "@/lib/campaigns/types";
 
 export const metadata: Metadata = { title: "Media library" };
@@ -40,7 +39,8 @@ export default async function LibraryPage({ searchParams }: { searchParams: Flas
   const editable = canEdit(brand.role);
 
   // Signed thumbnails for images (the bucket is private).
-  const thumbs = await readUrls(supabase, brand.id, assets.filter((a) => a.kind === "image"));
+  // Thumbnails load through the authenticated media route, whatever the storage.
+  const thumbs = new Map(assets.filter((a) => a.kind === "image" && a.storage_path).map((a) => [a.storage_path!, `/api/media/${a.id}`]));
 
   const byKind = (k: string) => assets.filter((a) => a.kind === k).length;
 

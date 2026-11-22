@@ -26,11 +26,11 @@ export function MediaUploader() {
     for (let i = 0; i < files.length; i += 1) {
       const file = files[i];
       const mime = file.type || "application/octet-stream";
-      let planned: { key: string; targetId: string | null } | null = null;
+      let planned: { key: string; targetId: string | null; externalId: string | null } | null = null;
       try {
         const plan = await prepareUploadAction({ name: file.name, mime, size: file.size });
         if (!plan.ok) throw new Error(plan.error);
-        planned = { key: plan.key, targetId: plan.targetId };
+        planned = { key: plan.key, targetId: plan.targetId, externalId: null };
 
         if (plan.mode === "s3") {
           let res: Response;
@@ -40,6 +40,17 @@ export function MediaUploader() {
             throw new Error("Could not reach storage. Check the bucket's CORS settings.");
           }
           if (!res.ok) throw new Error(`Storage refused the upload (HTTP ${res.status}).`);
+        } else if (plan.mode === "drive") {
+          let res: Response;
+          try {
+            res = await fetch(plan.url, { method: "PUT", headers: { "Content-Type": plan.contentType }, body: file });
+          } catch {
+            throw new Error("Could not reach Google Drive. Try again.");
+          }
+          if (!res.ok) throw new Error(`Google Drive refused the upload (HTTP ${res.status}).`);
+          const created = (await res.json()) as { id?: string };
+          if (!created.id) throw new Error("Google Drive did not return the file.");
+          planned.externalId = created.id;
         } else {
           const { error } = await supabase.storage.from("media").upload(plan.key, file, {
             cacheControl: "3600",
@@ -53,6 +64,7 @@ export function MediaUploader() {
           title: file.name,
           storagePath: plan.key,
           storageTargetId: plan.targetId,
+          externalId: planned.externalId,
           mime,
           size: file.size,
           tags: [],
@@ -60,7 +72,7 @@ export function MediaUploader() {
         if (!recorded.ok) throw new Error(recorded.error);
         setRow(i, { status: "done" });
       } catch (error) {
-        if (planned) await discardUploadAction(planned.key, planned.targetId).catch(() => {});
+        if (planned) await discardUploadAction(planned.key, planned.targetId, planned.externalId).catch(() => {});
         setRow(i, { status: "error", message: error instanceof Error ? error.message : "Failed" });
       }
     }

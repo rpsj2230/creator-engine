@@ -14,6 +14,7 @@ const PROVIDER_LABEL: Record<string, string> = {
   cloudflare_r2: "Cloudflare R2",
   backblaze_b2: "Backblaze B2",
   s3_compatible: "S3-compatible",
+  google_drive: "Google Drive",
 };
 
 export default async function StoragePage({ searchParams }: { searchParams: FlashParams }) {
@@ -118,6 +119,18 @@ export default async function StoragePage({ searchParams }: { searchParams: Flas
       )}
 
       {editable && !isOwner && <p className="hint mb-6">Only the brand owner can connect or change storage.</p>}
+
+      {isOwner && !targets.some((t) => t.provider === "google_drive") && (
+        <section className="card mb-6 flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h2 className="font-semibold">Google Drive</h2>
+            <p className="hint mt-1">
+              Uses your own Google account, with 15 GB free (shared with Gmail and Google Photos). The app only sees the folder it creates.
+            </p>
+          </div>
+          <a href="/api/google/connect" className="btn">Connect Google Drive</a>
+        </section>
+      )}
 
       {isOwner && (
         <section className="card mb-6 space-y-4">
