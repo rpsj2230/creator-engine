@@ -134,7 +134,15 @@ export async function saveContent(formData: FormData) {
     input.caption !== current.caption ||
     hashtags.join(" ") !== (current.hashtags ?? []).join(" ");
 
+  const languageChanged = input.language !== current.language;
   const update: Record<string, unknown> = { ...input, hook: input.hook || null, hashtags, platforms };
+  // A voiceover is tied to its language, so changing language retires it.
+  if (languageChanged && current.voiceover_asset_id) {
+    update.voiceover_asset_id = null;
+    update.voice_seconds = null;
+    update.scene_plan = null;
+    update.render_status = "none";
+  }
   if (wordsChanged && current.status !== "approved") {
     // An earlier review no longer describes the new words.
     update.quality_score = null;
@@ -165,7 +173,11 @@ export async function saveContent(formData: FormData) {
   go(
     path,
     "notice",
-    wordsChanged && current.status === "approved" ? "Saved. The approved version was changed, so this piece needs your approval again." : "Saved.",
+    wordsChanged && current.status === "approved"
+      ? "Saved. The approved version was changed, so this piece needs your approval again."
+      : languageChanged
+        ? `Saved in ${input.language}. The old voiceover was cleared — rewrite the script in ${input.language} if needed, then regenerate the voiceover.`
+        : "Saved.",
   );
 }
 
