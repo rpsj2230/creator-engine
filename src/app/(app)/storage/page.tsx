@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import { HardDrive } from "lucide-react";
 import { addStorageTarget, removeStorageTarget, testStorageTarget, toggleStorageTarget } from "@/app/storage-actions";
 import { Flash, type FlashParams } from "@/components/flash";
+import { BrainNav } from "@/components/brain-nav";
 import { canEdit, getActiveBrand } from "@/lib/brand";
 import { tableReady } from "@/lib/guard";
 import { loadTargets, usageByTarget, type TargetRow } from "@/lib/storage";
@@ -47,7 +48,8 @@ export default async function StoragePage({ searchParams }: { searchParams: Flas
 
   return (
     <div>
-      <h1 className="text-2xl font-bold">Storage</h1>
+      <h1 className="text-2xl font-bold">Brand Brain: Storage</h1>
+      <BrainNav current="/storage" />
       <p className="hint mb-4 mt-1">
         Connect one or more storage accounts. The media library shows them as one, and each new file goes to the target with the most room.
       </p>

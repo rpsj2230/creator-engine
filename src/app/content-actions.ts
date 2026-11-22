@@ -82,20 +82,20 @@ export async function planMonthAction(formData: FormData) {
 }
 
 export async function createFromIdea(formData: FormData) {
-  const { brand, user, supabase } = await editorContext("/research");
+  const { brand, user, supabase } = await editorContext("/brain/research");
   const { data: idea, error } = await supabase
     .from("ideas")
     .select("id, title, pillar_id")
     .eq("id", String(formData.get("idea_id")))
     .eq("brand_id", brand.id)
     .single();
-  if (error || !idea) go("/research", "error", error?.message ?? "Idea not found.");
+  if (error || !idea) go("/brain/research", "error", error?.message ?? "Idea not found.");
   const { data: item, error: insertError } = await supabase
     .from("content_items")
     .insert({ brand_id: brand.id, idea_id: idea.id, pillar_id: idea.pillar_id, title: idea.title, language: brand.primary_language, created_by: user.id })
     .select("id")
     .single();
-  if (insertError || !item) go("/research", "error", insertError?.message ?? "Could not create content.");
+  if (insertError || !item) go("/brain/research", "error", insertError?.message ?? "Could not create content.");
   await supabase.from("ideas").update({ status: "used" }).eq("id", idea.id);
   revalidatePath("/", "layout");
   redirect(`/content/${item.id}`);

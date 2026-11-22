@@ -10,8 +10,18 @@ import {
   type CriticReview,
 } from "./quality";
 
-export type Draft = { hook: string; script: string; caption: string; hashtags: string[] };
-export type Brief = { title: string; pillar: string; format: string; language: string; angle: string | null; sources: { title: string; url: string; date: string | null }[] };
+export type Draft = { hook: string; script: string; caption: string; hashtags: string[]; mediaIds: string[] };
+export type MediaItem = { id: string; kind: string; title: string; description: string | null; tags: string[] };
+export type Brief = {
+  title: string;
+  pillar: string;
+  format: string;
+  language: string;
+  angle: string | null;
+  sources: { title: string; url: string; date: string | null }[];
+  campaign?: { name: string; brief: string | null; objective: string | null } | null;
+  media?: MediaItem[];
+};
 export type ReviewRecord = {
   attempt: number;
   reviewer: "critic" | "fact_checker" | "brand_editor";
@@ -33,10 +43,18 @@ function briefText(brief: Brief) {
   const sources = brief.sources.length
     ? brief.sources.map((s) => `- ${s.title} | ${s.url}${s.date ? ` | ${s.date}` : ""}`).join("\n")
     : "None supplied. Make no factual claims that would need a source; keep to explanation and the owner's recorded experience.";
-  return `Topic: ${brief.title}\nPillar: ${brief.pillar}\nFormat: ${brief.format}\nLanguage: ${brief.language}\n${brief.angle ? `Angle: ${brief.angle}\n` : ""}Sources:\n${sources}`;
+  const campaign = brief.campaign
+    ? `Campaign: ${brief.campaign.name}\n${brief.campaign.objective ? `Campaign objective: ${brief.campaign.objective}\n` : ""}${brief.campaign.brief ? `Campaign brief: ${brief.campaign.brief}\n` : ""}`
+    : "";
+  const media = brief.media && brief.media.length
+    ? `Media available from the owner's library (you may use some; refer to them only by these ids):\n${brief.media
+        .map((m) => `- id ${m.id} | ${m.kind} | ${m.title}${m.description ? ` | ${m.description}` : ""}${m.tags.length ? ` | tags: ${m.tags.join(", ")}` : ""}`)
+        .join("\n")}`
+    : "No owner media is attached to this campaign. Do not describe any photo or video of the owner.";
+  return `Topic: ${brief.title}\nPillar: ${brief.pillar}\nFormat: ${brief.format}\nLanguage: ${brief.language}\n${brief.angle ? `Angle: ${brief.angle}\n` : ""}${campaign}Sources:\n${sources}\n${media}`;
 }
 
-function parseDraft(text: string): Draft | null {
+export function parseDraft(text: string): Draft | null {
   const data = extractJson(text);
   if (!data || typeof data.script !== "string" || data.script.trim() === "") return null;
   return {
@@ -44,6 +62,7 @@ function parseDraft(text: string): Draft | null {
     script: data.script.trim(),
     caption: typeof data.caption === "string" ? data.caption.trim() : "",
     hashtags: Array.isArray(data.hashtags) ? data.hashtags.filter((h): h is string => typeof h === "string").map((h) => h.replace(/^#/, "").trim()).filter(Boolean).slice(0, 15) : [],
+    mediaIds: Array.isArray(data.media) ? data.media.filter((m): m is string => typeof m === "string").slice(0, 10) : [],
   };
 }
 
@@ -64,7 +83,7 @@ export async function produceContent(brief: Brief, run: RunAgent): Promise<Produ
       input:
         `${briefText(brief)}\n\n` +
         (drafts.length > 0 ? `Previous draft:\n${draftText(drafts[drafts.length - 1])}\n\nFix every one of these review points:\n${feedback}\n\n` : "") +
-        'Reply with only a JSON object: {"hook": string, "script": string, "caption": string, "hashtags": string[]}.',
+        'Reply with only a JSON object: {"hook": string, "script": string, "caption": string, "hashtags": string[], "media": string[]}. "media" lists the ids of the library items you used, chosen only from the list provided; use an empty list if none fit.',
     });
     if (!writer.ok) return { ok: false, stage: "scriptwriter", detail: writer.detail, drafts, reviews };
     const draft = parseDraft(writer.text);

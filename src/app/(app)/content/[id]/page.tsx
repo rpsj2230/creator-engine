@@ -38,6 +38,10 @@ export default async function ContentItemPage({ params, searchParams }: { params
   const editable = canEdit(brand.role) && item.status !== "published" && item.status !== "in_review";
   const isOwner = brand.role === "owner";
   const approvable = ["draft", "ready_for_approval", "needs_revision"].includes(item.status) && !item.quality_blocked && (item.quality_score === null || item.quality_score >= 85);
+  const { data: usedRows } = await supabase.from("content_assets").select("media_assets(id, kind, title)").eq("content_id", id).order("sort_order");
+  const usedMedia = (usedRows ?? [])
+    .map((r) => (Array.isArray(r.media_assets) ? r.media_assets[0] : r.media_assets) as { id: string; kind: string; title: string } | null)
+    .filter((m): m is { id: string; kind: string; title: string } => m !== null);
   const month = item.proposed_date ? `?month=${String(item.proposed_date).slice(0, 7)}` : "";
 
   return (
@@ -163,6 +167,17 @@ export default async function ContentItemPage({ params, searchParams }: { params
           </form>
         )}
       </section>
+
+      {usedMedia.length > 0 && (
+        <section className="card mb-6">
+          <h2 className="mb-2 font-semibold">Media used</h2>
+          <ul className="list-disc pl-5 text-sm">
+            {usedMedia.map((m) => (
+              <li key={m.id}>{m.title} <span className="hint">({m.kind})</span></li>
+            ))}
+          </ul>
+        </section>
+      )}
 
       {sources.length > 0 && (
         <section className="card mb-6">

@@ -29,7 +29,7 @@ export async function GET(request: NextRequest) {
           severity: "warning",
           title: `${result.failed} research source${result.failed === 1 ? "" : "s"} could not be read`,
           body: "Open Research to see which sources failed and why.",
-          link: "/research",
+          link: "/brain/research",
         });
       }
     } catch (e) {

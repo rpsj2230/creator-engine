@@ -5,6 +5,7 @@ import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { createClient } from "@/lib/supabase/server";
 import { canEdit, getActiveBrand, getUser } from "@/lib/brand";
+import { defaultWindow, spreadDates } from "@/lib/campaigns/schedule";
 
 function go(path: string, kind: "error" | "notice", message: string): never {
   const sep = path.includes("?") ? "&" : "?";
@@ -106,4 +107,58 @@ export async function createCampaignPost(formData: FormData) {
   if (error || !data) go(path, "error", error?.message ?? "Could not create the post.");
   revalidatePath("/", "layout");
   redirect(`/content/${data.id}`);
+}
+
+// Turns a campaign's own ideas into planned posts, spread across its dates.
+// Shortlisted ideas go first. Only real ideas are used; nothing is invented.
+export async function planCampaignPosts(formData: FormData) {
+  const id = String(formData.get("id"));
+  const path = `/campaigns/${id}`;
+  const { brand, user, supabase } = await editorContext(path);
+  const { data: campaign } = await supabase
+    .from("campaigns")
+    .select("id, starts_on, ends_on, target_count")
+    .eq("id", id)
+    .eq("brand_id", brand.id)
+    .maybeSingle();
+  if (!campaign) go(path, "error", "Campaign not found.");
+
+  const requested = Number(formData.get("count"));
+  const count = Math.min(60, Math.max(1, Number.isInteger(requested) && requested > 0 ? requested : campaign.target_count ?? 10));
+
+  const { data: ideas, error: ideasError } = await supabase
+    .from("ideas")
+    .select("id, title, pillar_id, status")
+    .eq("campaign_id", id)
+    .eq("brand_id", brand.id)
+    .in("status", ["shortlisted", "new"]);
+  if (ideasError) go(path, "error", ideasError.message);
+  const ordered = [...(ideas ?? [])].sort((a, b) => Number(b.status === "shortlisted") - Number(a.status === "shortlisted"));
+  const pick = ordered.slice(0, count);
+  if (pick.length === 0) go(path, "error", "No ideas for this campaign yet. Save ideas from its research, or add your own.");
+
+  const window = defaultWindow(new Date(), campaign.starts_on, campaign.ends_on);
+  const dates = spreadDates(window.start, window.end, pick.length);
+  const { error } = await supabase.from("content_items").insert(
+    pick.map((idea, i) => ({
+      brand_id: brand.id,
+      campaign_id: id,
+      idea_id: idea.id,
+      pillar_id: idea.pillar_id,
+      title: idea.title,
+      language: brand.primary_language,
+      proposed_date: dates[i],
+      created_by: user.id,
+    })),
+  );
+  if (error) go(path, "error", error.message);
+  await supabase.from("ideas").update({ status: "used" }).in("id", pick.map((i) => i.id));
+
+  revalidatePath("/", "layout");
+  const short = count - pick.length;
+  go(
+    path,
+    "notice",
+    `Planned ${pick.length} post${pick.length === 1 ? "" : "s"}.${short > 0 ? ` Only ${pick.length} ideas were available, so ${short} more need ideas.` : ""}`,
+  );
 }

@@ -1,9 +1,14 @@
 import Link from "next/link";
 
+// Everything the brand knows lives under Brand Brain: its constitution, pillars,
+// verified personal knowledge, media, research, storage and history.
 const TABS = [
   { href: "/brain", label: "Constitution" },
   { href: "/brain/pillars", label: "Content pillars" },
   { href: "/brain/knowledge", label: "Personal knowledge" },
+  { href: "/brain/media", label: "Media library" },
+  { href: "/brain/research", label: "Research" },
+  { href: "/storage", label: "Storage" },
   { href: "/brain/history", label: "Change history" },
 ];
 

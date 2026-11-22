@@ -1,7 +1,7 @@
 import "server-only";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { runAgent } from "@/lib/ai/gateway";
-import { produceContent, type Brief } from "./produce";
+import { produceContent, type Brief, type MediaItem } from "./produce";
 
 export type ProductionOutcome = { ok: boolean; message: string };
 
@@ -12,7 +12,7 @@ export async function produceForItem(contentId: string, ownerId: string): Promis
   const admin = createAdminClient();
   const { data: item } = await admin
     .from("content_items")
-    .select("id, brand_id, title, format, language, status, idea_id, pillar_id, sources, content_pillars(name), ideas(angle, source_url, research_items(title, url, published_at))")
+    .select("id, brand_id, title, format, language, status, idea_id, pillar_id, campaign_id, sources, content_pillars(name), ideas(angle, source_url, research_items(title, url, published_at))")
     .eq("id", contentId)
     .single();
   if (!item) return { ok: false, message: "Content not found." };
@@ -21,6 +21,22 @@ export async function produceForItem(contentId: string, ownerId: string): Promis
   }
 
   const one = <T,>(value: T | T[] | null): T | null => (Array.isArray(value) ? (value[0] ?? null) : value);
+
+  // The campaign's brief, and the Brand Brain media attached to it.
+  let campaign: { name: string; brief: string | null; objective: string | null } | null = null;
+  let media: MediaItem[] = [];
+  if (item.campaign_id) {
+    const { data: c } = await admin.from("campaigns").select("name, brief, objective").eq("id", item.campaign_id).maybeSingle();
+    campaign = (c as typeof campaign) ?? null;
+    const { data: rows } = await admin
+      .from("campaign_assets")
+      .select("media_assets(id, kind, title, description, tags)")
+      .eq("campaign_id", item.campaign_id);
+    media = (rows ?? [])
+      .map((r) => one(r.media_assets as unknown as MediaItem | MediaItem[] | null))
+      .filter((m): m is MediaItem => m !== null)
+      .map((m) => ({ id: m.id, kind: m.kind, title: m.title, description: m.description ?? null, tags: m.tags ?? [] }));
+  }
   const idea = one(item.ideas as unknown) as { angle: string | null; source_url: string | null; research_items: unknown } | null;
   const research = one((idea?.research_items ?? null) as unknown) as { title: string; url: string; published_at: string | null } | null;
   const sources = [
@@ -34,6 +50,8 @@ export async function produceForItem(contentId: string, ownerId: string): Promis
     language: item.language,
     angle: idea?.angle ?? null,
     sources,
+    campaign,
+    media,
   };
 
   const previousStatus = item.status;
@@ -81,6 +99,14 @@ export async function produceForItem(contentId: string, ownerId: string): Promis
     // presented as reviewed.
     await admin.from("content_items").update({ status: previousStatus === "in_review" ? "draft" : previousStatus }).eq("id", contentId);
     return { ok: false, message: `Stopped at ${result.stage.replace("_", " ")}: ${result.detail}` };
+  }
+
+  // Record which library media the writer used, keeping only ids that were offered.
+  const offered = new Set(media.map((m) => m.id));
+  const used = [...new Set(result.draft.mediaIds)].filter((id) => offered.has(id));
+  await admin.from("content_assets").delete().eq("content_id", contentId);
+  if (used.length > 0) {
+    await admin.from("content_assets").insert(used.map((assetId, index) => ({ content_id: contentId, asset_id: assetId, sort_order: index })));
   }
 
   const status = result.outcome === "eligible" ? "ready_for_approval" : result.outcome === "revise" ? "needs_revision" : "rejected";

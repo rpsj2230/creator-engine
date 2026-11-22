@@ -1,9 +1,10 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { attachAsset, createCampaignPost, deleteCampaign, detachAsset, updateCampaign } from "@/app/campaign-actions";
+import { attachAsset, createCampaignPost, deleteCampaign, detachAsset, planCampaignPosts, updateCampaign } from "@/app/campaign-actions";
 import { CampaignFields } from "@/components/campaign-form";
 import { Flash, type FlashParams } from "@/components/flash";
+import { ResearchPanel, type PanelIdea, type PanelItem, type PanelSource } from "@/components/research-panel";
 import { canEdit, getActiveBrand } from "@/lib/brand";
 import { tableReady } from "@/lib/guard";
 import { createClient } from "@/lib/supabase/server";
@@ -25,27 +26,49 @@ export default async function CampaignPage({ params, searchParams }: { params: P
   const { data: campaign } = await supabase.from("campaigns").select("*").eq("id", id).eq("brand_id", brand.id).maybeSingle();
   if (!campaign) notFound();
   const c = campaign as Campaign;
+  const path = `/campaigns/${c.id}`;
 
-  const [pillarsR, postsR, attachedR, libraryR] = await Promise.all([
+  const [pillarsR, postsR, attachedR, libraryR, sourcesR, ideasR] = await Promise.all([
     supabase.from("content_pillars").select("*").eq("brand_id", brand.id).order("sort_order"),
     supabase.from("content_items").select("id, title, status, proposed_date").eq("campaign_id", id).order("proposed_date", { nullsFirst: false }),
     supabase.from("campaign_assets").select("asset_id, media_assets(id, kind, title)").eq("campaign_id", id),
     supabase.from("media_assets").select("id, kind, title").eq("brand_id", brand.id).order("created_at", { ascending: false }).limit(200),
+    supabase.from("research_sources").select("*").eq("brand_id", brand.id).eq("campaign_id", id).order("created_at"),
+    supabase
+      .from("ideas")
+      .select("id, title, angle, origin, status, source_url, pillar_id, campaign_id")
+      .eq("campaign_id", id)
+      .neq("status", "rejected")
+      .order("created_at", { ascending: false })
+      .limit(100),
   ]);
+  const failed = pillarsR.error ?? postsR.error ?? attachedR.error ?? libraryR.error ?? sourcesR.error ?? ideasR.error;
+  if (failed) throw new Error(failed.message);
+
   const pillars = (pillarsR.data ?? []) as Pillar[];
   const posts = (postsR.data ?? []) as Post[];
+  const sources = (sourcesR.data ?? []) as PanelSource[];
+  const ideas = (ideasR.data ?? []) as PanelIdea[];
   const attached = (attachedR.data ?? []).map((r) => (Array.isArray(r.media_assets) ? r.media_assets[0] : r.media_assets)).filter(Boolean) as Pick<MediaAsset, "id" | "kind" | "title">[];
   const attachedIds = new Set(attached.map((a) => a.id));
   const library = ((libraryR.data ?? []) as Pick<MediaAsset, "id" | "kind" | "title">[]).filter((a) => !attachedIds.has(a.id));
+
+  let items: PanelItem[] = [];
+  if (sources.length > 0) {
+    const { data, error } = await supabase
+      .from("research_items")
+      .select("id, title, url, summary, published_at, source_id")
+      .eq("brand_id", brand.id)
+      .eq("dismissed", false)
+      .in("source_id", sources.map((s) => s.id))
+      .order("published_at", { ascending: false, nullsFirst: false })
+      .limit(40);
+    if (error) throw new Error(error.message);
+    items = (data ?? []) as PanelItem[];
+  }
+
   const editable = canEdit(brand.role);
-  const pillarSelect = (
-    <select className="input" name="pillar_id" defaultValue={c.pillar_id ?? ""}>
-      <option value="">No pillar</option>
-      {pillars.map((p) => (
-        <option key={p.id} value={p.id}>{p.parent_id ? `— ${p.name}` : p.name}</option>
-      ))}
-    </select>
-  );
+  const usableIdeas = ideas.filter((i) => i.status === "new" || i.status === "shortlisted").length;
 
   return (
     <div>
@@ -59,22 +82,38 @@ export default async function CampaignPage({ params, searchParams }: { params: P
       <Flash {...flash} />
 
       <div className="grid gap-6 lg:grid-cols-[1fr_20rem]">
-        <div className="space-y-6">
+        <div className="space-y-8">
           <section>
             <h2 className="mb-2 text-lg font-semibold">Posts ({posts.length})</h2>
             {editable && (
-              <form action={createCampaignPost} className="card mb-3 flex flex-wrap items-end gap-2">
-                <input type="hidden" name="campaign_id" value={c.id} />
-                <div className="min-w-56 flex-1">
-                  <label className="label" htmlFor="title">New post title</label>
-                  <input className="input" id="title" name="title" required minLength={3} maxLength={200} />
-                </div>
-                <div className="w-44">
-                  <label className="label" htmlFor="pillar_id">Pillar</label>
-                  {pillarSelect}
-                </div>
-                <button className="btn">Add post</button>
-              </form>
+              <div className="card mb-3 space-y-3">
+                <form action={planCampaignPosts} className="flex flex-wrap items-end gap-2">
+                  <input type="hidden" name="id" value={c.id} />
+                  <div>
+                    <label className="label" htmlFor="count">Posts to plan</label>
+                    <input className="input w-28" id="count" name="count" type="number" min={1} max={60} defaultValue={c.target_count ?? 10} />
+                  </div>
+                  <button className="btn" disabled={usableIdeas === 0}>Plan from this campaign&apos;s ideas</button>
+                  <p className="hint">{usableIdeas} idea{usableIdeas === 1 ? "" : "s"} ready. Posts are spread across the campaign&apos;s dates.</p>
+                </form>
+                <form action={createCampaignPost} className="flex flex-wrap items-end gap-2 border-t border-border pt-3">
+                  <input type="hidden" name="campaign_id" value={c.id} />
+                  <div className="min-w-56 flex-1">
+                    <label className="label" htmlFor="title">Or add one post by hand</label>
+                    <input className="input" id="title" name="title" required minLength={3} maxLength={200} />
+                  </div>
+                  <div className="w-44">
+                    <label className="label" htmlFor="pillar_post">Pillar</label>
+                    <select className="input" id="pillar_post" name="pillar_id" defaultValue="">
+                      <option value="">No pillar</option>
+                      {pillars.map((p) => (
+                        <option key={p.id} value={p.id}>{p.parent_id ? `— ${p.name}` : p.name}</option>
+                      ))}
+                    </select>
+                  </div>
+                  <button className="btn-secondary">Add post</button>
+                </form>
+              </div>
             )}
             {posts.length === 0 ? (
               <p className="hint card">No posts in this campaign yet.</p>
@@ -91,6 +130,22 @@ export default async function CampaignPage({ params, searchParams }: { params: P
                 ))}
               </ul>
             )}
+          </section>
+
+          <section>
+            <h2 className="mb-2 text-lg font-semibold">This campaign&apos;s research and ideas</h2>
+            <p className="hint mb-4">
+              Sources, news and ideas that belong only to this campaign. Brand-wide research is in Brand Brain.
+            </p>
+            <ResearchPanel
+              sources={sources}
+              items={items}
+              ideas={ideas}
+              pillars={pillars.map((p) => ({ id: p.id, name: p.name, parent_id: p.parent_id }))}
+              back={path}
+              campaignId={c.id}
+              editable={editable}
+            />
           </section>
 
           {editable && (
@@ -113,9 +168,10 @@ export default async function CampaignPage({ params, searchParams }: { params: P
 
         <aside>
           <h2 className="mb-2 text-lg font-semibold">Media ({attached.length})</h2>
+          <p className="hint mb-2">Taken from the Brand Brain media library.</p>
           <div className="card">
             {attached.length === 0 ? (
-              <p className="hint">No media attached. Add from your library below.</p>
+              <p className="hint">No media attached yet.</p>
             ) : (
               <ul className="mb-3 space-y-1">
                 {attached.map((a) => (
@@ -134,9 +190,9 @@ export default async function CampaignPage({ params, searchParams }: { params: P
             )}
             {editable && (
               <details>
-                <summary className="cursor-pointer text-sm font-medium">Add from library ({library.length})</summary>
+                <summary className="cursor-pointer text-sm font-medium">Add from the library ({library.length})</summary>
                 {library.length === 0 ? (
-                  <p className="hint mt-2">Everything is attached, or your <Link href="/library" className="text-accent">library</Link> is empty.</p>
+                  <p className="hint mt-2">Everything is attached, or the library is empty. <Link href="/brain/media" className="text-accent">Open the library</Link>.</p>
                 ) : (
                   <ul className="mt-2 max-h-64 space-y-1 overflow-y-auto">
                     {library.map((a) => (
@@ -154,7 +210,7 @@ export default async function CampaignPage({ params, searchParams }: { params: P
               </details>
             )}
           </div>
-          <Link href="/library" className="btn-secondary mt-3 w-full">Open media library</Link>
+          <Link href="/brain/media" className="btn-secondary mt-3 w-full">Open Brand Brain media</Link>
         </aside>
       </div>
     </div>
