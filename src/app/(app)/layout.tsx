@@ -13,6 +13,7 @@ const NAV = [
   { href: "/content", label: "Content" },
   { href: "/ai", label: "AI Gateway" },
   { href: "/notifications", label: "Notifications" },
+  { href: "/settings", label: "Settings" },
 ];
 
 export default async function AppLayout({ children }: { children: React.ReactNode }) {

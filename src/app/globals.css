@@ -6,7 +6,7 @@
   --text: #14181f;
   --muted: #5d6675;
   --border: #dfe3ea;
-  --accent: #1e3a8a;
+  --accent: #3b82f6;
   --accent-text: #ffffff;
   --warn: #b45309;
   --danger: #b91c1c;
@@ -19,8 +19,8 @@
     --text: #e8ebf0;
     --muted: #98a2b3;
     --border: #2a303b;
-    --accent: #8fb4ff;
-    --accent-text: #0f1d45;
+    --accent: #3b82f6;
+    --accent-text: #ffffff;
     --warn: #fbbf24;
     --danger: #f87171;
   }
