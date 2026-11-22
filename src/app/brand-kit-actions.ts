@@ -41,18 +41,22 @@ export async function saveBrandKit(formData: FormData) {
   if (brand.role !== "owner") go("error", "Only the brand owner can change the Brand Kit.");
   const user = await getUser();
   const supabase = await createClient();
-  const { error } = await supabase.from("brand_kits").upsert(
-    {
-      brand_id: brand.id,
-      ...parsed.data,
-      tagline: parsed.data.tagline || null,
-      handle: parsed.data.handle || null,
-      watermark_enabled: formData.get("watermark_enabled") === "on",
-      updated_by: user.id,
-      updated_at: new Date().toISOString(),
-    },
-    { onConflict: "brand_id" },
-  );
+  const payload: Record<string, unknown> = {
+    brand_id: brand.id,
+    ...parsed.data,
+    tagline: parsed.data.tagline || null,
+    handle: parsed.data.handle || null,
+    watermark_enabled: formData.get("watermark_enabled") === "on",
+    updated_by: user.id,
+    updated_at: new Date().toISOString(),
+  };
+  let { error } = await supabase.from("brand_kits").upsert(payload, { onConflict: "brand_id" });
+  // The avatar column needs migration 0015; save the rest if it is not applied yet.
+  if (error && (error.code === "PGRST204" || /avatar_asset_id/.test(error.message))) {
+    delete payload.avatar_asset_id;
+    ({ error } = await supabase.from("brand_kits").upsert(payload, { onConflict: "brand_id" }));
+    if (!error) go("notice", "Brand Kit saved. To set a profile avatar, run migration 0015 in Supabase.");
+  }
   if (error) go("error", error.message);
   revalidatePath("/brain/kit");
   go("notice", "Brand Kit saved. Every new image and video will use it.");
