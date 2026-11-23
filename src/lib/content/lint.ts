@@ -28,10 +28,12 @@ const PLACEHOLDERS = ["lorem ipsum", "[placeholder]", "[insert", "<insert", "you
 // Signals a call to action is present. Phrase-based, so ordinary uses of words
 // like "follow" ("steps a human would follow") do not count.
 const CTA_PATTERNS = [
-  /\bfollow (me|us|for|along|@)/i, /\bcomment\b/i, /\bsave (this|it)\b/i, /\bshare (this|it|with)\b/i,
+  /\bfollow (me|us|for|along|@)/i, /\bcomments?\b/i, /\bsave (this|it)\b/i, /\bshare (this|it|with)\b/i,
   /\bsubscribe\b/i, /\blink in bio\b/i, /\blet me know\b/i, /\btell me\b/i, /\bdrop a\b/i, /\bsign up\b/i,
   /\bjoin (me|us|the)\b/i, /\bdm (me|us)\b/i, /\bswipe\b/i, /\bwhich one\b/i, /\bbookmark\b/i, /\brepost\b/i,
   /\bcheck out\b/i, /\btry (this|it)\b/i, /\bwatch (till|until|to) the end\b/i,
+  // Hindi calls to action (comment, follow, share, save, tell us, subscribe).
+  /कमेंट|फॉलो|शेयर|सेव|बताइए|बताएं|बताओ|सब्सक्राइब/,
 ];
 // A closing question is also an invitation to engage.
 function hasCta(script: string, caption: string): boolean {
