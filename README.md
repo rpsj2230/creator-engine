@@ -189,3 +189,15 @@ By default each agent runs on its tier (strong or fast), picking the highest-pri
 `supabase/migrations/0019` is an optional one-time seed: it pre-fills every agent's routing with the owner's enabled strong models, in the router's own order, so no agent starts empty. It only fills agents that have no route yet, so hand-tuned routes are preserved, and it is safe to re-run after enabling more models.
 
 Setup order for a new database: `0007` → ... → `0018`, then optionally `0019` once providers, models and keys are in place.
+
+## Quality that does not depend on the model
+
+The system is built so a small free model — or no model at all — still produces good output. Quality is moved out of the model and into deterministic parts, all seeded and ready to use with nothing supplied by the owner:
+
+- **Deterministic linter** (`src/lib/content/lint.ts`): a rule-based check with no AI. It flags a missing/overlong hook, off-target length, clichés and AI-tell phrases, placeholder text, a missing call to action, weak hashtags, unsourced statistics, emoji overload and language mismatch; auto-fixes mechanical issues; and appears in the review list as "Automatic quality checks". A mechanically broken draft goes straight back for revision without spending reviewer calls.
+- **Seeded structures, hooks and examples** (`src/lib/content/templates.ts`): 12 hook formulas, a beat structure per format, and full example posts in English and Hindi are fed into every brief until the brand has approved posts of its own.
+- **JSON auto-repair and pick-best** (`src/lib/content/produce.ts`): a malformed reply gets one repair request instead of failing; a second writer candidate is requested only when the first has lint issues; and when attempts run out the best reviewed draft is returned.
+- **No-AI stand-in** (`src/lib/content/library.ts`, `fallback.ts`, `standin.ts`): a library of 24 complete evergreen posts. After three tries with no AI, a slot within two days is filled with an unused library post (or, for carousels, a linked reading list from the brand's research) for the owner to approve; the planned topic returns to Ideas. Also available on demand via **Use an evergreen post (no AI)**.
+- **Feedback loop** (`src/lib/content/lessons.ts`): the brand's best approved posts become the style references, and recurring review problems plus the owner's rejection reasons are carried into every new brief.
+
+Every seeded example and library post is required by a test to pass the linter with zero issues, so the seed content is held to the same bar as generated content. Voice and video are deterministic (neural TTS + FFmpeg), so production quality never depends on the language model.

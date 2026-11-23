@@ -2,6 +2,7 @@ import "server-only";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { runAgent } from "@/lib/ai/gateway";
 import { isRetryable, produceContent, type Brief, type CampaignBrief, type MediaItem } from "./produce";
+import { learn, type PastPost, type PastReview } from "./lessons";
 import { generateVoiceover } from "@/lib/media/voiceover";
 import { voiceAvailable } from "@/lib/media/tts";
 
@@ -61,16 +62,34 @@ export async function produceForItem(contentId: string, ownerId: string): Promis
     ...((item.sources ?? []) as { title: string; url: string; date: string | null }[]),
     ...(research ? [{ title: research.title, url: research.url, date: research.published_at?.slice(0, 10) ?? null }] : []),
   ];
-  // Approved posts from this brand, as style references for the writer.
-  const { data: approved } = await admin
-    .from("content_items")
-    .select("script")
-    .eq("brand_id", item.brand_id)
-    .eq("status", "approved")
-    .neq("script", "")
-    .order("approved_at", { ascending: false })
-    .limit(2);
-  const styleExamples = (approved ?? []).map((a) => String(a.script).slice(0, 900));
+  // What this brand's own history teaches the next draft: its best approved
+  // posts as style references, plus recurring review problems and the owner's
+  // rejection reasons as lessons to avoid. No AI involved.
+  const [{ data: approved }, { data: pastReviews }, { data: rejected }] = await Promise.all([
+    admin
+      .from("content_items")
+      .select("script, quality_score, approved_at")
+      .eq("brand_id", item.brand_id)
+      .in("status", ["approved", "published"])
+      .neq("script", "")
+      .order("approved_at", { ascending: false })
+      .limit(12),
+    admin.from("content_reviews").select("reviewer, issues").eq("brand_id", item.brand_id).order("created_at", { ascending: false }).limit(80),
+    admin
+      .from("content_items")
+      .select("rejection_reason")
+      .eq("brand_id", item.brand_id)
+      .eq("status", "rejected")
+      .not("rejection_reason", "is", null)
+      .order("updated_at", { ascending: false })
+      .limit(8),
+  ]);
+  const history = learn({
+    approved: (approved ?? []) as PastPost[],
+    reviews: (pastReviews ?? []) as PastReview[],
+    rejections: (rejected ?? []).map((r) => r.rejection_reason as string | null),
+  });
+  const styleExamples = history.styleExamples;
 
   const brief: Brief = {
     title: item.title,
@@ -82,6 +101,7 @@ export async function produceForItem(contentId: string, ownerId: string): Promis
     campaign,
     media,
     styleExamples,
+    lessons: history.lessons,
     revisionNote: (item as { revision_note?: string | null }).revision_note ?? null,
   };
 

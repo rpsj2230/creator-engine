@@ -24,6 +24,9 @@ export type Brief = {
   campaign?: CampaignBrief | null;
   media?: MediaItem[];
   styleExamples?: string[];
+  // Lessons from the brand's own history (recurring review problems, the
+  // owner's rejection reasons), so the same mistakes are not repeated.
+  lessons?: string[];
   revisionNote?: string | null;
 };
 
@@ -121,6 +124,11 @@ function briefText(brief: Brief) {
     `${own ? "Style references from this brand's approved posts (match the voice and rhythm; do not copy wording)" : "Style references (examples of the quality, voice and structure to match; do not copy their wording or topics)"}:\n` +
     examples.map((e, i) => `Reference ${i + 1}:\n${e}`).join("\n\n");
 
+  const lessons =
+    brief.lessons && brief.lessons.length > 0
+      ? `\n\nLessons from this brand's past reviews (do not repeat these problems):\n${brief.lessons.map((l) => `- ${l}`).join("\n")}`
+      : "";
+
   return `Topic: ${brief.title}
 Pillar: ${brief.pillar}
 Format: ${brief.format}
@@ -133,7 +141,7 @@ ${media}
 
 ${scaffoldText(fmt, brief.title)}
 
-${style}
+${style}${lessons}
 
 Quality rules: use specific, verifiable details rather than generic phrases; never invent personal experiences, prices or statistics; avoid filler such as "in today's fast-paced world" or "unlock the power of"; every point must help the viewer act or understand something new.`;
 }
