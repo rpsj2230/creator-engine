@@ -159,6 +159,8 @@ FFmpeg is heavy and needs a real binary, so the render runs in GitHub Actions (`
 
 The owner's clips/images are improved rather than used raw: each is scaled/cropped to the vertical frame, trimmed to the scene length, and given a subtle, consistent colour grade and sharpen (the `enhance` flag, on by default). Solid branded backgrounds are left ungraded.
 
+Quality is a first-class goal: a quality-first encode (`libx264 -preset medium -crf 19`, 192 kbps AAC, faststart), loudness-normalized narration (`loudnorm`), and modern reel captions (large bold text with a black outline and soft shadow in the lower-third safe area). After rendering, the worker runs a **QC gate** — it checks the output is a real 1080×1920 clip with an audio track and a non-zero duration, and fails the job rather than publishing a broken file. Nothing is published without the owner's review either way.
+
 When a scene has no owner media and Cloudflare Workers AI credentials are set, the worker **generates a relevant image** for it (from the caption) instead of a plain card (`src/lib/media/image-gen.ts`). Set the repository secrets `CF_ACCOUNT_ID` and `CF_API_TOKEN` (optional `CF_IMAGE_MODEL`); without them, media-less scenes stay as branded caption cards.
 
 ## Schedule and publishing (the $0 path)

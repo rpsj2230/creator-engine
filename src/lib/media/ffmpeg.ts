@@ -15,6 +15,8 @@ export type RenderFiles = {
   audioPath: string;
   watermarkPath: string | null;
   fontPath: string;
+  // A bold font for captions; falls back to fontPath when not given.
+  fontPathBold?: string;
   outPath: string;
 };
 
@@ -73,13 +75,17 @@ export function buildFfmpegArgs(spec: RenderSpec, files: RenderFiles): string[] 
     filters.push(`[${idx}:v]${chain.join(",")}[${pre}]`);
     const caption = files.captionFiles[i];
     if (caption) {
-      const fontSize = Math.round(W * 0.05);
-      const border = Math.round(W * 0.02);
+      // A modern reel caption: large bold text, a crisp black outline and a
+      // soft shadow so it stays readable over any footage, in the lower third's
+      // safe area. Outline + shadow reads cleaner than a solid box.
+      const captionFont = files.fontPathBold || files.fontPath;
+      const fontSize = Math.round(W * 0.058);
+      const border = Math.max(2, Math.round(W * 0.004));
       const lineSpacing = Math.round(W * 0.012);
-      const y = Math.round(H * 0.7);
+      const y = Math.round(H * 0.66);
       filters.push(
-        `[${pre}]drawtext=fontfile='${files.fontPath}':textfile='${caption}':fontcolor=${ffColor(spec.textColor)}:fontsize=${fontSize}:` +
-          `box=1:boxcolor=${ffColor(spec.backgroundColor)}@0.55:boxborderw=${border}:line_spacing=${lineSpacing}:` +
+        `[${pre}]drawtext=fontfile='${captionFont}':textfile='${caption}':fontcolor=${ffColor(spec.textColor)}:fontsize=${fontSize}:` +
+          `borderw=${border}:bordercolor=0x000000:shadowcolor=0x000000:shadowx=2:shadowy=2:line_spacing=${lineSpacing}:` +
           `x=(w-text_w)/2:y=${y}[v${i}]`,
       );
     } else {
@@ -109,6 +115,10 @@ export function buildFfmpegArgs(spec: RenderSpec, files: RenderFiles): string[] 
     videoOut = "vout";
   }
 
+  // Normalize the voiceover loudness so narration is clear and consistent
+  // across posts (broadcast-style target), then mux it in.
+  filters.push(`[${audioIndex}:a]loudnorm=I=-16:TP=-1.5:LRA=11[aout]`);
+
   return [
     "-y",
     ...inputArgs,
@@ -117,11 +127,15 @@ export function buildFfmpegArgs(spec: RenderSpec, files: RenderFiles): string[] 
     "-map",
     `[${videoOut}]`,
     "-map",
-    `${audioIndex}:a`,
+    "[aout]",
     "-c:v",
     "libx264",
+    // Quality-first encode: a slower preset and a low CRF for crisp 1080p,
+    // with faststart so playback begins before the whole file downloads.
     "-preset",
-    "veryfast",
+    "medium",
+    "-crf",
+    "19",
     "-pix_fmt",
     "yuv420p",
     "-r",
@@ -129,7 +143,7 @@ export function buildFfmpegArgs(spec: RenderSpec, files: RenderFiles): string[] 
     "-c:a",
     "aac",
     "-b:a",
-    "128k",
+    "192k",
     "-shortest",
     "-movflags",
     "+faststart",

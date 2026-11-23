@@ -70,4 +70,4 @@ export async function generateVoiceover(contentId: string, ownerId: string): Pro
   return { ok: true, seconds };
 }
 
-const DEFAULT_KIT_VOICE = { voice_locale: "en-IN", voice_name: "en-IN-NeerjaNeural", hindi_voice_name: "hi-IN-SwaraNeural" };
+const DEFAULT_KIT_VOICE = { voice_locale: "en-US", voice_name: "en-US-AvaMultilingualNeural", hindi_voice_name: "hi-IN-SwaraNeural" };

@@ -66,6 +66,13 @@ export async function updateBrandSettings(formData: FormData) {
       .from("brand_kits")
       .upsert({ brand_id: brand.id, voice_locale: "hi-IN", voice_name: "hi-IN-SwaraNeural", updated_by: user.id, updated_at: new Date().toISOString() }, { onConflict: "brand_id" })
       .select("brand_id");
+  } else {
+    // A warm, natural English voice (it also speaks Hindi, so per-video Hindi
+    // switches keep the same voice identity).
+    await supabase
+      .from("brand_kits")
+      .upsert({ brand_id: brand.id, voice_locale: "en-US", voice_name: "en-US-AvaMultilingualNeural", updated_by: user.id, updated_at: new Date().toISOString() }, { onConflict: "brand_id" })
+      .select("brand_id");
   }
 
   revalidatePath("/", "layout");

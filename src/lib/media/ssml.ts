@@ -38,6 +38,8 @@ export function voiceFor(language: string, kit: { voice_locale: string; voice_na
 // Common Indian neural voices, offered in the Brand Kit.
 export const VOICES = {
   english: [
+    { id: "en-US-AvaMultilingualNeural", label: "Ava (warm & natural · also speaks Hindi)" },
+    { id: "en-US-AndrewMultilingualNeural", label: "Andrew (warm male · also speaks Hindi)" },
     { id: "en-IN-NeerjaNeural", label: "Neerja (Indian English, female)" },
     { id: "en-IN-PrabhatNeural", label: "Prabhat (Indian English, male)" },
     { id: "en-US-AriaNeural", label: "Aria (US English, female)" },

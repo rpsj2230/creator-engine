@@ -55,9 +55,14 @@ describe("buildFfmpegArgs", () => {
     // Watermark overlaid bottom-right with opacity.
     expect(graph).toContain("colorchannelmixer=aa=0.85");
     expect(graph).toContain("overlay=main_w-overlay_w-43:main_h-overlay_h-43:format=auto[vout]");
-    // Final mapping: composited video + the voiceover (input index 2).
+    // Captions get an outline + shadow for readability (no box).
+    expect(graph).toContain("borderw=");
+    expect(graph).toContain("shadowx=2");
+    // Final mapping: composited video + the loudness-normalized voiceover.
     expect(joined).toContain("-map [vout]");
-    expect(joined).toContain("-map 2:a");
+    expect(graph).toContain("loudnorm=");
+    expect(joined).toContain("-map [aout]");
+    expect(joined).toContain("-crf 19");
     expect(joined).toContain("-shortest");
     expect(args[0]).toBe("-y");
     expect(args[args.length - 1]).toBe("/t/out.mp4");
@@ -74,7 +79,7 @@ describe("buildFfmpegArgs", () => {
     // No caption → a passthrough; no watermark → map the concatenated stream.
     expect(args[args.indexOf("-filter_complex") + 1]).toContain("null[v0]");
     expect(joined).toContain("-map [vcat]");
-    expect(joined).toContain("-map 1:a");
+    expect(joined).toContain("-map [aout]");
   });
 
   it("places the watermark per position", () => {

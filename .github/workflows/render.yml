@@ -69,6 +69,7 @@ jobs:
           APP_URL: ${{ secrets.APP_URL }}
           CRON_SECRET: ${{ secrets.CRON_SECRET }}
           RENDER_FONT: /usr/share/fonts/truetype/dejavu/DejaVuSans.ttf
+          RENDER_FONT_BOLD: /usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf
           RENDER_MAX_JOBS: "4"
           PIPER_ENABLED: ${{ vars.ENABLE_PIPER == 'true' && '1' || '' }}
           PIPER_BIN: ${{ github.workspace }}/piper/piper

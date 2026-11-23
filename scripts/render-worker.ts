@@ -23,6 +23,7 @@ import type { RenderSpec } from "../src/lib/media/render-spec";
 const APP_URL = (process.env.APP_URL ?? "").replace(/\/$/, "");
 const SECRET = process.env.CRON_SECRET ?? "";
 const FONT = process.env.RENDER_FONT ?? "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf";
+const FONT_BOLD = process.env.RENDER_FONT_BOLD ?? "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf";
 const MAX_JOBS = Number(process.env.RENDER_MAX_JOBS ?? "3") || 3;
 const auth = { Authorization: `Bearer ${SECRET}` };
 
@@ -247,11 +248,19 @@ async function renderJob(job: RenderJob): Promise<void> {
     };
 
     const outPath = join(dir, "out.mp4");
-    const files: RenderFiles = { scenePaths, captionFiles, audioPath, watermarkPath, fontPath: FONT, outPath };
+    const files: RenderFiles = { scenePaths, captionFiles, audioPath, watermarkPath, fontPath: FONT, fontPathBold: FONT_BOLD, outPath };
     const args = buildFfmpegArgs(spec, files);
 
     const run = spawnSync("ffmpeg", args, { encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
     if (run.status !== 0) throw new Error(`ffmpeg exited ${run.status}: ${(run.stderr ?? "").slice(-600)}`);
+
+    // Quality gate: a broken render must fail the job, not upload garbage.
+    const dims = spawnSync("ffprobe", ["-v", "error", "-select_streams", "v:0", "-show_entries", "stream=width,height", "-of", "csv=p=0", outPath], { encoding: "utf8" });
+    const [w, h] = (dims.stdout ?? "").trim().split(",").map(Number);
+    if (w !== spec.width || h !== spec.height) throw new Error(`render QC failed: expected ${spec.width}x${spec.height}, got ${w || "?"}x${h || "?"}`);
+    if (!(probeSeconds(outPath) > 0)) throw new Error("render QC failed: output has no duration");
+    const audioCodec = spawnSync("ffprobe", ["-v", "error", "-select_streams", "a:0", "-show_entries", "stream=codec_type", "-of", "csv=p=0", outPath], { encoding: "utf8" }).stdout?.trim();
+    if (audioCodec !== "audio") throw new Error("render QC failed: output has no audio track");
 
     // Upload the finished MP4 straight to storage.
     const bytes = readFileSync(outPath);
