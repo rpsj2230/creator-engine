@@ -275,6 +275,24 @@ export async function generateVoiceoverAction(formData: FormData) {
   go(path, result.ok ? "notice" : "error", result.ok ? `Voiceover ready (about ${Math.round(result.seconds)} seconds).` : result.error);
 }
 
+// Fills an unwritten post from the evergreen library (or a reading list), with
+// no AI involved. The owner asked for it, so the "slot is near" check is skipped.
+export async function fillFromLibraryAction(formData: FormData) {
+  const id = String(formData.get("id"));
+  const path = `/content/${id}`;
+  const brand = await getActiveBrand();
+  if (brand.role !== "owner") go(path, "error", "Only the brand owner can do this.");
+  if (!adminConfigured()) go(path, "error", "The server is missing SUPABASE_SECRET_KEY, so this cannot run yet.");
+  const user = await getUser();
+  const supabase = await createClient();
+  const { data } = await supabase.from("content_items").select("id").eq("id", id).eq("brand_id", brand.id).maybeSingle();
+  if (!data) go(path, "error", "Content not found.");
+  const { tryStandIn } = await import("@/lib/content/standin");
+  const result = await tryStandIn(id, user.id, { force: true });
+  revalidatePath(path);
+  go(path, result.used ? "notice" : "error", result.used ? `Prepared “${result.title}” from the evergreen library. Review it, then approve.` : (result.reason ?? "No stand-in is available."));
+}
+
 // Schedules the post to auto-publish to its connected platforms at its date.
 export async function schedulePublish(formData: FormData) {
   const id = String(formData.get("id"));

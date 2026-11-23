@@ -10,6 +10,8 @@
 export type Category = "ai" | "nri" | "general";
 export type Exemplar = {
   key: string;
+  // A plain title, used when the post is published as an evergreen stand-in.
+  title: string;
   category: Category;
   format: "short_video" | "carousel" | "text" | "image";
   language: "English" | "Hindi";
@@ -68,6 +70,7 @@ export const STRUCTURES: Record<string, string[]> = {
 export const EXEMPLARS: Exemplar[] = [
   {
     key: "ai-sv-one-job",
+    title: "Give your AI agent one job",
     category: "ai",
     format: "short_video",
     language: "English",
@@ -79,6 +82,7 @@ export const EXEMPLARS: Exemplar[] = [
   },
   {
     key: "ai-sv-brief",
+    title: "Brief your AI instead of asking it",
     category: "ai",
     format: "short_video",
     language: "English",
@@ -90,6 +94,7 @@ export const EXEMPLARS: Exemplar[] = [
   },
   {
     key: "ai-car-weekend",
+    title: "Five automations to set up this weekend",
     category: "ai",
     format: "carousel",
     language: "English",
@@ -101,6 +106,7 @@ export const EXEMPLARS: Exemplar[] = [
   },
   {
     key: "ai-text-agent",
+    title: "What an AI agent really is",
     category: "ai",
     format: "text",
     language: "English",
@@ -112,6 +118,7 @@ export const EXEMPLARS: Exemplar[] = [
   },
   {
     key: "ai-img-clear",
+    title: "A clear prompt beats a clever one",
     category: "ai",
     format: "image",
     language: "English",
@@ -122,6 +129,7 @@ export const EXEMPLARS: Exemplar[] = [
   },
   {
     key: "nri-sv-first-week",
+    title: "Five things to do in your first week abroad",
     category: "nri",
     format: "short_video",
     language: "English",
@@ -133,6 +141,7 @@ export const EXEMPLARS: Exemplar[] = [
   },
   {
     key: "nri-sv-family",
+    title: "Staying close to family from abroad",
     category: "nri",
     format: "short_video",
     language: "English",
@@ -144,6 +153,7 @@ export const EXEMPLARS: Exemplar[] = [
   },
   {
     key: "nri-car-money",
+    title: "Money habits for your first year abroad",
     category: "nri",
     format: "carousel",
     language: "English",
@@ -155,6 +165,7 @@ export const EXEMPLARS: Exemplar[] = [
   },
   {
     key: "nri-text-quiet-part",
+    title: "The part of moving abroad nobody prepares you for",
     category: "nri",
     format: "text",
     language: "English",
@@ -166,6 +177,7 @@ export const EXEMPLARS: Exemplar[] = [
   },
   {
     key: "nri-img-two-homes",
+    title: "Home is not one place any more",
     category: "nri",
     format: "image",
     language: "English",
@@ -176,6 +188,7 @@ export const EXEMPLARS: Exemplar[] = [
   },
   {
     key: "ai-sv-brief-hi",
+    title: "AI से बेहतर जवाब कैसे पाएँ",
     category: "ai",
     format: "short_video",
     language: "Hindi",
@@ -187,6 +200,7 @@ export const EXEMPLARS: Exemplar[] = [
   },
   {
     key: "nri-sv-family-hi",
+    title: "विदेश में रहकर परिवार से जुड़े रहना",
     category: "nri",
     format: "short_video",
     language: "Hindi",
@@ -249,4 +263,10 @@ export function scaffoldText(format: string, seed: string): string {
     `Proven structure to follow:\n${beats.map((b, i) => `${i + 1}. ${b}`).join("\n")}\n\n` +
     `Hook formulas that work (adapt one; do not copy the example):\n${hooks.map((h) => `- ${h.pattern} (e.g. "${h.example}")`).join("\n")}`
   );
+}
+
+// Formats arrive as "short_video" from the database but sometimes as
+// "short video" in a brief; logic that depends on the format uses this form.
+export function normalizeFormat(format: string): string {
+  return format.trim().toLowerCase().replace(/[\s-]+/g, "_");
 }

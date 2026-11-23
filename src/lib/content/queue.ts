@@ -2,9 +2,13 @@ import "server-only";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { produceForItem } from "./run";
+import { tryStandIn } from "./standin";
 
 const ONE_HOUR = 60 * 60 * 1000;
 const STALE_AFTER_MS = 20 * 60 * 1000;
+// After this many failed tries for lack of AI, a slot that is about to be empty
+// is filled with a stand-in that needs no model (see standin.ts).
+const STAND_IN_AFTER_ATTEMPTS = 3;
 
 // Next try: within the hour for the first few attempts, then at 00:30 UTC the
 // next day, when free quotas have reset.
@@ -83,6 +87,19 @@ export async function processQueue(limit = 2) {
       await admin.from("generation_jobs").update({ status: "done", last_error: null, updated_at: new Date().toISOString() }).eq("id", job.id);
       results.push({ content: job.content_id, outcome: "done" });
     } else if (outcome.retryable && attempts < 30) {
+      // No AI right now. If the slot is close, prepare a stand-in rather than
+      // leave the calendar empty; otherwise keep waiting for a model.
+      if (attempts >= STAND_IN_AFTER_ATTEMPTS) {
+        const standIn = await tryStandIn(job.content_id, brand.created_by);
+        if (standIn.used) {
+          await admin
+            .from("generation_jobs")
+            .update({ status: "done", last_error: "No AI was available; an evergreen stand-in was prepared.", updated_at: new Date().toISOString() })
+            .eq("id", job.id);
+          results.push({ content: job.content_id, outcome: "stand-in prepared without AI" });
+          continue;
+        }
+      }
       await admin
         .from("generation_jobs")
         .update({

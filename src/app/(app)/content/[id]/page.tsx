@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { Download } from "lucide-react";
-import { approveContent, cancelPublish, deleteContent, generateContent, generateVoiceoverAction, markPublished, recreateWithFeedback, rejectContent, renderVideoAction, reopenContent, saveContent, schedulePublish } from "@/app/content-actions";
+import { approveContent, cancelPublish, deleteContent, generateContent, generateVoiceoverAction, markPublished, recreateWithFeedback, rejectContent, renderVideoAction, reopenContent, saveContent, schedulePublish, fillFromLibraryAction } from "@/app/content-actions";
 import { tableReady } from "@/lib/guard";
 import { Flash, type FlashParams } from "@/components/flash";
 import { canEdit, getActiveBrand } from "@/lib/brand";
@@ -237,6 +237,13 @@ export default async function ContentItemPage({ params, searchParams }: { params
             <input type="hidden" name="id" value={id} />
             <button className="btn-secondary">{item.script ? "Rewrite and review with AI" : "Write and review with AI"}</button>
             <p className="hint mt-2">Writes a draft, runs automatic quality checks, has it reviewed by an independent critic, a fact checker and the brand editor, and revises up to three times. This can take a few minutes and replaces the current words.</p>
+          </form>
+        )}
+        {isOwner && !item.script && !["approved", "published", "in_review"].includes(item.status) && (
+          <form action={fillFromLibraryAction} className="mt-3">
+            <input type="hidden" name="id" value={id} />
+            <button className="btn-secondary">Use an evergreen post (no AI)</button>
+            <p className="hint mt-2">Fills this slot with a finished post from the built-in library, without any AI. Your planned topic goes back to Ideas.</p>
           </form>
         )}
       </section>

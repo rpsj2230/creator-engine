@@ -10,7 +10,7 @@ import {
   type CriticReview,
 } from "./quality";
 import { lintDraft, lintFeedback, type LintResult } from "./lint";
-import { exemplarsFor, exemplarText, scaffoldText } from "./templates";
+import { exemplarsFor, exemplarText, normalizeFormat, scaffoldText } from "./templates";
 
 export type Draft = { hook: string; script: string; caption: string; hashtags: string[]; mediaIds: string[] };
 export type MediaItem = { id: string; kind: string; title: string; description: string | null; tags: string[] };
@@ -113,8 +113,10 @@ function briefText(brief: Brief) {
   // The brand's own approved posts are the best style guide; until there are
   // some, the seeded library supplies high-quality examples so even a small
   // model has something concrete to match.
+  // Briefs may say "short video"; the format rules are keyed on "short_video".
+  const fmt = normalizeFormat(brief.format);
   const own = brief.styleExamples && brief.styleExamples.length > 0;
-  const examples = own ? (brief.styleExamples as string[]) : exemplarsFor(brief.pillar, brief.format, brief.language, 2).map(exemplarText);
+  const examples = own ? (brief.styleExamples as string[]) : exemplarsFor(brief.pillar, fmt, brief.language, 2).map(exemplarText);
   const style =
     `${own ? "Style references from this brand's approved posts (match the voice and rhythm; do not copy wording)" : "Style references (examples of the quality, voice and structure to match; do not copy their wording or topics)"}:\n` +
     examples.map((e, i) => `Reference ${i + 1}:\n${e}`).join("\n\n");
@@ -123,13 +125,13 @@ function briefText(brief: Brief) {
 Pillar: ${brief.pillar}
 Format: ${brief.format}
 Language: ${brief.language}
-Format target: ${formatTarget(brief.format)}
+Format target: ${formatTarget(fmt)}
 ${brief.angle ? `Angle: ${brief.angle}\n` : ""}${campaign}Sources:
 ${sources}
 
 ${media}
 
-${scaffoldText(brief.format, brief.title)}
+${scaffoldText(fmt, brief.title)}
 
 ${style}
 
@@ -207,7 +209,7 @@ const summaryFor = (e: Evaluated, attempts: number) =>
 export async function produceContent(brief: Brief, run: RunAgent, options: ProduceOptions = {}): Promise<ProduceResult> {
   const useLint = options.lint !== false;
   const candidates = Math.max(1, options.candidates ?? 2);
-  const lintOpts = { format: brief.format, language: brief.language, hasSources: brief.sources.length > 0 };
+  const lintOpts = { format: normalizeFormat(brief.format), language: brief.language, hasSources: brief.sources.length > 0 };
 
   const drafts: Draft[] = [];
   const reviews: ReviewRecord[] = [];
