@@ -9,6 +9,8 @@ import {
   RUBRIC,
   type CriticReview,
 } from "./quality";
+import { lintDraft, lintFeedback, type LintResult } from "./lint";
+import { exemplarsFor, exemplarText, scaffoldText } from "./templates";
 
 export type Draft = { hook: string; script: string; caption: string; hashtags: string[]; mediaIds: string[] };
 export type MediaItem = { id: string; kind: string; title: string; description: string | null; tags: string[] };
@@ -59,7 +61,8 @@ export function isRetryable(detail: string): boolean {
 }
 export type ReviewRecord = {
   attempt: number;
-  reviewer: "critic" | "fact_checker" | "brand_editor";
+  // "linter" is the deterministic, no-AI quality check.
+  reviewer: "critic" | "fact_checker" | "brand_editor" | "linter";
   model: string;
   score: number | null;
   breakdown: Record<string, number>;
@@ -71,6 +74,14 @@ export type ProduceResult =
   | { ok: false; stage: string; detail: string; drafts: Draft[]; reviews: ReviewRecord[] };
 
 export type RunAgent = (request: { agentKey: string; task: string; input: string; excludeFamilies?: string[]; maxTokens?: number }) => Promise<GatewayResult>;
+
+export type ProduceOptions = {
+  // Run the deterministic quality linter on every draft (default on).
+  lint?: boolean;
+  // Writer candidates on the first attempt; a second is only requested when
+  // the first has lint issues, so a clean first draft costs nothing extra.
+  candidates?: number;
+};
 
 const rubricText = (Object.keys(RUBRIC) as (keyof typeof RUBRIC)[]).map((k) => `"${k}" (0-${RUBRIC[k].max}, ${RUBRIC[k].label})`).join(", ");
 
@@ -98,9 +109,16 @@ function briefText(brief: Brief) {
         .map((m) => `- id ${m.id} | ${m.kind} | ${m.title}${m.description ? ` | ${m.description}` : ""}${m.tags.length ? ` | tags: ${m.tags.join(", ")}` : ""}`)
         .join("\n")}`
     : "No owner media is attached. Do not describe any photo or video of the owner.";
-  const style = brief.styleExamples && brief.styleExamples.length
-    ? `Style references from this brand's approved posts (match the voice and rhythm; do not copy wording):\n${brief.styleExamples.map((e, i) => `Reference ${i + 1}:\n${e}`).join("\n\n")}`
-    : "No approved posts yet: write in plain, warm, direct English.";
+
+  // The brand's own approved posts are the best style guide; until there are
+  // some, the seeded library supplies high-quality examples so even a small
+  // model has something concrete to match.
+  const own = brief.styleExamples && brief.styleExamples.length > 0;
+  const examples = own ? (brief.styleExamples as string[]) : exemplarsFor(brief.pillar, brief.format, brief.language, 2).map(exemplarText);
+  const style =
+    `${own ? "Style references from this brand's approved posts (match the voice and rhythm; do not copy wording)" : "Style references (examples of the quality, voice and structure to match; do not copy their wording or topics)"}:\n` +
+    examples.map((e, i) => `Reference ${i + 1}:\n${e}`).join("\n\n");
+
   return `Topic: ${brief.title}
 Pillar: ${brief.pillar}
 Format: ${brief.format}
@@ -111,6 +129,8 @@ ${sources}
 
 ${media}
 
+${scaffoldText(brief.format, brief.title)}
+
 ${style}
 
 Quality rules: use specific, verifiable details rather than generic phrases; never invent personal experiences, prices or statistics; avoid filler such as "in today's fast-paced world" or "unlock the power of"; every point must help the viewer act or understand something new.`;
@@ -119,91 +139,200 @@ Quality rules: use specific, verifiable details rather than generic phrases; nev
 export function parseDraft(text: string): Draft | null {
   const data = extractJson(text);
   if (!data || typeof data.script !== "string" || data.script.trim() === "") return null;
+  // Small models sometimes return hashtags as one string; accept that too.
+  const rawTags: unknown[] = Array.isArray(data.hashtags) ? data.hashtags : typeof data.hashtags === "string" ? data.hashtags.split(/[\s,]+/) : [];
+  const rawMedia: unknown[] = Array.isArray(data.media) ? data.media : Array.isArray(data.mediaIds) ? data.mediaIds : [];
   return {
     hook: typeof data.hook === "string" ? data.hook.trim() : "",
     script: data.script.trim(),
     caption: typeof data.caption === "string" ? data.caption.trim() : "",
-    hashtags: Array.isArray(data.hashtags) ? data.hashtags.filter((h): h is string => typeof h === "string").map((h) => h.replace(/^#/, "").trim()).filter(Boolean).slice(0, 15) : [],
-    mediaIds: Array.isArray(data.media) ? data.media.filter((m): m is string => typeof m === "string").slice(0, 10) : [],
+    hashtags: rawTags.filter((h): h is string => typeof h === "string").map((h) => h.replace(/^#/, "").trim()).filter(Boolean).slice(0, 15),
+    mediaIds: rawMedia.filter((m): m is string => typeof m === "string").slice(0, 10),
   };
 }
 
 const draftText = (d: Draft) => `HOOK: ${d.hook}\n\nSCRIPT:\n${d.script}\n\nCAPTION:\n${d.caption}\n\nHASHTAGS: ${d.hashtags.map((h) => `#${h}`).join(" ")}`;
 
-// Write, review independently, revise: at most three attempts. The agent
+const repairPrompt = (reply: string) =>
+  `The reply below was meant to be a single JSON object but could not be read. Return ONLY the corrected JSON object with the same content — no commentary, no code fences.\n\nReply:\n${reply.slice(0, 6000)}`;
+
+type Written = { ok: true; draft: Draft; family: string } | { ok: false; detail: string };
+
+// Asks the scriptwriter for a draft. A reply that is not valid JSON (common with
+// small models) gets one repair request before it is treated as a failure.
+async function writeOnce(run: RunAgent, attempt: number, input: string): Promise<Written> {
+  const writer = await run({ agentKey: "scriptwriter", task: attempt === 1 ? "write_script" : "revise_script", maxTokens: 1800, input });
+  if (!writer.ok) return { ok: false, detail: writer.detail };
+  let draft = parseDraft(writer.text);
+  if (!draft) {
+    const fix = await run({ agentKey: "scriptwriter", task: "repair_json", maxTokens: 1800, input: repairPrompt(writer.text) });
+    if (fix.ok) draft = parseDraft(fix.text);
+  }
+  if (!draft) return { ok: false, detail: "The scriptwriter's reply was not usable." };
+  return { ok: true, draft, family: writer.family };
+}
+
+type Asked<T> = { ok: true; value: T; model: string } | { ok: false; detail: string };
+
+// Asks a reviewer for a JSON verdict, with one repair request for a malformed reply.
+async function askReviewer<T>(
+  run: RunAgent,
+  request: Parameters<RunAgent>[0],
+  label: string,
+  parse: (text: string) => T | null,
+): Promise<Asked<T>> {
+  const first = await run(request);
+  if (!first.ok) return { ok: false, detail: first.detail };
+  let value = parse(first.text);
+  if (!value) {
+    const fix = await run({ ...request, task: `${request.task}_repair`, input: repairPrompt(first.text) });
+    if (fix.ok) value = parse(fix.text);
+  }
+  if (!value) return { ok: false, detail: `The ${label}'s reply was not usable.` };
+  return { ok: true, value, model: first.model };
+}
+
+type Evaluated = { draft: Draft; score: number; blocking: boolean; attempt: number; points: string[] };
+
+const summaryFor = (e: Evaluated, attempts: number) =>
+  `Score ${e.score}/100 after ${attempts} attempt${attempts === 1 ? "" : "s"}.${e.points.length ? ` Open points: ${e.points.join("; ")}` : ""}`.slice(0, 1500);
+
+// Write, check, review independently, revise: at most three attempts. The agent
 // runner is passed in so this logic can be tested without any AI provider.
-export async function produceContent(brief: Brief, run: RunAgent): Promise<ProduceResult> {
+//
+// Quality does not rest on the model alone: every draft is run through the
+// deterministic linter (which also auto-fixes mechanical issues), a mechanically
+// broken draft is sent straight back without spending reviewer calls on it, and
+// when attempts run out the best reviewed draft is returned, not merely the last.
+export async function produceContent(brief: Brief, run: RunAgent, options: ProduceOptions = {}): Promise<ProduceResult> {
+  const useLint = options.lint !== false;
+  const candidates = Math.max(1, options.candidates ?? 2);
+  const lintOpts = { format: brief.format, language: brief.language, hasSources: brief.sources.length > 0 };
+
   const drafts: Draft[] = [];
   const reviews: ReviewRecord[] = [];
+  const evaluated: Evaluated[] = [];
   let feedback = "";
 
   for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt += 1) {
-    const writer = await run({
-      agentKey: "scriptwriter",
-      task: attempt === 1 ? "write_script" : "revise_script",
-      maxTokens: 1800,
-      input:
-        `${briefText(brief)}\n\n` +
-        (attempt === 1 && brief.revisionNote ? `The owner asked for this to be redone. Their feedback:\n${brief.revisionNote}\n\n` : "") +
-        (drafts.length > 0 ? `Previous draft:\n${draftText(drafts[drafts.length - 1])}\n\nFix every one of these review points:\n${feedback}\n\n` : "") +
-        'Reply with only a JSON object: {"hook": string, "script": string, "caption": string, "hashtags": string[], "media": string[]}. "media" lists the ids of the library items you used, chosen only from the list provided; use an empty list if none fit.',
-    });
-    if (!writer.ok) return { ok: false, stage: "scriptwriter", detail: writer.detail, drafts, reviews };
-    const draft = parseDraft(writer.text);
-    if (!draft) return { ok: false, stage: "scriptwriter", detail: "The scriptwriter's reply was not usable.", drafts, reviews };
+    const input =
+      `${briefText(brief)}\n\n` +
+      (attempt === 1 && brief.revisionNote ? `The owner asked for this to be redone. Their feedback:\n${brief.revisionNote}\n\n` : "") +
+      (drafts.length > 0 ? `Previous draft:\n${draftText(drafts[drafts.length - 1])}\n\nFix every one of these review points:\n${feedback}\n\n` : "") +
+      'Reply with only a JSON object: {"hook": string, "script": string, "caption": string, "hashtags": string[], "media": string[]}. "media" lists the ids of the library items you used, chosen only from the list provided; use an empty list if none fit.';
+
+    const first = await writeOnce(run, attempt, input);
+    if (!first.ok) return { ok: false, stage: "scriptwriter", detail: first.detail, drafts, reviews };
+    let chosen = first;
+    let lint: LintResult | null = useLint ? lintDraft(first.draft, lintOpts) : null;
+
+    // Pick-best of a few cheap candidates: only when the first draft has lint
+    // issues, and never fatal — if another candidate cannot be had, keep the first.
+    if (lint && attempt === 1 && candidates > 1 && lint.issues.length > 0) {
+      for (let c = 1; c < candidates; c += 1) {
+        const alt = await writeOnce(run, attempt, input);
+        if (!alt.ok) break;
+        const altLint = lintDraft(alt.draft, lintOpts);
+        if (altLint.score > lint.score) {
+          chosen = alt;
+          lint = altLint;
+        }
+        if (lint.issues.length === 0) break;
+      }
+    }
+
+    const draft = lint ? lint.fixed : chosen.draft;
     drafts.push(draft);
+    const lintPoints = lint ? lintFeedback(lint) : [];
+    if (lint) {
+      reviews.push({ attempt, reviewer: "linter", model: "rules", score: lint.score, breakdown: {}, issues: lint.issues.map((i) => i.message), blocking: lint.blocking });
+    }
+
+    // A mechanically broken draft goes straight back for revision; reviewer
+    // calls (and free quota) are not spent on it.
+    if (lint && lint.blocking && attempt < MAX_ATTEMPTS) {
+      feedback = lintPoints.map((p) => `- ${p}`).join("\n");
+      continue;
+    }
 
     const material = `${briefText(brief)}\n\nContent to review:\n${draftText(draft)}`;
     // Reviewers run on a different model family from the writer.
-    const independent = { excludeFamilies: writer.family === "unknown" ? [] : [writer.family], maxTokens: 1200 };
+    const independent = { excludeFamilies: chosen.family === "unknown" ? [] : [chosen.family], maxTokens: 1200 };
 
-    const criticRun = await run({
-      agentKey: "critic",
-      task: "critique",
-      ...independent,
-      input: `${material}\n\nScore each dimension honestly. Reply with only a JSON object: {"scores": {${rubricText}}, "issues": string[], "critical": {"factual_error": boolean, "fabricated_experience": boolean, "copyright_risk": boolean, "policy_violation": boolean}}.`,
-    });
-    if (!criticRun.ok) return { ok: false, stage: "critic", detail: criticRun.detail, drafts, reviews };
-    const critic: CriticReview | null = parseCriticReview(criticRun.text);
-    if (!critic) return { ok: false, stage: "critic", detail: "The critic's reply was not usable.", drafts, reviews };
-    reviews.push({ attempt, reviewer: "critic", model: criticRun.model, score: critic.score, breakdown: critic.breakdown, issues: [...critic.issues, ...critic.critical.map((c) => `Critical: ${c.replace(/_/g, " ")}`)], blocking: critic.critical.length > 0 });
+    const criticAsk = await askReviewer<CriticReview>(
+      run,
+      {
+        agentKey: "critic",
+        task: "critique",
+        ...independent,
+        input: `${material}\n\nScore each dimension honestly. Reply with only a JSON object: {"scores": {${rubricText}}, "issues": string[], "critical": {"factual_error": boolean, "fabricated_experience": boolean, "copyright_risk": boolean, "policy_violation": boolean}}.`,
+      },
+      "critic",
+      parseCriticReview,
+    );
+    if (!criticAsk.ok) return { ok: false, stage: "critic", detail: criticAsk.detail, drafts, reviews };
+    const critic = criticAsk.value;
+    reviews.push({ attempt, reviewer: "critic", model: criticAsk.model, score: critic.score, breakdown: critic.breakdown, issues: [...critic.issues, ...critic.critical.map((c) => `Critical: ${c.replace(/_/g, " ")}`)], blocking: critic.critical.length > 0 });
 
-    const factRun = await run({
-      agentKey: "fact_checker",
-      task: "fact_check",
-      ...independent,
-      input: `${material}\n\nList every important factual claim and check it against the sources above only. Reply with only a JSON object: {"claims": [{"claim": string, "status": "supported" | "unsupported" | "outdated", "source": string}]}.`,
-    });
-    if (!factRun.ok) return { ok: false, stage: "fact_checker", detail: factRun.detail, drafts, reviews };
-    const facts = parseFactCheck(factRun.text);
-    if (!facts) return { ok: false, stage: "fact_checker", detail: "The fact checker's reply was not usable.", drafts, reviews };
-    reviews.push({ attempt, reviewer: "fact_checker", model: factRun.model, score: null, breakdown: {}, issues: facts.unsupported, blocking: facts.blocking });
+    const factAsk = await askReviewer(
+      run,
+      {
+        agentKey: "fact_checker",
+        task: "fact_check",
+        ...independent,
+        input: `${material}\n\nList every important factual claim and check it against the sources above only. Reply with only a JSON object: {"claims": [{"claim": string, "status": "supported" | "unsupported" | "outdated", "source": string}]}.`,
+      },
+      "fact checker",
+      parseFactCheck,
+    );
+    if (!factAsk.ok) return { ok: false, stage: "fact_checker", detail: factAsk.detail, drafts, reviews };
+    const facts = factAsk.value;
+    reviews.push({ attempt, reviewer: "fact_checker", model: factAsk.model, score: null, breakdown: {}, issues: facts.unsupported, blocking: facts.blocking });
 
-    const brandRun = await run({
-      agentKey: "brand_editor",
-      task: "brand_check",
-      maxTokens: 800,
-      input: `${material}\n\nReply with only a JSON object: {"deviations": [{"issue": string, "blocking": boolean}]}. Use an empty list if the content fits the brand.`,
-    });
-    if (!brandRun.ok) return { ok: false, stage: "brand_editor", detail: brandRun.detail, drafts, reviews };
-    const brand = parseBrandCheck(brandRun.text);
-    if (!brand) return { ok: false, stage: "brand_editor", detail: "The brand editor's reply was not usable.", drafts, reviews };
-    reviews.push({ attempt, reviewer: "brand_editor", model: brandRun.model, score: null, breakdown: {}, issues: brand.deviations, blocking: brand.blocking });
+    const brandAsk = await askReviewer(
+      run,
+      {
+        agentKey: "brand_editor",
+        task: "brand_check",
+        maxTokens: 800,
+        input: `${material}\n\nReply with only a JSON object: {"deviations": [{"issue": string, "blocking": boolean}]}. Use an empty list if the content fits the brand.`,
+      },
+      "brand editor",
+      parseBrandCheck,
+    );
+    if (!brandAsk.ok) return { ok: false, stage: "brand_editor", detail: brandAsk.detail, drafts, reviews };
+    const brand = brandAsk.value;
+    reviews.push({ attempt, reviewer: "brand_editor", model: brandAsk.model, score: null, breakdown: {}, issues: brand.deviations, blocking: brand.blocking });
 
-    const blocking = critic.critical.length > 0 || facts.blocking || brand.blocking;
+    const blocking = critic.critical.length > 0 || facts.blocking || brand.blocking || Boolean(lint?.blocking);
+    const points = [
+      ...critic.issues,
+      ...critic.critical.map((c) => `Critical problem: ${c.replace(/_/g, " ")}`),
+      ...facts.unsupported.map((c) => `Unsupported claim: ${c}`),
+      ...brand.deviations.map((d) => `Brand deviation: ${d}`),
+      ...lintPoints,
+    ];
+    const current: Evaluated = { draft, score: critic.score, blocking, attempt, points };
+    evaluated.push(current);
+
     const outcome = decide(critic.score, blocking, attempt);
-    const points = [...critic.issues, ...critic.critical.map((c) => `Critical problem: ${c.replace(/_/g, " ")}`), ...facts.unsupported.map((c) => `Unsupported claim: ${c}`), ...brand.deviations.map((d) => `Brand deviation: ${d}`)];
-    if (outcome === "eligible" || attempt === MAX_ATTEMPTS) {
+    if (outcome === "eligible") {
+      return { ok: true, outcome, draft, drafts, score: critic.score, blocking, attempts: attempt, reviews, summary: summaryFor(current, attempt) };
+    }
+    if (attempt === MAX_ATTEMPTS) {
+      // Out of attempts: return the best reviewed draft — unblocked first, then
+      // the highest score, then the most recent.
+      const best = [...evaluated].sort((a, b) => Number(a.blocking) - Number(b.blocking) || b.score - a.score || b.attempt - a.attempt)[0];
       return {
         ok: true,
-        outcome,
-        draft,
+        outcome: decide(best.score, best.blocking, MAX_ATTEMPTS),
+        draft: best.draft,
         drafts,
-        score: critic.score,
-        blocking,
+        score: best.score,
+        blocking: best.blocking,
         attempts: attempt,
         reviews,
-        summary: `Score ${critic.score}/100 after ${attempt} attempt${attempt === 1 ? "" : "s"}.${points.length ? ` Open points: ${points.join("; ")}` : ""}`.slice(0, 1500),
+        summary: summaryFor(best, attempt),
       };
     }
     feedback = points.map((p) => `- ${p}`).join("\n") || "- Raise the overall quality: stronger hook, more specific value, more natural voice.";

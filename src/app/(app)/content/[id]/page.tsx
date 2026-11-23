@@ -17,7 +17,7 @@ export const maxDuration = 300;
 type Review = { id: number; attempt: number; reviewer: string; model: string | null; score: number | null; breakdown: Record<string, number>; issues: string[]; blocking: boolean };
 type Version = { id: number; version: number; author: string; note: string | null; script: string; created_at: string };
 
-const REVIEWER: Record<string, string> = { critic: "Independent critic", fact_checker: "Fact checker", brand_editor: "Brand editor" };
+const REVIEWER: Record<string, string> = { linter: "Automatic quality checks", critic: "Independent critic", fact_checker: "Fact checker", brand_editor: "Brand editor" };
 
 export default async function ContentItemPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: FlashParams }) {
   const { id } = await params;
@@ -236,7 +236,7 @@ export default async function ContentItemPage({ params, searchParams }: { params
           <form action={generateContent} className="mt-4 border-t border-border pt-4">
             <input type="hidden" name="id" value={id} />
             <button className="btn-secondary">{item.script ? "Rewrite and review with AI" : "Write and review with AI"}</button>
-            <p className="hint mt-2">Writes a draft, has it reviewed by an independent critic, a fact checker and the brand editor, and revises up to three times. This can take a few minutes and replaces the current words.</p>
+            <p className="hint mt-2">Writes a draft, runs automatic quality checks, has it reviewed by an independent critic, a fact checker and the brand editor, and revises up to three times. This can take a few minutes and replaces the current words.</p>
           </form>
         )}
       </section>

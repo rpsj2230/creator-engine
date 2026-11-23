@@ -56,7 +56,11 @@ describe("decide", () => {
   });
 });
 
-describe("produceContent", () => {
+describe("produceContent review loop", () => {
+  // These tests exercise the reviewer loop with tiny synthetic drafts, so the
+  // deterministic linter and extra candidates are switched off here; the
+  // quality system has its own tests below.
+  const produce = (b: Brief, run: RunAgent) => produceContent(b, run, { lint: false, candidates: 1 });
   const script = (replies: Record<string, string[]>, calls: Parameters<RunAgent>[0][] = []): RunAgent => async (request) => {
     calls.push(request);
     const next = replies[request.agentKey]?.shift();
@@ -66,7 +70,7 @@ describe("produceContent", () => {
 
   it("passes good content on the first attempt and keeps reviewers off the writer's model family", async () => {
     const calls: Parameters<RunAgent>[0][] = [];
-    const result = await produceContent(brief, script({ scriptwriter: [draft()], critic: [critic()], fact_checker: [clean.fact_checker], brand_editor: [clean.brand_editor] }, calls));
+    const result = await produce(brief, script({ scriptwriter: [draft()], critic: [critic()], fact_checker: [clean.fact_checker], brand_editor: [clean.brand_editor] }, calls));
     expect(result.ok && result.outcome).toBe("eligible");
     expect(result.ok && result.score).toBe(91);
     expect(result.ok && result.attempts).toBe(1);
@@ -77,7 +81,7 @@ describe("produceContent", () => {
 
   it("revises with the reviewers' feedback and stops when the content passes", async () => {
     const calls: Parameters<RunAgent>[0][] = [];
-    const result = await produceContent(
+    const result = await produce(
       brief,
       script({ scriptwriter: [draft("v1"), draft("v2")], critic: [critic(scores({ hook: 5 }), {}, ["Hook is weak"]), critic()], fact_checker: [clean.fact_checker, clean.fact_checker], brand_editor: [clean.brand_editor, clean.brand_editor] }, calls),
     );
@@ -89,7 +93,7 @@ describe("produceContent", () => {
 
   it("stops after three attempts and rejects content that stays under 70", async () => {
     const low = critic(scores({ originality: 5, audience_value: 5, hook: 5 }));
-    const result = await produceContent(brief, script({ scriptwriter: [draft(), draft(), draft()], critic: [low, low, low], fact_checker: Array(3).fill(clean.fact_checker), brand_editor: Array(3).fill(clean.brand_editor) }));
+    const result = await produce(brief, script({ scriptwriter: [draft(), draft(), draft()], critic: [low, low, low], fact_checker: Array(3).fill(clean.fact_checker), brand_editor: Array(3).fill(clean.brand_editor) }));
     expect(result.ok && result.outcome).toBe("reject");
     expect(result.ok && result.attempts).toBe(3);
     expect(result.reviews.filter((r) => r.reviewer === "critic")).toHaveLength(3);
@@ -97,7 +101,7 @@ describe("produceContent", () => {
 
   it("rejects high-scoring content that still has an unsupported claim after three attempts", async () => {
     const bad = JSON.stringify({ claims: [{ claim: "Average salary is S$9,000", status: "unsupported" }] });
-    const result = await produceContent(brief, script({ scriptwriter: [draft(), draft(), draft()], critic: [critic(), critic(), critic()], fact_checker: [bad, bad, bad], brand_editor: Array(3).fill(clean.brand_editor) }));
+    const result = await produce(brief, script({ scriptwriter: [draft(), draft(), draft()], critic: [critic(), critic(), critic()], fact_checker: [bad, bad, bad], brand_editor: Array(3).fill(clean.brand_editor) }));
     expect(result.ok && result.outcome).toBe("reject");
     expect(result.ok && result.blocking).toBe(true);
     expect(result.ok && result.summary).toContain("Unsupported claim");
@@ -105,19 +109,122 @@ describe("produceContent", () => {
 
   it("rejects content flagged for a fabricated experience regardless of score", async () => {
     const flagged = critic(scores(), { fabricated_experience: true });
-    const result = await produceContent(brief, script({ scriptwriter: [draft(), draft(), draft()], critic: [flagged, flagged, flagged], fact_checker: Array(3).fill(clean.fact_checker), brand_editor: Array(3).fill(clean.brand_editor) }));
+    const result = await produce(brief, script({ scriptwriter: [draft(), draft(), draft()], critic: [flagged, flagged, flagged], fact_checker: Array(3).fill(clean.fact_checker), brand_editor: Array(3).fill(clean.brand_editor) }));
     expect(result.ok && result.outcome).toBe("reject");
   });
 
   it("stops without a verdict when an agent cannot run, keeping the work so far", async () => {
-    const result = await produceContent(brief, script({ scriptwriter: [draft()], critic: [] }));
+    const result = await produce(brief, script({ scriptwriter: [draft()], critic: [] }));
     expect(result.ok).toBe(false);
     expect(!result.ok && result.stage).toBe("critic");
     expect(result.drafts).toHaveLength(1);
   });
 
   it("does not accept a reviewer reply it cannot read as a pass", async () => {
-    const result = await produceContent(brief, script({ scriptwriter: [draft()], critic: ["Excellent work, 98 out of 100!"] }));
+    const result = await produce(brief, script({ scriptwriter: [draft()], critic: ["Excellent work, 98 out of 100!"] }));
     expect(!result.ok && result.detail).toMatch(/not usable/);
+  });
+});
+
+describe("produceContent quality system", () => {
+  const GOOD =
+    "Most people set up an AI agent wrong on day one. They give it a vague goal and hope for the best. Here is the fix. " +
+    "First, write down one clear task, like sorting your inbox each morning. Second, give it the exact steps a human would follow. " +
+    "Third, tell it what a good result looks like. The mistake to avoid is asking it to do everything at once. " +
+    "Start small, check the output, then add more. An agent is only as clear as the instructions you give it, so be specific. " +
+    "Which task would you hand to an agent first? Comment below and follow for the next tip.";
+  const goodDraft = (script = GOOD) =>
+    JSON.stringify({ hook: "Most people set up an AI agent wrong.", script, caption: "Three steps to a useful agent. Save this.", hashtags: ["ai", "automation", "productivity", "aitips"] });
+  const clean = { fact_checker: JSON.stringify({ claims: [] }), brand_editor: JSON.stringify({ deviations: [] }) };
+  const script = (replies: Record<string, string[]>, calls: Parameters<RunAgent>[0][] = []): RunAgent => async (request) => {
+    calls.push(request);
+    const next = replies[request.agentKey]?.shift();
+    return next === undefined ? { ok: false, reason: "no_model_available", detail: `No model for ${request.agentKey}`, skipped: [] } : ok(next, request.agentKey === "scriptwriter" ? "google" : "meta");
+  };
+  const writerCalls = (calls: Parameters<RunAgent>[0][]) => calls.filter((c) => c.agentKey === "scriptwriter");
+
+  it("feeds the seeded structure and examples into the brief until the brand has its own", async () => {
+    const calls: Parameters<RunAgent>[0][] = [];
+    await produceContent(brief, script({ scriptwriter: [goodDraft()], critic: [critic()], fact_checker: [clean.fact_checker], brand_editor: [clean.brand_editor] }, calls));
+    const input = writerCalls(calls)[0].input;
+    expect(input).toContain("Proven structure to follow");
+    expect(input).toContain("Hook formulas that work");
+    expect(input).toContain("Style references (examples of the quality");
+
+    const own: Parameters<RunAgent>[0][] = [];
+    await produceContent({ ...brief, styleExamples: ["HOOK: mine"] }, script({ scriptwriter: [goodDraft()], critic: [critic()], fact_checker: [clean.fact_checker], brand_editor: [clean.brand_editor] }, own));
+    expect(writerCalls(own)[0].input).toContain("this brand's approved posts");
+  });
+
+  it("passes a clean draft first time without asking for a second candidate", async () => {
+    const calls: Parameters<RunAgent>[0][] = [];
+    const result = await produceContent(brief, script({ scriptwriter: [goodDraft(), goodDraft("unused")], critic: [critic()], fact_checker: [clean.fact_checker], brand_editor: [clean.brand_editor] }, calls));
+    expect(result.ok && result.outcome).toBe("eligible");
+    expect(writerCalls(calls)).toHaveLength(1);
+    const linter = result.reviews.find((r) => r.reviewer === "linter");
+    expect(linter).toMatchObject({ score: 100, blocking: false, model: "rules" });
+  });
+
+  it("sends a mechanically broken draft straight back without spending reviewer calls", async () => {
+    const broken = JSON.stringify({ hook: "", script: "Too short.", caption: "x", hashtags: [] });
+    const calls: Parameters<RunAgent>[0][] = [];
+    const result = await produceContent(
+      brief,
+      script({ scriptwriter: [broken, goodDraft()], critic: [critic()], fact_checker: [clean.fact_checker], brand_editor: [clean.brand_editor] }, calls),
+      { candidates: 1 },
+    );
+    expect(result.ok && result.outcome).toBe("eligible");
+    expect(result.ok && result.attempts).toBe(2);
+    expect(calls.filter((c) => c.agentKey === "critic")).toHaveLength(1); // only the good draft was reviewed
+    expect(writerCalls(calls)[1].input).toContain("Must fix");
+    expect(result.reviews.find((r) => r.reviewer === "linter" && r.attempt === 1)?.blocking).toBe(true);
+  });
+
+  it("asks for a second candidate when the first has lint issues, and keeps the better one", async () => {
+    const cliche = goodDraft(`${GOOD} This is a game-changer.`);
+    const calls: Parameters<RunAgent>[0][] = [];
+    const result = await produceContent(brief, script({ scriptwriter: [cliche, goodDraft()], critic: [critic()], fact_checker: [clean.fact_checker], brand_editor: [clean.brand_editor] }, calls));
+    expect(writerCalls(calls)).toHaveLength(2);
+    expect(result.ok && result.draft.script).toBe(GOOD);
+  });
+
+  it("carries on with the first draft when a second candidate cannot be had", async () => {
+    const cliche = goodDraft(`${GOOD} This is a game-changer.`);
+    const result = await produceContent(brief, script({ scriptwriter: [cliche], critic: [critic()], fact_checker: [clean.fact_checker], brand_editor: [clean.brand_editor] }));
+    expect(result.ok && result.outcome).toBe("eligible");
+    expect(result.ok && result.draft.script).toContain("game-changer");
+  });
+
+  it("repairs a reply that is not valid JSON instead of failing", async () => {
+    const calls: Parameters<RunAgent>[0][] = [];
+    const result = await produceContent(
+      brief,
+      script({ scriptwriter: ["Sure! Here is your script: hook - Most people...", goodDraft()], critic: [critic()], fact_checker: [clean.fact_checker], brand_editor: [clean.brand_editor] }, calls),
+    );
+    expect(result.ok && result.outcome).toBe("eligible");
+    expect(calls.some((c) => c.task === "repair_json")).toBe(true);
+  });
+
+  it("returns the best reviewed draft when attempts run out, not merely the last", async () => {
+    const eighty = critic(scores({ originality: 7 }));
+    const sixty = critic(scores({ originality: 0, audience_value: 5 }));
+    const result = await produceContent(
+      brief,
+      script({ scriptwriter: [draft("v1"), draft("v2"), draft("v3")], critic: [eighty, sixty, sixty], fact_checker: Array(3).fill(clean.fact_checker), brand_editor: Array(3).fill(clean.brand_editor) }),
+      { lint: false, candidates: 1 },
+    );
+    expect(result.ok && result.attempts).toBe(3);
+    expect(result.ok && result.draft.script).toBe("v1");
+    expect(result.ok && result.score).toBe(80);
+    expect(result.ok && result.outcome).toBe("revise");
+  });
+});
+
+describe("parseDraft leniency", () => {
+  it("accepts hashtags as a single string and a mediaIds key", async () => {
+    const { parseDraft } = await import("@/lib/content/produce");
+    const d = parseDraft(JSON.stringify({ hook: "h", script: "s", caption: "c", hashtags: "ai, agents #tech", mediaIds: ["m1"] }));
+    expect(d?.hashtags).toEqual(["ai", "agents", "tech"]);
+    expect(d?.mediaIds).toEqual(["m1"]);
   });
 });
