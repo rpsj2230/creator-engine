@@ -19,6 +19,10 @@ export type RenderSpec = {
   // Apply an automatic colour grade + sharpen to the owner's clips/images so
   // they look polished and on-brand rather than raw. Defaults to on.
   enhance?: boolean;
+  // Gentle Ken Burns zoom on still images (defaults to on when enhance is on).
+  motion?: boolean;
+  // Cross-dissolve between scenes (defaults to on for 2+ scenes).
+  transitions?: boolean;
   backgroundColor: string;
   accentColor: string;
   textColor: string;

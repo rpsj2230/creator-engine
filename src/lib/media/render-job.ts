@@ -40,6 +40,8 @@ export type RenderJob = {
   colors: { background: string; accent: string; text: string };
   headingFont: string;
   audioAssetId: string;
+  // Optional background-music asset, mixed low under the narration.
+  musicAssetId: string | null;
   watermark: { assetId: string; position: WatermarkPosition; opacity: number; scale: number; margin: number } | null;
   scenes: RenderJobScene[];
   output: RenderOutputTarget;

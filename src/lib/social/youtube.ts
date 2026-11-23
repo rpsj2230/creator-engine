@@ -32,3 +32,20 @@ export async function uploadYouTubeVideo(opts: {
   if (!data.id) throw new Error("YouTube did not return a video id.");
   return data.id;
 }
+
+// Uploads a caption (subtitle) track to a video. Viewers can then auto-translate
+// it to Hindi (or any language) from YouTube's CC menu. Needs the force-ssl scope.
+export async function uploadYouTubeCaption(accessToken: string, opts: { videoId: string; language: string; name: string; srt: string }): Promise<void> {
+  const boundary = `cap_${Math.random().toString(36).slice(2)}`;
+  const meta = JSON.stringify({ snippet: { videoId: opts.videoId, language: opts.language, name: opts.name, isDraft: false } });
+  const body =
+    `--${boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${meta}\r\n` +
+    `--${boundary}\r\nContent-Type: application/octet-stream\r\n\r\n${opts.srt}\r\n` +
+    `--${boundary}--`;
+  const res = await fetch("https://www.googleapis.com/upload/youtube/v3/captions?part=snippet&uploadType=multipart", {
+    method: "POST",
+    headers: { Authorization: `Bearer ${accessToken}`, "Content-Type": `multipart/related; boundary=${boundary}` },
+    body,
+  });
+  if (!res.ok) throw new Error(`caption upload failed: HTTP ${res.status} ${(await res.text()).slice(0, 200)}`);
+}

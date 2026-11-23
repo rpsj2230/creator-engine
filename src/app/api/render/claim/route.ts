@@ -84,6 +84,7 @@ export async function POST(request: NextRequest) {
     },
     headingFont: kit?.heading_font ?? "Inter",
     audioAssetId: candidate.voiceover_asset_id as string,
+    musicAssetId: (kit?.music_asset_id as string | null) ?? null,
     watermark:
       kit?.watermark_enabled && kit?.watermark_asset_id
         ? {

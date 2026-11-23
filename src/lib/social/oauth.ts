@@ -14,7 +14,11 @@ export function platformConfigured(platform: SocialPlatform): boolean {
   return platform === "youtube" ? googleConfigured() : metaConfigured();
 }
 
-const YT_SCOPES = ["https://www.googleapis.com/auth/youtube.upload", "https://www.googleapis.com/auth/youtube.readonly"];
+const YT_SCOPES = [
+  "https://www.googleapis.com/auth/youtube.upload",
+  "https://www.googleapis.com/auth/youtube.readonly",
+  "https://www.googleapis.com/auth/youtube.force-ssl", // needed to upload caption tracks
+];
 // One Meta consent covers the Facebook Page and its Instagram account.
 const META_SCOPES = [
   "pages_show_list",

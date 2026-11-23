@@ -1,9 +1,10 @@
 import "server-only";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { fetchAssetBytes, signedAssetUrl } from "@/lib/storage/fetch";
+import { srtFromScenes } from "@/lib/media/srt";
 import { parseTokens, socialCaption, youtubeSnippet, type SocialPlatform } from "./core";
 import { refreshIfNeeded } from "./oauth";
-import { uploadYouTubeVideo } from "./youtube";
+import { uploadYouTubeCaption, uploadYouTubeVideo } from "./youtube";
 import { publishFacebookVideo, publishInstagramReel } from "./meta";
 
 type Admin = ReturnType<typeof createAdminClient>;
@@ -14,7 +15,7 @@ type JobRow = { id: string; brand_id: string; content_id: string; platform: Soci
 async function publishOne(admin: Admin, job: JobRow): Promise<string> {
   const { data: item } = await admin
     .from("content_items")
-    .select("id, title, caption, hashtags, status, video_asset_id")
+    .select("id, title, caption, hashtags, status, video_asset_id, scene_plan, language")
     .eq("id", job.content_id)
     .maybeSingle();
   if (!item) throw new Error("Post not found.");
@@ -46,7 +47,19 @@ async function publishOne(admin: Admin, job: JobRow): Promise<string> {
     const video = await fetchAssetBytes(admin, item.video_asset_id);
     if (!video) throw new Error("Could not read the video file.");
     const { snippet, status } = youtubeSnippet({ title: item.title, caption: item.caption ?? "", hashtags });
-    return uploadYouTubeVideo({ accessToken: tokens.accessToken, video: video.bytes, snippet, status });
+    const videoId = await uploadYouTubeVideo({ accessToken: tokens.accessToken, video: video.bytes, snippet, status });
+    // Best-effort caption track so viewers can switch/auto-translate (e.g. Hindi).
+    try {
+      const scenes = Array.isArray(item.scene_plan) ? (item.scene_plan as { caption: string; seconds: number }[]) : [];
+      const srt = srtFromScenes(scenes);
+      if (srt) {
+        const hindi = /hindi|[ऀ-ॿ]/i.test(item.language ?? "");
+        await uploadYouTubeCaption(tokens.accessToken, { videoId, language: hindi ? "hi" : "en", name: hindi ? "Hindi" : "English", srt });
+      }
+    } catch (error) {
+      console.error(`youtube caption upload: ${error instanceof Error ? error.message : "failed"}`);
+    }
+    return videoId;
   }
 
   // Facebook / Instagram pull the file from a public URL.

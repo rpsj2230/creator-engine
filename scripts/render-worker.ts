@@ -224,6 +224,17 @@ async function renderJob(job: RenderJob): Promise<void> {
       await downloadAsset(job.watermark.assetId, watermarkPath);
     }
 
+    let musicPath: string | null = null;
+    if (job.musicAssetId) {
+      try {
+        musicPath = join(dir, "music.mp3");
+        await downloadAsset(job.musicAssetId, musicPath);
+      } catch (error) {
+        console.error(`music download: ${error instanceof Error ? error.message : "failed"}`);
+        musicPath = null; // a missing music bed must not fail the render
+      }
+    }
+
     // Assemble the spec the pure builder expects.
     const spec: RenderSpec = {
       width: job.frame.width,
@@ -234,7 +245,7 @@ async function renderJob(job: RenderJob): Promise<void> {
       textColor: job.colors.text,
       headingFont: job.headingFont,
       audioUrl: "",
-      musicUrl: null,
+      musicUrl: musicPath ? "music" : null,
       watermark: job.watermark
         ? { url: "", position: job.watermark.position, opacity: job.watermark.opacity, scale: job.watermark.scale, margin: job.watermark.margin }
         : null,
@@ -248,7 +259,7 @@ async function renderJob(job: RenderJob): Promise<void> {
     };
 
     const outPath = join(dir, "out.mp4");
-    const files: RenderFiles = { scenePaths, captionFiles, audioPath, watermarkPath, fontPath: FONT, fontPathBold: FONT_BOLD, outPath };
+    const files: RenderFiles = { scenePaths, captionFiles, audioPath, watermarkPath, musicPath, fontPath: FONT, fontPathBold: FONT_BOLD, outPath };
     const args = buildFfmpegArgs(spec, files);
 
     const run = spawnSync("ffmpeg", args, { encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });

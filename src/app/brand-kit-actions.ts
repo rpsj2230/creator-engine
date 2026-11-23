@@ -19,6 +19,7 @@ const kitInput = z.object({
   watermark_asset_id: optId,
   cover_asset_id: optId,
   avatar_asset_id: optId,
+  music_asset_id: optId,
   primary_color: hex,
   accent_color: hex,
   background_color: hex,
@@ -56,6 +57,12 @@ export async function saveBrandKit(formData: FormData) {
     delete payload.avatar_asset_id;
     ({ error } = await supabase.from("brand_kits").upsert(payload, { onConflict: "brand_id" }));
     if (!error) go("notice", "Brand Kit saved. To set a profile avatar, run migration 0015 in Supabase.");
+  }
+  // The music column needs migration 0021; save the rest if it is not applied yet.
+  if (error && (error.code === "PGRST204" || /music_asset_id/.test(error.message))) {
+    delete payload.music_asset_id;
+    ({ error } = await supabase.from("brand_kits").upsert(payload, { onConflict: "brand_id" }));
+    if (!error) go("notice", "Brand Kit saved. To set background music, run migration 0021 in Supabase.");
   }
   if (error) go("error", error.message);
   revalidatePath("/brain/kit");

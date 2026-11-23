@@ -43,12 +43,13 @@ describe("buildFfmpegArgs", () => {
     const joined = args.join(" ");
     const graph = args[args.indexOf("-filter_complex") + 1];
 
-    // Image scene loops; video scene is duration-limited.
-    expect(joined).toContain("-loop 1 -t 3 -i /t/a.jpg");
+    // Image scene (Ken Burns) reads a single frame; video scene is duration-limited.
+    expect(joined).toContain("-loop 1 -i /t/a.jpg");
     expect(joined).toContain("-t 4 -i /t/b.mp4");
-    // Both scenes scaled/cropped to the frame and concatenated.
+    // Scenes scaled/cropped to the frame and cross-dissolved (not hard-cut).
     expect(graph).toContain("scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920");
-    expect(graph).toContain("concat=n=2:v=1:a=0[vcat]");
+    expect(graph).toContain("xfade=transition=fade");
+    expect(graph).toContain("fade=t=in:st=0");
     // Captions burned from files, colors converted.
     expect(graph).toContain("textfile='/t/c0.txt'");
     expect(graph).toContain("fontcolor=0xffffff");
@@ -76,10 +77,41 @@ describe("buildFfmpegArgs", () => {
     const args = buildFfmpegArgs(spec, files({ scenePaths: [null], captionFiles: [null], watermarkPath: null }));
     const joined = args.join(" ");
     expect(joined).toContain("-f lavfi -t 2 -i color=c=0x04050c:s=1080x1920:r=30");
-    // No caption → a passthrough; no watermark → map the concatenated stream.
+    // No caption → a passthrough; single scene → the faded stream is mapped.
     expect(args[args.indexOf("-filter_complex") + 1]).toContain("null[v0]");
-    expect(joined).toContain("-map [vcat]");
+    expect(joined).toContain("-map [vfade]");
     expect(joined).toContain("-map [aout]");
+  });
+
+  it("gives still images a Ken Burns zoom, off when motion is disabled", () => {
+    const withMotion = buildFfmpegArgs(baseSpec(), files());
+    expect(withMotion[withMotion.indexOf("-filter_complex") + 1]).toContain("zoompan=");
+    // Disable transitions too, so the scene isn't extended for the overlap.
+    const noMotion = buildFfmpegArgs(baseSpec({ motion: false, transitions: false }), files());
+    expect(noMotion.join(" ")).not.toContain("zoompan=");
+    // Without Ken Burns the image is duration-limited on input again.
+    expect(noMotion.join(" ")).toContain("-loop 1 -t 3 -i /t/a.jpg");
+  });
+
+  it("hard-cuts when transitions are disabled", () => {
+    const graph = (() => {
+      const a = buildFfmpegArgs(baseSpec({ transitions: false }), files());
+      return a[a.indexOf("-filter_complex") + 1];
+    })();
+    expect(graph).toContain("concat=n=2:v=1:a=0[vcat]");
+    expect(graph).not.toContain("xfade=");
+  });
+
+  it("mixes a music bed under the normalized voiceover when provided", () => {
+    const graph = (() => {
+      const a = buildFfmpegArgs(baseSpec({ musicUrl: "m" }), files({ musicPath: "/t/music.mp3" }));
+      return a;
+    })();
+    const joined = graph.join(" ");
+    expect(joined).toContain("-stream_loop -1 -i /t/music.mp3");
+    const fc = graph[graph.indexOf("-filter_complex") + 1];
+    expect(fc).toContain("amix=inputs=2:duration=first:normalize=0[aout]");
+    expect(fc).toContain(`volume=`);
   });
 
   it("places the watermark per position", () => {

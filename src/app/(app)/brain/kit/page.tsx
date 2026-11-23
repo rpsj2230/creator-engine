@@ -26,12 +26,14 @@ export default async function BrandKitPage({ searchParams }: { searchParams: Fla
     );
   }
 
-  const [kitR, imagesR] = await Promise.all([
+  const [kitR, imagesR, audioR] = await Promise.all([
     supabase.from("brand_kits").select("*").eq("brand_id", brand.id).maybeSingle(),
     supabase.from("media_assets").select("id, title").eq("brand_id", brand.id).eq("kind", "image").order("created_at", { ascending: false }).limit(200),
+    supabase.from("media_assets").select("id, title").eq("brand_id", brand.id).eq("kind", "audio").order("created_at", { ascending: false }).limit(200),
   ]);
   const kit: BrandKit = { brand_id: brand.id, ...DEFAULT_KIT, ...(kitR.data ?? {}) } as BrandKit;
   const images = (imagesR.data ?? []) as { id: string; title: string }[];
+  const audio = (audioR.data ?? []) as { id: string; title: string }[];
 
   return (
     <div>
@@ -47,7 +49,7 @@ export default async function BrandKitPage({ searchParams }: { searchParams: Fla
           Upload your logo and cover to the <a href="/brain/media" className="text-accent">media library</a> first, then pick them here.
         </p>
       )}
-      <BrandKitEditor kit={kit} images={images} canEdit={brand.role === "owner"} />
+      <BrandKitEditor kit={kit} images={images} audio={audio} canEdit={brand.role === "owner"} />
     </div>
   );
 }

@@ -9,7 +9,7 @@ type ImageOption = { id: string; title: string };
 
 // Editor with a live 9:16 preview, so the owner can see the colours and
 // watermark placement before saving.
-export function BrandKitEditor({ kit, images, canEdit }: { kit: BrandKit; images: ImageOption[]; canEdit: boolean }) {
+export function BrandKitEditor({ kit, images, audio, canEdit }: { kit: BrandKit; images: ImageOption[]; audio: ImageOption[]; canEdit: boolean }) {
   const [v, setV] = useState(kit);
   const set = <K extends keyof BrandKit>(key: K, value: BrandKit[K]) => setV((p) => ({ ...p, [key]: value }));
 
@@ -29,6 +29,12 @@ export function BrandKitEditor({ kit, images, canEdit }: { kit: BrandKit; images
               <Select label="Cover / banner" name="cover_asset_id" value={v.cover_asset_id} onChange={(x) => set("cover_asset_id", x)} images={images} />
               <Select label="Profile avatar (square)" name="avatar_asset_id" value={v.avatar_asset_id} onChange={(x) => set("avatar_asset_id", x)} images={images} />
             </div>
+          </section>
+
+          <section className="card space-y-4">
+            <h2 className="font-semibold">Background music</h2>
+            <p className="hint">Optional. A royalty-free track from your media library, mixed quietly under the narration on every video. Leave as None for voice only.</p>
+            <Select label="Music track" name="music_asset_id" value={v.music_asset_id} onChange={(x) => set("music_asset_id", x)} images={audio} />
           </section>
 
           <section className="card space-y-4">
