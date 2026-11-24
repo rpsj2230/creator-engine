@@ -54,8 +54,9 @@ def main() -> int:
     checks = [
         ("kokoro_en", "built-in voice (Kokoro, English)", [PY, f"{HERE}/kokoro_tts.py", *KOKORO, "--voice", "hm_omega", "--lang", "en-gb", "--out", "{out}"], SAY_EN),
         ("kokoro_hi", "built-in voice (Kokoro, Hindi)", [PY, f"{HERE}/kokoro_tts.py", *KOKORO, "--voice", "hm_omega", "--lang", "hi", "--out", "{out}"], SAY_HI),
-        ("pocket", "second engine (Pocket TTS)", [PY, f"{HERE}/pocket_voice.py", "--voice", "george", "--out", "{out}"], SAY_EN),
-        ("indus", "Hindi and Hinglish voice (Indus Pocket TTS)", [PY, f"{HERE}/indus_voice.py", "--model-dir", INDUS_DIR, "--out", "{out}"], SAY_HI),
+        # These two are run exactly as the worker runs them for a post: part by part.
+        ("pocket", "second engine (Pocket TTS)", [PY, f"{HERE}/pocket_voice.py", "--voice", "george", "--segments", "--out", "{out}"], json.dumps(["Hello.", "This is a check that the voice can record."])),
+        ("indus", "Hindi and Hinglish voice (Indus Pocket TTS)", [PY, f"{HERE}/indus_voice.py", "--model-dir", INDUS_DIR, "--segments", "--out", "{out}"], json.dumps(["नमस्ते।", "यह आवाज़ की जाँच है, और payment successful हो गया है।"], ensure_ascii=False)),
         ("piper_en", "safety-net voice (Piper, English)", [PY, "-m", "piper", "-m", "piper-voices/en.onnx", "-f", "{out}"], SAY_EN),
         ("piper_hi", "safety-net voice (Piper, Hindi)", [PY, "-m", "piper", "-m", "piper-voices/hi.onnx", "-f", "{out}"], SAY_HI),
     ]

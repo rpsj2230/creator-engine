@@ -61,8 +61,8 @@ export async function GET(request: NextRequest) {
   }
 
   // "?refootage=<id>": edit a post's footage again, exactly as the button on
-  // the post does. With "&mode=" (auto, narrate, talk, montage) and
-  // "&context=", how it is to be edited is changed first.
+  // the post does. With "&mode=" (auto, narrate, talk, montage), "&context="
+  // and "&language=", how it is to be edited is changed first.
   const refootageId = params.get("refootage");
   if (refootageId && /^[0-9a-f-]{36}$/i.test(refootageId)) {
     const { data: post } = await admin.from("content_items").select("id").eq("id", refootageId).eq("brand_id", brand.id).neq("status", "published").maybeSingle();
@@ -70,6 +70,9 @@ export async function GET(request: NextRequest) {
     if (params.has("mode") || params.has("context")) {
       await saveFootageBrief(admin, { brandId: brand.id, userId: null, contentId: refootageId, brief: { mode: footageMode(params.get("mode")), context: cleanContext(params.get("context")) } });
     }
+    // "&language=Hindi" (or English): the language of the voiceover and captions.
+    const language = params.get("language");
+    if (language === "Hindi" || language === "English") await admin.from("content_items").update({ language }).eq("id", refootageId);
     await queueFootage(admin, refootageId);
     return NextResponse.json({ refootage: refootageId, brief: await footageBrief(admin, refootageId) });
   }
