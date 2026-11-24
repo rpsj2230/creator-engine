@@ -167,8 +167,10 @@ export default async function SettingsPage({ searchParams }: { searchParams: Fla
       <section className="card mb-6" id="technical">
         <h2 className="text-lg font-semibold">Technical track</h2>
         <p className="hint mt-1">
-          Every month the campaign suggestions include one technical campaign that explains how AI systems are built, three topics at
-          a time, starting again at the top when the list runs out. Next month: {nextTechTopics.join(" · ")}.
+          Every month the campaign suggestions include one technical campaign that explains how AI systems are built. The app follows
+          technical news every day (AI agents, LLMs, RAG, vector databases, LangGraph, MCP, AI engineering, open-source models; see
+          Brand Brain → Research, sources starting “Tech:”) and picks what is new and useful from it. The list below is a starting point,
+          not a limit: three of its topics are suggested each month, in turn. Next month&apos;s starting topics: {nextTechTopics.join(" · ")}.
         </p>
         <form action={saveTechTopics} className="mt-3 space-y-2">
           <label className="label" htmlFor="topics">Topics, one per line</label>

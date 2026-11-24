@@ -20,6 +20,13 @@ export async function GET(request: NextRequest) {
   const results = [];
   for (const brand of brands ?? []) {
     try {
+      // The technical news the monthly technical campaign draws on.
+      try {
+        const { ensureTechSources } = await import("@/lib/campaigns/proposals");
+        await ensureTechSources(admin, brand.id);
+      } catch {
+        // Following the technical news is a help, never a reason to stop collecting.
+      }
       const result = await collectForBrand(admin, brand.id);
       results.push({ brand: brand.name, ...result });
       if (result.failed > 0) {

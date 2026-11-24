@@ -4,7 +4,8 @@ import { runAgent } from "@/lib/ai/gateway";
 import { extractJson } from "@/lib/content/quality";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { buildStrategyPrompt, nextMonthWindow, parseIdeas, parseProposals, type GeneratedIdea, type Proposal, type StrategyContext } from "./strategy";
-import { parseTechTopics, TECH_TOPICS_ACTION, techTopicsFor } from "./tech-track";
+import { parseTechTopics, TECH_NEWS_TOPICS, TECH_SOURCE_PREFIX, TECH_TOPICS_ACTION, techTopicsFor } from "./tech-track";
+import { googleNewsFeedUrl } from "@/lib/research/feed";
 
 const SIX_MONTHS_MS = 183 * 86_400_000;
 
@@ -45,7 +46,20 @@ export async function gatherContext(admin: SupabaseClient, brandId: string, camp
   const sections = (docR.data?.content as { sections?: { title: string; body: string }[] } | undefined)?.sections ?? [];
   const constitutionSummary = sections.map((s) => `${s.title}: ${s.body.slice(0, 240)}`).join("\n");
 
-  // The technical track: the topics for the month being planned.
+  // The technical track: its news sources exist, the latest technical news,
+  // and the starting topics for the month being planned.
+  await ensureTechSources(admin, brandId);
+  const techSince = new Date(Date.now() - 45 * 86_400_000).toISOString();
+  const { data: techItems } = await admin
+    .from("research_items")
+    .select("title, published_at, research_sources!inner(name)")
+    .eq("brand_id", brandId)
+    .eq("dismissed", false)
+    .like("research_sources.name", `${TECH_SOURCE_PREFIX}%`)
+    .gte("published_at", techSince)
+    .order("published_at", { ascending: false })
+    .limit(25);
+  const techResearch = ((techItems ?? []) as { title: string; published_at: string | null }[]).map((i) => `${i.title}${i.published_at ? ` (${i.published_at.slice(0, 10)})` : ""}`);
   const { data: techRow } = await admin.from("audit_logs").select("details").eq("brand_id", brandId).eq("action", TECH_TOPICS_ACTION).order("id", { ascending: false }).limit(1);
   const techTopics = techTopicsFor(nextMonthWindow(today).start.slice(0, 7), parseTechTopics((techRow?.[0] as { details?: unknown } | undefined)?.details ?? null));
 
@@ -53,6 +67,7 @@ export async function gatherContext(admin: SupabaseClient, brandId: string, camp
     brandName: brandR.data?.name ?? "Brand",
     today,
     techTopics,
+    techResearch,
     constitutionSummary,
     pillars: pillars.map((p) => ({
       id: p.id,
@@ -167,3 +182,16 @@ export async function requestIdeas(brandId: string, ownerId: string, campaignId:
 }
 
 export type { Proposal };
+
+// Makes sure the brand follows the technical news (one news search per
+// topic, filed under its AI pillar). Ones the owner removed are added back
+// only if none remain; paused ones stay paused.
+export async function ensureTechSources(admin: SupabaseClient, brandId: string): Promise<number> {
+  const { data: existing } = await admin.from("research_sources").select("name, url").eq("brand_id", brandId).like("name", `${TECH_SOURCE_PREFIX}%`);
+  if ((existing ?? []).length > 0) return 0;
+  const { data: pillars } = await admin.from("content_pillars").select("id, name").eq("brand_id", brandId).eq("status", "approved");
+  const pillar = ((pillars ?? []) as { id: string; name: string }[]).find((p) => /\b(ai|agent|automation|tech)/i.test(p.name));
+  const rows = TECH_NEWS_TOPICS.map((topic) => ({ brand_id: brandId, pillar_id: pillar?.id ?? null, name: `${TECH_SOURCE_PREFIX}${topic}`, url: googleNewsFeedUrl(topic, "IN") }));
+  const { data } = await admin.from("research_sources").upsert(rows, { onConflict: "brand_id,url", ignoreDuplicates: true }).select("id");
+  return (data ?? []).length;
+}

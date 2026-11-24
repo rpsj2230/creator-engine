@@ -55,3 +55,34 @@ export function techTrackRule(topics: string[]): string {
     "Explain each idea plainly and accurately: what it is, how it works step by step, when to use it and when not to, and one small concrete example. No hype, no invented numbers, benchmarks or quotes; name only well-established tools. Use the approved pillar about AI, agents or automation (the closest one there is). Its idea titles should mix short explainer videos and carousels, and build from basics to more advanced. Do not repeat a technical topic already posted in the last six months; go one level deeper instead.",
   ].join("\n");
 }
+
+// The technical news the app follows by itself, so the technical campaign
+// picks up what is new (techniques, frameworks, model changes) rather than
+// only working through the list. Each is a news search read every day.
+export const TECH_SOURCE_PREFIX = "Tech: ";
+export const TECH_NEWS_TOPICS = [
+  "AI agents",
+  "large language models",
+  "retrieval augmented generation",
+  "vector database",
+  "LangGraph",
+  "Model Context Protocol",
+  "AI engineering",
+  "open source LLM",
+];
+
+// The rule added to the monthly campaign plan. `research` is recent technical
+// news; the list of topics is a starting point, not a limit.
+export function techTrackRuleWithResearch(topics: string[], research: string[]): string {
+  const base = techTrackRule(topics);
+  if (!base) return "";
+  return [
+    base.replace("This month it covers:", "Starting topics for this month (a starting point, not a limit):"),
+    research.length > 0
+      ? `Recent technical news to draw on (choose what is genuinely new or useful: a new technique, framework, model ability or common mistake; explain it, do not just report it):\n${research.slice(0, 20).map((r) => `- ${r}`).join("\n")}`
+      : "",
+    "Pick the three topics that will teach the audience the most this month: at least one should be new or in the news, and at most one may repeat a starting topic already covered (going one level deeper). Add new technical subjects freely when the news shows them.",
+  ]
+    .filter(Boolean)
+    .join("\n");
+}

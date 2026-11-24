@@ -1,6 +1,6 @@
 // Prompts and output rules for the campaign strategist. Pure: no network, no
 // database, so the validation rules can be tested directly.
-import { techTrackRule } from "./tech-track";
+import { techTrackRuleWithResearch } from "./tech-track";
 
 export type StrategyContext = {
   brandName: string;
@@ -16,6 +16,8 @@ export type StrategyContext = {
   techTopics?: string[];
   // What the owner asked the campaigns to be about, when they said.
   direction?: string;
+  // Recent technical news, for the technical campaign.
+  techResearch?: string[];
 };
 
 export type Proposal = {
@@ -125,7 +127,7 @@ Generate 8 to 15 distinct post ideas for this campaign. Reply with only a JSON o
   return `${shared}
 
 Plan for next month. Propose up to 3 campaigns whose dates fall within ${nextMonthWindow(ctx.today).start} to ${nextMonthWindow(ctx.today).end}. Each must fit the approved pillar shares overall, build on the research above, avoid repeating recent posts, and use owner media only where it fits. Make the brief detailed: who it is for, what must be covered, concrete examples and local details to use, what to avoid, and the call to action.
-${ctx.direction ? `\nThe owner's direction (follow it closely; it takes priority over the usual mix): ${ctx.direction}\nAt least one campaign must do exactly what the owner asked, with idea titles that match it.\n` : ""}${ctx.techTopics && ctx.techTopics.length > 0 && !ctx.direction ? `\n${techTrackRule(ctx.techTopics)}\n` : ""}
+${ctx.direction ? `\nThe owner's direction (follow it closely; it takes priority over the usual mix): ${ctx.direction}\nAt least one campaign must do exactly what the owner asked, with idea titles that match it.\n` : ""}${ctx.techTopics && ctx.techTopics.length > 0 && !ctx.direction ? `\n${techTrackRuleWithResearch(ctx.techTopics, ctx.techResearch ?? [])}\n` : ""}
 Reply with only a JSON object:
 {"campaigns": [{"name": string, "objective": string, "brief": string, "audience": string, "key_points": string, "examples": string, "avoid": string, "call_to_action": string, "pillar": string, "start_date": "YYYY-MM-DD", "end_date": "YYYY-MM-DD", "target_count": number, "rationale": string, "idea_titles": string[], "media_ids": string[], "research_topics": string[]}]}
 "pillar" must be an exact approved pillar name. "media_ids" only from the library list. "research_topics" are short news search topics to follow for this campaign.`;

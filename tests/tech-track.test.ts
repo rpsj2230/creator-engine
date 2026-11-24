@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { DEFAULT_TECH_TOPICS, parseTechTopics, techTopicsFor, techTrackRule, topicsFromText } from "@/lib/campaigns/tech-track";
+import { DEFAULT_TECH_TOPICS, parseTechTopics, TECH_NEWS_TOPICS, techTopicsFor, techTrackRule, topicsFromText } from "@/lib/campaigns/tech-track";
 import { buildStrategyPrompt, type StrategyContext } from "@/lib/campaigns/strategy";
 
 const ctx = (over: Partial<StrategyContext> = {}): StrategyContext => ({
@@ -49,5 +49,18 @@ describe("the monthly technical track", () => {
     expect(prompt).toContain("The owner's direction");
     expect(prompt).toContain("A 2-week series on money tips for new arrivals");
     expect(prompt).not.toContain("Technical track (required)");
+  });
+});
+
+describe("the technical track is not limited to the list", () => {
+  it("draws on the technical news it collects, and treats the list as a starting point", () => {
+    const prompt = buildStrategyPrompt(ctx({ techTopics: ["RAG"], techResearch: ["A new open-source agent memory library (2026-11-20)"] }), "propose");
+    expect(prompt).toContain("a starting point, not a limit");
+    expect(prompt).toContain("A new open-source agent memory library");
+    expect(prompt).toContain("at least one should be new or in the news");
+  });
+
+  it("follows the technical news on agents, LLMs, RAG, vector databases, LangGraph and MCP", () => {
+    expect(TECH_NEWS_TOPICS).toEqual(expect.arrayContaining(["AI agents", "large language models", "retrieval augmented generation", "vector database", "LangGraph", "Model Context Protocol"]));
   });
 });
