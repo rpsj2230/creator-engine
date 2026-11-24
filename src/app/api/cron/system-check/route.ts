@@ -1,0 +1,30 @@
+import { NextResponse, type NextRequest } from "next/server";
+import { cronAuthorized } from "@/lib/cron-auth";
+import { startSelfTest, type SelfTest } from "@/lib/self-test";
+import { adminConfigured, createAdminClient } from "@/lib/supabase/admin";
+import { runSystemCheck } from "@/lib/system-check";
+import { tally, verdict } from "@/lib/system-check-core";
+
+export const maxDuration = 300;
+
+// The system check as data, for whoever holds the worker password: every stage
+// with what was found and what to do. "?deep=1" also sends one tiny request to
+// an AI model; "?selftest=1" first starts the start-to-end test (one video
+// post and one carousel from the ready-made library, awaiting approval).
+export async function GET(request: NextRequest) {
+  if (!cronAuthorized(request)) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  if (!adminConfigured()) return NextResponse.json({ error: "SUPABASE_SECRET_KEY is not set" }, { status: 503 });
+  const admin = createAdminClient();
+  const params = request.nextUrl.searchParams;
+  const only = params.get("brand");
+  let query = admin.from("brands").select("id, name, created_by, timezone, primary_language").order("created_at").limit(1);
+  if (only && /^[0-9a-f-]{36}$/i.test(only)) query = query.eq("id", only);
+  const { data: brands } = await query;
+  const brand = brands?.[0];
+  if (!brand) return NextResponse.json({ error: "No brand" }, { status: 404 });
+
+  let selfTest: SelfTest | null = null;
+  if (params.get("selftest") === "1") selfTest = await startSelfTest(admin, brand);
+  const report = await runSystemCheck(admin, brand, { deep: params.get("deep") === "1" });
+  return NextResponse.json({ verdict: verdict(report.checks), counts: tally(report.checks), selfTest, ...report });
+}

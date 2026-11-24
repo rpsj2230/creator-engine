@@ -4,6 +4,7 @@ import { describeImage, type VisionHint } from "@/lib/ai/vision";
 import { cleanTags, filenameTags, looksLikeFilename } from "@/lib/ai/vision-core";
 import { fetchAssetBytes } from "@/lib/storage/fetch";
 import { thumbDataUrl } from "./image-server";
+import { isSystemMade } from "./system-media";
 
 export type DescribeReport = {
   brand: string;
@@ -61,7 +62,7 @@ export async function describePendingMedia(admin: SupabaseClient, brandId: strin
   const kitIds = new Set(kit.ids);
   const report: DescribeReport = { brand: brand?.name ?? brandId, kitLabelled: kit.labelled, described: [], byName: [], failed: [], imagesLeft: 0, videosWaiting: 0 };
   const waiting = ((rows ?? []) as { id: string; kind: string; title: string; description: string | null; tags: string[] | null }[]).filter(
-    (a) => !kitIds.has(a.id) && !a.description?.trim() && !(a.tags ?? []).some((t) => t === "generated-slide" || t === "brand-kit"),
+    (a) => !kitIds.has(a.id) && !a.description?.trim() && !isSystemMade(a.tags),
   );
   const images = waiting.filter((a) => a.kind === "image");
   report.videosWaiting = waiting.length - images.length;

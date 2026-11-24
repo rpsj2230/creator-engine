@@ -16,5 +16,6 @@ jobs:
       - name: Run the publish queue
         run: |
           curl -fsS -m 290 \
+            -A "creator-engine-github" \
             -H "Authorization: Bearer ${{ secrets.CRON_SECRET }}" \
             "${{ secrets.APP_URL }}/api/cron/publish"

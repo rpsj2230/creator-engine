@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import {
+  Activity,
   Bell,
   Bot,
   BrainCircuit,
@@ -27,6 +28,7 @@ const ITEMS: { href: string; label: string; icon: LucideIcon }[] = [
   { href: "/publish", label: "Publishing", icon: Send },
   { href: "/ai", label: "AI Gateway", icon: Bot },
   { href: "/notifications", label: "Notifications", icon: Bell },
+  { href: "/system-check", label: "System check", icon: Activity },
   { href: "/settings", label: "Settings", icon: Settings },
 ];
 

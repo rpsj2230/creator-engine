@@ -1,3 +1,4 @@
+import { isSystemMade } from "@/lib/media/system-media";
 import type { Category } from "./templates";
 
 // Chooses visuals for a post written without AI. An AI-written post has its
@@ -43,8 +44,8 @@ export function mediaScore(post: MatchPost, media: MediaRef): number {
 export function matchMedia(post: MatchPost, media: MediaRef[], opts: { max?: number; exclude?: (string | null | undefined)[] } = {}): string[] {
   const excluded = new Set((opts.exclude ?? []).filter((id): id is string => typeof id === "string"));
   return media
-    // Slide images the system drew itself are not visuals for another post.
-    .filter((m) => (m.kind === "image" || m.kind === "video") && !excluded.has(m.id) && !m.tags.includes("generated-slide"))
+    // Slide images and videos the system made itself are not visuals for another post.
+    .filter((m) => (m.kind === "image" || m.kind === "video") && !excluded.has(m.id) && !isSystemMade(m.tags))
     .map((m, index) => ({ id: m.id, index, score: mediaScore(post, m) }))
     .filter((m) => m.score > 0)
     .sort((a, b) => b.score - a.score || a.index - b.index)

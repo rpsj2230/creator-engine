@@ -1,5 +1,6 @@
 import "server-only";
-import { activeRunsRequest, appBase, dispatchProblem, dispatchRequest, dispatchTarget, RENDER_WORKFLOW } from "./worker-dispatch-core";
+import { APP_AGENT } from "./system-check-core";
+import { activeRunsRequest, appBase, dispatchProblem, dispatchRequest, dispatchTarget, latestRunRequest, RENDER_WORKFLOW } from "./worker-dispatch-core";
 
 export type StartResult = { started: boolean; reason?: string };
 
@@ -43,9 +44,31 @@ export async function kickApp(path: "/api/cron/worker" | "/api/cron/publish" | `
   const secret = process.env.CRON_SECRET;
   if (!base || !secret) return false;
   try {
-    await quick(`${base}${path}`, { headers: { Authorization: `Bearer ${secret}` } }, 1500);
+    await quick(`${base}${path}`, { headers: { Authorization: `Bearer ${secret}`, "User-Agent": APP_AGENT } }, 1500);
   } catch {
     // A timeout here is expected: the route keeps working after we stop waiting.
   }
   return true;
+}
+
+export type WorkerStatus =
+  | { configured: false }
+  | { configured: true; reachable: true; lastRun: { at: string; state: string; conclusion: string | null } | null }
+  | { configured: true; reachable: false; reason: string };
+
+// Asks GitHub about the render workflow's latest run: proves the token is
+// accepted, and says when the worker last ran and how it ended.
+export async function renderWorkerStatus(): Promise<WorkerStatus> {
+  const target = dispatchTarget(process.env);
+  if (!target) return { configured: false };
+  try {
+    const request = latestRunRequest(target, RENDER_WORKFLOW);
+    const res = await quick(request.url, request.init, 6000);
+    if (!res.ok) return { configured: true, reachable: false, reason: dispatchProblem(res.status) };
+    const data = (await res.json()) as { workflow_runs?: { created_at: string; status: string; conclusion: string | null }[] };
+    const run = data.workflow_runs?.[0];
+    return { configured: true, reachable: true, lastRun: run ? { at: run.created_at, state: run.status, conclusion: run.conclusion } : null };
+  } catch (error) {
+    return { configured: true, reachable: false, reason: error instanceof Error ? error.message : "Could not reach GitHub." };
+  }
 }

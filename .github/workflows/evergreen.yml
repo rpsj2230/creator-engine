@@ -16,5 +16,6 @@ jobs:
       - name: Top up the evergreen bank
         run: |
           curl -fsS -m 290 \
+            -A "creator-engine-github" \
             -H "Authorization: Bearer ${{ secrets.CRON_SECRET }}" \
             "${{ secrets.APP_URL }}/api/cron/evergreen"

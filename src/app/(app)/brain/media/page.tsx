@@ -9,6 +9,7 @@ import { canEdit, getActiveBrand } from "@/lib/brand";
 import { tableReady } from "@/lib/guard";
 import { createClient } from "@/lib/supabase/server";
 import { ASSET_KIND_LABEL, formatBytes, type MediaAsset } from "@/lib/campaigns/types";
+import { isSystemMade } from "@/lib/media/system-media";
 
 // Describing a file may try several AI models in turn.
 export const maxDuration = 300;
@@ -89,7 +90,7 @@ export default async function LibraryPage({ searchParams }: { searchParams: Flas
         {editable && (
           <AutoTagAll
             items={assets
-              .filter((a) => (a.kind === "image" || a.kind === "video") && !a.description?.trim() && !a.tags.includes("generated-slide") && !a.tags.includes("brand-kit"))
+              .filter((a) => (a.kind === "image" || a.kind === "video") && !a.description?.trim() && !isSystemMade(a.tags))
               .map((a) => ({ id: a.id, kind: a.kind as "image" | "video", title: a.title }))}
           />
         )}

@@ -44,6 +44,12 @@ export function activeRunsRequest(target: DispatchTarget, workflow: string, stat
   return { url: `https://api.github.com/repos/${target.repo}/actions/workflows/${workflow}/runs?status=${status}&per_page=1`, init: { headers: githubHeaders(target.token) } };
 }
 
+// The most recent run of a workflow, whatever its state: proof that the token
+// works, and when the worker last ran.
+export function latestRunRequest(target: DispatchTarget, workflow: string): { url: string; init: { headers: Record<string, string> } } {
+  return { url: `https://api.github.com/repos/${target.repo}/actions/workflows/${workflow}/runs?per_page=1`, init: { headers: githubHeaders(target.token) } };
+}
+
 // The app's own public address, for calling its own routes.
 export function appBase(env: Env): string | null {
   const host = env.APP_BASE_URL?.trim() || env.VERCEL_PROJECT_PRODUCTION_URL?.trim() || env.VERCEL_URL?.trim();

@@ -1,0 +1,26 @@
+"use server";
+
+import { revalidatePath } from "next/cache";
+import { redirect } from "next/navigation";
+import { getActiveBrand } from "@/lib/brand";
+import { startSelfTest } from "@/lib/self-test";
+import { adminConfigured, createAdminClient } from "@/lib/supabase/admin";
+
+const go = (kind: "notice" | "error", message: string): never => redirect(`/system-check?${kind}=${encodeURIComponent(message)}`);
+
+// Starts the start-to-end test for the brand the owner is on: one video post
+// and one carousel from the ready-made library. The posts are real, wait for
+// approval, and are made by the same workers as any other post.
+export async function runSelfTest() {
+  const brand = await getActiveBrand();
+  if (brand.role !== "owner") go("error", "Only the brand owner can run the test.");
+  if (!adminConfigured()) go("error", "The server is missing SUPABASE_SECRET_KEY, so the test cannot run.");
+  const admin = createAdminClient();
+  const { data: row } = await admin.from("brands").select("id, created_by, primary_language").eq("id", brand.id).maybeSingle();
+  if (!row) go("error", "The brand could not be read.");
+  const result = await startSelfTest(admin, row as { id: string; created_by: string; primary_language: string | null });
+  revalidatePath("/", "layout");
+  const made = result.created.map((c) => `“${c.title}” (${c.format === "short_video" ? "video" : "carousel"})`).join(" and ");
+  if (result.created.length === 0) go("error", result.notes.join(" ") || "Nothing was started.");
+  go("notice", `Test started: ${made} ${result.created.length === 1 ? "is" : "are"} now in Content, awaiting your approval. The voiceover is ready at once; the video and the slide images arrive within a few minutes. Press “Check again” to watch the steps below turn green. ${result.notes.join(" ")}`.trim());
+}

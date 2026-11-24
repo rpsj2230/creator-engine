@@ -1,5 +1,6 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { cronAuthorized } from "@/lib/cron-auth";
+import { recordHeartbeat } from "@/lib/heartbeat";
 import { adminConfigured, createAdminClient } from "@/lib/supabase/admin";
 import { startRenderWorker } from "@/lib/worker-dispatch";
 
@@ -12,6 +13,7 @@ export const maxDuration = 30;
 export async function GET(request: NextRequest) {
   if (!cronAuthorized(request)) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   if (!adminConfigured()) return NextResponse.json({ error: "SUPABASE_SECRET_KEY is not set" }, { status: 503 });
+  await recordHeartbeat(createAdminClient(), "dispatch", request);
   const admin = createAdminClient();
 
   // Only fresh work is chased. Something that has waited a whole day has a

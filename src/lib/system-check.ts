@@ -1,0 +1,317 @@
+import "server-only";
+import type { SupabaseClient } from "@supabase/supabase-js";
+import { testModel } from "./ai/gateway";
+import { visionModels } from "./ai/vision";
+import { identityChecklist, parseIdentity } from "./brand-kit/identity";
+import { formatInZone, parseSchedule, upcomingSlots } from "./content/posting-schedule";
+import { lastBeat, readHeartbeats } from "./heartbeat";
+import { azureConfigured } from "./media/azure-tts";
+import { isSystemMade } from "./media/system-media";
+import { edgeEnabled } from "./media/tts";
+import { googleConfigured, metaConfigured } from "./social/oauth";
+import { ago, aiHistoryCheck, databaseCheck, MIGRATION_PROBES, timerCheck, type Check, type Proof, type SystemReport } from "./system-check-core";
+import { renderWorkerStatus } from "./worker-dispatch";
+import { appBase } from "./worker-dispatch-core";
+
+type Brand = { id: string; name: string; created_by: string; timezone?: string | null };
+
+const BUILT_IN_STORAGE_BYTES = 1024 * 1024 * 1024;
+const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
+
+async function count(query: PromiseLike<{ count: number | null; error: unknown }>): Promise<number> {
+  const { count: n, error } = await query;
+  return error ? 0 : (n ?? 0);
+}
+
+// Looks at every stage of the system for one brand and says, in plain words,
+// what is working, what needs attention and what to do. It only reads, except
+// in "deep" mode, where one tiny request is sent to an AI model to prove a
+// model answers right now.
+export async function runSystemCheck(admin: SupabaseClient, brand: Brand, opts: { deep?: boolean } = {}): Promise<SystemReport> {
+  const now = new Date();
+  const checks: Check[] = [];
+  const add = (check: Check) => checks.push(check);
+  const weekAgo = new Date(now.getTime() - 7 * 86_400_000).toISOString();
+  const items = () => admin.from("content_items").select("id", { head: true, count: "exact" }).eq("brand_id", brand.id);
+
+  // ---------------------------------------------------------------- 1. foundations
+  const probes = await Promise.all(
+    MIGRATION_PROBES.map(async (probe) => {
+      const { error } = probe.column
+        ? await admin.from(probe.table).select(probe.column).limit(1)
+        : await admin.from(probe.table).select("*", { head: true, count: "exact" }).limit(1);
+      return { file: probe.file, present: !error };
+    }),
+  );
+  const missing = probes.filter((p) => !p.present).map((p) => p.file);
+  add({ id: "database", stage: "foundations", label: "Database updates", ...databaseCheck(missing) });
+
+  add(
+    process.env.CRON_SECRET
+      ? { id: "password", stage: "foundations", label: "Worker password", state: "ok", detail: "The worker password (CRON_SECRET) is set, so the timers and workers are allowed in and nobody else is." }
+      : { id: "password", stage: "foundations", label: "Worker password", state: "problem", detail: "CRON_SECRET is not set in Vercel, so no timer or worker can call the app.", fix: "Vercel → project → Settings → Environment Variables → add CRON_SECRET, then redeploy." },
+  );
+
+  const { data: settings } = await admin.from("app_settings").select("app_url").maybeSingle();
+  const address = (settings?.app_url as string | null) ?? appBase(process.env);
+  add(
+    address
+      ? { id: "address", stage: "foundations", label: "App address", state: "ok", detail: `The app knows its own address: ${address}.`, href: "/settings" }
+      : { id: "address", stage: "foundations", label: "App address", state: "attention", detail: "The app's own web address is not saved.", fix: "Settings → This app's web address → Save the address.", href: "/settings" },
+  );
+
+  const { data: sizes } = await admin.from("media_assets").select("size_bytes").eq("brand_id", brand.id).not("size_bytes", "is", null).limit(5000);
+  const usedBytes = ((sizes ?? []) as { size_bytes: number }[]).reduce((sum, r) => sum + Number(r.size_bytes ?? 0), 0);
+  const targets = await count(admin.from("storage_targets").select("id", { head: true, count: "exact" }));
+  const usedMb = Math.round(usedBytes / (1024 * 1024));
+  const share = usedBytes / BUILT_IN_STORAGE_BYTES;
+  add(
+    targets > 0
+      ? { id: "storage", stage: "foundations", label: "File storage", state: "ok", detail: `${usedMb} MB of files stored. ${plural(targets, "extra storage target")} connected.`, href: "/storage" }
+      : share < 0.8
+        ? { id: "storage", stage: "foundations", label: "File storage", state: "ok", detail: `${usedMb} MB of the built-in 1 GB is used. Extra storage is optional until this fills up.`, href: "/storage" }
+        : { id: "storage", stage: "foundations", label: "File storage", state: "attention", detail: `${usedMb} MB of the built-in 1 GB is used.`, fix: "Add a free storage target (Cloudflare R2 or Backblaze B2, 10 GB each) under Storage, or delete videos you no longer need.", href: "/storage" },
+  );
+
+  // ---------------------------------------------------------------- 2. brand brain
+  const [{ data: constitution }, pillars, { data: kit }] = await Promise.all([
+    admin.from("brand_documents").select("id").eq("brand_id", brand.id).eq("kind", "constitution").eq("status", "approved").limit(1),
+    count(admin.from("content_pillars").select("id", { head: true, count: "exact" }).eq("brand_id", brand.id)),
+    admin.from("brand_kits").select("*").eq("brand_id", brand.id).maybeSingle(),
+  ]);
+  add(
+    constitution?.[0]
+      ? { id: "constitution", stage: "brand", label: "Brand Constitution", state: "ok", detail: "An approved Constitution is in place; every post is written against it.", href: "/brain" }
+      : { id: "constitution", stage: "brand", label: "Brand Constitution", state: "attention", detail: "No Constitution has been approved yet, so the writer has only general guidance.", fix: "Brand Discovery → answer the questions → approve the proposed Constitution.", href: "/discovery" },
+  );
+  add(
+    pillars > 0
+      ? { id: "pillars", stage: "brand", label: "Content pillars", state: "ok", detail: `${plural(pillars, "pillar")} set. Posts and the monthly plan are spread across them.`, href: "/brain" }
+      : { id: "pillars", stage: "brand", label: "Content pillars", state: "attention", detail: "No content pillars are set.", fix: "Brand Brain → add the topics you post about.", href: "/brain" },
+  );
+  const checklist = kit ? identityChecklist(parseIdentity((kit as { identity?: unknown }).identity), kit as { logo_asset_id?: string | null; watermark_asset_id?: string | null; tagline?: string | null; handle?: string | null }) : [];
+  const kitMissing = checklist.filter((c) => !c.done).map((c) => c.label);
+  add(
+    !kit
+      ? { id: "kit", stage: "brand", label: "Brand Kit", state: "attention", detail: "The Brand Kit has not been saved yet.", fix: "Brand Brain → Brand Kit → upload your logo and watermark, then press “Fill in the rest for me”.", href: "/brain/kit" }
+      : kitMissing.length === 0
+        ? { id: "kit", stage: "brand", label: "Brand Kit", state: "ok", detail: `All ${checklist.length} parts of the Brand Kit are complete, including the logo versions and the watermark.`, href: "/brain/kit" }
+        : { id: "kit", stage: "brand", label: "Brand Kit", state: "attention", detail: `${checklist.length - kitMissing.length} of ${checklist.length} parts are complete. Missing: ${kitMissing.join(", ")}.`, fix: "Brand Brain → Brand Kit → “Fill in the rest for me” (it never changes what you wrote).", href: "/brain/kit" },
+  );
+
+  const { data: media } = await admin.from("media_assets").select("id, kind, description, tags").eq("brand_id", brand.id).in("kind", ["image", "video"]).limit(3000);
+  const own = ((media ?? []) as { id: string; kind: string; description: string | null; tags: string[] | null }[]).filter((a) => !isSystemMade(a.tags));
+  const undescribed = own.filter((a) => !a.description?.trim()).length;
+  add(
+    own.length === 0
+      ? { id: "media", stage: "brand", label: "Your own photos and clips", state: "off", detail: "No photos or clips of your own are in the library, so videos use branded backgrounds. Uploading some makes posts more personal; each upload is described and tagged automatically.", href: "/brain/media" }
+      : undescribed === 0
+        ? { id: "media", stage: "brand", label: "Your own photos and clips", state: "ok", detail: `${plural(own.length, "photo or clip", "photos and clips")} in the library, all described, so the writer can pick the right one.`, href: "/brain/media" }
+        : { id: "media", stage: "brand", label: "Your own photos and clips", state: "attention", detail: `${undescribed} of ${own.length} have no description, so they cannot be matched to posts.`, fix: "Brand Brain → Media library → “Describe and tag them all”.", href: "/brain/media" },
+  );
+
+  // ---------------------------------------------------------------- 3. AI models
+  const { data: providers } = await admin.from("ai_providers").select("id, name, enabled, secret_id, priority, last_status, last_error").eq("owner_id", brand.created_by).order("priority", { ascending: true });
+  const active = ((providers ?? []) as { id: string; name: string; enabled: boolean; secret_id: string | null; last_status: string | null; last_error: string | null }[]).filter((p) => p.enabled && p.secret_id);
+  const { data: models } = active.length > 0 ? await admin.from("ai_models").select("id, provider_id, model_id, tier").in("provider_id", active.map((p) => p.id)).eq("enabled", true).limit(2000) : { data: [] };
+  const modelRows = (models ?? []) as { id: string; provider_id: string; model_id: string; tier: string }[];
+  const withModels = active.filter((p) => modelRows.some((m) => m.provider_id === p.id));
+  add(
+    modelRows.length === 0
+      ? { id: "models", stage: "ai", label: "Models switched on", state: "problem", detail: "No AI model is switched on. Posts can still come from the ready-made library and your evergreen bank, but nothing new is researched or written.", fix: "AI Gateway → add a free provider (Groq, OpenRouter, NVIDIA, Google AI Studio) → paste its key → Sync models.", href: "/ai" }
+      : withModels.length === 1
+        ? { id: "models", stage: "ai", label: "Models switched on", state: "attention", detail: `${plural(modelRows.length, "model")} switched on, all from one provider (${withModels[0].name}). If that provider is down or its daily limit is reached, there is no spare.`, fix: "AI Gateway → add a second free provider so the work falls over to it.", href: "/ai" }
+        : { id: "models", stage: "ai", label: "Models switched on", state: "ok", detail: `${plural(modelRows.length, "model")} switched on across ${withModels.length} providers (${withModels.map((p) => p.name).join(", ")}). When one fails, the next is tried.`, href: "/ai" },
+  );
+
+  const sight = await visionModels(brand.created_by);
+  add(
+    sight.on.length > 0
+      ? { id: "vision", stage: "ai", label: "A model that can look at images", state: "ok", detail: `${plural(sight.on.length, "model")} can look at images (${sight.on.slice(0, 3).join("; ")}${sight.on.length > 3 ? "; …" : ""}). Uploads are described and tagged with it.`, href: "/ai" }
+      : { id: "vision", stage: "ai", label: "A model that can look at images", state: "attention", detail: "No switched-on model can look at images, so uploads are tagged from their file names only.", fix: "AI Gateway → switch on a model with “vision” or “vl” in its name, or a Gemini, Llama 3.2 Vision or Pixtral model (free on NVIDIA, Groq, OpenRouter and Google AI Studio).", href: "/ai" },
+  );
+
+  const [okCalls, failedCalls, { data: lastOk }] = await Promise.all([
+    count(admin.from("ai_calls").select("id", { head: true, count: "exact" }).eq("owner_id", brand.created_by).eq("status", "ok").gte("created_at", weekAgo)),
+    count(admin.from("ai_calls").select("id", { head: true, count: "exact" }).eq("owner_id", brand.created_by).in("status", ["error", "rate_limited"]).gte("created_at", weekAgo)),
+    admin.from("ai_calls").select("created_at").eq("owner_id", brand.created_by).eq("status", "ok").order("created_at", { ascending: false }).limit(1),
+  ]);
+  add({ id: "ai_history", stage: "ai", label: "Recent AI calls", ...aiHistoryCheck(okCalls, failedCalls, (lastOk?.[0]?.created_at as string | undefined) ?? null, modelRows.length > 0, now), href: "/ai" });
+
+  if (opts.deep && modelRows.length > 0) {
+    // Strong models first, then the rest, in provider order; stop at the first answer.
+    const order = [...modelRows].sort((a, b) => Number(b.tier === "strong") - Number(a.tier === "strong") || active.findIndex((p) => p.id === a.provider_id) - active.findIndex((p) => p.id === b.provider_id));
+    const tried: string[] = [];
+    let answered: { model: string; ms: number } | null = null;
+    for (const model of order.slice(0, 4)) {
+      try {
+        const result = await testModel(model.id, brand.created_by);
+        answered = { model: model.model_id, ms: result.latencyMs };
+        break;
+      } catch (error) {
+        tried.push(`${model.model_id}: ${(error instanceof Error ? error.message : "failed").slice(0, 120)}`);
+      }
+    }
+    add(
+      answered
+        ? { id: "ai_live", stage: "ai", label: "Live test just now", state: "ok", detail: `${answered.model} answered in ${(answered.ms / 1000).toFixed(1)} seconds${tried.length > 0 ? `, after ${plural(tried.length, "other model")} did not (the fall-over worked)` : ""}.`, href: "/ai" }
+        : { id: "ai_live", stage: "ai", label: "Live test just now", state: "problem", detail: `None of the first ${tried.length} models answered. ${tried.join(" · ")}`, fix: "AI Gateway → press Test on each provider and replace any key that is refused.", href: "/ai" },
+    );
+  }
+
+  // ---------------------------------------------------------------- 4. background work
+  const beats = await readHeartbeats(admin);
+  const timerBeat = [lastBeat(beats, "worker", "database timer"), lastBeat(beats, "publish", "database timer"), lastBeat(beats, "dispatch", "database timer")]
+    .filter((b): b is NonNullable<typeof b> => b !== null)
+    .sort((a, b) => b.at.localeCompare(a.at))[0];
+  add({ id: "timer", stage: "background", label: "Database timer (every 10 minutes)", ...timerCheck(timerBeat?.at ?? null, now) });
+
+  const githubBeat = [lastBeat(beats, "worker", "GitHub"), lastBeat(beats, "publish", "GitHub")].filter((b): b is NonNullable<typeof b> => b !== null).sort((a, b) => b.at.localeCompare(a.at))[0];
+  add(
+    githubBeat
+      ? { id: "github_timer", stage: "background", label: "GitHub's backup timer", state: "ok", detail: `GitHub last called the app ${ago(githubBeat.at, now)}. It is only a backup: GitHub's own timer fires every few hours.` }
+      : { id: "github_timer", stage: "background", label: "GitHub's backup timer", state: "off", detail: "GitHub has not called the app since this check was added. It is only a backup and fires every few hours, so this fills in by itself." },
+  );
+
+  const worker = await renderWorkerStatus();
+  if (!worker.configured) {
+    add({ id: "autostart", stage: "background", label: "Video and slide worker starts by itself", state: "attention", detail: "The app cannot start the video worker itself, so videos and slides wait for GitHub's timer (hours, not minutes).", fix: "Add a GitHub token as GITHUB_DISPATCH_TOKEN in Vercel (setup checklist, Step 3), then redeploy.", href: "/settings" });
+  } else if (!worker.reachable) {
+    add({ id: "autostart", stage: "background", label: "Video and slide worker starts by itself", state: "problem", detail: `GitHub did not accept the app's request. ${worker.reason}`, fix: "Create a new fine-grained token with “Actions: Read and write” for this repository and update GITHUB_DISPATCH_TOKEN in Vercel, then redeploy." });
+  } else {
+    const run = worker.lastRun;
+    const ended = run?.conclusion ?? run?.state ?? "";
+    const failed = run?.conclusion === "failure" || run?.conclusion === "timed_out";
+    add({
+      id: "autostart",
+      stage: "background",
+      label: "Video and slide worker starts by itself",
+      state: failed ? "attention" : "ok",
+      detail: run ? `GitHub accepts the app's token. The worker last ran ${ago(run.at, now)} and ${run.state === "completed" ? `ended with “${ended}”` : `is ${run.state.replace(/_/g, " ")}`}.` : "GitHub accepts the app's token. The worker has not run yet.",
+      ...(failed ? { fix: "Open GitHub → Actions → video-renderer → the latest run to read why it failed. A post that failed also shows the reason on its own page." } : {}),
+    });
+  }
+
+  const hourAgo = new Date(now.getTime() - 3_600_000).toISOString();
+  const [waitingJobs, stuckJobs, { data: failedJobs }] = await Promise.all([
+    count(admin.from("generation_jobs").select("id", { head: true, count: "exact" }).eq("brand_id", brand.id).in("status", ["queued", "running", "waiting"])),
+    count(admin.from("generation_jobs").select("id", { head: true, count: "exact" }).eq("brand_id", brand.id).in("status", ["queued", "running"]).lt("updated_at", hourAgo)),
+    admin.from("generation_jobs").select("last_error, updated_at").eq("brand_id", brand.id).eq("status", "failed").gte("updated_at", weekAgo).order("updated_at", { ascending: false }).limit(20),
+  ]);
+  const failedCount = failedJobs?.length ?? 0;
+  add(
+    stuckJobs > 0
+      ? { id: "queue", stage: "background", label: "Writing queue", state: "attention", detail: `${plural(stuckJobs, "post")} has waited more than an hour to be written.`, fix: "Check the database timer above. To push the queue now: GitHub → Actions → content-worker → Run workflow.", href: "/content" }
+      : failedCount > 0
+        ? { id: "queue", stage: "background", label: "Writing queue", state: "attention", detail: `${plural(failedCount, "post")} could not be written in the last 7 days. Latest reason: ${String(failedJobs?.[0]?.last_error ?? "not recorded").slice(0, 200)}`, fix: "Open the post in Content and press Generate again, or let the ready-made library stand in.", href: "/content" }
+        : { id: "queue", stage: "background", label: "Writing queue", state: "ok", detail: waitingJobs > 0 ? `${plural(waitingJobs, "post")} waiting to be written; none is stuck.` : "Nothing is waiting to be written, and nothing failed in the last 7 days.", href: "/content" },
+  );
+
+  // ---------------------------------------------------------------- 5. production
+  const azure = azureConfigured();
+  add(
+    azure
+      ? { id: "voice", stage: "production", label: "Voice", state: "ok", detail: `Azure voice is set up${edgeEnabled() ? ", with the free online voice as a spare" : ""}.` }
+      : edgeEnabled()
+        ? { id: "voice", stage: "production", label: "Voice", state: "ok", detail: "The free online voice is in use. Azure's voice (also free, better quality) is optional." }
+        : { id: "voice", stage: "production", label: "Voice", state: "problem", detail: "No voice engine is available, so no post can be narrated.", fix: "Set AZURE_SPEECH_KEY and AZURE_SPEECH_REGION in Vercel, or leave the free voice switched on." },
+  );
+
+  const slidesReady = !missing.includes("0025_slide_images.sql");
+  const [total, voiced, videosReady, videosWaiting, { data: videoFailures }, slideSets, slidesWaiting, { data: slideFailures }, approved, published] = await Promise.all([
+    count(items()),
+    count(items().not("voiceover_asset_id", "is", null)),
+    count(items().eq("render_status", "ready")),
+    count(items().in("render_status", ["voicing", "voiced", "rendering"])),
+    admin.from("content_items").select("id, title, render_error, updated_at").eq("brand_id", brand.id).eq("render_status", "failed").order("updated_at", { ascending: false }).limit(10),
+    slidesReady ? count(items().eq("slides_status", "ready")) : Promise.resolve(0),
+    slidesReady ? count(items().in("slides_status", ["pending", "rendering"])) : Promise.resolve(0),
+    slidesReady ? admin.from("content_items").select("id, title, slides_error, updated_at").eq("brand_id", brand.id).eq("slides_status", "failed").order("updated_at", { ascending: false }).limit(10) : Promise.resolve({ data: [] as { id: string; title: string; slides_error: string | null }[] }),
+    count(items().in("status", ["approved", "published"])),
+    count(items().eq("status", "published")),
+  ]);
+  const vFailed = (videoFailures ?? []) as { id: string; title: string; render_error: string | null }[];
+  const sFailed = (slideFailures ?? []) as { id: string; title: string; slides_error: string | null }[];
+
+  add(
+    vFailed.length > 0
+      ? { id: "videos", stage: "production", label: "Videos", state: "attention", detail: `${plural(videosReady, "video")} made; ${plural(vFailed.length, "post")} failed. Latest: “${vFailed[0].title}”: ${String(vFailed[0].render_error ?? "no reason recorded").slice(0, 200)}`, fix: "Open the post and press “Regenerate voiceover”; the video is rebuilt from it.", href: `/content/${vFailed[0].id}` }
+      : videosReady > 0
+        ? { id: "videos", stage: "production", label: "Videos", state: "ok", detail: `${plural(videosReady, "video")} made${videosWaiting > 0 ? `; ${videosWaiting} more being made now` : ""}. None failed.`, href: "/content" }
+        : videosWaiting > 0
+          ? { id: "videos", stage: "production", label: "Videos", state: "attention", detail: `${plural(videosWaiting, "video")} being made now; none has finished yet. A video usually arrives within a few minutes of its voiceover.`, fix: "Press “Check again” in a few minutes.", href: "/content" }
+          : { id: "videos", stage: "production", label: "Videos", state: "attention", detail: "No video has been made on this system yet, so this part is unproven.", fix: "Press “Run the start-to-end test” at the top of this page.", href: "/system-check" },
+  );
+  add(
+    !slidesReady
+      ? { id: "slides", stage: "production", label: "Slide images", state: "problem", detail: "Slide images need a database update.", fix: "Run migration 0025_slide_images.sql in Supabase." }
+      : sFailed.length > 0
+        ? { id: "slides", stage: "production", label: "Slide images", state: "attention", detail: `${plural(slideSets, "set")} of slides drawn; ${plural(sFailed.length, "post")} failed. Latest: “${sFailed[0].title}”: ${String(sFailed[0].slides_error ?? "no reason recorded").slice(0, 200)}`, fix: "Open the post and press “Redraw the images”.", href: `/content/${sFailed[0].id}` }
+        : slideSets > 0
+          ? { id: "slides", stage: "production", label: "Slide images", state: "ok", detail: `${plural(slideSets, "set")} of slide images drawn${slidesWaiting > 0 ? `; ${slidesWaiting} more being drawn now` : ""}. None failed.`, href: "/content" }
+          : slidesWaiting > 0
+            ? { id: "slides", stage: "production", label: "Slide images", state: "attention", detail: `${plural(slidesWaiting, "set")} of slides being drawn now; none has finished yet.`, fix: "Press “Check again” in a few minutes.", href: "/content" }
+            : { id: "slides", stage: "production", label: "Slide images", state: "attention", detail: "No set of slide images has been drawn on this system yet, so this part is unproven.", fix: "Press “Run the start-to-end test” at the top of this page.", href: "/system-check" },
+  );
+
+  // ---------------------------------------------------------------- 6. publishing
+  const { data: scheduleRow } = missing.includes("0027_posting_schedule.sql") ? { data: null } : await admin.from("brands").select("posting_schedule").eq("id", brand.id).maybeSingle();
+  const rawSchedule = (scheduleRow as { posting_schedule?: unknown } | null)?.posting_schedule ?? null;
+  const schedule = parseSchedule(rawSchedule, brand.timezone ?? "Asia/Kolkata");
+  const next = upcomingSlots(schedule, 2, now).map((at) => formatInZone(at, schedule.timezone)).join(" · ");
+  add(
+    rawSchedule
+      ? { id: "schedule", stage: "publishing", label: "Posting schedule", state: "ok", detail: `Posting times are saved for ${schedule.timezone}. Next: ${next}.`, href: "/settings#posting" }
+      : { id: "schedule", stage: "publishing", label: "Posting schedule", state: "attention", detail: `No posting schedule is saved, so the starting times for ${schedule.timezone} are used. Next: ${next}.`, fix: "Settings → Posting schedule → confirm the days and times → Save.", href: "/settings#posting" },
+  );
+
+  const { data: connections } = await admin.from("social_connections").select("platform, account_name, enabled").eq("brand_id", brand.id);
+  const connected = ((connections ?? []) as { platform: string; account_name: string | null; enabled: boolean }[]).filter((c) => c.enabled);
+  const youtube = connected.find((c) => c.platform === "youtube");
+  const meta = connected.filter((c) => c.platform === "facebook" || c.platform === "instagram");
+  add(
+    youtube
+      ? { id: "youtube", stage: "publishing", label: "YouTube", state: "ok", detail: `Connected${youtube.account_name ? ` to ${youtube.account_name}` : ""}. Approved, scheduled videos are uploaded at their time.`, href: "/publish" }
+      : googleConfigured()
+        ? { id: "youtube", stage: "publishing", label: "YouTube", state: "attention", detail: "The Google keys are in place but no channel is connected.", fix: "Publishing → Connect YouTube.", href: "/publish" }
+        : { id: "youtube", stage: "publishing", label: "YouTube", state: "off", detail: "Auto-publishing to YouTube is not set up. Until it is, download each post's kit from Schedule and upload it yourself.", fix: "Optional: setup checklist, Part B3.", href: "/publish" },
+  );
+  add(
+    meta.length > 0
+      ? { id: "meta", stage: "publishing", label: "Facebook and Instagram", state: "ok", detail: `Connected: ${meta.map((c) => `${c.platform}${c.account_name ? ` (${c.account_name})` : ""}`).join(", ")}. Videos go out as Reels and carousels as their slide images.`, href: "/publish" }
+      : metaConfigured()
+        ? { id: "meta", stage: "publishing", label: "Facebook and Instagram", state: "attention", detail: "The Meta keys are in place but no Page or Instagram account is connected.", fix: "Publishing → Connect Facebook + Instagram.", href: "/publish" }
+        : { id: "meta", stage: "publishing", label: "Facebook and Instagram", state: "off", detail: "Auto-publishing to Facebook and Instagram is not set up. Until it is, download each post's kit from Schedule and post it yourself.", fix: "Optional: setup checklist, Part B4.", href: "/publish" },
+  );
+
+  const jobs = () => admin.from("publish_jobs").select("id", { head: true, count: "exact" }).eq("brand_id", brand.id);
+  const publishReady = !missing.includes("0020_social_publishing.sql");
+  const [queued, sent, { data: failedPosts }, { data: nextJob }] = publishReady
+    ? await Promise.all([
+        count(jobs().eq("status", "queued")),
+        count(jobs().eq("status", "published")),
+        admin.from("publish_jobs").select("platform, error, updated_at").eq("brand_id", brand.id).eq("status", "failed").gte("updated_at", weekAgo).order("updated_at", { ascending: false }).limit(10),
+        admin.from("publish_jobs").select("scheduled_at, platform").eq("brand_id", brand.id).eq("status", "queued").order("scheduled_at", { ascending: true }).limit(1),
+      ])
+    : [0, 0, { data: [] }, { data: [] }];
+  const pFailed = (failedPosts ?? []) as { platform: string; error: string | null }[];
+  if (connected.length > 0 || queued + sent + pFailed.length > 0) {
+    add(
+      pFailed.length > 0
+        ? { id: "publish_jobs", stage: "publishing", label: "Publishing queue", state: "attention", detail: `${plural(pFailed.length, "post")} could not be published in the last 7 days. Latest (${pFailed[0].platform}): ${String(pFailed[0].error ?? "no reason recorded").slice(0, 200)}`, fix: "Publishing → reconnect the account if its sign-in expired, then press Retry on the post.", href: "/publish" }
+        : { id: "publish_jobs", stage: "publishing", label: "Publishing queue", state: "ok", detail: `${plural(sent, "post")} published automatically; ${queued} waiting for ${queued === 1 ? "its" : "their"} time${nextJob?.[0] ? ` (next: ${formatInZone(new Date(nextJob[0].scheduled_at as string), schedule.timezone)} on ${nextJob[0].platform})` : ""}.`, href: "/publish" },
+    );
+  }
+
+  // ---------------------------------------------------------------- the chain
+  const proofs: Proof[] = [
+    { label: "A post was written", done: total > 0, detail: total > 0 ? `${plural(total, "post")} in Content.` : "Nothing has been written yet.", href: "/content" },
+    { label: "A voiceover was recorded", done: voiced > 0, detail: voiced > 0 ? `${plural(voiced, "post")} with a voiceover.` : "No voiceover yet.", href: "/content" },
+    { label: "A video was built", done: videosReady > 0, detail: videosReady > 0 ? `${plural(videosReady, "video")} ready.` : videosWaiting > 0 ? `${videosWaiting} being built now.` : "No video yet.", href: "/content" },
+    { label: "Slide images were drawn", done: slideSets > 0, detail: slideSets > 0 ? `${plural(slideSets, "set")} ready.` : slidesWaiting > 0 ? `${slidesWaiting} being drawn now.` : "No slide images yet.", href: "/content" },
+    { label: "You approved a post", done: approved > 0, detail: approved > 0 ? `${plural(approved, "post")} approved.` : "This step is yours: open a post in Content and press Approve.", href: "/content" },
+    { label: "A post was published", done: published > 0 || sent > 0, detail: published > 0 || sent > 0 ? `${plural(Math.max(published, sent), "post")} published.` : connected.length > 0 ? "Approve a post and give it a time; it goes out by itself." : "No account is connected, so posts are downloaded from Schedule and posted by hand.", href: "/schedule" },
+  ];
+
+  return { brand: brand.name, ranAt: now.toISOString(), checks, proofs };
+}

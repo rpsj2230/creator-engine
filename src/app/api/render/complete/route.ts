@@ -1,6 +1,7 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { cronAuthorized } from "@/lib/cron-auth";
 import { adminConfigured, createAdminClient } from "@/lib/supabase/admin";
+import { VIDEO_TAG } from "@/lib/media/system-media";
 import { registerGeneratedAsset } from "@/lib/storage";
 
 export const maxDuration = 60;
@@ -60,6 +61,10 @@ export async function POST(request: NextRequest) {
     await admin.from("content_items").update({ render_status: "failed", render_error: message.slice(0, 500) }).eq("id", body.contentId);
     return NextResponse.json({ error: message }, { status: 200 });
   }
+
+  // Mark it as the system's own work, so it is never offered as a clip for
+  // another post or asked for a description.
+  await admin.from("media_assets").update({ tags: [VIDEO_TAG], description: `The finished video for “${String(item.title).slice(0, 150)}”.` }).eq("id", assetId);
 
   await admin
     .from("content_items")
