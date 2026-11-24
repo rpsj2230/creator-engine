@@ -339,8 +339,11 @@ and "about", and a one-line bio. `templateProfiles` assembles them from the
 Brand Kit with no AI and fits each to its limit by dropping whole lines,
 sentences, then words. `draftProfiles` asks the brand's writer instead;
 `settleProfiles` keeps a drafted field only if it is present, near its limit
-and makes no claim the kit does not (numbers of followers, awards, years),
-and fills the rest from the assembled set.
+and `unfoundedIn` finds nothing the kit did not supply: an email or web
+address, another platform, how often the brand posts, numbers of followers,
+awards, years. A refused field is filled from the assembled set and the
+reason is reported. A profile is the one text that stays public for months,
+so the check prefers a plain true line to a lively invented one.
 
 ## Proving the fall-over
 

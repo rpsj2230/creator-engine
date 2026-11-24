@@ -177,6 +177,30 @@ describe("a writer's draft of the texts", () => {
     expect(unfoundedIn("Explained step by step, in plain words.", field("facebook_about"), bare)).toBe("");
   });
 
+  it("tells a posting schedule from an everyday word", () => {
+    const bare: ProfileFacts = { ...facts, links: [], contactEmail: "", cadence: "" };
+    const about = PROFILE_FIELDS.find((f) => f.key === "linkedin_about")!;
+    for (const fine of ["AI for your daily work, explained simply.", "Honest notes on daily life abroad.", "Tools I use every day at work.", "Small habits that make every day easier.", "10X your output with plain tools."]) expect(unfoundedIn(fine, about, bare), fine).toBe("");
+    for (const schedule of ["AI tips daily.", "I post practical guides every day.", "Daily AI tips for busy people.", "New posts every Monday.", "A fresh guide each week.", "Guides twice a week.", "A monthly newsletter."]) expect(unfoundedIn(schedule, about, bare), schedule).not.toBe("");
+    // Once a rhythm is given, the same rhythm in other words is fine, and a different one is not.
+    const weekly: ProfileFacts = { ...bare, cadence: "New videos every week" };
+    expect(unfoundedIn("Follow for weekly practical guides.", about, weekly)).toBe("");
+    expect(unfoundedIn("AI tips daily.", about, weekly)).toContain("not the rhythm you gave");
+  });
+
+  it("lets a bio describe its owner only in the brand's own words", () => {
+    const bare: ProfileFacts = { ...facts, links: [], contactEmail: "", cadence: "" };
+    const bio = PROFILE_FIELDS.find((f) => f.key === "x_bio")!;
+    expect(unfoundedIn("AI made practical. Indian IT professional sharing what actually works.", bio, bare)).toContain("IT professional");
+    expect(unfoundedIn("Software engineer in Singapore. AI made practical.", bio, bare)).toContain("Software engineer");
+    expect(unfoundedIn("Founder and speaker. AI made practical.", bio, bare)).toContain("Founder");
+    // Everyday wording that only looks like a title is left alone.
+    expect(unfoundedIn("Simple steps to make it professional.", bio, bare)).toBe("");
+    expect(unfoundedIn("For working professionals curious about AI.", bio, bare)).toBe("");
+    // A title the brand itself uses may be repeated.
+    expect(unfoundedIn("Notes from a software engineer abroad.", bio, { ...bare, mission: "A software engineer explains AI in plain words." })).toBe("");
+  });
+
   it("says why a text was refused, and adds the brand's own note to the YouTube description", () => {
     const own: ProfileFacts = { ...facts, links: [], contactEmail: "", cadence: "", disclaimer: "Views are my own. Nothing here is financial advice." };
     const kit = templateProfiles(own);

@@ -250,10 +250,11 @@ export function profilePrompt(facts: ProfileFacts, brandVoice = ""): string {
     `- Name another platform (YouTube, Instagram, Facebook, X, LinkedIn and so on) only if it is listed under “Where else it is”${facts.links.length ? "" : ", and none is listed, so name none"}.`,
     facts.cadence ? "- How often it posts may be said only as given above." : "- How often it posts is not given, so do not say “every week”, “weekly”, “daily” or anything like it.",
     "- Mention only the topics listed above; do not add topics of your own.",
+    "- Say nothing about who the owner is (a job, a title, an employer, a qualification) beyond the words given above.",
     "- If the brand's own words above say “I” or “my”, write as that one person (I, my), not “we”.",
     "- Plain words, active voice, no clichés (“passionate”, “unlock”, “journey”, “game-changer”), no hashtags except where a field asks for keywords, at most one emoji in a field and none in LinkedIn or the keywords.",
     "- Stay within each field's character limit: shorter is better than cut off.",
-    "- The YouTube description: the promise in the first two lines, then what the channel covers as a short list, then a request to subscribe (with how often it posts only if that is given), then the other places and the contact, each on its own line, only if given.",
+    "- The YouTube description, in this order with an empty line between the parts: one or two sentences with the promise; one sentence saying who it is for; the line “On this channel:” followed by three to five of the topics, each on its own line starting with “• ”; one line asking the reader to subscribe (with how often it posts only if that is given); then the other places and the contact, each on its own line, only if given.",
     "- The YouTube keywords: 10 to 20 search phrases separated by commas, the brand name first.",
     "- The Instagram bio: up to three short lines separated by line breaks.",
     "",
@@ -288,7 +289,34 @@ export function parseProfileReply(text: string): Partial<ProfileTexts> | null {
 // Claims a profile must not make unless the brand gave them: numbers of
 // followers or clients, awards, guarantees.
 const UNFOUNDED = /\b\d[\d,.]*\s*(k|m|million|thousand|lakh|crore)?\+?\s*(followers|subscribers|clients|students|customers|views)\b|\b(award[- ]winning|best[- ]selling|guaranteed?|#1|number one|world[- ]class)\b|\b\d+\+?\s*years?\b/i;
-const FREQUENCY = /\b(every|each)\s+(day|week|weekday|month|monday|tuesday|wednesday|thursday|friday|saturday|sunday)\b|\b(daily|weekly|fortnightly|monthly|twice a week|\d+\s*(x|times)\s*(a|per)\s*(day|week|month))\b/i;
+// How often the brand posts. "Weekly" and "every week" are always a schedule;
+// "daily" and "every day" only beside a word for what is posted, so "your
+// daily work" is left alone.
+const POSTED = "videos?|posts?|reels?|shorts?|episodes?|content|guides?|tips?|uploads?|updates?|insights?|stories|newsletters?|tutorials?|lessons?|breakdowns?";
+const POSTING = "post|posts|posting|upload|uploads|uploading|publish|publishes|publishing";
+const EVERYDAY = "(?:daily|every\\s+day)(?!\\s+(?:life|lives|work|tasks?|routines?|use|grind|jobs?|commute|living|chores|habits?|workflows?|needs|problems?))";
+const FREQUENCY = new RegExp(
+  [
+    "\\b(?:every|each)\\s+(?:other\\s+)?(?:week|weekday|weekend|month|fortnight|monday|tuesday|wednesday|thursday|friday|saturday|sunday)\\b",
+    "\\b(?:weekly|fortnightly|bi-?weekly|monthly|twice\\s+a\\s+(?:day|week|month)|\\d+\\s*(?:x|times)\\s*(?:a|per)\\s*(?:day|week|month))\\b",
+    `\\b${EVERYDAY}\\s+(?:[\\w-]+\\s+){0,2}(?:${POSTED})\\b`,
+    `\\b(?:${POSTED}|${POSTING})\\s+(?:[\\w-]+\\s+){0,3}${EVERYDAY}\\b`,
+  ].join("|"),
+  "i",
+);
+// The unit of a rhythm, so "weekly guides" agrees with "New videos every week".
+function rhythm(text: string): string {
+  const lower = text.toLowerCase();
+  if (/fortnight|bi-?weekly|every other week/.test(lower)) return "fortnight";
+  if (/week|monday|tuesday|wednesday|thursday|friday|saturday|sunday/.test(lower)) return "week";
+  if (/month/.test(lower)) return "month";
+  if (/daily|day/.test(lower)) return "day";
+  return "";
+}
+// What a bio says about its owner: a job, a title, a qualification. "IT" is
+// matched in capitals only, so "make it professional" is not a job.
+const TRADE = /\b(?:IT|I\.T\.)\s+(?:professional|engineer|leader|lead|manager|consultant|architect|specialist|expert|veteran|guy)\b/;
+const PERSONAL = /\b(?:(?:tech|technology|software|data|cloud|product|finance|banking|marketing|engineering)\s+(?:professional|engineer|leader|lead|manager|consultant|architect|specialist|expert|veteran)|engineers?|developers?|programmers?|architects?|consultants?|founder|co-?founder|ceo|cto|entrepreneurs?|certified|mba|phd|iit(?:ian)?|iim|ex-[a-z]+|author|speaker|coach|mentor|specialist|veteran|scientist|analyst)\b/i;
 const EMAIL = /[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi;
 const URL = /\b(?:https?:\/\/|www\.)[^\s)]+|\b[a-z0-9-]+\.(?:com|in|sg|io|co|net|org|me|tv|app)\b(?:\/[^\s)]*)?/gi;
 const PLATFORMS: [RegExp, string][] = [
@@ -296,7 +324,7 @@ const PLATFORMS: [RegExp, string][] = [
   [/\binstagram\b|\binsta\b/i, "Instagram"],
   [/\bfacebook\b/i, "Facebook"],
   [/\blinkedin\b/i, "LinkedIn"],
-  [/\btwitter\b|(?<![A-Za-z])X(?![A-Za-z])(?=[\s,.@]|$)/, "X"],
+  [/\btwitter\b|(?<![A-Za-z0-9])X(?![A-Za-z0-9])(?=[\s,.@]|$)/, "X"],
   [/\bwhatsapp\b/i, "WhatsApp"],
   [/\btiktok\b/i, "TikTok"],
   [/\bthreads\b/i, "Threads"],
@@ -326,15 +354,20 @@ export function unfoundedIn(value: string, field: ProfileField, facts: ProfileFa
   // Another platform may be named only if the kit lists the brand there. A
   // field may always name its own platform.
   const listed = new Set(facts.links.map((link) => link.label.toLowerCase()));
-  const own = field.channel.toLowerCase();
+  const here = field.channel.toLowerCase();
   for (const [pattern, name] of PLATFORMS) {
     if (!pattern.test(value)) continue;
-    if (own.includes(name.toLowerCase()) || listed.has(name.toLowerCase())) continue;
+    if (here.includes(name.toLowerCase()) || listed.has(name.toLowerCase())) continue;
     return `it says the brand is on ${name}, which the Brand Kit does not list`;
   }
 
   const often = FREQUENCY.exec(value);
-  if (often && !facts.cadence.toLowerCase().includes(often[0].toLowerCase())) return `it says “${often[0]}”, and how often you post is not set`;
+  if (often && rhythm(often[0]) !== rhythm(facts.cadence)) return facts.cadence.trim() ? `it says “${often[0]}”, which is not the rhythm you gave (“${facts.cadence.trim()}”)` : `it says “${often[0]}”, and how often you post is not set`;
+
+  // A job or a title may be given only in the brand's own words.
+  const own = `${facts.name} ${known} ${facts.signOff} ${facts.topics.join(" ")}`.toLowerCase();
+  const title = TRADE.exec(value) ?? PERSONAL.exec(value);
+  if (title && !own.includes(title[0].toLowerCase())) return `it describes you as “${title[0]}”, which the Brand Kit does not say`;
   return "";
 }
 

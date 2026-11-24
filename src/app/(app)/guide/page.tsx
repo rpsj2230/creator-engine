@@ -374,7 +374,8 @@ export default function GuidePage() {
           The same page holds the <B>profile texts</B> each channel asks for: a YouTube channel description and keywords, an Instagram
           bio, a Facebook bio and description, an X bio, a LinkedIn headline and “about”, and a one-line bio for anywhere else. They are
           written from your Brand Kit, each within its platform&apos;s length, with a Copy button for pasting. Your AI writer can draft
-          them; a draft that claims anything your kit does not say is replaced by the kit&apos;s own wording.
+          them; each drafted text is checked, and one that gives an email or web address, names another channel, says how often you post or
+          claims a number or an award that your kit does not hold is replaced by the kit&apos;s own wording, with the reason shown.
         </p>
         <p className="hint">
           Each service crops its cover differently on phones, computers and televisions. The words and logo sit inside the part every

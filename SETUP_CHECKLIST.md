@@ -376,9 +376,15 @@ the Brand Kit changes, the page says the kept set is out of date: press
 The texts are written from your Brand Kit (tagline, mission, audience,
 topics, handle, links), each within its platform's length. **Have my AI
 writer draft them** gives a livelier version; each text of the draft is
-checked, and one that is missing, far too long, or claims something your kit
-does not say (follower numbers, awards, years of experience) is replaced by
-the kit's own wording. The lengths used are the widely documented ones, on
+checked, and one that is missing, far too long, or says something your kit
+does not hold (an email or web address, another channel, how often you post,
+follower numbers, awards, years of experience) is replaced by the kit's own
+wording, and the page says why. To have a contact address, your other
+channels or a posting rhythm in these texts, add them first: the contact
+under **Settings → Public pages**, the links to your channels in the **Brand
+Kit**, and the rhythm in the covers' **short note beside your handle** (for
+example "New videos every week"). The lengths used are the widely documented
+ones, on
 the short side; if a platform's own counter says a text is too long, shorten
 it there.
 
