@@ -1,6 +1,9 @@
 import "server-only";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { chat } from "./openai-compatible";
+import { anthropicChat } from "./anthropic";
+import { isAnthropic } from "./anthropic-core";
+import type { ChatMessage } from "./types";
 import { isPermanentFailure, orderCandidates, parseVisionReply, visionPrompt, type MediaDescription } from "./vision-core";
 
 type ModelRow = { model_id: string; tier: string; enabled: boolean; priority?: number | null; ai_providers: { id: string; name: string; base_url: string; enabled?: boolean | null } };
@@ -61,13 +64,10 @@ export async function describeImage(opts: { ownerId: string; brandId: string; da
         notes.push(`${model.ai_providers.name}: no API key saved`);
         continue;
       }
-      const result = await chat(
-        model.ai_providers.base_url,
-        secret,
-        model.model_id,
-        [{ role: "user", content: [{ type: "text", text: prompt }, { type: "image_url", image_url: { url: opts.dataUrl } }] }],
-        { temperature: 0.2, maxTokens: 400, timeoutMs: PER_MODEL_MS },
-      );
+      const ask: ChatMessage[] = [{ role: "user", content: [{ type: "text", text: prompt }, { type: "image_url", image_url: { url: opts.dataUrl } }] }];
+      const result = isAnthropic(model.ai_providers.base_url)
+        ? await anthropicChat(secret, model.model_id, ask, { timeoutMs: PER_MODEL_MS })
+        : await chat(model.ai_providers.base_url, secret, model.model_id, ask, { temperature: 0.2, maxTokens: 400, timeoutMs: PER_MODEL_MS });
       const parsed = parseVisionReply(result.text);
       if (parsed) return { ok: true, model: model.model_id, failed, ...parsed };
       notes.push(`${model.model_id}: no usable description`);

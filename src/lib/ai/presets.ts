@@ -1,4 +1,4 @@
-// Starting values for well-known providers with free tiers. Limits are
+// Starting values for well-known providers. All but Anthropic have free tiers. Limits are
 // conservative defaults; free quotas change, so the owner should confirm
 // them on the provider's own limits page and adjust in the app.
 export type ProviderPreset = {
@@ -74,5 +74,14 @@ export const PROVIDER_PRESETS: ProviderPreset[] = [
     requests_per_day: null,
     key_url: "",
     note: "Any service with an OpenAI-compatible chat API.",
+  },
+  {
+    id: "anthropic",
+    name: "Anthropic (Claude)",
+    base_url: "https://api.anthropic.com",
+    requests_per_minute: 50,
+    requests_per_day: null,
+    key_url: "https://platform.claude.com/settings/keys",
+    note: "Paid: Anthropic's API has no free tier, and every request is billed to your Anthropic account. Models arrive switched off; enable only the ones you choose to pay for, and place them after your free models in each agent's order if you want them used only when the free ones fail.",
   },
 ];

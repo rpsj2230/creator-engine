@@ -1,0 +1,67 @@
+import "server-only";
+import Anthropic from "@anthropic-ai/sdk";
+import { hasServerFallback, takesEffort, toClaude } from "./anthropic-core";
+import { ProviderError, type ChatResult } from "./openai-compatible";
+import type { ChatMessage } from "./types";
+
+// Calls Claude through the official Anthropic SDK. The gateway reaches every
+// other provider through one OpenAI-compatible client; Claude has its own
+// request shape (a separate system field, image blocks, no sampling settings,
+// thinking that is always on for the current models), so it has its own module.
+
+// Room for the answer and for the model's thinking, which counts towards the
+// limit. A small limit would be used up by thinking and cut the answer short.
+const MAX_TOKENS = 16000;
+
+function asProviderError(error: unknown): ProviderError {
+  if (error instanceof ProviderError) return error;
+  if (error instanceof Anthropic.RateLimitError) return new ProviderError(`HTTP 429: ${error.message}`, 429, true);
+  if (error instanceof Anthropic.APIConnectionTimeoutError) return new ProviderError("Request timed out", null, false);
+  if (error instanceof Anthropic.APIConnectionError) return new ProviderError("Request network error", null, false);
+  if (error instanceof Anthropic.APIError) return new ProviderError(`HTTP ${error.status ?? "?"}: ${error.message}`.slice(0, 320), error.status ?? null, false);
+  return new ProviderError(error instanceof Error ? error.message : "Request failed", null, false);
+}
+
+export async function anthropicChat(apiKey: string, model: string, messages: ChatMessage[], options: { timeoutMs?: number } = {}): Promise<ChatResult> {
+  // One retry here; beyond that the gateway moves on to the next model.
+  const client = new Anthropic({ apiKey, maxRetries: 1, timeout: Math.max(options.timeoutMs ?? 0, 120_000) });
+  const shaped = toClaude(messages);
+  const fallback = hasServerFallback(model);
+  try {
+    const response = await client.beta.messages.create({
+      model,
+      max_tokens: MAX_TOKENS,
+      ...(shaped.system ? { system: shaped.system } : {}),
+      messages: shaped.messages,
+      // Stated rather than left to each model's own default, so depth and cost
+      // are the same whichever Claude model is chosen.
+      ...(takesEffort(model) ? { output_config: { effort: "medium" as const } } : {}),
+      // If Claude's safety checks decline a request, the API re-runs it on
+      // another Claude model inside the same call.
+      ...(fallback ? { betas: ["server-side-fallback-2026-07-01"], fallbacks: "default" as const } : {}),
+    });
+    if (response.stop_reason === "refusal") {
+      throw new ProviderError(`The model declined this request${response.stop_details?.category ? ` (${response.stop_details.category})` : ""}`, 200, false);
+    }
+    const text = response.content
+      .map((block) => (block.type === "text" ? block.text : ""))
+      .join("")
+      .trim();
+    if (!text) throw new ProviderError(response.stop_reason === "max_tokens" ? "The answer was cut off before any text was written" : "The provider returned an empty response", 200, false);
+    return { text, inputTokens: response.usage.input_tokens ?? null, outputTokens: response.usage.output_tokens ?? null };
+  } catch (error) {
+    throw asProviderError(error);
+  }
+}
+
+// The Claude models this key can use.
+export async function anthropicListModels(apiKey: string): Promise<string[]> {
+  const client = new Anthropic({ apiKey, maxRetries: 1, timeout: 20_000 });
+  const ids: string[] = [];
+  try {
+    for await (const model of client.models.list()) ids.push(model.id);
+  } catch (error) {
+    throw asProviderError(error);
+  }
+  return ids.sort();
+}

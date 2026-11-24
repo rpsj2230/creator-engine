@@ -1,3 +1,5 @@
+import { anthropicChat, anthropicListModels } from "./anthropic";
+import { claudePrice, claudeTier, isAnthropic } from "./anthropic-core";
 import "server-only";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { createAdminClient } from "@/lib/supabase/admin";
@@ -178,10 +180,12 @@ export async function runAgent(request: AgentRequest): Promise<GatewayResult> {
     try {
       const { data: secret, error: secretError } = await admin.rpc("get_ai_provider_secret", { p_provider: candidate.provider.id });
       if (secretError || !secret) throw new ProviderError("API key could not be read", null, false);
-      const result = await chat(candidate.provider.base_url, secret as string, candidate.model.model_id, messages, {
-        temperature: Number(agent.temperature),
-        maxTokens: request.maxTokens,
-      });
+      const result = isAnthropic(candidate.provider.base_url)
+        ? await anthropicChat(secret as string, candidate.model.model_id, messages)
+        : await chat(candidate.provider.base_url, secret as string, candidate.model.model_id, messages, {
+            temperature: Number(agent.temperature),
+            maxTokens: request.maxTokens,
+          });
       await admin.from("ai_calls").insert({
         ...base,
         status: "ok",
@@ -235,16 +239,32 @@ export async function syncProviderModels(providerId: string, ownerId: string) {
   const admin = createAdminClient();
   const provider = await ownedProvider(admin, providerId, ownerId);
   try {
-    const ids = await listModels(provider.base_url, provider.secret);
+    const claude = isAnthropic(provider.base_url);
+    const ids = claude ? await anthropicListModels(provider.secret) : await listModels(provider.base_url, provider.secret);
     const isOpenRouter = /openrouter/i.test(provider.base_url);
-    const usable = ids.filter((id) => isFreeChatModel(id, isOpenRouter));
+    // Claude models are paid, not free; all of them are listed (switched off)
+    // so the owner chooses which, if any, to pay for.
+    const usable = claude ? ids : ids.filter((id) => isFreeChatModel(id, isOpenRouter));
     const { data: existing } = await admin.from("ai_models").select("model_id").eq("provider_id", providerId);
     const known = new Set((existing ?? []).map((m) => m.model_id));
     const fresh = usable.filter((id) => !known.has(id));
     if (fresh.length > 0) {
       const { error } = await admin
         .from("ai_models")
-        .insert(fresh.map((id) => ({ provider_id: providerId, model_id: id, family: guessFamily(id), tier: guessTier(id), enabled: false })));
+        .insert(
+          fresh.map((id) => {
+            const price = claude ? claudePrice(id) : null;
+            return {
+              provider_id: providerId,
+              model_id: id,
+              family: claude ? "anthropic" : guessFamily(id),
+              tier: claude ? claudeTier(id) : guessTier(id),
+              enabled: false,
+              // Known list prices, so the app's spend estimate is right for paid models.
+              ...(price ? { input_cost_per_mtok: price.input, output_cost_per_mtok: price.output } : {}),
+            };
+          }),
+        );
       if (error) throw new Error(error.message);
     }
     await admin.from("ai_providers").update({ last_status: "ok", last_error: null, last_checked_at: new Date().toISOString() }).eq("id", providerId);
@@ -265,7 +285,10 @@ export async function testModel(modelRowId: string, ownerId: string) {
   const started = Date.now();
   const base = { owner_id: ownerId, task: "connection_test", provider_id: provider.id, provider_name: provider.name, model_id: model.model_id, tier: model.tier };
   try {
-    const result = await chat(provider.base_url, provider.secret, model.model_id, [{ role: "user", content: "Reply with the single word: ready" }], {
+    const probe: ChatMessage[] = [{ role: "user", content: "Reply with the single word: ready" }];
+    const result = isAnthropic(provider.base_url)
+      ? await anthropicChat(provider.secret, model.model_id, probe)
+      : await chat(provider.base_url, provider.secret, model.model_id, probe, {
       temperature: 0,
       timeoutMs: 30_000,
     });
