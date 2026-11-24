@@ -6,10 +6,15 @@ import { z } from "zod";
 import { createClient } from "@/lib/supabase/server";
 import { getActiveBrand, getUser } from "@/lib/brand";
 import { BRAND_FONTS } from "@/lib/brand-kit/kit";
+import { isMusicPreset, MUSIC_NONE } from "@/lib/media/music";
 
 function go(kind: "error" | "notice", message: string): never {
   redirect(`/brain/kit?${kind}=${encodeURIComponent(message)}`);
 }
+
+// Columns added after the first Brand Kit migration, and the migration each needs.
+const OPTIONAL_COLUMNS: Record<string, string> = { avatar_asset_id: "0015", music_asset_id: "0021", music_preset: "0023" };
+const COLUMN_LABEL: Record<string, string> = { avatar_asset_id: "the profile avatar", music_asset_id: "the uploaded music track", music_preset: "the built-in music choice" };
 
 const hex = z.string().regex(/^#[0-9a-fA-F]{6}$/, "Use a 6-digit hex colour.");
 const optId = z.preprocess((v) => (v === "" || v == null ? null : v), z.string().uuid().nullable());
@@ -20,6 +25,7 @@ const kitInput = z.object({
   cover_asset_id: optId,
   avatar_asset_id: optId,
   music_asset_id: optId,
+  music_preset: z.preprocess((v) => (v === "" || v == null ? MUSIC_NONE : v), z.string().refine(isMusicPreset, "Unknown music track.")),
   primary_color: hex,
   accent_color: hex,
   background_color: hex,
@@ -51,20 +57,26 @@ export async function saveBrandKit(formData: FormData) {
     updated_by: user.id,
     updated_at: new Date().toISOString(),
   };
-  let { error } = await supabase.from("brand_kits").upsert(payload, { onConflict: "brand_id" });
-  // The avatar column needs migration 0015; save the rest if it is not applied yet.
-  if (error && (error.code === "PGRST204" || /avatar_asset_id/.test(error.message))) {
-    delete payload.avatar_asset_id;
+  // Newer columns arrive with later migrations. If one is not in the database
+  // yet, save everything else and say which migration unlocks the rest.
+  const skipped: string[] = [];
+  let error: { code?: string; message: string } | null = null;
+  for (let attempt = 0; attempt <= Object.keys(OPTIONAL_COLUMNS).length; attempt++) {
     ({ error } = await supabase.from("brand_kits").upsert(payload, { onConflict: "brand_id" }));
-    if (!error) go("notice", "Brand Kit saved. To set a profile avatar, run migration 0015 in Supabase.");
-  }
-  // The music column needs migration 0021; save the rest if it is not applied yet.
-  if (error && (error.code === "PGRST204" || /music_asset_id/.test(error.message))) {
-    delete payload.music_asset_id;
-    ({ error } = await supabase.from("brand_kits").upsert(payload, { onConflict: "brand_id" }));
-    if (!error) go("notice", "Brand Kit saved. To set background music, run migration 0021 in Supabase.");
+    if (!error) break;
+    // Only a "column does not exist" error is skipped; anything else is real.
+    if (error.code !== "PGRST204" && error.code !== "42703") break;
+    const message = error.message;
+    const missing = Object.keys(OPTIONAL_COLUMNS).find((column) => column in payload && message.includes(column));
+    if (!missing) break;
+    delete payload[missing];
+    skipped.push(missing);
   }
   if (error) go("error", error.message);
   revalidatePath("/brain/kit");
+  if (skipped.length > 0) {
+    const migrations = [...new Set(skipped.map((column) => OPTIONAL_COLUMNS[column]))].join(", ");
+    go("notice", `Brand Kit saved, except ${skipped.map((column) => COLUMN_LABEL[column]).join(" and ")}: run migration ${migrations} in Supabase, then save again.`);
+  }
   go("notice", "Brand Kit saved. Every new image and video will use it.");
 }

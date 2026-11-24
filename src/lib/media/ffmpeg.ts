@@ -27,6 +27,13 @@ export type RenderFiles = {
 const TRANSITION = 0.3; // cross-dissolve length, seconds
 const FADE = 0.4; // open/close fade, seconds
 const MUSIC_VOLUME = 0.12;
+const MUSIC_FADE_IN = 0.8; // seconds
+const MUSIC_FADE_OUT = 1.5; // seconds
+const MUSIC_TAIL = 5; // seconds of bed kept beyond the video, never heard
+// loudnorm works at 192 kHz internally and would hand that rate on; every
+// stream is brought to one standard format before mixing and encoding.
+const AUDIO_RATE = 48000;
+const AUDIO_FORMAT = `aresample=${AUDIO_RATE},aformat=sample_fmts=fltp:channel_layouts=stereo`;
 
 // FFmpeg colors use 0xRRGGBB; the kit stores #RRGGBB.
 export function ffColor(hex: string): string {
@@ -160,14 +167,28 @@ export function buildFfmpegArgs(spec: RenderSpec, files: RenderFiles): string[] 
   // Voiceover: loudness-normalized, over an optional looped music bed.
   const audioIndex = inputIndex++;
   inputArgs.push("-i", files.audioPath);
+  const voice = `[${audioIndex}:a]loudnorm=I=-16:TP=-1.5:LRA=11`;
   if (spec.musicUrl && files.musicPath) {
     const musicIndex = inputIndex++;
-    inputArgs.push("-stream_loop", "-1", "-i", files.musicPath);
-    filters.push(`[${audioIndex}:a]loudnorm=I=-16:TP=-1.5:LRA=11[a1]`);
-    filters.push(`[${musicIndex}:a]volume=${MUSIC_VOLUME}[a2]`);
-    filters.push(`[a1][a2]amix=inputs=2:duration=first:normalize=0[aout]`);
+    // The bed loops, bounded to a little past the video so it can never run out
+    // first; "-shortest" then ends the file with the video.
+    inputArgs.push("-stream_loop", "-1", "-t", (totalD + MUSIC_TAIL).toFixed(3), "-i", files.musicPath);
+    // It eases in under the first words and fades out with the video, rather
+    // than starting and stopping dead.
+    const fadeOut = Math.min(MUSIC_FADE_OUT, totalD / 2);
+    filters.push(
+      `[${musicIndex}:a]${AUDIO_FORMAT},volume=${MUSIC_VOLUME},afade=t=in:st=0:d=${Math.min(MUSIC_FADE_IN, totalD / 2).toFixed(3)},` +
+        `afade=t=out:st=${Math.max(0, totalD - fadeOut).toFixed(3)}:d=${fadeOut.toFixed(3)}[a2]`,
+    );
+    filters.push(`${voice},${AUDIO_FORMAT}[a1]`);
+    // Order matters: amix discards whatever its FIRST input still has buffered
+    // when that input ends, and loudnorm releases its last ~3 seconds only at
+    // the end. With the voice first, every video lost its final words. The
+    // music goes first (its spare tail is the part that may be dropped) and the
+    // voice second, which amix always plays out in full.
+    filters.push(`[a2][a1]amix=inputs=2:duration=longest:normalize=0[aout]`);
   } else {
-    filters.push(`[${audioIndex}:a]loudnorm=I=-16:TP=-1.5:LRA=11[aout]`);
+    filters.push(`${voice}[aout]`);
   }
 
   return [
@@ -193,6 +214,12 @@ export function buildFfmpegArgs(spec: RenderSpec, files: RenderFiles): string[] 
     "aac",
     "-b:a",
     "192k",
+    // 48 kHz stereo is what YouTube, Instagram and Facebook expect (Instagram
+    // accepts 48 kHz at most); without this the file inherits loudnorm's rate.
+    "-ar",
+    String(AUDIO_RATE),
+    "-ac",
+    "2",
     "-shortest",
     "-movflags",
     "+faststart",

@@ -11,7 +11,7 @@ export type LintResult = { fixed: Draft; issues: LintIssue[]; score: number; blo
 export type LintOptions = { format: string; language: string; hasSources: boolean };
 
 // Phrases that signal filler or an "AI tell". Case-insensitive, matched loosely.
-const CLICHES = [
+export const CLICHES = [
   "in today's fast-paced world", "in today's digital age", "in today's world", "in the modern world",
   "in conclusion", "without further ado", "buckle up", "let's dive", "dive in", "delve into", "delving",
   "unlock the power", "unlock the potential", "unleash", "game-changer", "game changer", "revolutionize",
@@ -23,7 +23,7 @@ const CLICHES = [
 ];
 
 // Markers of unfinished or templated output that must never ship.
-const PLACEHOLDERS = ["lorem ipsum", "[placeholder]", "[insert", "<insert", "your brand name", "xxxx", "{{", "}}", "[todo]", "tbd"];
+export const PLACEHOLDERS = ["lorem ipsum", "[placeholder]", "[insert", "<insert", "your brand name", "xxxx", "{{", "}}", "[todo]", "tbd"];
 
 // Signals a call to action is present. Phrase-based, so ordinary uses of words
 // like "follow" ("steps a human would follow") do not count.
@@ -62,7 +62,7 @@ function autofix(draft: Draft): Draft {
   return { ...draft, hook: tidy(draft.hook), script: tidy(draft.script), caption: tidy(draft.caption), hashtags };
 }
 
-function wordRange(format: string): [number, number] {
+export function wordRange(format: string): [number, number] {
   switch (format) {
     case "short_video":
       return [90, 190];
@@ -74,6 +74,29 @@ function wordRange(format: string): [number, number] {
       return [40, 320];
   }
 }
+
+// Every rule the linter can raise, in plain words. The Playbook page shows this
+// list, and a test keeps it complete, so what the owner reads is what is enforced.
+// "either" means a mild case lowers the score and a severe case blocks the post.
+export const LINT_RULES: { rule: string; title: string; detail: string; severity: "block" | "warn" | "either" }[] = [
+  { rule: "hook_missing", title: "Every post needs a hook", detail: "The first line must grab attention. A post with no hook is blocked.", severity: "block" },
+  { rule: "placeholder", title: "No unfinished text", detail: "Placeholder or template leftovers (for example “lorem ipsum”, “[insert …]”, “TBD”) block the post.", severity: "block" },
+  { rule: "unverified_stat", title: "No statistic without a source", detail: "A percentage, a large number or “studies show” with no source attached blocks the post: remove it or attach the source.", severity: "block" },
+  { rule: "too_short", title: "Long enough for the format", detail: "A little under the target length lowers the score; far under it (less than 60% of the minimum) blocks the post.", severity: "either" },
+  { rule: "cliche", title: "No filler or “AI-tell” phrases", detail: "One or two stock phrases lower the score; three or more block the post.", severity: "either" },
+  { rule: "lang_mismatch", title: "The script is in the post's language", detail: "A post marked English but written mostly in another script is blocked; a post marked Hindi but not written in Devanagari is flagged.", severity: "either" },
+  { rule: "hook_long", title: "Keep the hook short", detail: "About 15 words at most.", severity: "warn" },
+  { rule: "too_long", title: "Not longer than the format allows", detail: "Scripts over the target length are flagged for trimming.", severity: "warn" },
+  { rule: "carousel_slides", title: "Carousels need at least 4 slides", detail: "Slides are separated by a line containing only ---.", severity: "warn" },
+  { rule: "cta_missing", title: "End with a call to action", detail: "Ask a question, or invite the viewer to save, share, comment or follow.", severity: "warn" },
+  { rule: "hashtags_none", title: "Hashtags are required", detail: "Add 3 to 10 relevant hashtags.", severity: "warn" },
+  { rule: "hashtags_few", title: "At least 3 hashtags", detail: "One or two hashtags are too few to help discovery.", severity: "warn" },
+  { rule: "emoji_overload", title: "Go easy on emojis", detail: "More than 12 emojis in one post is flagged.", severity: "warn" },
+  { rule: "shouting", title: "No shouting", detail: "Three or more ALL-CAPS words are flagged.", severity: "warn" },
+];
+
+// Points taken off 100 per problem. A post under 85 cannot be approved.
+export const LINT_PENALTY = { block: 25, warn: 8 } as const;
 
 export function lintDraft(input: Draft, opts: LintOptions): LintResult {
   const fixed = autofix(input);
@@ -139,7 +162,7 @@ export function lintDraft(input: Draft, opts: LintOptions): LintResult {
   }
 
   const blocking = issues.some((i) => i.severity === "block");
-  const score = Math.max(0, 100 - issues.reduce((sum, i) => sum + (i.severity === "block" ? 25 : 8), 0));
+  const score = Math.max(0, 100 - issues.reduce((sum, i) => sum + LINT_PENALTY[i.severity], 0));
   return { fixed, issues, score, blocking };
 }
 

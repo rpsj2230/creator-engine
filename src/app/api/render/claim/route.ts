@@ -4,6 +4,8 @@ import { adminConfigured, createAdminClient } from "@/lib/supabase/admin";
 import { prepareGeneratedUpload } from "@/lib/storage";
 import { FRAME_SIZES, type WatermarkPosition } from "@/lib/brand-kit/overlay";
 import type { RenderJob } from "@/lib/media/render-job";
+import { pickMusic } from "@/lib/media/music";
+import { categoryFor } from "@/lib/content/templates";
 
 export const maxDuration = 60;
 
@@ -20,7 +22,7 @@ export async function POST(request: NextRequest) {
 
   const { data: candidate } = await admin
     .from("content_items")
-    .select("id, brand_id, title, voiceover_asset_id, scene_plan")
+    .select("id, brand_id, pillar_id, title, voiceover_asset_id, scene_plan")
     .eq("render_status", "voiced")
     .not("voiceover_asset_id", "is", null)
     .order("updated_at", { ascending: true })
@@ -65,6 +67,20 @@ export async function POST(request: NextRequest) {
     })
     .filter((m): m is { id: string; kind: "image" | "video" } => m !== null);
 
+  // Background music: an uploaded track wins; otherwise the kit's built-in
+  // choice, where "auto" picks a track that suits the post's pillar.
+  const musicAssetId = (kit?.music_asset_id as string | null) ?? null;
+  let musicTrack: string | null = null;
+  const preset = typeof kit?.music_preset === "string" ? kit.music_preset : null;
+  if (!musicAssetId && preset && preset !== "none") {
+    let pillarName = "";
+    if (preset === "auto" && candidate.pillar_id) {
+      const { data: pillar } = await admin.from("content_pillars").select("name").eq("id", candidate.pillar_id).maybeSingle();
+      pillarName = typeof pillar?.name === "string" ? pillar.name : "";
+    }
+    musicTrack = pickMusic(preset, candidate.id, pillarName ? categoryFor(pillarName) : "general");
+  }
+
   let output;
   try {
     output = await prepareGeneratedUpload(admin, candidate.brand_id, `video-${candidate.id}.mp4`, "video/mp4");
@@ -84,7 +100,8 @@ export async function POST(request: NextRequest) {
     },
     headingFont: kit?.heading_font ?? "Inter",
     audioAssetId: candidate.voiceover_asset_id as string,
-    musicAssetId: (kit?.music_asset_id as string | null) ?? null,
+    musicAssetId,
+    musicTrack,
     watermark:
       kit?.watermark_enabled && kit?.watermark_asset_id
         ? {

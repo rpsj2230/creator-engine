@@ -1,249 +1,263 @@
 # Creator Engine — Setup Checklist
 
-Do these in order. Each phase builds on the one before. Items marked **(optional)**
-can be skipped for now; everything else is needed for the full write → voice →
-video → review flow to run on its own.
+Status checked on **24 November 2026** against the live system (database, Vercel
+and GitHub). Work through **Part A in order**; it takes about 45 minutes and is
+everything needed for the app to run on its own. Part B proves it works end to
+end. Part C is optional and can wait.
 
-Legend: 🟥 required · 🟦 optional · ⏱️ ~time
-
----
-
-## Phase 1 — Database migrations 🟥 ⏱️ 10 min
-
-Run the SQL migration files in **Supabase → SQL Editor**. The foundation files
-(`0001`–`0014`) are already applied if the app loads. The recent ones below are
-the ones to apply now, **in order**.
-
-Where: Supabase dashboard → your project → **SQL Editor** → **New query** →
-paste the file contents → **Run**.
-
-- [ ] `0015_brand_kit_avatar.sql`
-- [ ] `0016_strong_agents.sql`
-- [ ] `0017_model_priority.sql`
-- [ ] `0018_agent_routes.sql`  ← per-agent model routing
-- [ ] `0019_seed_agent_routes.sql`  ← auto-fills routing for all agents (run after 0018)
-- [ ] `0020_social_publishing.sql`  ← only if you want auto-publishing (Phase 12)
-- [ ] `0021_brand_kit_music.sql`  ← optional background-music track
-- [ ] `0022_evergreen_bank.sql`  ← evergreen bank + the "Written by AI / no AI" label
-
-Notes:
-- The files live in the repo under `supabase/migrations/`. Open each, copy all of
-  it, paste, Run.
-- If a migration errors with **“already exists”**, it was already applied — skip it
-  and move to the next.
-- `0019` is safe to re-run later (after you enable more models) to fill any agents
-  still on automatic routing.
+Your app address: **https://creator-engine-beta.vercel.app**
 
 ---
 
-## Phase 2 — Vercel environment variables 🟥 ⏱️ 10 min
+## Where things stand
 
-Where: Vercel → your project → **Settings → Environment Variables**. Add each,
-scope **Production** (and Preview if you use it), then **redeploy** at the end.
-
-Required:
-- [ ] `SUPABASE_SECRET_KEY` — Supabase → Project Settings → **API keys** → the
-      **secret / service_role** key. (Powers the AI gateway, background queue, and
-      the video render routes.) Never prefix with `NEXT_PUBLIC`.
-- [ ] `CRON_SECRET` — any long random string (e.g. run `openssl rand -hex 32` or use
-      a password generator). Used to authenticate the background workers.
-
-Confirm these two are present (they’re public, pre-filled in `.env.example`):
-- [ ] `NEXT_PUBLIC_SUPABASE_URL`
-- [ ] `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY`
-
-Optional (add later when you want them):
-- [ ] `AZURE_SPEECH_KEY` + `AZURE_SPEECH_REGION` 🟦 — Azure voice (see Phase 9).
-- [ ] `DISABLE_FREE_TTS=1` 🟦 — only if you want Azure-only voice (no free fallback).
-- [ ] `GOOGLE_CLIENT_ID` + `GOOGLE_CLIENT_SECRET` 🟦 — only for Google Drive storage.
-- [ ] `BOX_CLIENT_ID` + `BOX_CLIENT_SECRET` 🟦 — only for Box storage.
-
-- [ ] **Redeploy** after adding variables (Vercel → Deployments → ⋯ → Redeploy),
-      so the new values take effect.
+| Area | Status | Notes |
+| --- | --- | --- |
+| App deployed on Vercel | Done | Live at the address above, on the latest code. |
+| Vercel: `SUPABASE_SECRET_KEY`, `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` | Done | Present in Production. |
+| Vercel: `CRON_SECRET` | **Replace** | It exists, but it was created for you and its value cannot be read back. Step 1 replaces it with one you know. |
+| Database migrations `0001`–`0015`, `0017`, `0018`, `0020`, `0021`, `0022` | Done | Confirmed: their tables and columns exist. |
+| Database migrations `0016`, `0019` | Check | They only change data, so they cannot be confirmed from outside. Both are safe to run again (Step 2). |
+| Database migration `0023` | **To do** | New: built-in background music (Step 2). |
+| GitHub Actions: 4 background workers | **Failing** | All four are switched on, but every run fails because the two repository secrets are empty (Step 1). Until this is fixed nothing happens automatically: no writing queue, no videos, no publishing, no evergreen top-up. |
+| In-app setup (language, AI keys, Constitution, Brand Kit) | Check | Cannot be seen from outside; Steps 3 to 6. |
+| Azure voice, AI images, auto-publishing | Optional | Not set up. The app works without them (Part C). |
 
 ---
 
-## Phase 3 — AI provider keys (in the app) 🟥 ⏱️ 10 min
+## Part A — Required, in this order
 
-Where: the app → **AI Gateway** (`/ai`).
+### Step 1 — Connect the background workers (10 min) — most important
 
-- [ ] For each provider you use (OpenRouter, NVIDIA, Groq, …): open it → **paste the
-      API key → Save**. Keys are stored encrypted in Supabase Vault.
-- [ ] On each provider, click **Sync models**, then **enable** the strong models you
-      want (the list already marks strong vs fast).
-- [ ] (optional) **Agent team** (`/ai/agents`) — routing is pre-filled by Phase 1’s
-      `0019`. Tweak the per-agent order only if you want to.
+The workers run on GitHub and call your app. They need to know the app's
+address and share one password with it.
 
-Get free keys from: OpenRouter (openrouter.ai), NVIDIA NIM (build.nvidia.com),
-Groq (console.groq.com) — all have free tiers.
+**1a. Create the password**
 
----
+- [ ] Make one long random value: 40 or more characters, **letters and numbers
+      only**. Any password generator works. Keep it open in a note for the next
+      few minutes; you will paste it in two places.
 
-## Phase 4 — Approve the Brand Constitution 🟥 ⏱️ 5 min
+**1b. Put it in Vercel**
 
-Agents refuse to run without an approved Constitution.
+- [ ] Vercel → project **creator-engine** → **Settings → Environment Variables**.
+- [ ] Find `CRON_SECRET` → **⋯ → Edit** → replace the value with your new one →
+      **Save** (environment: Production).
+- [ ] **Deployments** → the top deployment → **⋯ → Redeploy** → wait until it
+      shows *Ready*. The new value only takes effect after this.
 
-Where: the app → **Brand Brain** (`/brain`).
+**1c. Put it in GitHub**
 
-- [ ] Review the Brand Constitution → **Approve** the current version.
-- [ ] (optional) Review pillars and personal knowledge while you’re there.
+- [ ] GitHub → repository **rpsj2230/creator-engine** → **Settings → Secrets and
+      variables → Actions** → **Secrets** tab → **New repository secret**, twice:
 
----
+| Name | Value |
+| --- | --- |
+| `APP_URL` | `https://creator-engine-beta.vercel.app` |
+| `CRON_SECRET` | the same value you saved in Vercel |
 
-## Phase 5 — Brand Kit (logo + watermark) 🟥 ⏱️ 10 min
+**1d. Confirm it works**
 
-The watermark is overlaid on every generated video; without it, videos render
-clean but unbranded.
+- [ ] GitHub → **Actions** → **content-worker** → **Run workflow** → it should
+      turn green within a minute.
+- [ ] Do the same for **video-renderer** (takes 1–2 minutes; it installs FFmpeg
+      first) and **publisher**.
 
-Where: the app → **Brand Brain → Brand Kit** (`/brain/kit`).
+If a run is red, open it and read the last lines: `401` means the two
+`CRON_SECRET` values differ or Vercel was not redeployed; `URL rejected` means
+`APP_URL` is empty or mistyped.
 
-- [ ] Upload your **logo** and a **transparent watermark** (PNG).
-- [ ] (optional) Set colours, fonts, watermark position/size/opacity — defaults are
-      fine (cyan/navy/white, bottom-right).
-- [ ] (optional) Upload a cover and avatar.
+### Step 2 — Database migrations (5 min)
 
----
+Where: Supabase → your project → **SQL Editor** → **New query** → paste the whole
+file → **Run**. The files are in the repository under `supabase/migrations/`.
 
-## Phase 6 — Storage 🟥 ⏱️ 10 min
+- [ ] `0023_brand_kit_music_preset.sql` — **new**; switches on the built-in
+      background music.
+- [ ] `0016_strong_agents.sql` — run again if unsure; it is safe to repeat.
+- [ ] `0019_seed_agent_routes.sql` — run again if unsure; safe to repeat. It
+      fills each agent's model list from the models you have enabled, so it is
+      worth running once more **after Step 4**.
 
-Generated voiceovers and videos need somewhere to live. Easiest: do nothing and
-use the built-in Supabase bucket (1 GB free). For more room, connect a target.
+### Step 3 — App settings (3 min)
 
-Where: the app → **Storage** (`/storage`).
+Where: the app → **Settings**.
 
-- [ ] Either rely on the default Supabase bucket (fine to start), **or** connect a
-      target: **Cloudflare R2** (10 GB free) or **Backblaze B2** (10 GB free).
-- [ ] For R2/B2: create a bucket + access key in their console, then add it in
-      **Storage → Add target** (endpoint, region, bucket, key, secret).
+- [ ] **Primary language: English.** Saving this also sets the default voice to
+      the warm English voice. Keep **Hindi** ticked under languages so Hindi
+      posts stay available.
+- [ ] **Time zone:** `Asia/Singapore`.
+- [ ] **App URL:** `https://creator-engine-beta.vercel.app` (used for links and
+      for the sign-in redirects of the publishing connectors).
 
-Tip: an S3 target (R2/B2) is preferred for the final MP4 output.
+### Step 4 — AI provider keys (10 min)
 
----
+Where: the app → **AI Gateway**. Free keys: OpenRouter (openrouter.ai), NVIDIA
+NIM (build.nvidia.com), Groq (console.groq.com).
 
-## Phase 7 — App settings 🟥 ⏱️ 3 min
+- [ ] For each provider: open it → paste the API key → **Save**. Keys are stored
+      encrypted.
+- [ ] On each provider: **Sync models**, then **enable** the strong models.
+- [ ] Run migration `0019` once more (Step 2) so every agent gets its model list,
+      or adjust it by hand in **AI Gateway → Agent team**.
 
-Where: the app → **Settings** (`/settings`).
+More than one provider is what gives you fallback: when one is rate-limited, the
+next is used.
 
-- [ ] Set the **App URL** to your Vercel production URL (e.g.
-      `https://your-app.vercel.app`) so links and OAuth redirects work.
-- [ ] Confirm **primary language** (Hindi, already set), **timezone**, and languages.
+### Step 5 — Approve the Brand Constitution and pillars (5 min)
 
----
+Agents refuse to write until these are approved.
 
-## Phase 8 — GitHub Actions (background workers) 🟥 ⏱️ 10 min
+- [ ] **Brand Brain → Constitution** → review → **Approve**.
+- [ ] **Brand Brain → Content pillars** → review the two pillars (AI & automation,
+      NRI / Singapore life) and their shares → approve.
 
-Workflows already in the repo: **content-worker** (writes/queues posts),
-**video-renderer** (assembles MP4s), **publisher** (auto-publishing) and
-**evergreen-bank** (tops up the evergreen reserve twice a week). They all use the
-same two secrets.
+### Step 6 — Brand Kit (10 min)
 
-Where: GitHub repo → **Settings → Secrets and variables → Actions → Secrets** tab.
+- [ ] **Brand Brain → Media library** → upload your **logo** and a **transparent
+      watermark** (PNG).
+- [ ] **Brand Brain → Brand Kit** → choose them as *Display logo* and
+      *Watermark* → **Save Brand Kit**. Colours and fonts already default to your
+      brand (navy, cyan, white).
+- [ ] **Background music** (needs migration `0023`): press play on the six
+      built-in tracks, then choose **A suitable track for each post**, one fixed
+      track, or **None**. Nothing needs to be uploaded. The setting is *None*
+      until you change it.
 
-- [ ] `APP_URL` — your Vercel production URL (same as Phase 7).
-- [ ] `CRON_SECRET` — **the same value** you set in Vercel (Phase 2).
-- [ ] Make sure **Actions are enabled** for the repo (repo → **Actions** tab → enable
-      if prompted).
+### Step 7 — Storage (nothing to do to start)
 
-Check: repo → **Actions** → run **video-renderer** manually once (**Run workflow**)
-to confirm it’s green.
-
----
-
-## Phase 9 — Azure Speech for best voice quality 🟦 ⏱️ 15 min
-
-Voice already works free (Edge fallback). Do this only for top quality. The Free
-**F0** tier is free every month (no 12-month limit); a card is required to create
-the account (≈$1 refundable hold).
-
-- [ ] Create an Azure account (portal.azure.com) — needs a card for verification.
-- [ ] Create a **Speech** resource → **Pricing tier = Free F0** → Region
-      **Central India** (or nearest).
-- [ ] Copy **Key 1** and the **Region** short name (e.g. `centralindia`).
-- [ ] Add `AZURE_SPEECH_KEY` and `AZURE_SPEECH_REGION` in Vercel (Phase 2) → redeploy.
-- [ ] (optional) Set a **$0 budget alert** in Azure → Cost Management to be safe.
-
----
-
-## Phase 10 — Offline voice (Kokoro / Piper) 🟦 ⏱️ 5 min
-
-A fully offline voice that only engages if both Azure and Edge fail (a rare safety
-net). Off by default. **Kokoro** is preferred (better English); Piper is an
-alternative.
-
-Where: GitHub repo → **Settings → Secrets and variables → Actions → Variables** tab.
-
-- [ ] `ENABLE_KOKORO` = `true` (the English model downloads automatically).
-- [ ] (optional) `KOKORO_VOICE_EN` / `KOKORO_VOICE_HI` to choose voices
-      (defaults `af_heart` / `hf_alpha`).
-- [ ] (alternative) `ENABLE_PIPER` = `true` + optional `PIPER_HI_MODEL_URL` for a
-      Hindi Piper voice. If both are enabled, Kokoro is used.
+With no storage connected, voiceovers and videos are kept in the built-in
+Supabase bucket (about 1 GB free), which is enough to begin. To add room later,
+see Part C.
 
 ---
 
-## Phase 11 — AI images for media-less scenes 🟦 ⏱️ 10 min
+## Part B — First run: prove it works (15 min)
 
-When a scene has none of your clips/images, the renderer can generate a relevant
-image (Cloudflare Workers AI, free tier) instead of a plain caption card.
+These steps also exercise the parts that could not be tested outside your live
+system (see the list at the end).
 
-- [ ] Create a Cloudflare account (dash.cloudflare.com) — no card needed for Workers AI free tier.
-- [ ] Get your **Account ID** (dashboard right sidebar) and create an **API token**
-      with the **Workers AI** permission (My Profile → API Tokens → Create Token).
-- [ ] Add GitHub repo **secrets**: `CF_ACCOUNT_ID` and `CF_API_TOKEN`
-      (Settings → Secrets and variables → Actions → Secrets).
-- [ ] (optional) Variable `CF_IMAGE_MODEL` to change the model
-      (default `@cf/black-forest-labs/flux-1-schnell`).
+- [ ] **Read what the system already knows.** *Brand Brain → Writing playbook*
+      shows the hook formulas, structures, example posts and quality rules.
+      *Brand Brain → Evergreen bank* lists all 38 ready-made posts.
+- [ ] **Make a post without AI.** Evergreen bank → open any English short video →
+      **Use this post now**. It opens in Content, *Awaiting approval*, labelled
+      *Evergreen post · no AI*. Within a minute it should have a voiceover.
+- [ ] **Make the video.** GitHub → Actions → **video-renderer** → **Run
+      workflow**. After 3 to 5 minutes the post page shows the video. Check: the
+      voice plays to the very last word, captions are readable, your watermark is
+      in the corner, and the music (if chosen) sits quietly under the voice.
+- [ ] **Approve it**, set a date, then open **Schedule** and try **Download
+      kit**. This is the zero-cost publishing path: video, caption and hashtags
+      in one file.
+- [ ] **Make a post with AI.** Evergreen bank → **Write one more now** (takes a
+      few minutes). A new post in the bank proves the AI keys, the writer, the
+      reviewers and the quality checks all work.
+- [ ] **Plan a month.** Content → plan the month → approve an idea, and watch it
+      move through *In AI review* to *Awaiting approval* on its own.
 
-Without these, media-less scenes simply render as branded caption cards.
-
-## Phase 12 — Auto-publishing connectors 🟦 ⏱️ 30–60 min + review wait
-
-Optional. Lets approved posts auto-publish on their scheduled date. You can skip
-all of this and use the $0 path (Schedule → Download kit → post by hand).
-
-First: **run migration `0020_social_publishing.sql`** (Supabase SQL Editor).
-
-**YouTube** (free, but uploads are private until Google audits the project):
-- [ ] In Google Cloud Console, enable **YouTube Data API v3** on the same project
-      as your OAuth client; add scope `youtube.upload` to the consent screen.
-- [ ] Ensure `GOOGLE_CLIENT_ID` + `GOOGLE_CLIENT_SECRET` are in Vercel (same ones
-      Drive can use) and the redirect URI `https://<your-app>/api/social/youtube/callback`
-      is added to the OAuth client.
-- [ ] In the app → **Publishing** → **Connect YouTube**.
-
-**Facebook + Instagram** (needs a Meta app + App Review):
-- [ ] Create a Meta app (developers.facebook.com), add **Facebook Login**, and the
-      redirect URI `https://<your-app>/api/social/meta/callback`.
-- [ ] Add `META_APP_ID` + `META_APP_SECRET` in Vercel (optional `META_GRAPH_VERSION`).
-- [ ] Your Instagram must be a **Business/Creator** account linked to a Facebook **Page**.
-- [ ] Submit the app for **App Review** of `pages_manage_posts`,
-      `instagram_content_publish` (and related) — required before it works live.
-- [ ] In the app → **Publishing** → **Connect Facebook + Instagram**.
-
-**Turn on the publisher:**
-- [ ] The `publisher` workflow is already in the repo; it uses the same `APP_URL`
-      and `CRON_SECRET` secrets as the other workers (Phase 8). Make sure Actions
-      are enabled.
-
-Notes: **X (Twitter)** is not offered — its posting API requires a paid tier.
-**WhatsApp** posts via Meta cross-posting from Facebook/Instagram. For auto-publish,
-the video must be on Supabase or S3-compatible storage (a public URL) — not Drive/Box.
-
-## Phase 13 — Reconnect the Supabase connector (for Claude) 🟦 ⏱️ 2 min
-
-So I can run database tasks directly (e.g. curate agent routing precisely, inspect
-data) instead of sending you SQL files.
-
-- [ ] Reconnect the Supabase connector in this Claude session’s connectors.
+If something does not appear: check the bell (notifications) in the app, then
+the latest run under GitHub → Actions. A post that failed to render shows the
+reason on its own page.
 
 ---
 
-## Done — what runs automatically after this
+## Part C — Optional, any time
 
-1. The Campaign Strategist proposes next month’s campaigns on the 1st.
-2. You approve an idea → posts are written and reviewed in the background.
-3. Each post is voiced (free) → the renderer assembles a branded 9:16 MP4 within
-   ~20 minutes → you get a notification to review and approve.
+### Better voice: Azure Speech (15 min)
 
-Still to build (tell me when you want them): month scheduling + download-kit export
-(the $0 publishing path), AI image generation for media-less scenes (needs a
-Cloudflare token), and per-scene clip trimming/colour grading.
+Voice already works at no cost. Azure's free tier (F0) is higher quality and is
+free every month with no 12-month limit; a card is needed to open the account.
+
+- [ ] portal.azure.com → create a **Speech** resource → pricing tier **Free F0** →
+      region **Southeast Asia** or **Central India**.
+- [ ] Copy **Key 1** and the region's short name (for example `southeastasia`).
+- [ ] Vercel → Environment Variables → add `AZURE_SPEECH_KEY` and
+      `AZURE_SPEECH_REGION` → **Redeploy**.
+
+### Offline backup voice: Kokoro (5 min)
+
+Only used if both Azure and the free online voice fail.
+
+- [ ] GitHub → Settings → Secrets and variables → Actions → **Variables** tab →
+      `ENABLE_KOKORO` = `true`. (Alternative: `ENABLE_PIPER` = `true`.)
+
+### AI images for scenes without your media (10 min)
+
+Without this, such scenes are shown as branded caption cards.
+
+- [ ] dash.cloudflare.com → copy your **Account ID**; create an **API token** with
+      the **Workers AI** permission.
+- [ ] GitHub → repository **Secrets**: `CF_ACCOUNT_ID` and `CF_API_TOKEN`.
+
+### More storage (10 min)
+
+- [ ] Cloudflare R2 or Backblaze B2 (10 GB free each): create a bucket and an
+      access key, then add it in the app → **Storage → Add target**.
+
+### Auto-publishing (30–60 min, plus review time)
+
+You can skip this and publish by hand with **Schedule → Download kit**.
+
+**YouTube** — uploads stay private until Google has audited the project.
+
+- [ ] Google Cloud Console → enable **YouTube Data API v3** → create an OAuth
+      client (Web application) with the redirect address
+      `https://creator-engine-beta.vercel.app/api/social/youtube/callback`.
+- [ ] Vercel → add `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` → **Redeploy**.
+- [ ] App → **Publishing** → **Connect YouTube**.
+
+**Facebook and Instagram** — needs a Meta app and App Review.
+
+- [ ] developers.facebook.com → create an app → add **Facebook Login** with the
+      redirect address
+      `https://creator-engine-beta.vercel.app/api/social/meta/callback`.
+- [ ] Vercel → add `META_APP_ID` and `META_APP_SECRET` → **Redeploy**.
+- [ ] Your Instagram must be a **Business or Creator** account linked to a
+      Facebook **Page**.
+- [ ] Submit the app for **App Review** (`pages_manage_posts`,
+      `instagram_content_publish`).
+- [ ] App → **Publishing** → **Connect Facebook + Instagram**.
+
+Limits set by the platforms, not by this app: Facebook can post to **Pages**
+only, not personal profiles; **X (Twitter)** is not offered because posting
+needs a paid plan; WhatsApp is reached by cross-posting from Facebook or
+Instagram.
+
+### Let Claude manage the database directly (2 min)
+
+- [ ] Reconnect the **Supabase** connector in Claude. Migrations can then be
+      applied for you instead of being sent as files.
+
+---
+
+## What runs automatically once Part A is done
+
+| What | When (Singapore time) |
+| --- | --- |
+| Collects research from your feeds | Daily, 08:30 |
+| Writes and reviews the posts that are due | Daily, 10:00, plus every 15 minutes for the queue |
+| Proposes next month's campaigns | The 1st of each month, 11:00 |
+| Voices each written post | Straight after it is written |
+| Builds the videos | Three times an hour |
+| Publishes approved, scheduled posts (if connected) | Twice an hour |
+| Tops up the evergreen bank | Mondays and Thursdays, 13:17 |
+
+Your part: approve ideas, approve posts, and (without auto-publishing) post the
+downloaded kit.
+
+---
+
+## Not yet proven on your live system
+
+Everything is covered by automated tests and real FFmpeg renders, but these
+depend on outside services that could not be reached from the build
+environment. Part B checks the first three.
+
+- The free online voice running on Vercel.
+- The full write → voice → video chain against your database and storage.
+- The built-in music by ear: it is measured (loudness, clean looping, level
+  under the voice) but has not been listened to. Preview it before switching it
+  on.
+- Kokoro / Piper offline voice, Cloudflare image generation, and the YouTube
+  and Meta connectors — each needs your own account to test.

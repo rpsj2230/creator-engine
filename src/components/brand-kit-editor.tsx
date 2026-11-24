@@ -4,14 +4,42 @@ import { useState } from "react";
 import { saveBrandKit } from "@/app/brand-kit-actions";
 import { BRAND_FONTS, type BrandKit } from "@/lib/brand-kit/kit";
 import { watermarkCssPercent } from "@/lib/brand-kit/overlay";
+import { MUSIC_AUTO, MUSIC_NONE, MUSIC_TRACKS, musicUrl } from "@/lib/media/music";
 
 type ImageOption = { id: string; title: string };
 
 // Editor with a live 9:16 preview, so the owner can see the colours and
 // watermark placement before saving.
-export function BrandKitEditor({ kit, images, audio, canEdit }: { kit: BrandKit; images: ImageOption[]; audio: ImageOption[]; canEdit: boolean }) {
+export function BrandKitEditor({
+  kit,
+  images,
+  audio,
+  musicReady,
+  canEdit,
+}: {
+  kit: BrandKit;
+  images: ImageOption[];
+  audio: ImageOption[];
+  // False until migration 0023 adds the built-in music choice.
+  musicReady: boolean;
+  canEdit: boolean;
+}) {
   const [v, setV] = useState(kit);
   const set = <K extends keyof BrandKit>(key: K, value: BrandKit[K]) => setV((p) => ({ ...p, [key]: value }));
+
+  // One choice on screen, stored as a built-in preset or an uploaded asset.
+  const musicChoice = v.music_asset_id
+    ? `asset:${v.music_asset_id}`
+    : v.music_preset === MUSIC_NONE || v.music_preset === MUSIC_AUTO
+      ? v.music_preset
+      : `track:${v.music_preset}`;
+  const chooseMusic = (value: string) => {
+    if (value.startsWith("asset:")) {
+      setV((p) => ({ ...p, music_asset_id: value.slice(6), music_preset: MUSIC_NONE }));
+    } else {
+      setV((p) => ({ ...p, music_asset_id: null, music_preset: value.startsWith("track:") ? value.slice(6) : value }));
+    }
+  };
 
   const wmId = v.watermark_asset_id ?? v.logo_asset_id;
   const css = watermarkCssPercent(1, { position: v.watermark_position, scale: v.watermark_scale, margin: v.watermark_margin });
@@ -33,8 +61,61 @@ export function BrandKitEditor({ kit, images, audio, canEdit }: { kit: BrandKit;
 
           <section className="card space-y-4">
             <h2 className="font-semibold">Background music</h2>
-            <p className="hint">Optional. A royalty-free track from your media library, mixed quietly under the narration on every video. Leave as None for voice only.</p>
-            <Select label="Music track" name="music_asset_id" value={v.music_asset_id} onChange={(x) => set("music_asset_id", x)} images={audio} />
+            <p className="hint">
+              A quiet instrumental bed mixed under the narration of every video, at about one-eighth of the voice&apos;s level,
+              so a video does not feel empty between sentences. It fades in at the start and out at the end.{" "}
+              {MUSIC_TRACKS.length} original tracks are built in, so there is nothing to upload or license.
+            </p>
+            <div>
+              <label className="label" htmlFor="music_choice">Music</label>
+              <select id="music_choice" className="input" value={musicChoice} onChange={(e) => chooseMusic(e.target.value)}>
+                <option value={MUSIC_NONE}>None (voice only)</option>
+                <option value={MUSIC_AUTO}>A suitable track for each post (chosen by topic)</option>
+                <optgroup label="Always this built-in track">
+                  {MUSIC_TRACKS.map((t) => (
+                    <option key={t.key} value={`track:${t.key}`}>{t.title}</option>
+                  ))}
+                </optgroup>
+                {audio.length > 0 && (
+                  <optgroup label="Your uploaded audio">
+                    {audio.map((a) => (
+                      <option key={a.id} value={`asset:${a.id}`}>{a.title}</option>
+                    ))}
+                  </optgroup>
+                )}
+              </select>
+              <input type="hidden" name="music_preset" value={v.music_preset} />
+              <input type="hidden" name="music_asset_id" value={v.music_asset_id ?? ""} />
+              {!musicReady && (
+                <p className="hint mt-1 text-warn">
+                  To save a built-in choice, run migration <code>0023_brand_kit_music_preset.sql</code> in Supabase first. You can
+                  listen to the tracks below in the meantime.
+                </p>
+              )}
+            </div>
+            <div>
+              <p className="label">Listen before you choose</p>
+              <ul className="space-y-2">
+                {MUSIC_TRACKS.map((t) => (
+                  <li key={t.key} className="rounded-lg border border-border p-2">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="min-w-0">
+                        <p className="text-sm font-medium">
+                          {t.title}
+                          {v.music_preset === t.key && !v.music_asset_id && <span className="badge ml-2 border-accent text-accent">Selected</span>}
+                        </p>
+                        <p className="hint">{t.description}</p>
+                      </div>
+                      <audio controls preload="none" src={musicUrl(t.key)} className="h-9 w-full max-w-64" aria-label={`Preview ${t.title}`} />
+                    </div>
+                  </li>
+                ))}
+              </ul>
+              <p className="hint mt-2">
+                Previews play at full volume; in a video the track is much quieter, under the voice. To use your own music
+                instead, upload an audio file to the media library and it will appear in the list above.
+              </p>
+            </div>
           </section>
 
           <section className="card space-y-4">

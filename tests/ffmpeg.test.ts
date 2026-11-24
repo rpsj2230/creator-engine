@@ -108,10 +108,62 @@ describe("buildFfmpegArgs", () => {
       return a;
     })();
     const joined = graph.join(" ");
-    expect(joined).toContain("-stream_loop -1 -i /t/music.mp3");
+    // The bed loops, bounded to a few seconds past the video.
+    expect(joined).toMatch(/-stream_loop -1 -t [\d.]+ -i \/t\/music\.mp3/);
     const fc = graph[graph.indexOf("-filter_complex") + 1];
-    expect(fc).toContain("amix=inputs=2:duration=first:normalize=0[aout]");
+    expect(fc).toContain("amix=inputs=2:duration=longest:normalize=0[aout]");
     expect(fc).toContain(`volume=`);
+  });
+
+  it("mixes the music first and the voice second, so the narration's last words are never dropped", () => {
+    // amix throws away what its first input still has buffered when it ends,
+    // and loudnorm only releases its final ~3 s at the end: voice-first lost them.
+    const args = buildFfmpegArgs(baseSpec({ musicUrl: "m" }), files({ musicPath: "/t/music.mp3" }));
+    const fc = args[args.indexOf("-filter_complex") + 1];
+    expect(fc).toContain("[a2][a1]amix=");
+    expect(fc).not.toContain("[a1][a2]amix=");
+    expect(fc).not.toContain("duration=first");
+    const voice = fc.split(";").find((f) => f.endsWith("[a1]")) ?? "";
+    const music = fc.split(";").find((f) => f.endsWith("[a2]")) ?? "";
+    expect(voice).toContain("loudnorm=");
+    expect(music).toContain("volume=0.12");
+    // Both sides are brought to the same format before they meet.
+    for (const side of [voice, music]) expect(side).toContain("aresample=48000,aformat=sample_fmts=fltp:channel_layouts=stereo");
+  });
+
+  it("keeps the music input longer than the video, so the bed cannot run out early", () => {
+    const spec = baseSpec({ musicUrl: "m" });
+    const args = buildFfmpegArgs(spec, files({ musicPath: "/t/music.mp3" }));
+    const bound = Number(args[args.indexOf("/t/music.mp3") - 2]);
+    const total = spec.scenes.reduce((sum, sc) => sum + Math.max(1, sc.seconds), 0);
+    expect(args[args.indexOf("/t/music.mp3") - 3]).toBe("-t");
+    expect(bound).toBeGreaterThan(total + 1);
+  });
+
+  it("always encodes 48 kHz stereo audio, with or without music", () => {
+    for (const args of [buildFfmpegArgs(baseSpec(), files()), buildFfmpegArgs(baseSpec({ musicUrl: "m" }), files({ musicPath: "/t/music.mp3" }))]) {
+      expect(args[args.indexOf("-ar") + 1]).toBe("48000");
+      expect(args[args.indexOf("-ac") + 1]).toBe("2");
+    }
+  });
+
+  it("fades the music bed in at the start and out with the video", () => {
+    const args = buildFfmpegArgs(baseSpec({ musicUrl: "m" }), files({ musicPath: "/t/music.mp3" }));
+    const fc = args[args.indexOf("-filter_complex") + 1];
+    const music = fc.split(";").find((f) => f.includes("volume=0.12")) ?? "";
+    expect(music).toMatch(/afade=t=in:st=0:d=0\.800/);
+    const out = /afade=t=out:st=([\d.]+):d=([\d.]+)\[a2\]/.exec(music);
+    expect(out).not.toBeNull();
+    // The fade-out ends exactly where the video's own closing fade ends.
+    const videoFade = /fade=t=out:st=([\d.]+):d=([\d.]+)\[vfade\]/.exec(fc)!;
+    expect(Number(out![1]) + Number(out![2])).toBeCloseTo(Number(videoFade[1]) + Number(videoFade[2]), 2);
+  });
+
+  it("leaves the audio graph untouched when there is no music", () => {
+    const args = buildFfmpegArgs(baseSpec(), files());
+    const fc = args[args.indexOf("-filter_complex") + 1];
+    expect(fc).not.toContain("afade");
+    expect(fc).not.toContain("amix");
   });
 
   it("places the watermark per position", () => {

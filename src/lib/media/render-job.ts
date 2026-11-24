@@ -42,6 +42,9 @@ export type RenderJob = {
   audioAssetId: string;
   // Optional background-music asset, mixed low under the narration.
   musicAssetId: string | null;
+  // Or the key of a built-in track (public/music/<key>.mp3), used when no
+  // asset is set. Optional so a worker and server on different versions agree.
+  musicTrack?: string | null;
   watermark: { assetId: string; position: WatermarkPosition; opacity: number; scale: number; margin: number } | null;
   scenes: RenderJobScene[];
   output: RenderOutputTarget;

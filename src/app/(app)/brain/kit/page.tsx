@@ -3,7 +3,7 @@ import { BrainNav } from "@/components/brain-nav";
 import { BrandKitEditor } from "@/components/brand-kit-editor";
 import { Flash, type FlashParams } from "@/components/flash";
 import { getActiveBrand } from "@/lib/brand";
-import { tableReady } from "@/lib/guard";
+import { columnReady, tableReady } from "@/lib/guard";
 import { DEFAULT_KIT, type BrandKit } from "@/lib/brand-kit/kit";
 import { createClient } from "@/lib/supabase/server";
 
@@ -26,10 +26,11 @@ export default async function BrandKitPage({ searchParams }: { searchParams: Fla
     );
   }
 
-  const [kitR, imagesR, audioR] = await Promise.all([
+  const [kitR, imagesR, audioR, musicReady] = await Promise.all([
     supabase.from("brand_kits").select("*").eq("brand_id", brand.id).maybeSingle(),
     supabase.from("media_assets").select("id, title").eq("brand_id", brand.id).eq("kind", "image").order("created_at", { ascending: false }).limit(200),
     supabase.from("media_assets").select("id, title").eq("brand_id", brand.id).eq("kind", "audio").order("created_at", { ascending: false }).limit(200),
+    columnReady(supabase, "brand_kits", "music_preset"),
   ]);
   const kit: BrandKit = { brand_id: brand.id, ...DEFAULT_KIT, ...(kitR.data ?? {}) } as BrandKit;
   const images = (imagesR.data ?? []) as { id: string; title: string }[];
@@ -49,7 +50,7 @@ export default async function BrandKitPage({ searchParams }: { searchParams: Fla
           Upload your logo and cover to the <a href="/brain/media" className="text-accent">media library</a> first, then pick them here.
         </p>
       )}
-      <BrandKitEditor kit={kit} images={images} audio={audio} canEdit={brand.role === "owner"} />
+      <BrandKitEditor kit={kit} images={images} audio={audio} musicReady={musicReady} canEdit={brand.role === "owner"} />
     </div>
   );
 }

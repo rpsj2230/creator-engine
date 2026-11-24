@@ -120,6 +120,21 @@ async function downloadAsset(id: string, dest: string): Promise<void> {
   writeFileSync(dest, Buffer.from(await res.arrayBuffer()));
 }
 
+// Built-in music ships in the repository (public/music). The worker reads it
+// from its own checkout, and falls back to the deployed app's copy.
+const MUSIC_DIR = process.env.MUSIC_DIR || join(dirname(fileURLToPath(import.meta.url)), "..", "public", "music");
+
+async function builtInMusic(key: string, dir: string): Promise<string | null> {
+  if (!/^[a-z0-9-]{1,40}$/.test(key)) return null;
+  const local = join(MUSIC_DIR, `${key}.mp3`);
+  if (existsSync(local)) return local;
+  const res = await fetch(`${APP_URL}/music/${key}.mp3`);
+  if (!res.ok) throw new Error(`built-in track ${key}: HTTP ${res.status}`);
+  const dest = join(dir, "music.mp3");
+  writeFileSync(dest, Buffer.from(await res.arrayBuffer()));
+  return dest;
+}
+
 async function post(pathname: string, body: Record<string, unknown>): Promise<Response> {
   return fetch(`${APP_URL}${pathname}`, {
     method: "POST",
@@ -232,6 +247,14 @@ async function renderJob(job: RenderJob): Promise<void> {
       } catch (error) {
         console.error(`music download: ${error instanceof Error ? error.message : "failed"}`);
         musicPath = null; // a missing music bed must not fail the render
+      }
+    }
+    if (!musicPath && job.musicTrack) {
+      try {
+        musicPath = await builtInMusic(job.musicTrack, dir);
+      } catch (error) {
+        console.error(`built-in music: ${error instanceof Error ? error.message : "failed"}`);
+        musicPath = null;
       }
     }
 

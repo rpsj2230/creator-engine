@@ -3,6 +3,7 @@ import Link from "next/link";
 import { deleteEvergreen, writeEvergreenNow } from "@/app/evergreen-actions";
 import { BrainNav } from "@/components/brain-nav";
 import { Flash, type FlashParams } from "@/components/flash";
+import { LibraryBrowser, type LibraryRow } from "@/components/library-browser";
 import { getActiveBrand } from "@/lib/brand";
 import { TARGET_CAROUSELS, TARGET_VIDEOS } from "@/lib/content/evergreen";
 import { FORMAT_LABEL } from "@/lib/content/labels";
@@ -47,6 +48,21 @@ export default async function EvergreenPage({ searchParams }: { searchParams: Fl
     : [{ data: [] as Row[] }, { data: [] as { id: string; name: string }[] }];
 
   const posts = (rows ?? []) as Row[];
+  // Titles the brand already has, so library posts that were used are marked.
+  const { data: titleRows } = await supabase.from("content_items").select("title").eq("brand_id", brand.id).limit(2000);
+  const usedTitles = new Set((titleRows ?? []).map((t) => String(t.title).trim().toLowerCase()));
+  const library: LibraryRow[] = LIBRARY.map((p) => ({
+    key: p.key,
+    title: p.title,
+    category: p.category,
+    format: p.format,
+    language: p.language,
+    hook: p.hook,
+    script: p.script,
+    caption: p.caption,
+    hashtags: p.hashtags,
+    used: usedTitles.has(p.title.trim().toLowerCase()),
+  }));
   const pillarName = new Map((pillars ?? []).map((p) => [p.id, p.name]));
   const available = posts.filter((p) => p.used_content_id === null);
   const used = posts.filter((p) => p.used_content_id !== null);
@@ -83,6 +99,7 @@ export default async function EvergreenPage({ searchParams }: { searchParams: Fl
             <div className="card">
               <p className="text-2xl font-bold">{builtIn.english + builtIn.hindi}</p>
               <p className="hint">Built-in library (last resort): {builtIn.english} English, {builtIn.hindi} Hindi</p>
+              <a href="#library" className="mt-1 inline-block text-sm font-medium text-accent">See all {builtIn.english + builtIn.hindi} posts ↓</a>
             </div>
           </div>
 
@@ -143,6 +160,8 @@ export default async function EvergreenPage({ searchParams }: { searchParams: Fl
           )}
         </>
       )}
+
+      <LibraryBrowser posts={library} canUse={isOwner} />
     </div>
   );
 }

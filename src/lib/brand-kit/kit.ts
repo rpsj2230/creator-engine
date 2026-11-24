@@ -6,7 +6,10 @@ export type BrandKit = {
   watermark_asset_id: string | null;
   cover_asset_id: string | null;
   avatar_asset_id: string | null;
-  // Optional background-music track (an audio asset), mixed low under narration.
+  // Background music, mixed low under narration: "none", "auto" (a suitable
+  // built-in track per post) or the key of one built-in track.
+  music_preset: string;
+  // An uploaded audio asset to use instead; it takes priority over the preset.
   music_asset_id: string | null;
   primary_color: string;
   accent_color: string;
@@ -29,6 +32,7 @@ export const DEFAULT_KIT: Omit<BrandKit, "brand_id"> = {
   watermark_asset_id: null,
   cover_asset_id: null,
   avatar_asset_id: null,
+  music_preset: "none",
   music_asset_id: null,
   primary_color: "#38bdf8",
   accent_color: "#38bdf8",
