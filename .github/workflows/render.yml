@@ -25,15 +25,32 @@ jobs:
           cache: "npm"
       - name: Install dependencies
         run: npm ci
-      - name: Install FFmpeg and fonts
+      - name: Install FFmpeg
+        run: sudo apt-get update && sudo apt-get install -y ffmpeg fonts-dejavu-core
+      # Brand fonts for slide images, and Noto for Hindi. Strictly optional: the
+      # step has a hard time limit, never waits for input, and can never fail the
+      # job, so a slow mirror or a missing package cannot stop videos rendering.
+      - name: Install extra fonts (optional)
+        continue-on-error: true
+        timeout-minutes: 4
+        env:
+          DEBIAN_FRONTEND: noninteractive
+          NEEDRESTART_MODE: a
+          NEEDRESTART_SUSPEND: "1"
         run: |
-          sudo apt-get update && sudo apt-get install -y ffmpeg fonts-dejavu-core
-          # Brand fonts for slide images, and Noto for Hindi. Each is optional:
-          # a missing package must not stop videos from rendering.
-          for font in fonts-inter fonts-noto-core fonts-roboto fonts-lato fonts-open-sans fonts-montserrat; do
-            sudo apt-get install -y "$font" || echo "font package $font is not available; continuing"
-          done
-          fc-cache -f >/dev/null 2>&1 || true
+          install_fonts() {
+            echo "::group::fonts: $*"
+            sudo -E timeout -k 10 100 apt-get install -y --no-install-recommends \
+              -o Dpkg::Use-Pty=0 -o Acquire::http::Timeout=20 -o Acquire::Retries=1 "$@" < /dev/null \
+              || echo "could not install: $* (continuing without)"
+            echo "::endgroup::"
+          }
+          install_fonts fonts-noto-core fonts-inter
+          install_fonts fonts-roboto fonts-lato fonts-open-sans fonts-montserrat
+          # If a timed-out install left dpkg half-done, tidy it so later steps work.
+          sudo -E timeout -k 10 60 dpkg --configure -a < /dev/null || true
+          timeout 60 fc-cache -f > /dev/null 2>&1 || true
+          fc-list | grep -ci -E "NotoSansDevanagari|Inter" || true
       # Optional offline voice (Piper), used only when the online engines (Azure,
       # Edge) fail. Enable by setting repository variable ENABLE_PIPER=true. The
       # English voice downloads by default; set PIPER_HI_MODEL_URL for Hindi.
