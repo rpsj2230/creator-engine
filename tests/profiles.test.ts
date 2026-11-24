@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { distinctTopics, EMPTY_PROFILES, fitKeywords, fitProfiles, fitTo, hashtagWords, length, parseProfileReply, parseProfiles, PROFILE_FIELDS, profilePrompt, profilesEmpty, settleProfiles, templateProfiles, type ProfileFacts } from "@/lib/brand-kit/profiles";
+import { distinctTopics, EMPTY_PROFILES, fitKeywords, fitProfiles, fitTo, hashtagWords, length, parseProfileReply, parseProfiles, PROFILE_FIELDS, profilePrompt, profilesEmpty, settleProfiles, templateProfiles, unfoundedIn, type ProfileFacts } from "@/lib/brand-kit/profiles";
 
 const facts: ProfileFacts = {
   name: "The NRI Techie",
@@ -155,6 +155,38 @@ describe("a writer's draft of the texts", () => {
     expect(settled.fromWriter).toBe(2);
   });
 
+  it("refuses the inventions seen in a real draft", () => {
+    const bare: ProfileFacts = { ...facts, links: [], contactEmail: "", cadence: "" };
+    const field = (key: string) => PROFILE_FIELDS.find((f) => f.key === key)!;
+    // An email address made up from the handle.
+    expect(unfoundedIn("Subscribe for clear guidance.\nContact: thenritechie@gmail.com", field("youtube_description"), bare)).toContain("thenritechie@gmail.com");
+    // How often the brand posts, when that was never set.
+    expect(unfoundedIn("New videos every week. Subscribe.", field("youtube_description"), bare)).toContain("every week");
+    expect(unfoundedIn("Follow for weekly practical guides", field("instagram_bio"), bare)).toContain("weekly");
+    // Accounts on platforms the kit does not list.
+    expect(unfoundedIn("Also on Instagram, X, and Facebook @thenritechie", field("youtube_description"), bare)).toContain("Instagram");
+    expect(unfoundedIn("Also on YouTube and X @thenritechie.", field("linkedin_about"), bare)).toContain("YouTube");
+    expect(unfoundedIn("Honest notes. Find me on X.", field("instagram_bio"), bare)).toContain("on X");
+    // A web address that was not given.
+    expect(unfoundedIn("More at thenritechie.com", field("x_bio"), bare)).toContain("thenritechie.com");
+    // The same things are fine once the Brand Kit supplies them.
+    expect(unfoundedIn("New videos every week. Contact: hello@example.com. Also on Instagram: https://instagram.com/thenritechie", field("youtube_description"), facts)).toBe("");
+    // A field may always name its own platform, and plain words are untouched.
+    expect(unfoundedIn("Subscribe on YouTube for practical AI.", field("youtube_description"), bare)).toBe("");
+    expect(unfoundedIn("AI and automation made practical. Honest notes on NRI life and Singapore. @thenritechie", field("x_bio"), bare)).toBe("");
+    expect(unfoundedIn("Explained step by step, in plain words.", field("facebook_about"), bare)).toBe("");
+  });
+
+  it("says why a text was refused, and adds the brand's own note to the YouTube description", () => {
+    const own: ProfileFacts = { ...facts, links: [], contactEmail: "", cadence: "", disclaimer: "Views are my own. Nothing here is financial advice." };
+    const kit = templateProfiles(own);
+    const settled = settleProfiles({ youtube_description: "Practical AI and honest notes on life abroad.\n\nSubscribe so you do not miss the next one.", instagram_bio: "Follow for weekly guides" }, kit, own);
+    expect(settled.texts.youtube_description).toContain("Subscribe so you do not miss the next one.\n\nViews are my own.");
+    expect(settled.texts.instagram_bio).toBe(kit.instagram_bio);
+    expect(settled.refused).toEqual(["Instagram bio: it says “weekly”, and how often you post is not set"]);
+    expect(settled.fromWriter).toBe(1);
+  });
+
   it("allows a claim the brand itself makes", () => {
     const own = { ...facts, mission: "Fifteen years in tech, 12 years abroad: practical AI for Indians overseas" };
     const settled = settleProfiles({ x_bio: "12 years abroad. Practical AI for Indians overseas, tested first." }, templateProfiles(own), own);
@@ -162,6 +194,6 @@ describe("a writer's draft of the texts", () => {
   });
 
   it("falls back completely when there is no draft", () => {
-    expect(settleProfiles(null, template, facts)).toEqual({ texts: template, fromWriter: 0 });
+    expect(settleProfiles(null, template, facts)).toEqual({ texts: template, fromWriter: 0, refused: [] });
   });
 });

@@ -241,13 +241,19 @@ export function profilePrompt(facts: ProfileFacts, brandVoice = ""): string {
     facts.cadence ? `- How often it posts: ${facts.cadence}` : "",
     facts.links.length ? `- Where else it is: ${facts.links.map((l) => `${l.label} ${l.url}`).join("; ")}` : "",
     facts.contactEmail ? `- Contact: ${facts.contactEmail}` : "",
+    facts.disclaimer ? `- Its own note to readers: ${facts.disclaimer}` : "",
     brandVoice ? `\n${brandVoice}` : "",
     "",
     "Rules:",
     "- Never state anything that is not given above: no follower counts, awards, years of experience, employers, results or promises of income.",
+    "- An email address or a web address may appear only if it is given above, copied exactly. Never make one up from the name or the handle.",
+    `- Name another platform (YouTube, Instagram, Facebook, X, LinkedIn and so on) only if it is listed under “Where else it is”${facts.links.length ? "" : ", and none is listed, so name none"}.`,
+    facts.cadence ? "- How often it posts may be said only as given above." : "- How often it posts is not given, so do not say “every week”, “weekly”, “daily” or anything like it.",
+    "- Mention only the topics listed above; do not add topics of your own.",
+    "- If the brand's own words above say “I” or “my”, write as that one person (I, my), not “we”.",
     "- Plain words, active voice, no clichés (“passionate”, “unlock”, “journey”, “game-changer”), no hashtags except where a field asks for keywords, at most one emoji in a field and none in LinkedIn or the keywords.",
     "- Stay within each field's character limit: shorter is better than cut off.",
-    "- The YouTube description: the promise in the first two lines, then what the channel covers as a short list, then how often it posts and a request to subscribe, then the other places and the contact, each on its own line, if given.",
+    "- The YouTube description: the promise in the first two lines, then what the channel covers as a short list, then a request to subscribe (with how often it posts only if that is given), then the other places and the contact, each on its own line, only if given.",
     "- The YouTube keywords: 10 to 20 search phrases separated by commas, the brand name first.",
     "- The Instagram bio: up to three short lines separated by line breaks.",
     "",
@@ -282,25 +288,84 @@ export function parseProfileReply(text: string): Partial<ProfileTexts> | null {
 // Claims a profile must not make unless the brand gave them: numbers of
 // followers or clients, awards, guarantees.
 const UNFOUNDED = /\b\d[\d,.]*\s*(k|m|million|thousand|lakh|crore)?\+?\s*(followers|subscribers|clients|students|customers|views)\b|\b(award[- ]winning|best[- ]selling|guaranteed?|#1|number one|world[- ]class)\b|\b\d+\+?\s*years?\b/i;
+const FREQUENCY = /\b(every|each)\s+(day|week|weekday|month|monday|tuesday|wednesday|thursday|friday|saturday|sunday)\b|\b(daily|weekly|fortnightly|monthly|twice a week|\d+\s*(x|times)\s*(a|per)\s*(day|week|month))\b/i;
+const EMAIL = /[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi;
+const URL = /\b(?:https?:\/\/|www\.)[^\s)]+|\b[a-z0-9-]+\.(?:com|in|sg|io|co|net|org|me|tv|app)\b(?:\/[^\s)]*)?/gi;
+const PLATFORMS: [RegExp, string][] = [
+  [/\byoutube\b/i, "YouTube"],
+  [/\binstagram\b|\binsta\b/i, "Instagram"],
+  [/\bfacebook\b/i, "Facebook"],
+  [/\blinkedin\b/i, "LinkedIn"],
+  [/\btwitter\b|(?<![A-Za-z])X(?![A-Za-z])(?=[\s,.@]|$)/, "X"],
+  [/\bwhatsapp\b/i, "WhatsApp"],
+  [/\btiktok\b/i, "TikTok"],
+  [/\bthreads\b/i, "Threads"],
+  [/\btelegram\b/i, "Telegram"],
+];
+
+// Why a drafted text cannot be used, or "" when it can. A profile is the one
+// place a wrong address or an invented claim does lasting harm, so anything
+// the Brand Kit did not supply is refused: an email or web address, another
+// platform, how often the brand posts, numbers and awards.
+export function unfoundedIn(value: string, field: ProfileField, facts: ProfileFacts): string {
+  const known = `${facts.tagline} ${facts.mission} ${facts.audience} ${facts.cadence}`.toLowerCase();
+  const claim = UNFOUNDED.exec(value);
+  if (claim && !known.includes(claim[0].toLowerCase())) return `it claims “${claim[0]}”, which the Brand Kit does not say`;
+
+  const emails = value.match(EMAIL) ?? [];
+  const givenEmail = facts.contactEmail.trim().toLowerCase();
+  const strange = emails.find((email) => email.toLowerCase() !== givenEmail);
+  if (strange) return `it gives the address ${strange}, which is not the contact in the Brand Kit`;
+
+  const given = facts.links.map((link) => link.url.toLowerCase().replace(/^https?:\/\/(www\.)?/, "").replace(/\/+$/, ""));
+  for (const found of value.replace(EMAIL, " ").match(URL) ?? []) {
+    const bare = found.toLowerCase().replace(/^https?:\/\/(www\.)?/, "").replace(/^www\./, "").replace(/[.,;]+$/, "").replace(/\/+$/, "");
+    if (!given.some((url) => url === bare || url.startsWith(`${bare}/`) || bare.startsWith(`${url}/`))) return `it gives the web address ${found}, which is not in the Brand Kit`;
+  }
+
+  // Another platform may be named only if the kit lists the brand there. A
+  // field may always name its own platform.
+  const listed = new Set(facts.links.map((link) => link.label.toLowerCase()));
+  const own = field.channel.toLowerCase();
+  for (const [pattern, name] of PLATFORMS) {
+    if (!pattern.test(value)) continue;
+    if (own.includes(name.toLowerCase()) || listed.has(name.toLowerCase())) continue;
+    return `it says the brand is on ${name}, which the Brand Kit does not list`;
+  }
+
+  const often = FREQUENCY.exec(value);
+  if (often && !facts.cadence.toLowerCase().includes(often[0].toLowerCase())) return `it says “${often[0]}”, and how often you post is not set`;
+  return "";
+}
 
 // Makes a draft safe to use. Each field is kept only if it is present, within
-// reach of its limit and makes no claim the brand did not give; a field that
-// fails is taken from the texts assembled from the Brand Kit.
-export function settleProfiles(draft: Partial<ProfileTexts> | null, template: ProfileTexts, facts: ProfileFacts): { texts: ProfileTexts; fromWriter: number } {
-  const known = `${facts.tagline} ${facts.mission} ${facts.audience} ${facts.cadence}`;
+// reach of its limit and says nothing the brand did not give; a field that
+// fails is taken from the texts assembled from the Brand Kit, and the reason
+// is reported. The brand's own note to readers is added to the YouTube
+// description when the writer left it out and there is room.
+export function settleProfiles(draft: Partial<ProfileTexts> | null, template: ProfileTexts, facts: ProfileFacts): { texts: ProfileTexts; fromWriter: number; refused: string[] } {
   const texts = { ...template };
+  const refused: string[] = [];
   let fromWriter = 0;
   for (const field of PROFILE_FIELDS) {
     const value = draft?.[field.key];
     if (typeof value !== "string" || !value.trim()) continue;
-    const claim = UNFOUNDED.exec(value);
-    if (claim && !known.toLowerCase().includes(claim[0].toLowerCase())) continue;
+    const why = unfoundedIn(value, field, facts);
+    if (why) {
+      refused.push(`${field.channel} ${field.label.toLowerCase()}: ${why}`);
+      continue;
+    }
     // A draft far over its limit was not written for this field.
-    if (length(value) > field.limit * 1.6) continue;
-    const fitted = field.key === "youtube_keywords" ? fitKeywords(value, field.limit) : fitTo(value, field.limit);
+    if (length(value) > field.limit * 1.6) {
+      refused.push(`${field.channel} ${field.label.toLowerCase()}: it was far too long`);
+      continue;
+    }
+    let fitted = field.key === "youtube_keywords" ? fitKeywords(value, field.limit) : fitTo(value, field.limit);
     if (length(fitted) < Math.min(20, field.limit / 4)) continue;
+    const note = facts.disclaimer.trim();
+    if (field.key === "youtube_description" && note && !fitted.toLowerCase().includes(note.toLowerCase().slice(0, 30)) && length(`${fitted}\n\n${note}`) <= field.limit) fitted = `${fitted}\n\n${note}`;
     texts[field.key] = fitted;
     fromWriter += 1;
   }
-  return { texts, fromWriter };
+  return { texts, fromWriter, refused };
 }

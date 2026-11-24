@@ -53,7 +53,9 @@ export async function profileFacts(db: SupabaseClient, admin: SupabaseClient, br
     tagline: covers.line || (k.tagline ?? "").trim() || cover.line,
     mission: identity.mission,
     audience: identity.audience,
-    topics: distinctTopics([...cover.topics, ...ordered.map((name) => name.replace(/\s*[(:–—|].*$/, "").trim())], 4),
+    // Up to eight, so the writer has the brand's real subjects to choose from
+    // and no reason to add its own; the assembled texts list the first four.
+    topics: distinctTopics([...cover.topics, ...ordered.map((name) => name.replace(/\s*[(:–—|].*$/, "").trim())], 8),
     handle: cover.handle,
     hashtags: identity.brandHashtags,
     links,
@@ -87,7 +89,8 @@ export async function draftProfiles(db: SupabaseClient, admin: SupabaseClient, b
     const settled = settleProfiles(parseProfileReply(result.text), template, facts);
     if (settled.fromWriter === 0) return { texts: template, by: "kit", model: null, fromWriter: 0, note: "The writer's reply could not be used, so the texts were assembled from your Brand Kit." };
     const total = Object.keys(EMPTY_PROFILES).length;
-    return { texts: settled.texts, by: "writer", model: result.model, fromWriter: settled.fromWriter, note: settled.fromWriter < total ? `${settled.fromWriter} of ${total} texts are the writer's; the others did not pass the checks and were assembled from your Brand Kit.` : "" };
+    const why = settled.refused.length > 0 ? ` Refused: ${settled.refused.slice(0, 4).join("; ")}${settled.refused.length > 4 ? "; and others" : ""}.` : "";
+    return { texts: settled.texts, by: "writer", model: result.model, fromWriter: settled.fromWriter, note: settled.fromWriter < total ? `${settled.fromWriter} of ${total} texts are the writer's; the others did not pass the checks and were assembled from your Brand Kit.${why}` : "" };
   } catch (error) {
     return { texts: template, by: "kit", model: null, fromWriter: 0, note: `The writer could not be asked (${error instanceof Error ? error.message.slice(0, 120) : "unknown error"}), so the texts were assembled from your Brand Kit.` };
   }
