@@ -5,7 +5,7 @@ import { tableReady } from "@/lib/guard";
 import { isRetryable, produceContent, type RunAgent } from "./produce";
 import { bankLanguage, evergreenBrief, parseTopics, pickTopic, topicPrompt, topUpPlan, type AvailableRef, type PillarRef } from "./evergreen";
 import { bestExamples, type PastPost } from "./lessons";
-import { LIBRARY } from "./library";
+import { loadPlaybook } from "./playbook-load";
 
 export type TopUpResult = { written: string[]; stopped: string | null };
 
@@ -44,7 +44,8 @@ export async function topUpEvergreen(brandId: string, ownerId: string, opts: { m
   if (plan.length === 0) return { written: [], stopped: null }; // every pillar has its reserve
 
   // Never repeat a topic the brand already has, in the bank, the calendar or the built-in library.
-  const existing = [...bank.map((b) => b.title), ...(contentTitles ?? []).map((c) => String(c.title)), ...LIBRARY.map((p) => p.title)];
+  const playbook = await loadPlaybook(admin, brandId);
+  const existing = [...bank.map((b) => b.title), ...(contentTitles ?? []).map((c) => String(c.title)), ...playbook.library.map((p) => p.title)];
   const examples = bestExamples((approved ?? []) as PastPost[]);
   const run: RunAgent = (request) => runAgent({ brandId, ownerId, ...request });
 
@@ -65,7 +66,7 @@ export async function topUpEvergreen(brandId: string, ownerId: string, opts: { m
     existing.push(topic);
 
     const result = await produceContent(
-      evergreenBrief({ title: topic, pillarName: slot.pillar.name, format: slot.format, language, styleExamples: examples.length > 0 ? examples : undefined }),
+      evergreenBrief({ title: topic, pillarName: slot.pillar.name, format: slot.format, language, styleExamples: examples.length > 0 ? examples : undefined, playbook }),
       run,
     );
     if (!result.ok) {

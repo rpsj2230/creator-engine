@@ -225,12 +225,13 @@ const isHindi = (language: string) => /hindi|[ऀ-ॿ]/i.test(language);
 
 // The best seeded examples for a post: same language first, then the closest
 // category and format. Deterministic, so results are stable and testable.
-export function exemplarsFor(pillarName: string, format: string, language: string, count = 2): Exemplar[] {
+// `pool` is the brand's own set of examples when it has edited them.
+export function exemplarsFor(pillarName: string, format: string, language: string, count = 2, pool: Exemplar[] = EXEMPLARS): Exemplar[] {
   const category = categoryFor(pillarName);
   const lang = isHindi(language) ? "Hindi" : "English";
   const score = (e: Exemplar) =>
     (e.language === lang ? 8 : 0) + (e.category === category ? 4 : 0) + (e.format === format ? 2 : 0);
-  return [...EXEMPLARS]
+  return [...pool]
     .map((e, i) => ({ e, i, s: score(e) }))
     .sort((a, b) => b.s - a.s || a.i - b.i)
     .slice(0, Math.max(0, count))
@@ -250,18 +251,27 @@ function hash(text: string): number {
 }
 
 // A few hook formulas for a topic — rotated by topic so posts do not all open alike.
-export function hookFormulasFor(seed: string, count = 4): { key: string; pattern: string; example: string }[] {
-  const start = hash(seed) % HOOK_FORMULAS.length;
-  return Array.from({ length: Math.min(count, HOOK_FORMULAS.length) }, (_, i) => HOOK_FORMULAS[(start + i) % HOOK_FORMULAS.length]);
+export function hookFormulasFor(seed: string, count = 4, pool: { key: string; pattern: string; example: string }[] = HOOK_FORMULAS): { key: string; pattern: string; example: string }[] {
+  if (pool.length === 0) return [];
+  const start = hash(seed) % pool.length;
+  return Array.from({ length: Math.min(count, pool.length) }, (_, i) => pool[(start + i) % pool.length]);
 }
 
-// The structure and hook guidance added to every brief.
-export function scaffoldText(format: string, seed: string): string {
-  const beats = STRUCTURES[format] ?? STRUCTURES.short_video;
-  const hooks = hookFormulasFor(seed);
+// The structure and hook guidance added to every brief. `playbook` carries the
+// brand's own hook formulas and structures when it has edited them.
+export function scaffoldText(
+  format: string,
+  seed: string,
+  playbook?: { hooks?: { key: string; pattern: string; example: string }[]; structures?: Record<string, string[]> },
+): string {
+  const own = playbook?.structures?.[format];
+  const beats = own && own.length > 0 ? own : (STRUCTURES[format] ?? STRUCTURES.short_video);
+  const hooks = hookFormulasFor(seed, 4, playbook?.hooks ?? HOOK_FORMULAS);
+  const structure = `Proven structure to follow:\n${beats.map((b, i) => `${i + 1}. ${b}`).join("\n")}`;
+  if (hooks.length === 0) return structure;
   return (
-    `Proven structure to follow:\n${beats.map((b, i) => `${i + 1}. ${b}`).join("\n")}\n\n` +
-    `Hook formulas that work (adapt one; do not copy the example):\n${hooks.map((h) => `- ${h.pattern} (e.g. "${h.example}")`).join("\n")}`
+    `${structure}\n\n` +
+    `Hook formulas that work (adapt one; do not copy the example):\n${hooks.map((h) => `- ${h.pattern}${h.example ? ` (e.g. "${h.example}")` : ""}`).join("\n")}`
   );
 }
 

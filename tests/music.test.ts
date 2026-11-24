@@ -1,7 +1,7 @@
 import { existsSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
-import { isMusicPreset, MUSIC_AUTO, MUSIC_NONE, MUSIC_TRACKS, musicUrl, pickMusic } from "@/lib/media/music";
+import { isMusicPreset, MUSIC_AUTO, MUSIC_NONE, MUSIC_TRACKS, musicScores, musicUrl, pickMusic, resolveMusic } from "@/lib/media/music";
 import { addNote, balance, createBuffer, echo, hz, peak, reverb, rng } from "../scripts/music/synth";
 import { COMPOSITIONS } from "../scripts/music/tracks";
 
@@ -62,6 +62,49 @@ describe("pickMusic", () => {
       expect(ai.suits).toContain("ai");
       expect(nri.suits).toContain("nri");
     }
+  });
+});
+
+describe("automatic choice from the post's own words", () => {
+  it("picks the track whose mood the words point to", () => {
+    expect(pickMusic(MUSIC_AUTO, "p1", "ai", "The biggest mistake and the hidden risk: a warning about privacy and security.")).toBe("deep-think");
+    expect(pickMusic(MUSIC_AUTO, "p1", "ai", "Automate your workflow: an AI agent, a prompt and the right tools for productivity.")).toBe("soft-pulse");
+    expect(pickMusic(MUSIC_AUTO, "p1", "nri", "Diwali away from home: calling your parents and family in India.")).toBe("homeward");
+  });
+  it("is the same for every post id when the words are clear", () => {
+    const text = "A warning: this mistake is a serious security risk.";
+    expect(new Set(Array.from({ length: 30 }, (_, i) => pickMusic(MUSIC_AUTO, `post-${i}`, "ai", text)))).toEqual(new Set(["deep-think"]));
+  });
+  it("never leaves the tracks that suit the topic, whatever the words say", () => {
+    // "homeward" does not suit an AI-pillar post, even if the script mentions family.
+    const picked = pickMusic(MUSIC_AUTO, "p", "ai", "family home parents india festival diwali");
+    expect(MUSIC_TRACKS.find((t) => t.key === picked)!.suits).toContain("ai");
+  });
+  it("rotates by post when the words say nothing, such as a Hindi script", () => {
+    const hindi = "विदेश में रहकर भी परिवार से जुड़े रहना मुश्किल नहीं है।";
+    expect(Math.max(...Object.values(musicScores(hindi)))).toBe(0);
+    const picked = new Set(Array.from({ length: 60 }, (_, i) => pickMusic(MUSIC_AUTO, `post-${i}`, "nri", hindi)));
+    expect(picked.size).toBeGreaterThanOrEqual(2);
+  });
+});
+
+describe("resolveMusic", () => {
+  const base = { seed: "post-1", category: "ai" as const, text: "" };
+  it("follows the Brand Kit when the post has no choice of its own", () => {
+    expect(resolveMusic({ ...base, kitPreset: "calm-focus" })).toEqual({ assetId: null, track: "calm-focus" });
+    expect(resolveMusic({ ...base, kitPreset: "none" })).toEqual({ assetId: null, track: null });
+    expect(resolveMusic({ ...base })).toEqual({ assetId: null, track: null });
+  });
+  it("prefers the kit's uploaded track over its built-in choice", () => {
+    expect(resolveMusic({ ...base, kitPreset: "calm-focus", kitAssetId: "asset-1" })).toEqual({ assetId: "asset-1", track: null });
+  });
+  it("lets a choice on the post override everything in the kit", () => {
+    expect(resolveMusic({ ...base, postPreset: "none", kitPreset: "auto", kitAssetId: "asset-1" })).toEqual({ assetId: null, track: null });
+    expect(resolveMusic({ ...base, postPreset: "deep-think", kitAssetId: "asset-1" })).toEqual({ assetId: null, track: "deep-think" });
+    expect(resolveMusic({ ...base, postPreset: "auto", kitPreset: "none" }).track).not.toBeNull();
+  });
+  it("ignores a post value it does not recognise and falls back to the kit", () => {
+    expect(resolveMusic({ ...base, postPreset: "../etc", kitPreset: "soft-pulse" })).toEqual({ assetId: null, track: "soft-pulse" });
   });
 });
 

@@ -4,7 +4,8 @@ import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { getActiveBrand, getUser } from "@/lib/brand";
 import { lintDraft } from "@/lib/content/lint";
-import { LIBRARY } from "@/lib/content/library";
+import { loadPlaybook } from "@/lib/content/playbook-load";
+import { attachMatchingMedia } from "@/lib/content/media-attach";
 import { categoryFor } from "@/lib/content/templates";
 import { adminConfigured, createAdminClient } from "@/lib/supabase/admin";
 import { createClient } from "@/lib/supabase/server";
@@ -43,11 +44,12 @@ export async function deleteEvergreen(formData: FormData) {
 export async function draftFromLibrary(formData: FormData) {
   const brand = await getActiveBrand();
   if (brand.role !== "owner") go("error", "Only the brand owner can do this.");
-  const post = LIBRARY.find((p) => p.key === String(formData.get("key") ?? ""));
-  if (!post) go("error", "That library post no longer exists.");
-  const picked = post!;
   const user = await getUser();
   const supabase = await createClient();
+  // The post as this brand has it: the owner's edit if there is one.
+  const post = (await loadPlaybook(supabase, brand.id)).library.find((p) => p.key === String(formData.get("key") ?? ""));
+  if (!post) go("error", "That library post is switched off or no longer exists.");
+  const picked = post!;
 
   const { data: existing } = await supabase.from("content_items").select("id").eq("brand_id", brand.id).eq("title", picked.title).limit(1);
   if (existing?.[0]) redirect(`/content/${existing[0].id}?notice=${encodeURIComponent("This library post is already in your content.")}`);
@@ -73,7 +75,7 @@ export async function draftFromLibrary(formData: FormData) {
     status: "ready_for_approval",
     quality_score: lint.score,
     quality_blocked: false,
-    quality_summary: "A post from the built-in evergreen library. No AI model was used.",
+    quality_summary: "A ready-made post from the evergreen library. No AI model was used.",
     written_by: "library",
     created_by: user.id,
   };
@@ -98,6 +100,9 @@ export async function draftFromLibrary(formData: FormData) {
     note: "From the built-in evergreen library (no AI used)",
     created_by: user.id,
   });
+
+  // Give the video real visuals: the owner's own media that fits this post.
+  await attachMatchingMedia(supabase, { contentId, brandId: brand.id, post: { title: picked.title, hook: picked.hook, script: picked.script, hashtags: picked.hashtags, category: picked.category } });
 
   // The review record and the voiceover are written by the server role, so they
   // are added only when the secret key is configured. Both are best effort.

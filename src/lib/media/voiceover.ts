@@ -1,7 +1,7 @@
 import "server-only";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { uploadGenerated } from "@/lib/storage";
-import { planScenes, totalSeconds } from "./scenes";
+import { planScenes, spokenScript, totalSeconds } from "./scenes";
 import { buildSsml, voiceFor } from "./ssml";
 import { engineLabel, synthesizeSpeech, voiceAvailable, type TtsEngine } from "./tts";
 
@@ -31,7 +31,9 @@ export async function generateVoiceover(contentId: string, ownerId: string): Pro
 
   await admin.from("content_items").update({ render_status: "voicing", render_error: null }).eq("id", contentId);
   const { locale, voice } = voiceFor(item.language, kit);
-  const ssml = buildSsml(item.script, { locale, voice, rate: kit.voice_rate });
+  // What is read aloud (a carousel's slide separators are not words).
+  const spoken = spokenScript(item.script);
+  const ssml = buildSsml(spoken, { locale, voice, rate: kit.voice_rate });
 
   let audio: ArrayBuffer;
   let engine: TtsEngine;
@@ -45,7 +47,7 @@ export async function generateVoiceover(contentId: string, ownerId: string): Pro
     return { ok: false, error: message };
   }
 
-  const scenes = planScenes(item.script);
+  const scenes = planScenes(spoken);
   const seconds = totalSeconds(scenes);
   let assetId: string;
   try {

@@ -71,3 +71,54 @@ describe("render spec", () => {
     expect(buildRenderSpec({ frame: { width: 1080, height: 1920 }, kit, audioUrl: "a", watermarkUrl: null, scenes: [] }).watermark).toBeNull();
   });
 });
+
+import { spokenScript } from "@/lib/media/scenes";
+import { LIBRARY } from "@/lib/content/library";
+
+describe("sentences in real scripts", () => {
+  it("splits Hindi at the Hindi full stop", () => {
+    expect(splitSentences("विदेश में रहना मुश्किल नहीं है। बस कुछ आदतें चाहिए। आप क्या करते हैं?")).toEqual(["विदेश में रहना मुश्किल नहीं है।", "बस कुछ आदतें चाहिए।", "आप क्या करते हैं?"]);
+  });
+  it("does not split inside a decimal or after a list number", () => {
+    expect(splitSentences("It takes 2.5 seconds. Try version 3.0 today.")).toEqual(["It takes 2.5 seconds.", "Try version 3.0 today."]);
+    expect(splitSentences("1. Open a bank account. 2. Sort your housing.")).toEqual(["1. Open a bank account.", "2. Sort your housing."]);
+  });
+  it("still ends a sentence at a number that closes it", () => {
+    expect(splitSentences("I moved in 2019. It was hard.")).toEqual(["I moved in 2019.", "It was hard."]);
+  });
+  it("keeps the Hindi full stop out of the on-screen caption", () => {
+    expect(toCaption("बस कुछ आदतें चाहिए।")).toBe("बस कुछ आदतें चाहिए");
+  });
+});
+
+describe("spokenScript", () => {
+  it("leaves an ordinary script exactly as written", () => {
+    const script = "Stop asking AI questions. Start giving it a brief.";
+    expect(spokenScript(script)).toBe(script);
+  });
+  it("drops carousel slide separators and closes each line as a sentence", () => {
+    const spoken = spokenScript("Three reads this week\n---\n1. A guide to renting\nShort and practical.\n---\nWhich one first?");
+    expect(spoken).toBe("Three reads this week. 1. A guide to renting. Short and practical. Which one first?");
+    expect(spoken).not.toContain("---");
+  });
+  it("closes Hindi slides with the Hindi full stop", () => {
+    expect(spokenScript("पहली आदत\n---\nसमय तय कीजिए")).toBe("पहली आदत। समय तय कीजिए।");
+  });
+});
+
+describe("every ready-made post makes a sensible video", () => {
+  it.each(LIBRARY.map((p) => [p.key, p] as const))("%s", (_key, post) => {
+    const scenes = planScenes(spokenScript(post.script));
+    // Enough scenes to keep the picture moving (an image post is only a few
+    // lines), none too long, nothing unspoken on screen.
+    expect(scenes.length).toBeGreaterThanOrEqual(post.format === "image" ? 2 : 4);
+    for (const scene of scenes) {
+      expect(scene.seconds).toBeLessThanOrEqual(12);
+      expect(scene.caption).not.toContain("---");
+      expect(scene.caption.trim().length).toBeGreaterThan(0);
+    }
+    const total = totalSeconds(scenes);
+    expect(total).toBeGreaterThan(post.format === "image" ? 4 : 8);
+    expect(total).toBeLessThan(120);
+  });
+});

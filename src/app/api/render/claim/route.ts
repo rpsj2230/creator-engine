@@ -4,7 +4,7 @@ import { adminConfigured, createAdminClient } from "@/lib/supabase/admin";
 import { prepareGeneratedUpload } from "@/lib/storage";
 import { FRAME_SIZES, type WatermarkPosition } from "@/lib/brand-kit/overlay";
 import type { RenderJob } from "@/lib/media/render-job";
-import { pickMusic } from "@/lib/media/music";
+import { resolveMusic } from "@/lib/media/music";
 import { categoryFor } from "@/lib/content/templates";
 
 export const maxDuration = 60;
@@ -22,7 +22,7 @@ export async function POST(request: NextRequest) {
 
   const { data: candidate } = await admin
     .from("content_items")
-    .select("id, brand_id, pillar_id, title, voiceover_asset_id, scene_plan")
+    .select("id, brand_id, pillar_id, title, hook, script, voiceover_asset_id, scene_plan")
     .eq("render_status", "voiced")
     .not("voiceover_asset_id", "is", null)
     .order("updated_at", { ascending: true })
@@ -67,19 +67,26 @@ export async function POST(request: NextRequest) {
     })
     .filter((m): m is { id: string; kind: "image" | "video" } => m !== null);
 
-  // Background music: an uploaded track wins; otherwise the kit's built-in
-  // choice, where "auto" picks a track that suits the post's pillar.
-  const musicAssetId = (kit?.music_asset_id as string | null) ?? null;
-  let musicTrack: string | null = null;
-  const preset = typeof kit?.music_preset === "string" ? kit.music_preset : null;
-  if (!musicAssetId && preset && preset !== "none") {
-    let pillarName = "";
-    if (preset === "auto" && candidate.pillar_id) {
-      const { data: pillar } = await admin.from("content_pillars").select("name").eq("id", candidate.pillar_id).maybeSingle();
-      pillarName = typeof pillar?.name === "string" ? pillar.name : "";
-    }
-    musicTrack = pickMusic(preset, candidate.id, pillarName ? categoryFor(pillarName) : "general");
+  // Background music. A choice made on the post wins; otherwise the Brand Kit
+  // applies (an uploaded track first, then its built-in choice). "auto" reads
+  // the post's own words and pillar to pick a suitable track.
+  // The per-post column arrives with migration 0024; before that it reads as unset.
+  const { data: own } = await admin.from("content_items").select("music_preset").eq("id", candidate.id).maybeSingle();
+  const postPreset = typeof own?.music_preset === "string" ? own.music_preset : null;
+  const kitPreset = typeof kit?.music_preset === "string" ? kit.music_preset : null;
+  let pillarName = "";
+  if ((postPreset === "auto" || (!postPreset && kitPreset === "auto")) && candidate.pillar_id) {
+    const { data: pillar } = await admin.from("content_pillars").select("name").eq("id", candidate.pillar_id).maybeSingle();
+    pillarName = typeof pillar?.name === "string" ? pillar.name : "";
   }
+  const music = resolveMusic({
+    postPreset,
+    kitPreset,
+    kitAssetId: (kit?.music_asset_id as string | null) ?? null,
+    seed: candidate.id,
+    category: pillarName ? categoryFor(pillarName) : "general",
+    text: `${candidate.title ?? ""} ${candidate.hook ?? ""} ${candidate.script ?? ""}`,
+  });
 
   let output;
   try {
@@ -100,8 +107,8 @@ export async function POST(request: NextRequest) {
     },
     headingFont: kit?.heading_font ?? "Inter",
     audioAssetId: candidate.voiceover_asset_id as string,
-    musicAssetId,
-    musicTrack,
+    musicAssetId: music.assetId,
+    musicTrack: music.track,
     watermark:
       kit?.watermark_enabled && kit?.watermark_asset_id
         ? {

@@ -4,6 +4,9 @@ import { generateVoiceover } from "@/lib/media/voiceover";
 import { voiceAvailable } from "@/lib/media/tts";
 import { standIn } from "./fallback";
 import type { BankedPost } from "./evergreen";
+import { loadPlaybook } from "./playbook-load";
+import { attachMatchingMedia } from "./media-attach";
+import { categoryFor } from "./templates";
 
 // A slot counts as "about to be empty" when its date is this close.
 const SLOT_WINDOW_DAYS = 2;
@@ -55,6 +58,8 @@ export async function tryStandIn(contentId: string, ownerId: string, opts: { for
       .order("created_at", { ascending: true })
       .limit(200),
   ]);
+  // The library as the brand has it: edited posts, minus any switched off.
+  const playbook = await loadPlaybook(admin, item.brand_id);
   const dateLabel = new Date(due ?? Date.now()).toLocaleDateString("en-GB", { day: "numeric", month: "short", timeZone: "UTC" });
   const links = (research ?? []) as { title: string; url: string; summary: string | null }[];
   const pick = standIn({
@@ -66,6 +71,7 @@ export async function tryStandIn(contentId: string, ownerId: string, opts: { for
     dateLabel,
     bank: (banked ?? []) as BankedPost[],
     pillarId: (item.pillar_id as string | null) ?? null,
+    library: playbook.library,
   });
   if (!pick) return { used: false, reason: "No unused evergreen post fits this slot." };
 
@@ -139,6 +145,16 @@ export async function tryStandIn(contentId: string, ownerId: string, opts: { for
     body: `No AI model was available, so a ${pick.bankId ? "post from your evergreen bank" : pick.kind === "library" ? "post from the built-in evergreen library" : "reading list from your research"} was prepared instead of “${plannedTitle}”${item.idea_id ? ", which went back to your ideas" : ""}. Review and approve, or use Recreate once AI is back.`.slice(0, 500),
     link: `/content/${contentId}`,
   });
+
+  // No writer chose visuals for this post, so the owner's own media that fits
+  // its words is attached (a reading list has none).
+  if (pick.kind === "library") {
+    await attachMatchingMedia(admin, {
+      contentId,
+      brandId: item.brand_id,
+      post: { title: pick.title, hook: pick.draft.hook, script: pick.draft.script, hashtags: pick.draft.hashtags, category: categoryFor(pillarName) },
+    });
+  }
 
   // Voice (and then video) need no language model, so the pipeline continues.
   if (voiceAvailable()) {

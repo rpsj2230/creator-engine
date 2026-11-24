@@ -2,7 +2,7 @@ import { NextResponse, type NextRequest } from "next/server";
 import { cronAuthorized } from "@/lib/cron-auth";
 import { adminConfigured, createAdminClient } from "@/lib/supabase/admin";
 import { registerGeneratedAsset } from "@/lib/storage";
-import { planScenes, totalSeconds } from "@/lib/media/scenes";
+import { planScenes, totalSeconds, spokenScript } from "@/lib/media/scenes";
 
 export const maxDuration = 60;
 
@@ -63,7 +63,7 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ error: message }, { status: 200 });
   }
 
-  const scenes = planScenes(item.script ?? "");
+  const scenes = planScenes(spokenScript(item.script ?? ""));
   const seconds = Number(body.seconds) > 0 ? Number(body.seconds) : totalSeconds(scenes);
   await admin
     .from("content_items")

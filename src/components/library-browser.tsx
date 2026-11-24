@@ -2,6 +2,8 @@
 
 import { useMemo, useState } from "react";
 import { draftFromLibrary } from "@/app/evergreen-actions";
+import { resetPlaybookItem, togglePlaybookItem } from "@/app/playbook-actions";
+import { PlaybookPostEditor } from "@/components/playbook-post-editor";
 
 export type LibraryRow = {
   key: string;
@@ -15,31 +17,46 @@ export type LibraryRow = {
   hashtags: string[];
   // The brand already has a post with this title, so it will not be picked again.
   used: boolean;
+  // How the post came to be: as shipped, a built-in the owner changed, or the owner's own.
+  origin?: "built_in" | "edited" | "custom";
+  // Switched off posts are never used. Defaults to on.
+  enabled?: boolean;
+  isExample?: boolean;
 };
 
 const TOPIC: Record<LibraryRow["category"], string> = { ai: "AI & automation", nri: "NRI life", general: "General" };
 const FORMAT: Record<string, string> = { short_video: "Short video", carousel: "Carousel", image: "Image", text: "Text post" };
 
-// The full built-in evergreen library, readable post by post. The owner can
-// filter it, open any post to read every word, and turn one into a draft.
+// A list of ready-made posts, readable in full. The owner can filter it, open
+// any post to read every word, turn one into a draft, and — where editing is
+// available — change it, switch it off, restore it or add their own.
 export function LibraryBrowser({
   posts,
   canUse,
+  editable = false,
+  returnTo = "evergreen",
   heading = "Built-in library",
   intro,
   anchor = "library",
+  addLabel = "Add your own post",
 }: {
   posts: LibraryRow[];
   canUse: boolean;
+  // The owner may edit, switch off, restore, delete and add posts.
+  editable?: boolean;
+  // Which page the edit forms return to.
+  returnTo?: "playbook" | "evergreen";
   heading?: string;
   // Replaces the default explanation under the heading.
   intro?: string;
   anchor?: string;
+  addLabel?: string;
 }) {
   const [language, setLanguage] = useState("all");
   const [format, setFormat] = useState("all");
   const [topic, setTopic] = useState("all");
   const [query, setQuery] = useState("");
+  const [editing, setEditing] = useState<string | null>(null);
 
   const shown = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -60,6 +77,15 @@ export function LibraryBrowser({
           `Complete, ready-to-publish posts that ship with the app. They are used automatically, as a last resort, when no AI model is available and your own bank has nothing for the slot. Open any post to read it in full${canUse ? ", or turn it into a draft now." : "."}`}
       </p>
 
+      {editable && (
+        <details className="card mb-3">
+          <summary className="cursor-pointer text-sm font-medium text-accent">+ {addLabel}</summary>
+          <div className="mt-3 border-t border-border pt-3">
+            <PlaybookPostEditor returnTo={returnTo} chooseExample />
+          </div>
+        </details>
+      )}
+
       <div className="mb-3 grid gap-2 sm:grid-cols-4">
         <div>
           <label className="label" htmlFor={`${anchor}_q`}>Search</label>
@@ -79,6 +105,8 @@ export function LibraryBrowser({
             <option value="all">All formats</option>
             <option value="short_video">Short video</option>
             <option value="carousel">Carousel</option>
+            <option value="text">Text post</option>
+            <option value="image">Image</option>
           </select>
         </div>
         <div>
@@ -96,48 +124,90 @@ export function LibraryBrowser({
       </p>
 
       {shown.length === 0 ? (
-        <p className="hint card">No library post matches these filters.</p>
+        <p className="hint card">No post matches these filters.</p>
       ) : (
         <ul className="space-y-2">
-          {shown.map((p) => (
-            <li key={p.key}>
-              <details className="card">
-                <summary className="cursor-pointer">
-                  <span className="font-medium">{p.title}</span>
-                  <span className="mt-1 flex flex-wrap gap-1">
-                    <span className="badge">{FORMAT[p.format] ?? p.format}</span>
-                    <span className="badge">{p.language}</span>
-                    <span className="badge">{TOPIC[p.category]}</span>
-                    {p.used && <span className="badge border-accent text-accent">Already in your content</span>}
-                  </span>
-                </summary>
-                <div className="mt-3 space-y-3 border-t border-border pt-3 text-sm">
-                  <Field label="Hook">{p.hook}</Field>
-                  {p.format === "carousel" ? (
-                    <div>
-                      <p className="label">Slides</p>
-                      <ol className="list-decimal space-y-1 pl-5">
-                        {p.script.split(/\n---\n/).map((slide, i) => (
-                          <li key={i} className="whitespace-pre-line">{slide.trim()}</li>
-                        ))}
-                      </ol>
-                    </div>
-                  ) : (
-                    <Field label="Script">{p.script}</Field>
-                  )}
-                  <Field label="Caption">{p.caption}</Field>
-                  <Field label="Hashtags">{p.hashtags.map((h) => `#${h}`).join(" ")}</Field>
-                  {canUse && !p.used && (
-                    <form action={draftFromLibrary}>
-                      <input type="hidden" name="key" value={p.key} />
-                      <button className="btn-secondary">Use this post now</button>
-                      <p className="hint mt-1">Creates it in Content, awaiting your approval. You can edit it and set a date there.</p>
-                    </form>
-                  )}
-                </div>
-              </details>
-            </li>
-          ))}
+          {shown.map((p) => {
+            const on = p.enabled !== false;
+            const origin = p.origin ?? "built_in";
+            return (
+              <li key={p.key}>
+                <details className={`card ${on ? "" : "opacity-60"}`}>
+                  <summary className="cursor-pointer">
+                    <span className="font-medium">{p.title}</span>
+                    <span className="mt-1 flex flex-wrap gap-1">
+                      <span className="badge">{FORMAT[p.format] ?? p.format}</span>
+                      <span className="badge">{p.language}</span>
+                      <span className="badge">{TOPIC[p.category]}</span>
+                      {origin === "edited" && <span className="badge border-accent text-accent">Edited by you</span>}
+                      {origin === "custom" && <span className="badge border-accent text-accent">Yours</span>}
+                      {!on && <span className="badge border-warn text-warn">Switched off</span>}
+                      {p.used && <span className="badge border-accent text-accent">Already in your content</span>}
+                    </span>
+                  </summary>
+                  <div className="mt-3 space-y-3 border-t border-border pt-3 text-sm">
+                    {editing === p.key ? (
+                      <>
+                        <PlaybookPostEditor post={{ ...p, isExample: p.isExample !== false }} returnTo={returnTo} chooseExample={origin === "custom"} />
+                        <button type="button" className="text-sm font-medium text-muted" onClick={() => setEditing(null)}>
+                          Cancel editing
+                        </button>
+                      </>
+                    ) : (
+                      <>
+                        <Field label="Hook">{p.hook}</Field>
+                        {p.format === "carousel" ? (
+                          <div>
+                            <p className="label">Slides</p>
+                            <ol className="list-decimal space-y-1 pl-5">
+                              {p.script.split(/\n---\n/).map((slide, i) => (
+                                <li key={i} className="whitespace-pre-line">{slide.trim()}</li>
+                              ))}
+                            </ol>
+                          </div>
+                        ) : (
+                          <Field label="Script">{p.script}</Field>
+                        )}
+                        <Field label="Caption">{p.caption}</Field>
+                        <Field label="Hashtags">{p.hashtags.map((h) => `#${h}`).join(" ")}</Field>
+                        <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+                          {canUse && on && !p.used && (
+                            <form action={draftFromLibrary}>
+                              <input type="hidden" name="key" value={p.key} />
+                              <button className="btn-secondary">Use this post now</button>
+                            </form>
+                          )}
+                          {editable && (
+                            <>
+                              <button type="button" className="text-sm font-medium text-accent" onClick={() => setEditing(p.key)}>
+                                Edit
+                              </button>
+                              <form action={togglePlaybookItem}>
+                                <input type="hidden" name="kind" value="post" />
+                                <input type="hidden" name="key" value={p.key} />
+                                <input type="hidden" name="enabled" value={on ? "0" : "1"} />
+                                <input type="hidden" name="return_to" value={returnTo} />
+                                <button className="text-sm font-medium text-muted">{on ? "Switch off" : "Switch on"}</button>
+                              </form>
+                              {origin !== "built_in" && (
+                                <form action={resetPlaybookItem}>
+                                  <input type="hidden" name="kind" value="post" />
+                                  <input type="hidden" name="key" value={p.key} />
+                                  <input type="hidden" name="return_to" value={returnTo} />
+                                  <button className="text-sm font-medium text-danger">{origin === "custom" ? "Delete" : "Restore the built-in version"}</button>
+                                </form>
+                              )}
+                            </>
+                          )}
+                        </div>
+                        {canUse && on && !p.used && <p className="hint">“Use this post now” creates it in Content, awaiting your approval. You can edit it and set a date there.</p>}
+                      </>
+                    )}
+                  </div>
+                </details>
+              </li>
+            );
+          })}
         </ul>
       )}
     </section>

@@ -1,4 +1,5 @@
 import { NextResponse, type NextRequest } from "next/server";
+import { spokenScript } from "@/lib/media/scenes";
 import { cronAuthorized } from "@/lib/cron-auth";
 import { adminConfigured, createAdminClient } from "@/lib/supabase/admin";
 import { prepareGeneratedUpload } from "@/lib/storage";
@@ -55,7 +56,7 @@ export async function POST(request: NextRequest) {
     contentId: candidate.id,
     brandId: candidate.brand_id,
     language: candidate.language ?? "English",
-    script: candidate.script,
+    script: spokenScript(candidate.script),
     output,
   };
   return NextResponse.json({ voiceJob });

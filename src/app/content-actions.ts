@@ -417,3 +417,20 @@ export async function recreateWithFeedback(formData: FormData) {
   revalidatePath("/", "layout");
   go(path, "notice", "Thanks. It is being rewritten with your feedback, and re-voiced when ready. You will be notified.");
 }
+
+// Sets the background music for one post. An empty choice means "follow the
+// Brand Kit". The video has to be re-rendered for the change to be heard.
+export async function setPostMusic(formData: FormData) {
+  const id = String(formData.get("id"));
+  const path = `/content/${id}`;
+  const brand = await getActiveBrand();
+  if (brand.role !== "owner") go(path, "error", "Only the brand owner can change the music.");
+  const choice = String(formData.get("music_preset") ?? "");
+  const { isMusicPreset } = await import("@/lib/media/music");
+  if (choice !== "" && !isMusicPreset(choice)) go(path, "error", "Unknown music track.");
+  const supabase = await createClient();
+  const { error } = await supabase.from("content_items").update({ music_preset: choice === "" ? null : choice }).eq("id", id).eq("brand_id", brand.id);
+  if (error) go(path, "error", error.code === "PGRST204" || /music_preset/.test(error.message) ? "To choose music per post, run migration 0024_playbook_and_post_music.sql in Supabase first." : error.message);
+  revalidatePath(path);
+  go(path, "notice", "Music saved for this post. Re-render the video to hear it.");
+}

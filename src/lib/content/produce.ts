@@ -11,6 +11,7 @@ import {
 } from "./quality";
 import { lintDraft, lintFeedback, type LintResult } from "./lint";
 import { exemplarsFor, exemplarText, normalizeFormat, scaffoldText } from "./templates";
+import type { Playbook } from "./playbook";
 
 export type Draft = { hook: string; script: string; caption: string; hashtags: string[]; mediaIds: string[] };
 export type MediaItem = { id: string; kind: string; title: string; description: string | null; tags: string[] };
@@ -27,6 +28,9 @@ export type Brief = {
   // Lessons from the brand's own history (recurring review problems, the
   // owner's rejection reasons), so the same mistakes are not repeated.
   lessons?: string[];
+  // The brand's own hook formulas, structures and examples, when it has edited
+  // them; the built-in ones are used otherwise.
+  playbook?: Pick<Playbook, "hooks" | "structures" | "examples">;
   revisionNote?: string | null;
 };
 
@@ -119,10 +123,13 @@ function briefText(brief: Brief) {
   // Briefs may say "short video"; the format rules are keyed on "short_video".
   const fmt = normalizeFormat(brief.format);
   const own = brief.styleExamples && brief.styleExamples.length > 0;
-  const examples = own ? (brief.styleExamples as string[]) : exemplarsFor(brief.pillar, fmt, brief.language, 2).map(exemplarText);
+  const examples = own ? (brief.styleExamples as string[]) : exemplarsFor(brief.pillar, fmt, brief.language, 2, brief.playbook?.examples).map(exemplarText);
+  // With every example switched off there is simply no reference section.
   const style =
-    `${own ? "Style references from this brand's approved posts (match the voice and rhythm; do not copy wording)" : "Style references (examples of the quality, voice and structure to match; do not copy their wording or topics)"}:\n` +
-    examples.map((e, i) => `Reference ${i + 1}:\n${e}`).join("\n\n");
+    examples.length === 0
+      ? ""
+      : `${own ? "Style references from this brand's approved posts (match the voice and rhythm; do not copy wording)" : "Style references (examples of the quality, voice and structure to match; do not copy their wording or topics)"}:\n` +
+        examples.map((e, i) => `Reference ${i + 1}:\n${e}`).join("\n\n");
 
   const lessons =
     brief.lessons && brief.lessons.length > 0
@@ -139,7 +146,7 @@ ${sources}
 
 ${media}
 
-${scaffoldText(fmt, brief.title)}
+${scaffoldText(fmt, brief.title, brief.playbook)}
 
 ${style}${lessons}
 

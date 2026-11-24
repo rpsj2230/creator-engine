@@ -15,10 +15,10 @@ Your app address: **https://creator-engine-beta.vercel.app**
 | --- | --- | --- |
 | App deployed on Vercel | Done | Live at the address above, on the latest code. |
 | Vercel: `SUPABASE_SECRET_KEY`, `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` | Done | Present in Production. |
-| Vercel: `CRON_SECRET` | **Replace** | It exists, but it was created for you and its value cannot be read back. Step 1 replaces it with one you know. |
-| Database migrations `0001`–`0015`, `0017`, `0018`, `0020`, `0021`, `0022` | Done | Confirmed: their tables and columns exist. |
+| Vercel: `CRON_SECRET` | Done | Replaced on 24 November 2026 with a new value, which was given to you in the chat. The same value goes into GitHub in Step 1. |
+| Database migrations `0001`–`0015`, `0017`, `0018`, `0020`–`0023` | Done | Confirmed: their tables and columns exist. |
 | Database migrations `0016`, `0019` | Check | They only change data, so they cannot be confirmed from outside. Both are safe to run again (Step 2). |
-| Database migration `0023` | **To do** | New: built-in background music (Step 2). |
+| Database migration `0024` | **To do** | New: editing the playbook and library, and music per post (Step 2). |
 | GitHub Actions: 4 background workers | **Failing** | All four are switched on, but every run fails because the two repository secrets are empty (Step 1). Until this is fixed nothing happens automatically: no writing queue, no videos, no publishing, no evergreen top-up. |
 | In-app setup (language, AI keys, Constitution, Brand Kit) | Check | Cannot be seen from outside; Steps 3 to 6. |
 | Azure voice, AI images, auto-publishing | Optional | Not set up. The app works without them (Part C). |
@@ -27,26 +27,11 @@ Your app address: **https://creator-engine-beta.vercel.app**
 
 ## Part A — Required, in this order
 
-### Step 1 — Connect the background workers (10 min) — most important
+### Step 1 — Connect the background workers (5 min) — most important
 
-The workers run on GitHub and call your app. They need to know the app's
-address and share one password with it.
-
-**1a. Create the password**
-
-- [ ] Make one long random value: 40 or more characters, **letters and numbers
-      only**. Any password generator works. Keep it open in a note for the next
-      few minutes; you will paste it in two places.
-
-**1b. Put it in Vercel**
-
-- [ ] Vercel → project **creator-engine** → **Settings → Environment Variables**.
-- [ ] Find `CRON_SECRET` → **⋯ → Edit** → replace the value with your new one →
-      **Save** (environment: Production).
-- [ ] **Deployments** → the top deployment → **⋯ → Redeploy** → wait until it
-      shows *Ready*. The new value only takes effect after this.
-
-**1c. Put it in GitHub**
+The workers run on GitHub and call your app. They need the app's address and
+the password the app already has. The password is saved in Vercel; only the
+GitHub side is left. (GitHub does not allow it to be set for you from outside.)
 
 - [ ] GitHub → repository **rpsj2230/creator-engine** → **Settings → Secrets and
       variables → Actions** → **Secrets** tab → **New repository secret**, twice:
@@ -54,26 +39,33 @@ address and share one password with it.
 | Name | Value |
 | --- | --- |
 | `APP_URL` | `https://creator-engine-beta.vercel.app` |
-| `CRON_SECRET` | the same value you saved in Vercel |
+| `CRON_SECRET` | the 64-character value given to you in the chat on 24 November 2026 |
 
-**1d. Confirm it works**
+Paste each value with no spaces before or after it.
+
+**Confirm it works**
 
 - [ ] GitHub → **Actions** → **content-worker** → **Run workflow** → it should
       turn green within a minute.
 - [ ] Do the same for **video-renderer** (takes 1–2 minutes; it installs FFmpeg
       first) and **publisher**.
 
-If a run is red, open it and read the last lines: `401` means the two
-`CRON_SECRET` values differ or Vercel was not redeployed; `URL rejected` means
-`APP_URL` is empty or mistyped.
+If a run is red, open it and read the last lines: `401` means the `CRON_SECRET`
+value does not match the one in Vercel; `URL rejected` means `APP_URL` is empty
+or mistyped.
+
+To change the password later: choose a new value (40 or more letters and
+numbers), save it in Vercel → Settings → Environment Variables → `CRON_SECRET`,
+**redeploy**, then update the GitHub secret to match.
 
 ### Step 2 — Database migrations (5 min)
 
 Where: Supabase → your project → **SQL Editor** → **New query** → paste the whole
 file → **Run**. The files are in the repository under `supabase/migrations/`.
 
-- [ ] `0023_brand_kit_music_preset.sql` — **new**; switches on the built-in
-      background music.
+- [ ] `0024_playbook_and_post_music.sql` — **new**; lets you edit the hook
+      formulas, structures and ready-made posts, add your own, and choose music
+      for a single post.
 - [ ] `0016_strong_agents.sql` — run again if unsure; it is safe to repeat.
 - [ ] `0019_seed_agent_routes.sql` — run again if unsure; safe to repeat. It
       fills each agent's model list from the models you have enabled, so it is
@@ -119,10 +111,15 @@ Agents refuse to write until these are approved.
 - [ ] **Brand Brain → Brand Kit** → choose them as *Display logo* and
       *Watermark* → **Save Brand Kit**. Colours and fonts already default to your
       brand (navy, cyan, white).
-- [ ] **Background music** (needs migration `0023`): press play on the six
-      built-in tracks, then choose **A suitable track for each post**, one fixed
-      track, or **None**. Nothing needs to be uploaded. The setting is *None*
-      until you change it.
+- [ ] **Background music**: press play on the six built-in tracks, then choose
+      **A suitable track for each post**, one fixed track, or **None**. Nothing
+      needs to be uploaded. The setting is *None* until you change it. With *A
+      suitable track for each post* you choose once and every video then gets a
+      track picked from its own topic and words; each post's page shows the
+      track chosen and lets you change it for that post.
+- [ ] (When you have photos or clips) **Media library**: upload them with a few
+      **tags** each, such as `singapore`, `laptop`, `family`. Posts made without
+      AI use the ones whose tags match their words as the video's visuals.
 
 ### Step 7 — Storage (nothing to do to start)
 
@@ -140,6 +137,10 @@ system (see the list at the end).
 - [ ] **Read what the system already knows.** *Brand Brain → Writing playbook*
       shows the hook formulas, structures, example posts and quality rules.
       *Brand Brain → Evergreen bank* lists all 38 ready-made posts.
+- [ ] **Change something** (needs migration `0024`): on the Writing playbook,
+      edit a hook formula or add one of your own; in the Evergreen bank, open a
+      post → **Edit**. Every item can be switched off, and a built-in one can be
+      restored at any time.
 - [ ] **Make a post without AI.** Evergreen bank → open any English short video →
       **Use this post now**. It opens in Content, *Awaiting approval*, labelled
       *Evergreen post · no AI*. Within a minute it should have a voiceover.
@@ -247,6 +248,12 @@ Your part: approve ideas, approve posts, and (without auto-publishing) post the
 downloaded kit.
 
 ---
+
+## Not built yet
+
+- **Slide images for carousel and image posts.** These posts have their words
+  (slides, caption, hashtags) and, like any post, a narrated video, but no set
+  of slide images is produced for them yet.
 
 ## Not yet proven on your live system
 

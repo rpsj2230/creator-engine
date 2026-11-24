@@ -3,6 +3,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 
 vi.mock("@/app/evergreen-actions", () => ({ draftFromLibrary: async () => {} }));
+vi.mock("@/app/playbook-actions", () => ({ savePost: async () => null, togglePlaybookItem: async () => {}, resetPlaybookItem: async () => {} }));
 
 import { LibraryBrowser, type LibraryRow } from "@/components/library-browser";
 import { LIBRARY } from "@/lib/content/library";
@@ -21,14 +22,34 @@ describe("LibraryBrowser", () => {
     expect(html).toContain(sample.caption.replace(/&/g, "&amp;").replace(/'/g, "&#x27;").slice(0, 30));
     // Carousels are shown slide by slide.
     expect(html).toContain("<ol");
-    expect((html.match(/Use this post now/g) ?? []).length).toBe(LIBRARY.length);
+    expect((html.match(/>Use this post now<\/button>/g) ?? []).length).toBe(LIBRARY.length);
+    // Without editing rights there is nothing to edit, switch off or add.
+    expect(html).not.toContain(">Edit</button>");
+    expect(html).not.toContain("Add your own post");
+  });
+
+  it("gives the owner edit, switch-off, restore and add controls when editing is available", () => {
+    const posts = rows().slice(0, 3).map((p, i) => ({ ...p, origin: (["built_in", "edited", "custom"] as const)[i], enabled: i !== 0 }));
+    const html = renderToStaticMarkup(createElement(LibraryBrowser, { posts, canUse: true, editable: true, returnTo: "evergreen" }));
+    expect((html.match(/>Edit<\/button>/g) ?? []).length).toBe(3);
+    expect(html).toContain("Add your own post");
+    expect(html).toContain("Switched off");
+    expect(html).toContain(">Switch on</button>");
+    expect((html.match(/>Switch off<\/button>/g) ?? []).length).toBe(2);
+    expect(html).toContain("Edited by you");
+    expect(html).toContain("Restore the built-in version");
+    expect(html).toContain(">Delete</button>");
+    // A switched-off post cannot be used.
+    expect((html.match(/>Use this post now<\/button>/g) ?? []).length).toBe(2);
+    // The new-post form is on the page with its quality-check note.
+    expect(html).toContain("Saving runs the automatic quality checks");
   });
 
   it("marks posts the brand already has and does not offer them again", () => {
     const first = LIBRARY[0].key;
     const html = renderToStaticMarkup(createElement(LibraryBrowser, { posts: rows([first]), canUse: true }));
     expect(html).toContain("Already in your content");
-    expect((html.match(/Use this post now/g) ?? []).length).toBe(LIBRARY.length - 1);
+    expect((html.match(/>Use this post now<\/button>/g) ?? []).length).toBe(LIBRARY.length - 1);
   });
 
   it("is read-only for people who cannot use posts, and takes its own heading", () => {

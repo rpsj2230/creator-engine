@@ -29,12 +29,14 @@ const isHindi = (language: string) => /hindi|[ऀ-ॿ]/i.test(language);
 
 // The next unused library post for this slot: same format and language, and from
 // the pillar's own category so the content mix is preserved.
-export function pickLibraryPost(opts: { pillarName: string; format: string; language: string; usedTitles: string[] }): Exemplar | null {
+export function pickLibraryPost(opts: { pillarName: string; format: string; language: string; usedTitles: string[]; library?: Exemplar[] }): Exemplar | null {
   const format = normalizeFormat(opts.format);
   const language = isHindi(opts.language) ? "Hindi" : "English";
   const category = categoryFor(opts.pillarName);
   const used = new Set(opts.usedTitles.map(norm));
-  const pool = LIBRARY.filter((p) => p.format === format && p.language === language && !used.has(norm(p.title)));
+  // The brand's own version of the library (edits applied, switched-off posts
+  // removed) when it has one.
+  const pool = (opts.library ?? LIBRARY).filter((p) => p.format === format && p.language === language && !used.has(norm(p.title)));
   const match = category === "general" ? pool : pool.filter((p) => p.category === category);
   return match[0] ?? null;
 }
@@ -93,6 +95,8 @@ export function standIn(opts: {
   // The brand's own unused evergreen posts (written and reviewed by AI earlier).
   bank?: BankedPost[];
   pillarId?: string | null;
+  // The brand's edited library; the built-in one is used when not given.
+  library?: Exemplar[];
 }): StandIn | null {
   const format = normalizeFormat(opts.format);
 

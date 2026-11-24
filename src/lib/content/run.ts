@@ -4,6 +4,7 @@ import { runAgent } from "@/lib/ai/gateway";
 import { isRetryable, produceContent, type Brief, type CampaignBrief, type MediaItem } from "./produce";
 import { learn, type PastPost, type PastReview } from "./lessons";
 import { generateVoiceover } from "@/lib/media/voiceover";
+import { loadPlaybook } from "./playbook-load";
 import { voiceAvailable } from "@/lib/media/tts";
 
 export type ProductionOutcome = { ok: boolean; message: string; retryable?: boolean };
@@ -90,6 +91,8 @@ export async function produceForItem(contentId: string, ownerId: string): Promis
     rejections: (rejected ?? []).map((r) => r.rejection_reason as string | null),
   });
   const styleExamples = history.styleExamples;
+  // The brand's own hook formulas, structures and examples (Writing playbook).
+  const playbook = await loadPlaybook(admin, item.brand_id);
 
   const brief: Brief = {
     title: item.title,
@@ -102,6 +105,7 @@ export async function produceForItem(contentId: string, ownerId: string): Promis
     media,
     styleExamples,
     lessons: history.lessons,
+    playbook,
     revisionNote: (item as { revision_note?: string | null }).revision_note ?? null,
   };
 

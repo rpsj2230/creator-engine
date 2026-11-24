@@ -7,7 +7,8 @@ import { LibraryBrowser, type LibraryRow } from "@/components/library-browser";
 import { getActiveBrand } from "@/lib/brand";
 import { TARGET_CAROUSELS, TARGET_VIDEOS } from "@/lib/content/evergreen";
 import { FORMAT_LABEL } from "@/lib/content/labels";
-import { LIBRARY } from "@/lib/content/library";
+import { playbookView } from "@/lib/content/playbook";
+import { loadPlaybookRows } from "@/lib/content/playbook-load";
 import { tableReady } from "@/lib/guard";
 import { createClient } from "@/lib/supabase/server";
 
@@ -49,24 +50,20 @@ export default async function EvergreenPage({ searchParams }: { searchParams: Fl
 
   const posts = (rows ?? []) as Row[];
   // Titles the brand already has, so library posts that were used are marked.
-  const { data: titleRows } = await supabase.from("content_items").select("title").eq("brand_id", brand.id).limit(2000);
+  const [{ data: titleRows }, playbookRows, playbookReady] = await Promise.all([
+    supabase.from("content_items").select("title").eq("brand_id", brand.id).limit(2000),
+    loadPlaybookRows(supabase, brand.id),
+    tableReady(supabase, "playbook_items"),
+  ]);
   const usedTitles = new Set((titleRows ?? []).map((t) => String(t.title).trim().toLowerCase()));
-  const library: LibraryRow[] = LIBRARY.map((p) => ({
-    key: p.key,
-    title: p.title,
-    category: p.category,
-    format: p.format,
-    language: p.language,
-    hook: p.hook,
-    script: p.script,
-    caption: p.caption,
-    hashtags: p.hashtags,
-    used: usedTitles.has(p.title.trim().toLowerCase()),
-  }));
+  // The library as this brand has it: built-in posts with the owner's edits,
+  // switches and additions applied.
+  const library: LibraryRow[] = playbookView(playbookRows).posts.map((p) => ({ ...p, used: usedTitles.has(p.title.trim().toLowerCase()) }));
+  const live = library.filter((p) => p.enabled !== false);
   const pillarName = new Map((pillars ?? []).map((p) => [p.id, p.name]));
   const available = posts.filter((p) => p.used_content_id === null);
   const used = posts.filter((p) => p.used_content_id !== null);
-  const builtIn = { english: LIBRARY.filter((p) => p.language === "English").length, hindi: LIBRARY.filter((p) => p.language === "Hindi").length };
+  const builtIn = { english: live.filter((p) => p.language === "English").length, hindi: live.filter((p) => p.language === "Hindi").length };
 
   return (
     <div>
@@ -98,7 +95,7 @@ export default async function EvergreenPage({ searchParams }: { searchParams: Fl
             </div>
             <div className="card">
               <p className="text-2xl font-bold">{builtIn.english + builtIn.hindi}</p>
-              <p className="hint">Built-in library (last resort): {builtIn.english} English, {builtIn.hindi} Hindi</p>
+              <p className="hint">Ready-made library (last resort): {builtIn.english} English, {builtIn.hindi} Hindi</p>
               <a href="#library" className="mt-1 inline-block text-sm font-medium text-accent">See all {builtIn.english + builtIn.hindi} posts ↓</a>
             </div>
           </div>
@@ -161,7 +158,14 @@ export default async function EvergreenPage({ searchParams }: { searchParams: Fl
         </>
       )}
 
-      <LibraryBrowser posts={library} canUse={isOwner} />
+      <LibraryBrowser
+        posts={library}
+        canUse={isOwner}
+        editable={isOwner && playbookReady}
+        returnTo="evergreen"
+        heading="Ready-made library"
+        intro={`Complete, ready-to-publish posts. They are used automatically, as a last resort, when no AI model is available and your own bank has nothing for the slot. Open any post to read it in full${isOwner ? ", use it now" : ""}${isOwner && playbookReady ? ", edit it, switch it off, or add your own" : ""}.${isOwner && !playbookReady ? " To edit posts or add your own, run migration 0024_playbook_and_post_music.sql in Supabase." : ""}`}
+      />
     </div>
   );
 }

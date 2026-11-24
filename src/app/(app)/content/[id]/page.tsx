@@ -2,7 +2,9 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { Download } from "lucide-react";
-import { approveContent, cancelPublish, deleteContent, generateContent, generateVoiceoverAction, markPublished, recreateWithFeedback, rejectContent, renderVideoAction, reopenContent, saveContent, schedulePublish, fillFromLibraryAction } from "@/app/content-actions";
+import { approveContent, cancelPublish, deleteContent, generateContent, generateVoiceoverAction, markPublished, recreateWithFeedback, rejectContent, renderVideoAction, reopenContent, saveContent, schedulePublish, setPostMusic, fillFromLibraryAction } from "@/app/content-actions";
+import { MUSIC_AUTO, MUSIC_NONE, MUSIC_TRACKS, resolveMusic } from "@/lib/media/music";
+import { categoryFor } from "@/lib/content/templates";
 import { tableReady } from "@/lib/guard";
 import { Flash, type FlashParams } from "@/components/flash";
 import { canEdit, getActiveBrand } from "@/lib/brand";
@@ -45,6 +47,19 @@ export default async function ContentItemPage({ params, searchParams }: { params
   const publishJobs = publishReady
     ? ((await supabase.from("publish_jobs").select("platform, status, error, scheduled_at").eq("content_id", id)).data ?? [])
     : [];
+  // Which music this video gets: the post's own choice, else the Brand Kit's.
+  const { data: kitRow } = await supabase.from("brand_kits").select("*").eq("brand_id", brand.id).maybeSingle();
+  const musicPerPost = "music_preset" in item; // the column arrives with migration 0024
+  const pillarLabel = (Array.isArray(item.content_pillars) ? item.content_pillars[0]?.name : item.content_pillars?.name) ?? "";
+  const music = resolveMusic({
+    postPreset: (item.music_preset as string | null | undefined) ?? null,
+    kitPreset: typeof kitRow?.music_preset === "string" ? kitRow.music_preset : null,
+    kitAssetId: (kitRow?.music_asset_id as string | null | undefined) ?? null,
+    seed: item.id,
+    category: pillarLabel ? categoryFor(pillarLabel) : "general",
+    text: `${item.title ?? ""} ${item.hook ?? ""} ${item.script ?? ""}`,
+  });
+  const musicLabel = music.assetId ? "your uploaded track" : music.track ? (MUSIC_TRACKS.find((t) => t.key === music.track)?.title ?? music.track) : "no music";
   const { data: usedRows } = await supabase.from("content_assets").select("media_assets(id, kind, title)").eq("content_id", id).order("sort_order");
   const usedMedia = (usedRows ?? [])
     .map((r) => (Array.isArray(r.media_assets) ? r.media_assets[0] : r.media_assets) as { id: string; kind: string; title: string } | null)
@@ -330,6 +345,32 @@ export default async function ContentItemPage({ params, searchParams }: { params
                   </button>
                 </form>
               )}
+            </div>
+          )}
+          {item.format === "short_video" && (
+            <div className="mt-3 border-t border-border pt-3">
+              <p className="text-sm">
+                <span className="font-medium">Background music for this video:</span> {musicLabel}
+                {!item.music_preset && <span className="text-muted"> (from your Brand Kit)</span>}
+              </p>
+              {isOwner && musicPerPost && item.status !== "published" && (
+                <form action={setPostMusic} className="mt-2 flex flex-wrap items-end gap-2">
+                  <input type="hidden" name="id" value={id} />
+                  <div>
+                    <label className="label" htmlFor="post_music">Change for this post only</label>
+                    <select id="post_music" name="music_preset" className="input" defaultValue={(item.music_preset as string | null) ?? ""}>
+                      <option value="">Follow the Brand Kit</option>
+                      <option value={MUSIC_NONE}>None (voice only)</option>
+                      <option value={MUSIC_AUTO}>A suitable track, chosen from this post&apos;s words</option>
+                      {MUSIC_TRACKS.map((t) => (
+                        <option key={t.key} value={t.key}>{t.title}</option>
+                      ))}
+                    </select>
+                  </div>
+                  <button className="btn-secondary">Save music</button>
+                </form>
+              )}
+              <p className="hint mt-1">Music is added when the video is created, so re-render after changing it.</p>
             </div>
           )}
           <p className="hint mt-3">

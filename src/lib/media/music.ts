@@ -51,14 +51,53 @@ function hash(text: string): number {
   return h >>> 0;
 }
 
+// Words in a post that point to a track. Deterministic and instant: the post's
+// own title, hook and script are read by these patterns, not by an AI model.
+const MOOD: Record<string, RegExp> = {
+  "deep-think": /\b(mistakes?|risks?|warning|scams?|fraud|regret|burnout|stress\w*|difficult|serious|privacy|security|trust|careful|truth|wrong)\b/gi,
+  "bright-morning": /\b(tips?|quick|easy|simple|wins?|celebrat\w*|good news|start|first|beginners?|habits?|morning|new)\b/gi,
+  "soft-pulse": /\b(ai|automation|automate|agents?|prompts?|workflows?|tools?|productivity|code|software|apps?|tech)\b/gi,
+  homeward: /\b(home|family|parents?|mother|father|india|indian|festivals?|diwali|roots|homesick|tradition\w*|nri)\b/gi,
+  "warm-evening": /\b(story|stories|remember|learned|reflect\w*|grateful|friends?|community|evening|weekend|life|abroad)\b/gi,
+  "calm-focus": /\b(how to|steps?|guide|explain\w*|learn|understand|checklist|plan\w*|check)\b/gi,
+};
+
+// How strongly a post's words point to each track (number of matching words).
+export function musicScores(text: string): Record<string, number> {
+  return Object.fromEntries(Object.entries(MOOD).map(([key, pattern]) => [key, (text.match(pattern) ?? []).length]));
+}
+
 // Which built-in track a post gets: null for no music, the chosen track, or —
-// on "auto" — one that suits the post's topic, rotated by the post's id so
-// consecutive posts vary but a re-render keeps its track.
-export function pickMusic(preset: string | null | undefined, seed: string, category: MusicCategory = "general"): string | null {
+// on "auto" — the track whose mood best matches the post's own words, among
+// those that suit its topic. Ties (and posts with no telling words, such as
+// Hindi scripts) are rotated by the post's id, so consecutive posts vary but a
+// re-render always keeps its track.
+export function pickMusic(preset: string | null | undefined, seed: string, category: MusicCategory = "general", text = ""): string | null {
   if (!preset || preset === MUSIC_NONE) return null;
   if (KEYS.has(preset)) return preset;
   if (preset !== MUSIC_AUTO) return null;
-  const pool = MUSIC_TRACKS.filter((t) => t.suits.includes(category));
-  const from = pool.length > 0 ? pool : MUSIC_TRACKS;
+  const suited = MUSIC_TRACKS.filter((t) => t.suits.includes(category));
+  const pool = suited.length > 0 ? suited : MUSIC_TRACKS;
+  const scores = musicScores(text);
+  const best = Math.max(...pool.map((t) => scores[t.key] ?? 0));
+  const from = best > 0 ? pool.filter((t) => (scores[t.key] ?? 0) === best) : pool;
   return from[hash(seed) % from.length].key;
+}
+
+// The music for one video, from the three places it can be set. A choice made
+// on the post itself wins; otherwise the Brand Kit applies, where an uploaded
+// track takes priority over the built-in choice.
+export function resolveMusic(opts: {
+  postPreset?: string | null;
+  kitPreset?: string | null;
+  kitAssetId?: string | null;
+  seed: string;
+  category?: MusicCategory;
+  text?: string;
+}): { assetId: string | null; track: string | null } {
+  if (opts.postPreset && isMusicPreset(opts.postPreset)) {
+    return { assetId: null, track: pickMusic(opts.postPreset, opts.seed, opts.category, opts.text) };
+  }
+  if (opts.kitAssetId) return { assetId: opts.kitAssetId, track: null };
+  return { assetId: null, track: pickMusic(opts.kitPreset, opts.seed, opts.category, opts.text) };
 }

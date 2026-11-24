@@ -13,17 +13,40 @@ export function estimateSeconds(text: string): number {
   return Math.max(MIN_SCENE_SECONDS, Math.round((words / WORDS_PER_SECOND) * 10) / 10);
 }
 
-// Splits text into sentences, keeping the terminator.
+// A full stop that does not end a sentence — the dot in "2.5" or after a list
+// number ("1. Open an account") — is hidden while splitting, then put back.
+const DOT = "\uE000";
+
+// Splits text into sentences, keeping the terminator. Sentences end at . ! ?
+// and at the Hindi full stop । (without it a Hindi script is one long sentence,
+// which would make a single minute-long scene).
 export function splitSentences(text: string): string[] {
-  return (text.replace(/\s+/g, " ").match(/[^.!?]+[.!?]+|\S[^.!?]*$/g) ?? [])
-    .map((s) => s.trim())
+  const guarded = text
+    .replace(/\s+/g, " ")
+    .replace(/(\d)\.(?=\d)/g, `$1${DOT}`)
+    .replace(/(^|\s)(\d{1,2})\.(?=\s)/g, `$1$2${DOT}`);
+  return (guarded.match(/[^.!?।॥]+[.!?।॥]+|\S[^.!?।॥]*$/g) ?? [])
+    .map((s) => s.split(DOT).join(".").trim())
     .filter((s) => s.length > 0);
+}
+
+// The script as it should be spoken. A carousel is written as slides separated
+// by lines of ---; those lines are not words, and a slide's lines often have no
+// full stop, so each line is closed as a sentence and the separators dropped.
+// Anything else is returned unchanged.
+export function spokenScript(script: string): string {
+  if (!/^\s*-{3,}\s*$/m.test(script)) return script;
+  const close = (line: string) => (/[.!?।॥:]$/.test(line) ? line.replace(/:$/, ".") : `${line}${/[\u0900-\u097F]/.test(line) ? "।" : "."}`);
+  return script
+    .split(/^\s*-{3,}\s*$/m)
+    .flatMap((slide) => slide.split(/\n+/).map((line) => line.trim()).filter(Boolean).map(close))
+    .join(" ");
 }
 
 // An on-screen caption from a line: short, a few words at a time, so it is
 // readable on a phone. Returns one joined string with line breaks.
 export function toCaption(text: string, perLine = 24, maxLines = 3): string {
-  const words = text.replace(/[.!?]+$/g, "").trim().split(/\s+/);
+  const words = text.replace(/[.!?।॥]+$/g, "").trim().split(/\s+/);
   const lines: string[] = [];
   let line = "";
   for (const word of words) {
