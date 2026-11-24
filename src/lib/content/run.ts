@@ -5,6 +5,7 @@ import { isRetryable, produceContent, type Brief, type CampaignBrief, type Media
 import { learn, type PastPost, type PastReview } from "./lessons";
 import { generateVoiceover } from "@/lib/media/voiceover";
 import { loadPlaybook } from "./playbook-load";
+import { queueSlides } from "@/lib/media/slides-queue";
 import { voiceAvailable } from "@/lib/media/tts";
 
 export type ProductionOutcome = { ok: boolean; message: string; retryable?: boolean };
@@ -201,6 +202,8 @@ export async function produceForItem(contentId: string, ownerId: string): Promis
       body: `Scored ${result.score}/100.`,
       link: `/content/${contentId}`,
     });
+    // A carousel or image post that is ready also gets its slide images.
+    if (status === "ready_for_approval") await queueSlides(admin, contentId, item.format);
     // Make the voiceover now, so the owner reviews script and voice together.
     if (voiceAvailable()) {
       try {

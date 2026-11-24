@@ -2,7 +2,8 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { Download } from "lucide-react";
-import { approveContent, cancelPublish, deleteContent, generateContent, generateVoiceoverAction, markPublished, recreateWithFeedback, rejectContent, renderVideoAction, reopenContent, saveContent, schedulePublish, setPostMusic, fillFromLibraryAction } from "@/app/content-actions";
+import { approveContent, cancelPublish, deleteContent, generateContent, generateVoiceoverAction, markPublished, recreateWithFeedback, rejectContent, renderSlidesAction, renderVideoAction, reopenContent, saveContent, schedulePublish, setPostMusic, fillFromLibraryAction } from "@/app/content-actions";
+import { hasSlides } from "@/lib/media/slides-queue";
 import { MUSIC_AUTO, MUSIC_NONE, MUSIC_TRACKS, resolveMusic } from "@/lib/media/music";
 import { categoryFor } from "@/lib/content/templates";
 import { tableReady } from "@/lib/guard";
@@ -60,6 +61,8 @@ export default async function ContentItemPage({ params, searchParams }: { params
     text: `${item.title ?? ""} ${item.hook ?? ""} ${item.script ?? ""}`,
   });
   const musicLabel = music.assetId ? "your uploaded track" : music.track ? (MUSIC_TRACKS.find((t) => t.key === music.track)?.title ?? music.track) : "no music";
+  const slidesReady = "slides_status" in item; // the columns arrive with migration 0025
+  const slideIds = Array.isArray(item.slide_asset_ids) ? (item.slide_asset_ids as string[]) : [];
   const { data: usedRows } = await supabase.from("content_assets").select("media_assets(id, kind, title)").eq("content_id", id).order("sort_order");
   const usedMedia = (usedRows ?? [])
     .map((r) => (Array.isArray(r.media_assets) ? r.media_assets[0] : r.media_assets) as { id: string; kind: string; title: string } | null)
@@ -272,6 +275,66 @@ export default async function ContentItemPage({ params, searchParams }: { params
               <li key={m.id}>{m.title} <span className="hint">({m.kind})</span></li>
             ))}
           </ul>
+        </section>
+      )}
+
+      {hasSlides(item.format) && item.script && item.script.trim().length > 0 && (
+        <section className="card mb-6">
+          <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+            <h2 className="font-semibold">{item.format === "image" ? "Image" : "Slide images"}</h2>
+            {slidesReady && item.slides_status !== "none" && (
+              <span className={`badge ${item.slides_status === "failed" ? "border-danger text-danger" : item.slides_status === "ready" ? "border-accent text-accent" : "border-warn text-warn"}`}>
+                {item.slides_status === "pending" && "Waiting to be drawn"}
+                {item.slides_status === "rendering" && "Drawing…"}
+                {item.slides_status === "ready" && (slideIds.length === 1 ? "Image ready" : `${slideIds.length} slides ready`)}
+                {item.slides_status === "failed" && "Last attempt failed"}
+              </span>
+            )}
+          </div>
+          {!slidesReady ? (
+            <p className="hint">
+              To have this post&apos;s words drawn as branded images, run migration <code>0025_slide_images.sql</code> in Supabase.
+            </p>
+          ) : (
+            <>
+              {item.slides_status === "failed" && item.slides_error && (
+                <p role="alert" className="mb-2 text-sm text-danger">{item.slides_error}</p>
+              )}
+              {slideIds.length > 0 ? (
+                <ul className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+                  {slideIds.map((assetId, index) => (
+                    <li key={assetId}>
+                      <a href={`/api/media/${assetId}`} target="_blank" rel="noreferrer" className="block overflow-hidden rounded-lg border border-border">
+                        {/* eslint-disable-next-line @next/next/no-img-element */}
+                        <img src={`/api/media/${assetId}`} alt={`Slide ${index + 1} of ${slideIds.length}`} className="aspect-[4/5] w-full object-cover" loading="lazy" />
+                      </a>
+                      <p className="mt-1 text-center text-[11px] text-muted">
+                        {index + 1} / {slideIds.length}
+                      </p>
+                    </li>
+                  ))}
+                </ul>
+              ) : (
+                <p className="hint">
+                  {item.slides_status === "pending" || item.slides_status === "rendering"
+                    ? "Your words are being drawn as branded 4:5 images in your colours, with your logo. They appear here when ready."
+                    : "No images yet."}
+                </p>
+              )}
+              {isOwner && item.status !== "published" && (
+                <form action={renderSlidesAction} className="mt-3 border-t border-border pt-3">
+                  <input type="hidden" name="id" value={id} />
+                  <button className="btn-secondary" disabled={item.slides_status === "pending" || item.slides_status === "rendering"}>
+                    {item.slides_status === "pending" || item.slides_status === "rendering" ? "Queued…" : slideIds.length > 0 ? "Redraw the images" : "Create the images"}
+                  </button>
+                </form>
+              )}
+              <p className="hint mt-2">
+                One image per slide, 1080 × 1350, ready for Instagram, Facebook and LinkedIn. They are redrawn automatically when
+                you change the words, and are included in the kit download. Click an image to open it full size.
+              </p>
+            </>
+          )}
         </section>
       )}
 

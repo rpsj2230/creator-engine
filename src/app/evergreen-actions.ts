@@ -6,6 +6,7 @@ import { getActiveBrand, getUser } from "@/lib/brand";
 import { lintDraft } from "@/lib/content/lint";
 import { loadPlaybook } from "@/lib/content/playbook-load";
 import { attachMatchingMedia } from "@/lib/content/media-attach";
+import { queueSlides } from "@/lib/media/slides-queue";
 import { categoryFor } from "@/lib/content/templates";
 import { adminConfigured, createAdminClient } from "@/lib/supabase/admin";
 import { createClient } from "@/lib/supabase/server";
@@ -103,6 +104,9 @@ export async function draftFromLibrary(formData: FormData) {
 
   // Give the video real visuals: the owner's own media that fits this post.
   await attachMatchingMedia(supabase, { contentId, brandId: brand.id, post: { title: picked.title, hook: picked.hook, script: picked.script, hashtags: picked.hashtags, category: picked.category } });
+
+  // A carousel or image post gets its slide images drawn by the worker.
+  await queueSlides(supabase, contentId, picked.format);
 
   // The review record and the voiceover are written by the server role, so they
   // are added only when the secret key is configured. Both are best effort.

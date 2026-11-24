@@ -49,3 +49,14 @@ export type RenderJob = {
   scenes: RenderJobScene[];
   output: RenderOutputTarget;
 };
+
+// A job to draw the slide images of a carousel or image post. The worker draws
+// one JPEG per slide and uploads each to the matching entry in `outputs`.
+export type SlidesJob = {
+  contentId: string;
+  brandId: string;
+  theme: import("./slides").SlideTheme;
+  slides: import("./slides").Slide[];
+  watermark: { assetId: string; scale: number; opacity: number } | null;
+  outputs: RenderOutputTarget[];
+};

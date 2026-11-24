@@ -154,6 +154,11 @@ export async function saveContent(formData: FormData) {
   }
   const { error: updateError } = await supabase.from("content_items").update(update).eq("id", id);
   if (updateError) go(path, "error", updateError.message);
+  // New words (or a new format) mean the slide images no longer match.
+  if (wordsChanged || input.format !== current.format) {
+    const { queueSlides } = await import("@/lib/media/slides-queue");
+    await queueSlides(supabase, id, input.script ? input.format : null);
+  }
   // Words typed by a person on a post no agent or library has written are
   // marked as the owner's. Best effort: the column arrives with migration 0022.
   if (wordsChanged && !current.written_by && (input.script || input.caption)) {
@@ -433,4 +438,23 @@ export async function setPostMusic(formData: FormData) {
   if (error) go(path, "error", error.code === "PGRST204" || /music_preset/.test(error.message) ? "To choose music per post, run migration 0024_playbook_and_post_music.sql in Supabase first." : error.message);
   revalidatePath(path);
   go(path, "notice", "Music saved for this post. Re-render the video to hear it.");
+}
+
+// Asks the worker to draw (or redraw) the slide images of a carousel or image post.
+export async function renderSlidesAction(formData: FormData) {
+  const id = String(formData.get("id"));
+  const path = `/content/${id}`;
+  const brand = await getActiveBrand();
+  if (brand.role !== "owner") go(path, "error", "Only the brand owner can create the slide images.");
+  const supabase = await createClient();
+  const { data: item } = await supabase.from("content_items").select("id, format, script, status").eq("id", id).eq("brand_id", brand.id).maybeSingle();
+  if (!item) go(path, "error", "Content not found.");
+  const { hasSlides } = await import("@/lib/media/slides-queue");
+  if (!hasSlides(item.format)) go(path, "error", "Only carousel and image posts have slide images.");
+  if (!item.script || !String(item.script).trim()) go(path, "error", "Write the post first, then create its slide images.");
+  if (item.status === "published") go(path, "error", "Published content is not redrawn.");
+  const { error } = await supabase.from("content_items").update({ slides_status: "pending", slides_error: null }).eq("id", id).eq("brand_id", brand.id);
+  if (error) go(path, "error", error.code === "PGRST204" || /slides_/.test(error.message) ? "To create slide images, run migration 0025_slide_images.sql in Supabase first." : error.message);
+  revalidatePath(path);
+  go(path, "notice", "Slide images queued. They are drawn on the video worker's next run and you are notified when they are ready.");
 }

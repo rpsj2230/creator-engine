@@ -6,6 +6,7 @@ import { standIn } from "./fallback";
 import type { BankedPost } from "./evergreen";
 import { loadPlaybook } from "./playbook-load";
 import { attachMatchingMedia } from "./media-attach";
+import { queueSlides } from "@/lib/media/slides-queue";
 import { categoryFor } from "./templates";
 
 // A slot counts as "about to be empty" when its date is this close.
@@ -155,6 +156,9 @@ export async function tryStandIn(contentId: string, ownerId: string, opts: { for
       post: { title: pick.title, hook: pick.draft.hook, script: pick.draft.script, hashtags: pick.draft.hashtags, category: categoryFor(pillarName) },
     });
   }
+
+  // Slide images, like voice and video, need no language model.
+  await queueSlides(admin, contentId, item.format);
 
   // Voice (and then video) need no language model, so the pipeline continues.
   if (voiceAvailable()) {

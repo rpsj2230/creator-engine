@@ -48,6 +48,15 @@ export async function GET(_request: NextRequest, { params }: { params: Promise<{
     if (audio) zip.file(`voiceover-${slug}.mp3`, audio.bytes);
   }
 
+  // The slide images of a carousel or image post, numbered in order. The
+  // column arrives with migration 0025; before it there are simply none.
+  const { data: slideRow } = await supabase.from("content_items").select("slide_asset_ids").eq("id", item.id).maybeSingle();
+  const slideIds = Array.isArray(slideRow?.slide_asset_ids) ? (slideRow.slide_asset_ids as string[]) : [];
+  for (const [index, assetId] of slideIds.entries()) {
+    const image = await fetchAssetBytes(supabase, assetId);
+    if (image) zip.file(`slides/${String(index + 1).padStart(2, "0")}-${slug}.jpg`, image.bytes);
+  }
+
   const buffer = await zip.generateAsync({ type: "arraybuffer" });
   return new NextResponse(buffer, {
     headers: {

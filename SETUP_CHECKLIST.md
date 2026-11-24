@@ -18,8 +18,10 @@ Your app address: **https://creator-engine-beta.vercel.app**
 | Vercel: `CRON_SECRET` | Done | Replaced on 24 November 2026 with a new value, which was given to you in the chat. The same value goes into GitHub in Step 1. |
 | Database migrations `0001`–`0015`, `0017`, `0018`, `0020`–`0023` | Done | Confirmed: their tables and columns exist. |
 | Database migrations `0016`, `0019` | Check | They only change data, so they cannot be confirmed from outside. Both are safe to run again (Step 2). |
-| Database migration `0024` | **To do** | New: editing the playbook and library, and music per post (Step 2). |
-| GitHub Actions: 4 background workers | **Failing** | All four are switched on, but every run fails because the two repository secrets are empty (Step 1). Until this is fixed nothing happens automatically: no writing queue, no videos, no publishing, no evergreen top-up. |
+| Database migration `0024` | Done | Confirmed applied. |
+| Database migration `0025` | **To do** | New: slide images for carousel and image posts (Step 2). |
+| GitHub Actions: 4 background workers | Done | Secrets added and verified on 24 November 2026: the content worker and the video renderer both ran successfully against the live app. |
+| GitHub's timer | **Slow** | GitHub has been starting the scheduled workers only every 4 to 12 hours on this repository, not every 15 to 20 minutes. Until that is solved, press **Run workflow** when you want something now (see "When things run"). |
 | In-app setup (language, AI keys, Constitution, Brand Kit) | Check | Cannot be seen from outside; Steps 3 to 6. |
 | Azure voice, AI images, auto-publishing | Optional | Not set up. The app works without them (Part C). |
 
@@ -63,9 +65,8 @@ numbers), save it in Vercel → Settings → Environment Variables → `CRON_SEC
 Where: Supabase → your project → **SQL Editor** → **New query** → paste the whole
 file → **Run**. The files are in the repository under `supabase/migrations/`.
 
-- [ ] `0024_playbook_and_post_music.sql` — **new**; lets you edit the hook
-      formulas, structures and ready-made posts, add your own, and choose music
-      for a single post.
+- [ ] `0025_slide_images.sql` — **new**; carousel and image posts get branded
+      slide images. It also queues the carousel and image posts you already have.
 - [ ] `0016_strong_agents.sql` — run again if unsure; it is safe to repeat.
 - [ ] `0019_seed_agent_routes.sql` — run again if unsure; safe to repeat. It
       fills each agent's model list from the models you have enabled, so it is
@@ -148,6 +149,11 @@ system (see the list at the end).
       workflow**. After 3 to 5 minutes the post page shows the video. Check: the
       voice plays to the very last word, captions are readable, your watermark is
       in the corner, and the music (if chosen) sits quietly under the voice.
+- [ ] **Make a carousel** (needs migration `0025`). Evergreen bank → filter by
+      *Carousel* → **Use this post now**, then run **video-renderer** again. The
+      post page shows one branded image per slide, with your watermark in the
+      corner and, if it has a transparent background, large and faint behind
+      the text.
 - [ ] **Approve it**, set a date, then open **Schedule** and try **Download
       kit**. This is the zero-cost publishing path: video, caption and hashtags
       in one file.
@@ -249,11 +255,22 @@ downloaded kit.
 
 ---
 
+## When things run
+
+GitHub's timer is meant to start the workers every 15 to 20 minutes, but on this
+repository it has been starting them only every 4 to 12 hours. Nothing is lost:
+work simply waits for the next run. When you want a video or slide images now:
+
+- GitHub → **Actions** → **video-renderer** → **Run workflow** (videos and slide
+  images), or **content-worker** → **Run workflow** (writing and reviewing).
+
+Each run takes one to three minutes.
+
 ## Not built yet
 
-- **Slide images for carousel and image posts.** These posts have their words
-  (slides, caption, hashtags) and, like any post, a narrated video, but no set
-  of slide images is produced for them yet.
+- **Auto-publishing of slide images.** Videos can be auto-published once the
+  connectors are set up; carousels and image posts are published by hand from
+  the kit download, which contains the slide images in order.
 
 ## Not yet proven on your live system
 

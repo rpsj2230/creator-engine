@@ -21,6 +21,9 @@ export type RenderFiles = {
   fontPath: string;
   // A bold font for captions; falls back to fontPath when not given.
   fontPathBold?: string;
+  // A font with Hindi (Devanagari) letters, used for any caption that has
+  // them. The usual caption font has none, and would draw empty boxes.
+  fontPathDevanagari?: string;
   outPath: string;
 };
 
@@ -117,7 +120,7 @@ export function buildFfmpegArgs(spec: RenderSpec, files: RenderFiles): string[] 
       const lineSpacing = Math.round(W * 0.012);
       const y = Math.round(H * 0.66);
       filters.push(
-        `[${pre}]drawtext=fontfile='${captionFont}':textfile='${caption}':fontcolor=${ffColor(spec.textColor)}:fontsize=${fontSize}:` +
+        `[${pre}]drawtext=fontfile='${/[\u0900-\u097F]/.test(scene.caption) && files.fontPathDevanagari ? files.fontPathDevanagari : captionFont}':textfile='${caption}':fontcolor=${ffColor(spec.textColor)}:fontsize=${fontSize}:` +
           `borderw=${border}:bordercolor=0x000000:shadowcolor=0x000000:shadowx=2:shadowy=2:line_spacing=${lineSpacing}:` +
           `x=(w-text_w)/2:y=${y}[${label}]`,
       );

@@ -17,13 +17,17 @@ import { buildFfmpegArgs, type RenderFiles } from "../src/lib/media/ffmpeg";
 import { piperArgs, piperModelFor, piperText, wavToMp3Args } from "../src/lib/media/piper";
 import { kokoroArgs, kokoroLangCode, kokoroVoiceFor } from "../src/lib/media/kokoro";
 import { generateImage, imagePrompt } from "../src/lib/media/image-gen";
-import type { RenderJob, VoiceJob } from "../src/lib/media/render-job";
+import type { RenderJob, SlidesJob, VoiceJob } from "../src/lib/media/render-job";
+import { canGhost, parseBbox, placeBlock, SLIDE_FRAME, SLIDE_SCALES, slideAlphaArgs, slideAss, slideMeasureArgs, slideRenderArgs } from "../src/lib/media/slides";
 import type { RenderSpec } from "../src/lib/media/render-spec";
 
 const APP_URL = (process.env.APP_URL ?? "").replace(/\/$/, "");
 const SECRET = process.env.CRON_SECRET ?? "";
 const FONT = process.env.RENDER_FONT ?? "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf";
 const FONT_BOLD = process.env.RENDER_FONT_BOLD ?? "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf";
+// Hindi captions need a font with Devanagari letters; used only if it is installed.
+const FONT_HINDI_PATH = process.env.RENDER_FONT_HINDI ?? "/usr/share/fonts/truetype/noto/NotoSansDevanagari-Bold.ttf";
+const FONT_HINDI = existsSync(FONT_HINDI_PATH) ? FONT_HINDI_PATH : undefined;
 const MAX_JOBS = Number(process.env.RENDER_MAX_JOBS ?? "3") || 3;
 const auth = { Authorization: `Bearer ${SECRET}` };
 
@@ -282,7 +286,7 @@ async function renderJob(job: RenderJob): Promise<void> {
     };
 
     const outPath = join(dir, "out.mp4");
-    const files: RenderFiles = { scenePaths, captionFiles, audioPath, watermarkPath, musicPath, fontPath: FONT, fontPathBold: FONT_BOLD, outPath };
+    const files: RenderFiles = { scenePaths, captionFiles, audioPath, watermarkPath, musicPath, fontPath: FONT, fontPathBold: FONT_BOLD, fontPathDevanagari: FONT_HINDI, outPath };
     const args = buildFfmpegArgs(spec, files);
 
     const run = spawnSync("ffmpeg", args, { encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
@@ -313,6 +317,79 @@ async function renderJob(job: RenderJob): Promise<void> {
     const message = error instanceof Error ? error.message : "render failed";
     console.error(`render ${job.contentId} failed: ${message}`);
     await complete({ contentId: job.contentId, ok: false, error: message });
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+// ------------------------------------------------------------------ slides
+async function slidesClaim(): Promise<{ slidesJob?: SlidesJob; empty?: boolean; error?: string }> {
+  const res = await fetch(`${APP_URL}/api/render/slides-claim`, { method: "POST", headers: auth });
+  if (!res.ok) throw new Error(`slides-claim failed: HTTP ${res.status} ${(await res.text()).slice(0, 200)}`);
+  return (await res.json()) as { slidesJob?: SlidesJob; empty?: boolean; error?: string };
+}
+
+// Draws every slide of a carousel or image post as a branded JPEG. Each slide's
+// text is measured as actually drawn and shrunk until it fits, so nothing can
+// run off the edge whatever the font or language.
+async function runSlidesJob(job: SlidesJob): Promise<void> {
+  const dir = mkdtempSync(join(tmpdir(), "slides-"));
+  const report = (body: Record<string, unknown>) => post("/api/render/slides-complete", body);
+  try {
+    let watermark: { path: string; scale: number; opacity: number; ghost: boolean } | null = null;
+    if (job.watermark) {
+      try {
+        const path = join(dir, "watermark.png");
+        await downloadAsset(job.watermark.assetId, path);
+        // A mark with a transparent background is also drawn large and faint
+        // behind the text; one on a solid background only goes in the corner.
+        const alpha = spawnSync("ffmpeg", slideAlphaArgs(path), { encoding: "utf8" });
+        watermark = { path, scale: job.watermark.scale, opacity: job.watermark.opacity, ghost: canGhost(`${alpha.stdout ?? ""}${alpha.stderr ?? ""}`) };
+      } catch (error) {
+        console.error(`slide watermark: ${error instanceof Error ? error.message : "failed"}`); // a missing mark must not fail the slides
+      }
+    }
+
+    const files: { storage_path: string; storage_target_id: string | null; size: number }[] = [];
+    for (const [i, slide] of job.slides.entries()) {
+      const ass = join(dir, `slide-${i}.ass`);
+      const measureAt = 200;
+      let chosen: { scale: number; top: number; barY: number } | null = null;
+      for (const scale of SLIDE_SCALES) {
+        writeFileSync(ass, slideAss(slide, job.theme, { scale, top: measureAt, measure: true }));
+        const measured = spawnSync("ffmpeg", slideMeasureArgs(ass), { encoding: "utf8", maxBuffer: 16 * 1024 * 1024 });
+        const box = parseBbox(measured.stderr ?? "");
+        if (!box) throw new Error(`slide ${i + 1}: the text could not be measured: ${(measured.stderr ?? "").slice(-300)}`);
+        const place = placeBlock(box, measureAt, slide.role);
+        chosen = { scale, top: place.top, barY: place.barY };
+        if (place.fits) break;
+      }
+      if (!chosen) throw new Error(`slide ${i + 1}: no text size was tried`);
+
+      const outPath = join(dir, `slide-${i}.jpg`);
+      writeFileSync(ass, slideAss(slide, job.theme, { scale: chosen.scale, top: chosen.top }));
+      const run = spawnSync("ffmpeg", slideRenderArgs({ assPath: ass, outPath, theme: job.theme, barY: chosen.barY, watermark }), { encoding: "utf8", maxBuffer: 16 * 1024 * 1024 });
+      if (run.status !== 0) throw new Error(`slide ${i + 1}: ffmpeg exited ${run.status}: ${(run.stderr ?? "").slice(-400)}`);
+
+      // Quality gate: the right size, and a real image rather than an empty file.
+      const dims = spawnSync("ffprobe", ["-v", "error", "-select_streams", "v:0", "-show_entries", "stream=width,height", "-of", "csv=p=0", outPath], { encoding: "utf8" });
+      const [w, h] = (dims.stdout ?? "").trim().split(",").map(Number);
+      if (w !== SLIDE_FRAME.width || h !== SLIDE_FRAME.height) throw new Error(`slide ${i + 1}: QC failed, expected ${SLIDE_FRAME.width}x${SLIDE_FRAME.height}, got ${w || "?"}x${h || "?"}`);
+      const size = statSync(outPath).size;
+      if (size < 8000) throw new Error(`slide ${i + 1}: QC failed, the image is nearly empty (${size} bytes)`);
+
+      const target = job.outputs[i];
+      if (!target) throw new Error(`slide ${i + 1}: no upload destination`);
+      const put = await fetch(target.url, { method: target.method, headers: target.headers, body: readFileSync(outPath) });
+      if (!put.ok) throw new Error(`slide ${i + 1}: upload failed: HTTP ${put.status} ${(await put.text()).slice(0, 200)}`);
+      files.push({ storage_path: target.storage_path, storage_target_id: target.storage_target_id, size });
+    }
+    await report({ contentId: job.contentId, ok: true, files });
+    console.log(`drew ${files.length} slide(s) for ${job.contentId}`);
+  } catch (error) {
+    const message = error instanceof Error ? error.message : "slides failed";
+    console.error(`slides ${job.contentId} failed: ${message}`);
+    await report({ contentId: job.contentId, ok: false, error: message });
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -364,7 +441,27 @@ async function main(): Promise<void> {
     await renderJob(result.job);
     rendered++;
   }
-  console.log(`worker finished: ${voiced} voiced (offline), ${rendered} rendered.`);
+  // Slide images for carousel and image posts.
+  let slideSets = 0;
+  for (let i = 0; i < MAX_JOBS; i++) {
+    let result;
+    try {
+      result = await slidesClaim();
+    } catch (error) {
+      console.error(error instanceof Error ? error.message : "slides-claim error");
+      break;
+    }
+    if (result.empty || !result.slidesJob) {
+      if (result.error) {
+        console.error(`slides-claim reported: ${result.error}`);
+        continue;
+      }
+      break;
+    }
+    await runSlidesJob(result.slidesJob);
+    slideSets++;
+  }
+  console.log(`worker finished: ${voiced} voiced (offline), ${rendered} rendered, ${slideSets} slide set(s) drawn.`);
 }
 
 main().catch((error) => die(error instanceof Error ? error.message : String(error)));

@@ -1,6 +1,7 @@
 name: video-renderer
 
-# Assembles pending posts into vertical MP4s with FFmpeg. Posts reach this stage
+# Assembles pending posts into vertical MP4s with FFmpeg, and draws the slide
+# images of carousel and image posts. Posts reach this stage
 # once their voiceover is ready. Uses the same two repository secrets as the
 # content worker: APP_URL and CRON_SECRET.
 on:
@@ -24,8 +25,15 @@ jobs:
           cache: "npm"
       - name: Install dependencies
         run: npm ci
-      - name: Install FFmpeg and a font
-        run: sudo apt-get update && sudo apt-get install -y ffmpeg fonts-dejavu-core
+      - name: Install FFmpeg and fonts
+        run: |
+          sudo apt-get update && sudo apt-get install -y ffmpeg fonts-dejavu-core
+          # Brand fonts for slide images, and Noto for Hindi. Each is optional:
+          # a missing package must not stop videos from rendering.
+          for font in fonts-inter fonts-noto-core fonts-roboto fonts-lato fonts-open-sans fonts-montserrat; do
+            sudo apt-get install -y "$font" || echo "font package $font is not available; continuing"
+          done
+          fc-cache -f >/dev/null 2>&1 || true
       # Optional offline voice (Piper), used only when the online engines (Azure,
       # Edge) fail. Enable by setting repository variable ENABLE_PIPER=true. The
       # English voice downloads by default; set PIPER_HI_MODEL_URL for Hindi.
@@ -70,6 +78,7 @@ jobs:
           CRON_SECRET: ${{ secrets.CRON_SECRET }}
           RENDER_FONT: /usr/share/fonts/truetype/dejavu/DejaVuSans.ttf
           RENDER_FONT_BOLD: /usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf
+          RENDER_FONT_HINDI: /usr/share/fonts/truetype/noto/NotoSansDevanagari-Bold.ttf
           RENDER_MAX_JOBS: "4"
           PIPER_ENABLED: ${{ vars.ENABLE_PIPER == 'true' && '1' || '' }}
           PIPER_BIN: ${{ github.workspace }}/piper/piper
