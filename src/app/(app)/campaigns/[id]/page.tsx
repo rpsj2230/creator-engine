@@ -5,7 +5,7 @@ import { attachAsset, createCampaignPost, deleteCampaign, detachAsset, planCampa
 import { requestIdeasAction } from "@/app/campaign-proposal-actions";
 import { CampaignFields } from "@/components/campaign-form";
 import { Flash, type FlashParams } from "@/components/flash";
-import { ResearchPanel, type PanelIdea, type PanelItem, type PanelSource } from "@/components/research-panel";
+import { IdeasList, RadarList, SourcesList, type PanelIdea, type PanelItem, type PanelSource } from "@/components/research-panel";
 import { canEdit, getActiveBrand } from "@/lib/brand";
 import { tableReady } from "@/lib/guard";
 import { createClient } from "@/lib/supabase/server";
@@ -77,6 +77,13 @@ export default async function CampaignPage({ params, searchParams }: { params: P
 
   const editable = canEdit(brand.role);
   const usableIdeas = ideas.filter((i) => i.status === "new" || i.status === "shortlisted").length;
+  // Posts made so far (rejected ones do not count), and how many more reach the target.
+  const planned = posts.filter((p) => p.status !== "rejected").length;
+  const target = c.target_count ?? null;
+  const remaining = target ? Math.max(0, target - planned) : 0;
+  const suggestedCount = Math.max(1, Math.min(60, remaining > 0 ? Math.min(remaining, usableIdeas || remaining) : Math.min(usableIdeas || 5, 10)));
+  const fmt = (d: string) => new Date(`${d}T00:00:00Z`).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" });
+  const dateRange = c.starts_on || c.ends_on ? `${c.starts_on ? fmt(c.starts_on) : "today"} – ${c.ends_on ? fmt(c.ends_on) : "30 days later"}` : "not set (posts are spread over the next 30 days)";
 
   return (
     <div>
@@ -89,39 +96,50 @@ export default async function CampaignPage({ params, searchParams }: { params: P
       </div>
       <Flash {...flash} />
 
+      {/* Where the campaign stands, in one line. */}
+      <div className="card mb-4 flex flex-wrap gap-x-6 gap-y-2 text-sm">
+        <span><span className="text-muted">Dates:</span> <span className="font-medium">{dateRange}</span></span>
+        <span><span className="text-muted">Target:</span> <span className="font-medium">{target ? `${target} posts` : "not set"}</span></span>
+        <span><span className="text-muted">Posts made:</span> <span className="font-medium">{planned}{target ? ` of ${target}` : ""}</span></span>
+        <span><span className="text-muted">Ideas waiting:</span> <span className="font-medium">{usableIdeas}</span></span>
+        <span><span className="text-muted">New in the news radar:</span> <span className="font-medium">{items.length}</span></span>
+      </div>
+      <details className="card mb-6 text-sm">
+        <summary className="cursor-pointer font-semibold">How this page works</summary>
+        <ol className="mt-2 list-decimal space-y-1 pl-5">
+          <li><span className="font-medium">Posts</span> are what goes out. Each is written by the AI, voiced and made into a video, then waits for your approval; approving it schedules it.</li>
+          <li><span className="font-medium">Ideas</span> are one-line topics, each waiting to become one post. The AI suggests them; you can add your own.</li>
+          <li><span className="font-medium">The news radar</span> (optional) lists new articles on topics this campaign follows. “Save as idea” turns one into an idea.</li>
+          <li><span className="font-medium">Settings</span> hold the brief, the dates and the target number of posts. The target is only a goal: step 1 offers to make the posts still missing to reach it.</li>
+        </ol>
+        <p className="hint mt-2">So the path is: news (optional) → ideas → posts → your approval → published. Accepting an AI campaign suggestion already did steps 2 and 1 once; use them again whenever you want more posts.</p>
+      </details>
+
       <div className="grid gap-6 lg:grid-cols-[1fr_20rem]">
         <div className="space-y-8">
           <section>
-            <h2 className="mb-2 text-lg font-semibold">Posts ({posts.length})</h2>
-          {editable && (
-                <form action={requestIdeasAction} className="card mb-3 flex flex-wrap items-center justify-between gap-3">
-                  <input type="hidden" name="campaign_id" value={c.id} />
-                  <div>
-                  <h3 className="font-semibold">Let AI fill this campaign</h3>
-                  <p className="hint">Generates ideas from the brief, this campaign&apos;s research and its media.</p>
-                </div>
-                  <button className="btn-secondary" disabled={ideasWorking}>{ideasWorking ? "The AI is working…" : "Generate ideas"}</button>
-              </form>
-          )}
-          <div className="mb-3">
-            <AiTaskStatus task={ideasTask} />
-          </div>
+            <h2 className="mb-1 text-lg font-semibold">1. Posts in this campaign ({planned}{target ? ` of ${target}` : ""})</h2>
+            <p className="hint mb-3">What will be published. Each post is written, voiced and turned into a video by itself, then waits for your approval.</p>
             {editable && (
               <div className="card mb-3 space-y-3">
                 <form action={planCampaignPosts} className="flex flex-wrap items-end gap-2">
                   <input type="hidden" name="id" value={c.id} />
                   <div>
-                    <label className="label" htmlFor="count">Posts to plan</label>
-                    <input className="input w-28" id="count" name="count" type="number" min={1} max={60} defaultValue={c.target_count ?? 10} />
+                    <label className="label" htmlFor="count">Make more posts from ideas</label>
+                    <input className="input w-28" id="count" name="count" type="number" min={1} max={60} defaultValue={suggestedCount} />
                   </div>
-                  <button className="btn" disabled={usableIdeas === 0}>Plan from this campaign&apos;s ideas</button>
-                  <p className="hint">{usableIdeas} idea{usableIdeas === 1 ? "" : "s"} ready. Posts are spread across the campaign&apos;s dates.</p>
+                  <button className="btn" disabled={usableIdeas === 0}>Turn ideas into posts</button>
+                  <p className="hint w-full">
+                    {usableIdeas === 0
+                      ? "No ideas are waiting. Get some in step 2 first."
+                      : `${usableIdeas} idea${usableIdeas === 1 ? "" : "s"} waiting. Shortlisted ideas go first. The posts are spread over the campaign's dates (several a day when there are more posts than days, each at its own posting time) and writing starts at once.${remaining > 0 ? ` ${remaining} more reach the target of ${target}.` : target ? " The target is reached; you can still make more." : ""}`}
+                  </p>
                 </form>
                 <form action={createCampaignPost} className="flex flex-wrap items-end gap-2 border-t border-border pt-3">
                   <input type="hidden" name="campaign_id" value={c.id} />
                   <div className="min-w-56 flex-1">
-                    <label className="label" htmlFor="title">Or add one post by hand</label>
-                    <input className="input" id="title" name="title" required minLength={3} maxLength={200} />
+                    <label className="label" htmlFor="title">Or add one post with your own title</label>
+                    <input className="input" id="title" name="title" required minLength={3} maxLength={200} placeholder="e.g. 3 money mistakes I made in my first year abroad" />
                   </div>
                   <div className="w-44">
                     <label className="label" htmlFor="pillar_post">Pillar</label>
@@ -133,6 +151,7 @@ export default async function CampaignPage({ params, searchParams }: { params: P
                     </select>
                   </div>
                   <button className="btn-secondary">Add post</button>
+                  <p className="hint w-full">The AI writes it from your title; you can change the words before approving.</p>
                 </form>
               </div>
             )}
@@ -154,31 +173,50 @@ export default async function CampaignPage({ params, searchParams }: { params: P
           </section>
 
           <section>
-            <h2 className="mb-2 text-lg font-semibold">This campaign&apos;s research and ideas</h2>
-            <p className="hint mb-4">
-              Sources, news and ideas that belong only to this campaign. Brand-wide research is in Brand Brain.
-            </p>
-            <ResearchPanel
-              sources={sources}
-              items={items}
-              ideas={ideas}
-              pillars={pillars.map((p) => ({ id: p.id, name: p.name, parent_id: p.parent_id }))}
-              back={path}
-              campaignId={c.id}
-              editable={editable}
-            />
+            <h2 className="mb-1 text-lg font-semibold">2. Ideas ({usableIdeas} waiting)</h2>
+            <p className="hint mb-3">One-line topics, each waiting to become one post in step 1. “Make a post now” turns a single idea into a post at once.</p>
+            {editable && (
+              <form action={requestIdeasAction} className="card mb-3 flex flex-wrap items-center justify-between gap-3">
+                <input type="hidden" name="campaign_id" value={c.id} />
+                <div>
+                  <h3 className="font-semibold">Get more ideas from the AI</h3>
+                  <p className="hint">Adds 8 to 15 new ideas from the brief, the news radar and this campaign&apos;s media. It makes ideas only; step 1 turns them into posts.</p>
+                </div>
+                <button className="btn-secondary" disabled={ideasWorking}>{ideasWorking ? "The AI is working…" : "Get more ideas"}</button>
+              </form>
+            )}
+            <div className="mb-3">
+              <AiTaskStatus task={ideasTask} />
+            </div>
+            <IdeasList ideas={ideas} pillars={pillars} back={path} campaignId={c.id} editable={editable} empty="No ideas yet. Press Get more ideas, save an article from the news radar, or add your own." />
+          </section>
+
+          <section>
+            <h2 className="mb-1 text-lg font-semibold">3. News radar ({items.length} new) <span className="text-sm font-normal text-muted">optional</span></h2>
+            <p className="hint mb-3">New articles on the topics this campaign follows. Save the useful ones as ideas; dismiss the rest. Brand-wide news is in Brand Brain → Research.</p>
+            <RadarList items={items} sources={sources} back={path} editable={editable} />
+            <details className="mt-3">
+              <summary className="cursor-pointer text-sm font-semibold">Topics and feeds this campaign follows ({sources.length})</summary>
+              <div className="mt-3">
+                <SourcesList sources={sources} pillars={pillars} back={path} campaignId={c.id} editable={editable} />
+              </div>
+            </details>
           </section>
 
           {editable && (
             <section>
-              <h2 className="mb-2 text-lg font-semibold">Campaign details</h2>
-              <form action={updateCampaign} className="card space-y-4">
-                <input type="hidden" name="id" value={c.id} />
-                <CampaignFields campaign={c} pillars={pillars} />
-                <div className="flex items-center justify-between">
-                  <button className="btn">Save</button>
-                </div>
-              </form>
+              <h2 className="mb-1 text-lg font-semibold">4. Campaign settings</h2>
+              <p className="hint mb-3">The brief the AI writes from, the dates posts are spread over, and the target number of posts.</p>
+              <details className="card">
+                <summary className="cursor-pointer text-sm font-semibold">Edit the brief, dates and target</summary>
+                <form action={updateCampaign} className="mt-3 space-y-4">
+                  <input type="hidden" name="id" value={c.id} />
+                  <CampaignFields campaign={c} pillars={pillars} />
+                  <div className="flex items-center justify-between">
+                    <button className="btn">Save</button>
+                  </div>
+                </form>
+              </details>
               <form action={deleteCampaign} className="mt-2">
                 <input type="hidden" name="id" value={c.id} />
                 <button className="text-sm font-medium text-danger">Delete campaign (posts are kept)</button>

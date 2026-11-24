@@ -79,6 +79,7 @@ export function CampaignFields({ campaign, pillars }: { campaign?: Campaign; pil
         <div>
           <label className="label" htmlFor="target_count">Target posts (optional)</label>
           <input className="input" id="target_count" name="target_count" type="number" min={1} max={500} defaultValue={campaign?.target_count ?? ""} />
+          <p className="hint mt-1">A goal, not a limit: the campaign page offers to make the posts still missing to reach it.</p>
         </div>
       </div>
     </>

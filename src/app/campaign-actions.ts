@@ -111,8 +111,11 @@ export async function createCampaignPost(formData: FormData) {
     .select("id")
     .single();
   if (error || !data) go(path, "error", error?.message ?? "Could not create the post.");
+  // The AI writes it from the title straight away; the words can be edited
+  // before approving.
+  await enqueue(supabase, brand.id, [data.id]);
   revalidatePath("/", "layout");
-  redirect(`/content/${data.id}`);
+  go(`/content/${data.id}`, "notice", "Post added. It is being written from your title now; you are notified when it is ready for review.");
 }
 
 // Turns a campaign's own ideas into planned posts, spread across its dates.
@@ -166,6 +169,6 @@ export async function planCampaignPosts(formData: FormData) {
   go(
     path,
     "notice",
-    `Planned ${pick.length} post${pick.length === 1 ? "" : "s"}.${short > 0 ? ` Only ${pick.length} ideas were available, so ${short} more need ideas.` : ""}`,
+    `Made ${pick.length} post${pick.length === 1 ? "" : "s"} from ideas, spread over the campaign's dates. They are being written now; you are notified as each is ready for review.${short > 0 ? ` Only ${pick.length} ideas were waiting, so ${short} more need ideas first (step 2).` : ""}`,
   );
 }

@@ -106,20 +106,23 @@ export async function createFromIdea(formData: FormData) {
   const { brand, user, supabase } = await editorContext("/brain/research");
   const { data: idea, error } = await supabase
     .from("ideas")
-    .select("id, title, pillar_id")
+    .select("id, title, pillar_id, campaign_id")
     .eq("id", String(formData.get("idea_id")))
     .eq("brand_id", brand.id)
     .single();
   if (error || !idea) go("/brain/research", "error", error?.message ?? "Idea not found.");
+  // The post stays in the idea's campaign, and is written straight away
+  // (without a date: approving it books the next free posting time).
   const { data: item, error: insertError } = await supabase
     .from("content_items")
-    .insert({ brand_id: brand.id, idea_id: idea.id, pillar_id: idea.pillar_id, title: idea.title, language: brand.primary_language, created_by: user.id })
+    .insert({ brand_id: brand.id, idea_id: idea.id, pillar_id: idea.pillar_id, campaign_id: idea.campaign_id ?? null, title: idea.title, language: brand.primary_language, created_by: user.id })
     .select("id")
     .single();
   if (insertError || !item) go("/brain/research", "error", insertError?.message ?? "Could not create content.");
   await supabase.from("ideas").update({ status: "used" }).eq("id", idea.id);
+  await enqueue(supabase, brand.id, [item.id]);
   revalidatePath("/", "layout");
-  redirect(`/content/${item.id}`);
+  go(`/content/${item.id}`, "notice", "Post created from the idea. It is being written now; you are notified when it is ready for review.");
 }
 
 // ------------------------------------------------------------------ editing
