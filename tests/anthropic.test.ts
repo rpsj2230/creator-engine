@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { claudePrice, claudeTier, hasServerFallback, isAnthropic, takesEffort, toClaude } from "@/lib/ai/anthropic-core";
+import { claudePrice, claudeStoredPrice, claudeTier, hasServerFallback, HIGHEST_CLAUDE_PRICE, isAnthropic, takesEffort, toClaude } from "@/lib/ai/anthropic-core";
 import { PROVIDER_PRESETS } from "@/lib/ai/presets";
 import { isVisionModel } from "@/lib/ai/vision-core";
 
@@ -67,6 +67,25 @@ describe("what each Claude model takes", () => {
     expect(claudePrice("claude-fable-5-2")).toEqual({ input: 8, output: 40 });
     expect(claudePrice("claude-opus-5")).toEqual({ input: 5, output: 25 });
     expect(claudePrice("some-future-model")).toBeNull();
+    // Older models that the API still lists.
+    expect(claudePrice("claude-opus-4-5-20251101")).toEqual({ input: 5, output: 25 });
+    expect(claudePrice("claude-sonnet-4-5-20250929")).toEqual({ input: 3, output: 15 });
+  });
+
+  it("never stores a paid model as free, even when its price is not known", () => {
+    expect(claudeStoredPrice("claude-sonnet-5-5")).toEqual({ input: 2, output: 10, known: true });
+    const unknown = claudeStoredPrice("claude-3-haiku-20240307");
+    expect(unknown.known).toBe(false);
+    expect(unknown.input).toBe(HIGHEST_CLAUDE_PRICE.input);
+    expect(unknown.output).toBe(HIGHEST_CLAUDE_PRICE.output);
+    expect(unknown.input).toBeGreaterThan(0);
+    expect(unknown.output).toBeGreaterThan(0);
+    // Every model, known or not, gets both prices: rows saved together must
+    // all carry them, or the database refuses the whole list.
+    for (const id of ["claude-fable-5-2", "claude-opus-4-1-20250805", "anything-else"]) {
+      const price = claudeStoredPrice(id);
+      expect(Number.isFinite(price.input) && Number.isFinite(price.output)).toBe(true);
+    }
   });
   it("treats Haiku as the quick tier and the rest as strong, and all of them as able to see", () => {
     expect(claudeTier("claude-haiku-5-5")).toBe("fast");

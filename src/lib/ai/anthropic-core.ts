@@ -71,9 +71,9 @@ const PRICES: [RegExp, number, number][] = [
   [/^claude-(fable|mythos)-5-2/, 8, 40],
   [/^claude-(fable|mythos)-5/, 10, 50],
   [/^claude-opus-5-5/, 4, 20],
-  [/^claude-opus-(5|4-[678])/, 5, 25],
+  [/^claude-opus-(5|4-[5678])/, 5, 25],
   [/^claude-sonnet-5/, 2, 10],
-  [/^claude-sonnet-4-6/, 3, 15],
+  [/^claude-sonnet-4-[56]/, 3, 15],
   [/^claude-haiku-5-5/, 0.1, 0.5],
   [/^claude-haiku-4-5/, 1, 5],
 ];
@@ -81,6 +81,16 @@ const PRICES: [RegExp, number, number][] = [
 export function claudePrice(model: string): { input: number; output: number } | null {
   const row = PRICES.find(([pattern]) => pattern.test(model));
   return row ? { input: row[1], output: row[2] } : null;
+}
+
+// The price stored for a Claude model. Every Claude model is paid, so one
+// whose list price is not known here is never stored as costing nothing (the
+// app would then treat it as free): it is given the dearest known price, so
+// the spend estimate errs high until the owner enters the real one.
+export const HIGHEST_CLAUDE_PRICE = { input: Math.max(...PRICES.map((row) => row[1])), output: Math.max(...PRICES.map((row) => row[2])) };
+export function claudeStoredPrice(model: string): { input: number; output: number; known: boolean } {
+  const price = claudePrice(model);
+  return price ? { ...price, known: true } : { ...HIGHEST_CLAUDE_PRICE, known: false };
 }
 
 // Haiku is the quick, low-cost tier; everything else is a strong model.

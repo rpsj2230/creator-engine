@@ -1,5 +1,5 @@
 import { anthropicChat, anthropicListModels } from "./anthropic";
-import { claudePrice, claudeTier, isAnthropic } from "./anthropic-core";
+import { claudeStoredPrice, claudeTier, isAnthropic } from "./anthropic-core";
 import "server-only";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { createAdminClient } from "@/lib/supabase/admin";
@@ -316,27 +316,34 @@ export async function syncProviderModels(providerId: string, ownerId: string) {
     const { data: existing } = await admin.from("ai_models").select("model_id").eq("provider_id", providerId);
     const known = new Set((existing ?? []).map((m) => m.model_id));
     const fresh = usable.filter((id) => !known.has(id));
+    // Claude models whose list price is not known here.
+    const unpriced = claude ? fresh.filter((id) => !claudeStoredPrice(id).known) : [];
     if (fresh.length > 0) {
       const { error } = await admin
         .from("ai_models")
         .insert(
           fresh.map((id) => {
-            const price = claude ? claudePrice(id) : null;
+            // Every row carries both prices. Rows inserted together must have
+            // the same fields: one left out is stored as empty, which the
+            // database refuses. Free models cost nothing; a Claude model gets
+            // its list price, or the dearest known one when it is not known,
+            // so a paid model is never recorded as free.
+            const price = claude ? claudeStoredPrice(id) : { input: 0, output: 0 };
             return {
               provider_id: providerId,
               model_id: id,
               family: claude ? "anthropic" : guessFamily(id),
               tier: claude ? claudeTier(id) : guessTier(id),
               enabled: false,
-              // Known list prices, so the app's spend estimate is right for paid models.
-              ...(price ? { input_cost_per_mtok: price.input, output_cost_per_mtok: price.output } : {}),
+              input_cost_per_mtok: price.input,
+              output_cost_per_mtok: price.output,
             };
           }),
         );
       if (error) throw new Error(error.message);
     }
     await admin.from("ai_providers").update({ last_status: "ok", last_error: null, last_checked_at: new Date().toISOString() }).eq("id", providerId);
-    return { total: usable.length, added: fresh.length, hidden: ids.length - usable.length };
+    return { total: usable.length, added: fresh.length, hidden: ids.length - usable.length, paid: claude, unpriced: unpriced.length };
   } catch (error) {
     const message = error instanceof Error ? error.message : "Unknown error";
     await admin.from("ai_providers").update({ last_status: "error", last_error: message.slice(0, 500), last_checked_at: new Date().toISOString() }).eq("id", providerId);

@@ -117,6 +117,14 @@ export async function syncModels(formData: FormData) {
     fail(path, error instanceof Error ? error.message : "Could not load models.");
   }
   revalidatePath(path);
+  if (result.paid) {
+    done(
+      path,
+      `Found ${result.total} Claude models, ${result.added} new. They start switched off. Claude models are paid for by use on your Anthropic account (there is no free allowance), so switch one on only if you mean to pay for it; the list price of each is filled in for the spend estimate.${
+        result.unpriced > 0 ? ` ${result.unpriced} older model${result.unpriced === 1 ? " has" : "s have"} no price known to the app and ${result.unpriced === 1 ? "is" : "are"} marked with the highest Claude price, so the estimate errs high: correct it below if you use ${result.unpriced === 1 ? "it" : "one"}.` : ""
+      }`,
+    );
+  }
   done(path, `Found ${result.total} free chat models, ${result.added} new${result.hidden ? ` (${result.hidden} embedding/utility models hidden)` : ""}. New models start disabled; strong ones are marked automatically.`);
 }
 

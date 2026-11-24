@@ -5,6 +5,7 @@ import { usePathname } from "next/navigation";
 import {
   Activity,
   Bell,
+  BookOpen,
   Bot,
   BrainCircuit,
   CalendarDays,
@@ -28,6 +29,7 @@ const ITEMS: { href: string; label: string; icon: LucideIcon }[] = [
   { href: "/notifications", label: "Notifications", icon: Bell },
   { href: "/system-check", label: "System check", icon: Activity },
   { href: "/settings", label: "Settings", icon: Settings },
+  { href: "/guide", label: "Guide", icon: BookOpen },
 ];
 
 function isActive(pathname: string, href: string) {

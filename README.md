@@ -386,6 +386,10 @@ written. The sample recordings follow the same rule.
   request); accepting one plans its posts and starts writing them.
 - **Channels** (`/publish`): connect YouTube, Facebook and Instagram, with the
   one-time setup steps shown where keys are missing.
+- **Guide** (`/guide`, below Settings): how the whole system works, in the app
+  itself: the flow of a post, each menu, planning, footage editing, voices,
+  pictures, checking, and what to do when something looks stuck. It describes
+  behaviour; the live state is on the System check page.
 
 Posts planned from the idea library (Posts → Fill this month from your idea
 library) are queued for writing at once, like campaign posts.
