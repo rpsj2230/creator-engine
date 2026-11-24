@@ -2,6 +2,7 @@
 
 import { adminConfigured, createAdminClient } from "@/lib/supabase/admin";
 import { createFootagePost } from "@/lib/media/footage-post";
+import { cleanContext, footageMode } from "@/lib/media/footage-narration";
 import { redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
@@ -246,8 +247,18 @@ export async function makeShortFromFootage(formData: FormData) {
   const supabase = await createClient();
   const { data: asset } = await supabase.from("media_assets").select("id, title, kind, tags").eq("id", assetId).eq("brand_id", brand.id).maybeSingle();
   if (!asset || asset.kind !== "video") back("error", "Choose a video from the library.");
-  const made = await createFootagePost(createAdminClient(), { brandId: brand.id, userId: user.id, language: brand.primary_language, asset: { id: asset!.id as string, title: asset!.title as string } });
+  const brief = { mode: footageMode(formData.get("mode")), context: cleanContext(formData.get("context")) };
+  const language = String(formData.get("language") ?? "") === "Hindi" ? "Hindi" : String(formData.get("language") ?? "") === "English" ? "English" : brand.primary_language;
+  const made = await createFootagePost(createAdminClient(), { brandId: brand.id, userId: user.id, language, asset: { id: asset!.id as string, title: asset!.title as string }, brief });
   if (!made.ok) back("error", made.error);
   revalidatePath("/", "layout");
-  redirect(`/content/${(made as { contentId: string }).contentId}?notice=${encodeURIComponent("Started. The worker is editing this footage into a short: it listens to it, keeps the parts worth keeping, cuts and captions. It usually takes a few minutes; a notification (the bell) tells you when it is ready. You can leave this page.")}`);
+  const what =
+    brief.mode === "narrate"
+      ? "it cuts the video into clips, an AI model looks at each one, the writer turns that and your notes into a voiceover, and the chosen voice reads it"
+      : brief.mode === "montage"
+        ? "it cuts the video into its best shots and joins them to music"
+        : brief.mode === "talk"
+          ? "it listens to it, keeps the parts worth keeping, cuts and captions"
+          : "if you are speaking it keeps your voice and cuts the talk down; if nobody speaks, an AI model looks at the clips and a voiceover is written and read for it";
+  redirect(`/content/${(made as { contentId: string }).contentId}?notice=${encodeURIComponent(`Started. The worker is editing this footage into a short: ${what}. It usually takes a few minutes; a notification (the bell) tells you when it is ready. You can leave this page.`)}`);
 }

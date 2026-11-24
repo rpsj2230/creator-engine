@@ -2,7 +2,9 @@ import { NextResponse, type NextRequest } from "next/server";
 import { FRAME_SIZES, type WatermarkPosition } from "@/lib/brand-kit/overlay";
 import { cronAuthorized } from "@/lib/cron-auth";
 import { FOOTAGE_MAX_SECONDS, FOOTAGE_TARGET_SECONDS } from "@/lib/media/footage";
-import { footageSource, requeueStuckFootage, waitingFootage } from "@/lib/media/footage-queue";
+import { parseIdentity } from "@/lib/brand-kit/identity";
+import { builtInVoice, OWN_VOICE_SPEC, voiceLanguage, voiceSpeed } from "@/lib/media/builtin-voices";
+import { footageBrief, footageSource, requeueStuckFootage, waitingFootage } from "@/lib/media/footage-queue";
 import { resolveMusic } from "@/lib/media/music";
 import type { FootageJob } from "@/lib/media/render-job";
 import { FOOTAGE_NOTE } from "@/lib/media/voice-note";
@@ -46,10 +48,15 @@ export async function POST(request: NextRequest) {
   const source = await footageSource(admin, candidate.id);
   if (!source) return fail("The footage for this post is no longer in the library. Choose a video in the Media library and start again.");
 
-  const [{ data: kit }, { data: brand }] = await Promise.all([
+  const [{ data: kit }, { data: brand }, brief] = await Promise.all([
     admin.from("brand_kits").select("*").eq("brand_id", candidate.brand_id).maybeSingle(),
     admin.from("brands").select("primary_language").eq("id", candidate.brand_id).maybeSingle(),
+    footageBrief(admin, candidate.id),
   ]);
+  // The voice that reads a narration: the one chosen in Settings for the post's language.
+  const language = candidate.language ?? (brand?.primary_language as string | null) ?? "English";
+  const identity = parseIdentity((kit as { identity?: unknown } | null)?.identity);
+  const chosen = builtInVoice(voiceLanguage(language) === "Hindi" ? identity.builtInVoiceHindi : identity.builtInVoice, language);
   const music = resolveMusic({
     postPreset: null,
     kitPreset: typeof kit?.music_preset === "string" ? kit.music_preset : null,
@@ -73,7 +80,9 @@ export async function POST(request: NextRequest) {
     brandId: candidate.brand_id,
     sourceAssetId: source.id,
     sourceTitle: source.title,
-    language: candidate.language ?? (brand?.primary_language as string | null) ?? "English",
+    language,
+    mode: brief.mode,
+    voice: { spec: chosen.spec, lang: chosen.lang, speed: voiceSpeed((kit as { voice_rate?: unknown } | null)?.voice_rate), cloneAssetId: chosen.spec === OWN_VOICE_SPEC ? identity.ownVoiceAssetId : null },
     frame: FRAME_SIZES.vertical,
     fps: 30,
     colors: {

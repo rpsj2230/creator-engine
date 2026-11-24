@@ -90,6 +90,12 @@ export type FootageJob = {
   watermark: { assetId: string; position: WatermarkPosition; opacity: number; scale: number; margin: number } | null;
   targetSeconds: number;
   maxSeconds: number;
+  // How the owner asked for it to be edited ("auto" lets the worker decide
+  // from whether anyone speaks). Optional so a worker and server on different
+  // versions agree.
+  mode?: "auto" | "narrate" | "talk" | "montage";
+  // The voice that reads a narration, as chosen in Settings.
+  voice?: VoiceJob["voice"];
   // Where the finished short goes.
   output: RenderOutputTarget;
   // Where clips go when the footage has no speech.

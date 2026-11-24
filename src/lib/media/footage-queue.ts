@@ -1,5 +1,6 @@
 import "server-only";
 import type { SupabaseClient } from "@supabase/supabase-js";
+import { cleanContext, footageMode, type FootageBrief } from "./footage-narration";
 import { FOOTAGE_NOTE } from "./voice-note";
 
 // Posts whose video is to be edited from the owner's own footage. The footage
@@ -47,4 +48,28 @@ export async function requeueStuckFootage(admin: SupabaseClient): Promise<number
   const ids = ((data ?? []) as { id: string }[]).map((r) => r.id);
   if (ids.length > 0) await admin.from("content_items").update({ render_status: "voicing", render_error: FOOTAGE_NOTE }).in("id", ids);
   return ids.length;
+}
+
+// How the owner asked for a piece of footage to be edited, and what they said
+// about it. Kept in the audit log against the post, so it is still there when
+// the video is built again.
+const BRIEF_ACTION = "footage.brief";
+
+export async function saveFootageBrief(admin: SupabaseClient, opts: { brandId: string; userId: string | null; contentId: string; brief: FootageBrief }): Promise<void> {
+  await admin.from("audit_logs").insert({
+    brand_id: opts.brandId,
+    actor_id: opts.userId,
+    actor_type: opts.userId ? "user" : "system",
+    action: BRIEF_ACTION,
+    entity_type: "content_item",
+    entity_id: opts.contentId,
+    details: { mode: opts.brief.mode, context: opts.brief.context },
+  });
+}
+
+// The latest wish for a post; "decide for me" with no context when none was recorded.
+export async function footageBrief(admin: SupabaseClient, contentId: string): Promise<FootageBrief> {
+  const { data } = await admin.from("audit_logs").select("details").eq("action", BRIEF_ACTION).eq("entity_id", contentId).order("id", { ascending: false }).limit(1);
+  const details = (data?.[0] as { details?: { mode?: unknown; context?: unknown } } | undefined)?.details;
+  return { mode: footageMode(details?.mode), context: cleanContext(details?.context) };
 }

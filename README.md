@@ -240,10 +240,15 @@ video built, slides drawn, approved, published.
 - **Run the start-to-end test** makes one real video post and one real
   carousel from the ready-made library (no AI model needed), through the same
   workers as any other post, and leaves them awaiting approval.
+- **Check the voice engines** starts the render workflow with `check_voices`
+  set. `scripts/check_voices.py` records a sentence with every engine and
+  posts the outcome to `/api/render/engine-report`; the page then shows the
+  chosen voices, which engines record, and what the owner's own voice still
+  needs (`src/lib/media/voice-report-core.ts`).
 
 The same check is available as data at `/api/cron/system-check` with the
 worker password (`?deep=1`, `?selftest=1`, `?post=<id>`, `?rebuild=<id>`,
-`?revoice=<id>`). Background routes note when they were last called and by
+`?revoice=<id>`, `?refootage=<id>&mode=&context=`). Background routes note when they were last called and by
 whom, which is how the check knows the timers are firing.
 
 ## Captions
@@ -283,45 +288,74 @@ standard voice is used, then Piper when it is installed.
 
 ## Editing the owner's footage
 
-**Media library → Make a short from this video** creates a post, attaches the
-footage to it (`content_assets.role = 'footage'`) and hands it to the worker
-(`src/lib/media/footage-queue.ts`). The worker (`runFootageJob`):
+**Media library → Make a short from this video** asks how the footage should
+be edited and what it is about, creates a post, attaches the footage to it
+(`content_assets.role = 'footage'`), records the wish and the note against
+the post (`footage.brief` in the audit log) and hands it to the worker
+(`src/lib/media/footage-queue.ts`). The worker (`runFootageJob`) picks one of
+three editors (`chooseEdit` in `src/lib/media/footage-narration.ts`):
 
-1. Listens to the recording with faster-whisper (`scripts/transcribe.py`),
-   which gives every word and its time. It is installed only when footage is
-   waiting; its model is cached.
-2. If someone is talking: groups the words into sentences and marks what is
-   plainly not meant to be kept: talk about the recording, a sentence
-   abandoned before "let me start again", a sentence broken off, a sentence
-   then said again (`src/lib/media/footage.ts`). `/api/render/footage-plan`
-   asks the brand's writer which sentences to keep; the answer is checked
-   (real sentences, spoken order, within the longest a short may be) and falls
-   back to the rules when no model answers. The kept pieces are cut with a
-   little room around the words, joined (every other piece slightly closer,
-   sound faded at each join), captioned from the real word times, and
+1. **The owner's voice is kept.** The recording is listened to with
+   faster-whisper (`scripts/transcribe.py`), which gives every word and its
+   time. The words are grouped into sentences and what is plainly not meant
+   to be kept is marked: talk about the recording, a sentence abandoned
+   before "let me start again", a sentence broken off, a sentence then said
+   again (`src/lib/media/footage.ts`). `/api/render/footage-plan` asks the
+   brand's writer which sentences to keep; the answer is checked (real
+   sentences, spoken order, within the longest a short may be) and falls back
+   to the rules when no model answers. The kept pieces are cut with a little
+   room around the words, joined, captioned from the real word times, and
    finished with the watermark and music.
-3. If there is no speech: finds the changes of shot, saves the steady middle
-   of each as a clip, and joins them into a montage. The clips are added to
-   the library and described from a frame, so posts can use them.
+2. **The footage is narrated** (nobody speaks, or the owner chose it). The
+   changes of shot are found and the steady middle of each is saved as a
+   clip, with a frame from it. `/api/render/footage-narrate` has a model that
+   can see describe each frame, then asks the brand's writer for one line per
+   clip from the descriptions and the owner's note. The reply is checked
+   (real clips, each once, clean lines sized to their clips, within the
+   longest a short may be). The chosen voice records the lines one by one, so
+   each length is known; each clip is cut, slowed a little or held to last as
+   long as its line (`narratedClipArgs`), and captions follow the voice. The
+   original sound is not used. When the owner has edited a narrated post's
+   script (one paragraph per clip), their words are used as they are.
+3. **A montage**: the clips joined to music with no words. Chosen by the
+   owner, or used when a narration cannot be written or recorded: nothing is
+   invented, and the post's summary says why.
 
+Clips are added to the library with descriptions, so posts can use them.
 `/api/render/footage-complete` records the video and puts the post in front
-of the owner for approval, with what was kept as its script and a summary of
-what was removed.
+of the owner for approval, with its script and a summary of what was done.
 
 ## Voice engines
 
-Three engines run on the worker, each installed only when needed. The worker
-asks `/api/render/voice-waiting` what the waiting work needs.
+Four engines run on the worker, each installed only when needed. The worker
+asks `/api/render/voice-waiting` what the waiting work needs (voiceovers, and
+footage that may be narrated).
 
 - **Kokoro** (`scripts/kokoro_tts.py`): the default, English and Hindi.
 - **Pocket TTS** (`scripts/pocket_voice.py`): nine more English voices, and
   the owner's own voice copied from a recording (needs the `HF_TOKEN` secret;
   see the setup checklist).
+- **Indus Pocket TTS** (`scripts/indus_voice.py`): one female Hindi and
+  Hinglish voice, on the Pocket TTS package with its own model files. The
+  script fetches one fixed revision and checks every file against a checksum
+  before use; the text normaliser that comes with the model is only imported
+  when it is exactly the reviewed version. Weights CC-BY-4.0 (Indus Labs,
+  derived from Kyutai's Pocket TTS).
 - **Piper** (`python -m piper`): a safety net when Kokoro cannot record.
 
-Order for a post: the chosen voice, then Kokoro's standard voice, then Piper.
-Run the workflow by hand with *check_voices* ticked to install every engine
-and see whether each can record.
+Order for a post: the chosen voice, then Kokoro's standard voice for the
+language, then Piper. **System check → Check the voice engines** installs
+every engine and reports whether each can record.
+
+### Hindi: matching the words to the voice
+
+In Hindi a speaker's own verbs differ for a man and a woman ("दिखाऊँगा" /
+"दिखाऊँगी"). Every voice has a gender (`src/lib/media/builtin-voices.ts`); the
+writer is told whose voice will read a Hindi post, each draft is matched to
+it, and the script is matched again when the worker claims the voiceover
+(`src/lib/media/hindi-gender.ts`). Only first-person forms are touched ("I
+will", "I am ...-ing", "I do"); what is said about anyone else is left as
+written. The sample recordings follow the same rule.
 
 ## Menu
 

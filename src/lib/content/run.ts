@@ -8,6 +8,7 @@ import { loadPlaybook } from "./playbook-load";
 import { queueSlides } from "@/lib/media/slides-queue";
 import { matchMedia } from "./media-match";
 import { parseIdentity, voiceBrief } from "@/lib/brand-kit/identity";
+import { narratorGender } from "@/lib/media/builtin-voices";
 import { categoryFor } from "./templates";
 import { voiceAvailable } from "@/lib/media/tts";
 
@@ -133,6 +134,7 @@ export async function produceForItem(contentId: string, ownerId: string, opts: {
     playbook,
     brandVoice: voiceBrief(identity) || undefined,
     avoidWords: identity.avoidWords,
+    narrator: narratorGender(identity, item.language),
     revisionNote: (item as { revision_note?: string | null }).revision_note ?? null,
   };
 

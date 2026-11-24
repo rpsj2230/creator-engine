@@ -26,7 +26,8 @@ what is written here.
 | Posting schedule (India time) | Done |
 | Brand Kit | Done; all 14 parts complete (filled in and logo versions made on the live system) |
 | Media descriptions | Done; the four Brand Kit files are labelled, and a model that can look at images is working |
-| Voice | Done; the built-in voice records on the worker with no account |
+| Voice | Done; the built-in voice records on the worker with no account. A Hindi and Hinglish voice was added (B6) |
+| Editing your own footage | Done; cuts your talk down, or watches a silent video and narrates it (Part C) |
 | A real video and a real set of slides | Done; made on the live system by the start-to-end test |
 | AI images (Cloudflare) | Done; used in the test video |
 | AI writing | Works on one model; **add a second free provider** (Step 1 below) |
@@ -172,20 +173,36 @@ ID, secret access key → Save. New files then go to the target with most room.
 
 ### B6 — Voices
 
-Nothing to set up for a voice to work. Three free engines run on the worker,
-each installed only when it is needed, and all three were checked on the live
-worker:
+Nothing to set up for a voice to work. Four free engines run on the worker,
+each installed only when it is needed:
 
 | Engine | Used for | Account needed |
 | --- | --- | --- |
 | Built-in (Kokoro) | English and Hindi; the default | No |
 | Second engine (Pocket TTS) | Nine more English voices; your own voice | No for its voices; yes for your own voice (below) |
+| Hindi and Hinglish voice (Indus Pocket TTS, "Inaya") | One female voice trained on everyday spoken Hindi with English words mixed in | No |
 | Safety net (Piper) | Records only if the built-in voice cannot | No |
 
 - [ ] **Settings → Voice**: press Play on the samples, choose one voice for
       English and one for Hindi, **Save voice**. The default is the Indian male
       voice. To hear a new choice on an existing post, open the post and press
       **Regenerate voiceover**.
+- [ ] To see that every engine records on your worker: **System check →
+      Check the voice engines**. It takes about five minutes; then press
+      **Check again** and read the three voice lines under stage 5.
+
+The Hindi and Hinglish voice is listed with the Hindi voices. It expects Hindi
+in Devanagari and English words in Latin letters ("आपका payment successful
+हो गया है"). It is for Hindi posts only; English posts keep the English voice
+you chose. Its model is by Indus Labs (CC-BY-4.0, built on Kyutai's Pocket
+TTS): the worker downloads one fixed version and checks every file before
+using it.
+
+In Hindi a speaker's own verbs differ for a man and a woman (दिखाऊँगा,
+दिखाऊँगी). The writer is told whose voice will read the post, and every Hindi
+script is matched to the chosen voice again just before it is recorded, so a
+female voice never reads a man's wording (and the other way round). Only verbs
+the speaker says about themselves are changed.
 
 No free engine found has a voice trained on Indian English. The built-in
 "Indian" voices are Hindi speakers reading English. The way to get your own
@@ -211,10 +228,10 @@ permission to use.
       the token → **Add secret**.
 - [ ] In the app: **Settings → Voice** → choose **My own voice** → pick your
       recording → tick the box → **Save voice**.
-- [ ] Check it: GitHub → **Actions → video-renderer → Run workflow** → tick
-      *Install every voice engine and check that each one can record* → **Run**.
-      Open the run; the step *Check the voice engines* ends with a line
-      `CHECK copying a voice (needs HF_TOKEN): OK`.
+- [ ] Check it: **System check → Check the voice engines**, wait about five
+      minutes, press **Check again**. The line **Your own voice (optional)**
+      under stage 5 turns to *Working*. If it says copying failed, the account
+      behind the token has not accepted the terms on the model's page yet.
 
 Until all the steps are done, posts are recorded with the built-in voice, so
 nothing stops working. This part could not be tested without your token.
@@ -232,27 +249,48 @@ system every time it opens and groups the result into six stages.
 - [ ] **Test an AI model now** sends one small question to your models, best
       first, and reports which one answered and how fast.
 - [ ] **Run the start-to-end test** makes one real video post and one real
-      carousel from the ready-made library, through the same workers as any
-      post. Nothing is published. It takes about five minutes; press
-      **Check again** to watch the six steps turn green.
+      carousel from the ready-made library, and edits two sample recordings,
+      through the same workers as any post. Nothing is published. It takes
+      about five minutes; press **Check again** to watch the six steps turn
+      green.
+- [ ] **Check the voice engines** asks the worker to install every voice
+      engine and record a sentence with each. The result appears under stage 5
+      as three lines: *Chosen voices*, *Voice engines on the worker* and *Your
+      own voice (optional)*. Anything you still need to do is written there.
 
 Each line is marked *Working*, *Needs attention*, *Not working* or *Optional,
 not set up*, and anything that needs attention says what to do.
 
 ### Editing your own footage
 
-- [ ] **Brand Brain → Media library** → upload a video you recorded → press
-      **Make a short from this video** on it. A post is created and the worker
-      edits the footage; a notification tells you when it is ready.
+- [ ] **Brand Brain → Media library** → upload a video you recorded → open
+      **Make a short from this video** on it → choose how it should be edited,
+      say in a sentence or two what the video is and why you recorded it, and
+      press **Start editing**. A post is created and the worker edits the
+      footage; a notification tells you when it is ready.
 
-If you are speaking in it, the worker listens to the recording, drops talk
-about the recording itself, false starts and sentences you said again, asks
-the brand's writer which sentences make the strongest short (or chooses by
-rule when no model answers), cuts and joins them in the order you said them,
-and puts captions on your words. If there is no speech, it is cut into its
-separate shots: the clips join the library, and a short montage with music is
-made. Both were run on the live system with the two sample recordings the
-start-to-end test uses.
+| Choice | What happens | AI used |
+| --- | --- | --- |
+| Decide for me | If you are speaking, as "Keep my voice". If nobody speaks, as "Watch it and narrate" | As below |
+| Keep my voice | The recording is listened to; talk about the recording, false starts and repeated sentences are dropped; the strongest sentences are kept in the order you said them; captions follow your words | Speech recognition (free, runs on the worker), then your writer model chooses the sentences. With no model answering, fixed rules choose |
+| Watch it and narrate (ignore the sound) | The video is cut into its shots. A model that can see looks at a frame from each. Your writer turns what it saw, and what you wrote about the video, into one line per clip. The voice chosen in Settings reads the lines, each clip is made to last as long as its line, and captions follow the voice. The original sound is not used | A model that can see, then your writer model |
+| Clips and music only | The best shots joined to music, no words | None |
+
+Whatever the choice, the clips are saved to the Media library with
+descriptions, your watermark and music are added, and the post waits for your
+approval.
+
+What you write about the video matters most for a narration: the model only
+sees still frames, so it knows what is in the picture but not why you filmed
+it. If no model can look at the frames, the voiceover is written from your
+note alone and the post says so. If there is no note either, or no writer
+answers, nothing is made up: you get the montage with music, and the post
+says why.
+
+To change the words of a narration: open the post, edit the script (keep one
+paragraph for each clip), save, and press **Edit the footage again**. Your
+words are then read over the same clips. Pressing it without changing the
+script has a new voiceover written.
 
 Two limits to know. Supabase's free plan normally accepts files up to 50 MB,
 which is about 20 to 30 seconds of phone video at full quality; for longer

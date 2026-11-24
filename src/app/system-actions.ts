@@ -25,3 +25,14 @@ export async function runSelfTest() {
   if (result.created.length === 0) go("error", result.notes.join(" ") || "Nothing was started.");
   go("notice", `Test started: ${made} ${result.created.length === 1 ? "is" : "are"} now in Posts, awaiting your approval. The voiceover is ready at once; the video and the slide images arrive within a few minutes. Press “Check again” to watch the steps below turn green. ${result.notes.join(" ")}`.trim());
 }
+
+// Asks the worker to install every voice engine and check that each one can
+// record. The result appears on this page a few minutes later.
+export async function checkVoiceEngines() {
+  const brand = await getActiveBrand();
+  if (brand.role !== "owner") go("error", "Only the brand owner can start this check.");
+  const { startVoiceCheck } = await import("@/lib/worker-dispatch");
+  const result = await startVoiceCheck();
+  if (!result.started) go("error", result.reason ?? "The check could not be started.");
+  go("notice", "The voice check has started on the worker. It installs every voice engine and records a sentence with each, which takes about five minutes. Then press “Check again”: the result is under “5. Writing, voice, video and slides”.");
+}

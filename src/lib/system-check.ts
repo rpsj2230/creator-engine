@@ -7,6 +7,8 @@ import { identityChecklist, parseIdentity } from "./brand-kit/identity";
 import { formatInZone, parseSchedule, upcomingSlots } from "./content/posting-schedule";
 import { lastBeat, readHeartbeats } from "./heartbeat";
 import { azureConfigured } from "./media/azure-tts";
+import { readVoiceReport } from "./media/voice-report";
+import { ownVoiceCheck, voiceChoiceCheck, voiceEnginesCheck } from "./media/voice-report-core";
 import { waitingVoiceovers } from "./media/voice-queue";
 import { isSystemMade } from "./media/system-media";
 import { googleConfigured, metaConfigured } from "./social/oauth";
@@ -247,6 +249,16 @@ export async function runSystemCheck(admin: SupabaseClient, brand: Brand, opts: 
       ? { id: "voice", stage: "production", label: "Voice", state: "ok", detail: `Azure voice is set up. If it is ever unreachable or over its free limit, the worker's built-in voice records the post instead.${voicesWaiting > 0 ? ` ${plural(voicesWaiting, "voiceover")} waiting for the worker now.` : ""}` }
       : { id: "voice", stage: "production", label: "Voice", state: "ok", detail: `The built-in voice is in use: free, open-source, recorded by the worker, with no account needed. Azure's voice (also free, with Indian-English and Hindi voices) is optional.${voicesWaiting > 0 ? ` ${plural(voicesWaiting, "voiceover")} waiting for the worker now.` : ""}` },
   );
+
+  // The voices chosen in Settings, whether the worker's engines record, and
+  // the optional setup for the owner's own voice.
+  {
+    const [{ data: voiceKit }, voiceReport] = await Promise.all([admin.from("brand_kits").select("*").eq("brand_id", brand.id).maybeSingle(), readVoiceReport(admin)]);
+    const choices = parseIdentity((voiceKit as { identity?: unknown } | null)?.identity);
+    add({ stage: "production", ...voiceChoiceCheck(choices, voiceReport) });
+    add({ stage: "production", ...voiceEnginesCheck(voiceReport, now) });
+    add({ stage: "production", ...ownVoiceCheck(choices, voiceReport) });
+  }
 
   // The reserve that keeps the schedule full when no model answers.
   if (!missing.includes("0022_evergreen_bank.sql")) {

@@ -36,6 +36,23 @@ export async function startRenderWorker(): Promise<StartResult> {
   }
 }
 
+// Starts a run of the render workflow that installs every voice engine and
+// checks that each can record. The worker reports the result to the app,
+// where the System check page shows it. Unlike a normal start, this is sent
+// even when a run is waiting: a waiting run would not do the check.
+export async function startVoiceCheck(): Promise<StartResult> {
+  const target = dispatchTarget(process.env);
+  if (!target) return { started: false, reason: "The app cannot start the worker itself yet (no GITHUB_DISPATCH_TOKEN in Vercel). Start it by hand instead: GitHub → Actions → video-renderer → Run workflow → tick “check_voices”." };
+  try {
+    const request = dispatchRequest(target, RENDER_WORKFLOW, { check_voices: "true" });
+    const started = await quick(request.url, request.init, 6000);
+    if (started.status === 204) return { started: true };
+    return { started: false, reason: dispatchProblem(started.status) };
+  } catch (error) {
+    return { started: false, reason: error instanceof Error ? error.message : "Could not reach GitHub." };
+  }
+}
+
 // Calls one of the app's own cron routes so queued work starts at once. Only
 // the request has to be sent; the route carries on by itself, so this waits
 // briefly and moves on.

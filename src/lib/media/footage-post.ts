@@ -1,13 +1,14 @@
 import "server-only";
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { FOOTAGE_ROLE, queueFootage } from "./footage-queue";
+import type { FootageBrief } from "./footage-narration";
+import { FOOTAGE_ROLE, queueFootage, saveFootageBrief } from "./footage-queue";
 
 export type FootagePost = { ok: true; contentId: string } | { ok: false; error: string };
 
 // Creates the post that a piece of footage will be edited into, attaches the
 // footage to it and hands it to the worker. Used by the Media library button
 // and by the start-to-end test.
-export async function createFootagePost(admin: SupabaseClient, opts: { brandId: string; userId: string; language: string | null; asset: { id: string; title: string } }): Promise<FootagePost> {
+export async function createFootagePost(admin: SupabaseClient, opts: { brandId: string; userId: string; language: string | null; asset: { id: string; title: string }; brief?: FootageBrief }): Promise<FootagePost> {
   const title = `A short from your footage: ${opts.asset.title.replace(/\.[a-z0-9]{2,5}$/i, "")}`.slice(0, 190);
   const { data: item, error } = await admin
     .from("content_items")
@@ -21,6 +22,8 @@ export async function createFootagePost(admin: SupabaseClient, opts: { brandId: 
     await admin.from("content_items").delete().eq("id", contentId);
     return { ok: false, error: linkError.message };
   }
+  // How it is to be edited, and what the owner said about it.
+  if (opts.brief && (opts.brief.mode !== "auto" || opts.brief.context)) await saveFootageBrief(admin, { brandId: opts.brandId, userId: opts.userId, contentId, brief: opts.brief });
   await queueFootage(admin, contentId);
   return { ok: true, contentId };
 }

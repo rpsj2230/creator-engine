@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import Link from "next/link";
-import { runSelfTest } from "@/app/system-actions";
+import { checkVoiceEngines, runSelfTest } from "@/app/system-actions";
 import { Flash } from "@/components/flash";
 import { getActiveBrand } from "@/lib/brand";
 import { adminConfigured, createAdminClient } from "@/lib/supabase/admin";
@@ -96,6 +96,14 @@ export default async function SystemCheckPage({ searchParams }: { searchParams: 
             as any other post, with your watermark and music, and then waits for your approval in Posts. Nothing is published. It
             takes about five minutes; press “Check again” to watch the steps turn green. You can keep, edit or delete the posts
             afterwards.
+          </p>
+        </form>
+        <form action={checkVoiceEngines} className="mt-4 border-t border-border pt-4">
+          <button className="btn-secondary">Check the voice engines</button>
+          <p className="hint mt-2">
+            Asks the worker to install every voice engine (the built-in voice, the second engine, the Hindi and Hinglish voice and
+            the safety net) and record a sentence with each. It also says whether copying your own voice is set up. It takes
+            about five minutes; then press “Check again” and look under “5. Writing, voice, video and slides”.
           </p>
         </form>
       </section>

@@ -2,7 +2,7 @@ import { existsSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { parseIdentity } from "@/lib/brand-kit/identity";
-import { BUILT_IN_VOICES, builtInVoice, DEFAULT_BUILT_IN_VOICE, isBuiltInVoice, isVoiceSpec, OWN_VOICE_KEY, OWN_VOICE_SPEC, STANDARD_VOICE, voiceEngine, voiceLanguage, voiceSampleUrl, voicesFor, voiceSpeed } from "@/lib/media/builtin-voices";
+import { BUILT_IN_VOICES, builtInVoice, DEFAULT_BUILT_IN_VOICE, INDUS_VOICE_KEY, isBuiltInVoice, isVoiceSpec, narratorGender, needsSecondEngine, OWN_VOICE_KEY, OWN_VOICE_SPEC, STANDARD_VOICE, voiceEngine, voiceLanguage, voiceSampleText, voiceSampleUrl, voicesFor, voiceSpeed } from "@/lib/media/builtin-voices";
 import { kokoroArgs } from "@/lib/media/kokoro";
 
 describe("the built-in voices", () => {
@@ -106,5 +106,59 @@ describe("the voice choice in the Brand Kit", () => {
     expect(dropped.builtInVoice).toBe("");
     expect(dropped.builtInVoiceHindi).toBe("");
     expect(isBuiltInVoice("hindi_male", "English")).toBe(false);
+  });
+});
+
+describe("the Hindi and Hinglish voice", () => {
+  it("is one more Hindi voice, recorded by its own engine", () => {
+    const inaya = BUILT_IN_VOICES.find((v) => v.key === INDUS_VOICE_KEY);
+    expect(inaya).toMatchObject({ language: "Hindi", spec: "indus:inaya", lang: "hi", gender: "female" });
+    expect(voiceEngine("indus:inaya")).toBe("indus");
+    expect(builtInVoice(INDUS_VOICE_KEY, "Hindi").key).toBe(INDUS_VOICE_KEY);
+    // It never reads an English post: the English choice applies there.
+    expect(builtInVoice(INDUS_VOICE_KEY, "English").key).toBe("indian_male");
+  });
+
+  it("needs the second engine's package, as that engine's own voices do", () => {
+    expect(needsSecondEngine("indus:inaya")).toBe(true);
+    expect(needsSecondEngine("pocket:george")).toBe(true);
+    expect(needsSecondEngine("hm_omega")).toBe(false);
+    expect(needsSecondEngine("hm_omega:0.6+bm_george:0.4")).toBe(false);
+  });
+
+  it("accepts only a plain name after its prefix", () => {
+    expect(isVoiceSpec("indus:inaya")).toBe(true);
+    expect(isVoiceSpec("indus:../x")).toBe(false);
+    expect(isVoiceSpec("indus:inaya --out /tmp/x")).toBe(false);
+  });
+});
+
+describe("who is speaking", () => {
+  it("is known for every voice except the owner's own", () => {
+    for (const voice of BUILT_IN_VOICES) {
+      if (voice.key === "own_voice") expect(voice.gender).toBeNull();
+      else expect(["male", "female"], voice.key).toContain(voice.gender);
+    }
+    expect(BUILT_IN_VOICES.filter((v) => /female/.test(v.key)).every((v) => v.gender === "female")).toBe(true);
+    expect(BUILT_IN_VOICES.filter((v) => /_male/.test(v.key)).every((v) => v.gender === "male")).toBe(true);
+  });
+
+  it("follows the voice chosen for the post's language", () => {
+    expect(narratorGender({}, "Hindi")).toBe("male");
+    expect(narratorGender({ builtInVoiceHindi: "hindi_female" }, "Hindi")).toBe("female");
+    expect(narratorGender({ builtInVoiceHindi: INDUS_VOICE_KEY }, "Hindi")).toBe("female");
+    expect(narratorGender({ builtInVoice: "british_female", builtInVoiceHindi: "hindi_male" }, "English")).toBe("female");
+    expect(narratorGender({ builtInVoice: "own_voice" }, "English")).toBeNull();
+  });
+
+  it("has each Hindi sample say its own verbs as its speaker would", () => {
+    const text = (key: string) => voiceSampleText(BUILT_IN_VOICES.find((v) => v.key === key)!);
+    expect(text("hindi_male")).toContain("दिखाऊँगा");
+    expect(text("hindi_male_2")).toContain("दिखाऊँगा");
+    expect(text("hindi_female")).toContain("दिखाऊँगी");
+    expect(text("hindi_female_2")).toContain("दिखाऊँगी");
+    expect(text(INDUS_VOICE_KEY)).toContain("दिखाऊँगी");
+    expect(text(INDUS_VOICE_KEY)).toContain("simple automation");
+    expect(text("indian_female")).toContain("I will show you");
   });
 });

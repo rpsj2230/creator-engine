@@ -1,4 +1,5 @@
 import type { GatewayResult } from "@/lib/ai/gateway";
+import { agreeWithNarrator, narratorNote } from "@/lib/media/hindi-gender";
 import {
   decide,
   extractJson,
@@ -35,6 +36,10 @@ export type Brief = {
   // words it never uses (also enforced by the quality check).
   brandVoice?: string;
   avoidWords?: string[];
+  // Whose voice will read the post aloud. In Hindi a speaker's own verbs
+  // differ for a man and a woman, so the writer is told, and the draft is
+  // matched to the voice afterwards as well.
+  narrator?: "male" | "female" | null;
   revisionNote?: string | null;
 };
 
@@ -149,7 +154,7 @@ function briefText(brief: Brief) {
 Pillar: ${brief.pillar}
 Format: ${brief.format}
 Language: ${brief.language}
-Format target: ${formatTarget(fmt)}
+${narratorNote(brief.narrator, brief.language) ? `${narratorNote(brief.narrator, brief.language)}\n` : ""}Format target: ${formatTarget(fmt)}
 ${brief.angle ? `Angle: ${brief.angle}\n` : ""}${campaign}Sources:
 ${sources}
 
@@ -186,7 +191,7 @@ type Written = { ok: true; draft: Draft; family: string } | { ok: false; detail:
 
 // Asks the scriptwriter for a draft. A reply that is not valid JSON (common with
 // small models) gets one repair request before it is treated as a failure.
-async function writeOnce(run: RunAgent, attempt: number, input: string): Promise<Written> {
+async function writeOnce(run: RunAgent, attempt: number, input: string, brief: Pick<Brief, "narrator" | "language">): Promise<Written> {
   const writer = await run({ agentKey: "scriptwriter", task: attempt === 1 ? "write_script" : "revise_script", maxTokens: 1800, input });
   if (!writer.ok) return { ok: false, detail: writer.detail };
   let draft = parseDraft(writer.text);
@@ -195,6 +200,8 @@ async function writeOnce(run: RunAgent, attempt: number, input: string): Promise
     if (fix.ok) draft = parseDraft(fix.text);
   }
   if (!draft) return { ok: false, detail: "The scriptwriter's reply was not usable." };
+  // The speaker's own verbs are matched to the voice that will read them (Hindi only).
+  draft = { ...draft, hook: agreeWithNarrator(draft.hook, brief.narrator, brief.language), script: agreeWithNarrator(draft.script, brief.narrator, brief.language) };
   return { ok: true, draft, family: writer.family };
 }
 
@@ -249,7 +256,7 @@ export async function produceContent(brief: Brief, run: RunAgent, options: Produ
       (drafts.length > 0 ? `Previous draft:\n${draftText(drafts[drafts.length - 1])}\n\nFix every one of these review points:\n${feedback}\n\n` : "") +
       'Reply with only a JSON object: {"hook": string, "script": string, "caption": string, "hashtags": string[], "media": string[]}. "media" lists the ids of the library items you used, chosen only from the list provided; use an empty list if none fit.';
 
-    const first = await writeOnce(run, attempt, input);
+    const first = await writeOnce(run, attempt, input, brief);
     if (!first.ok) return { ok: false, stage: "scriptwriter", detail: first.detail, drafts, reviews };
     let chosen = first;
     let lint: LintResult | null = useLint ? lintDraft(first.draft, lintOpts) : null;
@@ -258,7 +265,7 @@ export async function produceContent(brief: Brief, run: RunAgent, options: Produ
     // issues, and never fatal — if another candidate cannot be had, keep the first.
     if (lint && attempt === 1 && candidates > 1 && lint.issues.length > 0) {
       for (let c = 1; c < candidates; c += 1) {
-        const alt = await writeOnce(run, attempt, input);
+        const alt = await writeOnce(run, attempt, input, brief);
         if (!alt.ok) break;
         const altLint = lintDraft(alt.draft, lintOpts);
         if (altLint.score > lint.score) {

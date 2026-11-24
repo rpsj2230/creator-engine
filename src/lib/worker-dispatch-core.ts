@@ -32,10 +32,11 @@ const githubHeaders = (token: string) => ({
   "User-Agent": "creator-engine",
 });
 
-export function dispatchRequest(target: DispatchTarget, workflow: string): { url: string; init: { method: string; headers: Record<string, string>; body: string } } {
+// `inputs` are the workflow's own switches (for example check_voices), sent as text.
+export function dispatchRequest(target: DispatchTarget, workflow: string, inputs?: Record<string, string>): { url: string; init: { method: string; headers: Record<string, string>; body: string } } {
   return {
     url: `https://api.github.com/repos/${target.repo}/actions/workflows/${workflow}/dispatches`,
-    init: { method: "POST", headers: { ...githubHeaders(target.token), "Content-Type": "application/json" }, body: JSON.stringify({ ref: target.ref }) },
+    init: { method: "POST", headers: { ...githubHeaders(target.token), "Content-Type": "application/json" }, body: JSON.stringify(inputs && Object.keys(inputs).length > 0 ? { ref: target.ref, inputs } : { ref: target.ref }) },
   };
 }
 

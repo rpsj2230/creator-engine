@@ -31,6 +31,14 @@ describe("requests to GitHub", () => {
     expect(JSON.parse(init.body)).toEqual({ ref: "main" });
     expect(init.headers.Authorization).toBe("Bearer secret-token");
   });
+  it("can switch on the voice check, which the workflow accepts", () => {
+    const { init } = dispatchRequest(target, RENDER_WORKFLOW, { check_voices: "true" });
+    expect(JSON.parse(init.body)).toEqual({ ref: "main", inputs: { check_voices: "true" } });
+    expect(JSON.parse(dispatchRequest(target, RENDER_WORKFLOW, {}).init.body)).toEqual({ ref: "main" });
+    const workflow = readFileSync(path.join(root, ".github/workflows", RENDER_WORKFLOW), "utf8");
+    expect(workflow).toContain("check_voices:");
+    expect(workflow).toContain("python3 scripts/check_voices.py");
+  });
   it("can ask whether a run is already waiting", () => {
     expect(activeRunsRequest(target, RENDER_WORKFLOW, "queued").url).toBe("https://api.github.com/repos/owner/repo/actions/workflows/render.yml/runs?status=queued&per_page=1");
   });

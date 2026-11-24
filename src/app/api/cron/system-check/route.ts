@@ -1,3 +1,5 @@
+import { cleanContext, footageMode } from "@/lib/media/footage-narration";
+import { footageBrief, footageSource, queueFootage, saveFootageBrief } from "@/lib/media/footage-queue";
 import { NextResponse, type NextRequest } from "next/server";
 import { cronAuthorized } from "@/lib/cron-auth";
 import { queueWorkerVoice } from "@/lib/media/voice-queue";
@@ -13,8 +15,8 @@ export const maxDuration = 300;
 // with what was found and what to do. "?deep=1" also sends one tiny request to
 // an AI model; "?selftest=1" first starts the start-to-end test (one video
 // post and one carousel from the ready-made library, awaiting approval);
-// "?post=<id>" reports where one post stands instead, and "?rebuild=<id>"
-// builds one post's video again.
+// "?post=<id>" reports where one post stands instead, "?rebuild=<id>"
+// builds one post's video again, and "?refootage=<id>" edits a post's footage again.
 export async function GET(request: NextRequest) {
   if (!cronAuthorized(request)) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   if (!adminConfigured()) return NextResponse.json({ error: "SUPABASE_SECRET_KEY is not set" }, { status: 503 });
@@ -33,7 +35,7 @@ export async function GET(request: NextRequest) {
   if (postId && /^[0-9a-f-]{36}$/i.test(postId)) {
     const { data: post } = await admin
       .from("content_items")
-      .select("id, title, format, language, status, render_status, render_error, voice_seconds, voiceover_asset_id, video_asset_id, slides_status, slides_error, slide_asset_ids")
+      .select("id, title, format, language, status, render_status, render_error, voice_seconds, voiceover_asset_id, video_asset_id, slides_status, slides_error, slide_asset_ids, hook, script, caption, hashtags, quality_summary")
       .eq("id", postId)
       .eq("brand_id", brand.id)
       .maybeSingle();
@@ -56,6 +58,20 @@ export async function GET(request: NextRequest) {
       .maybeSingle();
     if (!queued) return NextResponse.json({ error: "That post has no voiceover to build from, or is being worked on now." }, { status: 409 });
     return NextResponse.json({ rebuilding: rebuildId, worker: await startRenderWorker() });
+  }
+
+  // "?refootage=<id>": edit a post's footage again, exactly as the button on
+  // the post does. With "&mode=" (auto, narrate, talk, montage) and
+  // "&context=", how it is to be edited is changed first.
+  const refootageId = params.get("refootage");
+  if (refootageId && /^[0-9a-f-]{36}$/i.test(refootageId)) {
+    const { data: post } = await admin.from("content_items").select("id").eq("id", refootageId).eq("brand_id", brand.id).neq("status", "published").maybeSingle();
+    if (!post || !(await footageSource(admin, refootageId))) return NextResponse.json({ error: "That post was not made from footage, or is already published." }, { status: 409 });
+    if (params.has("mode") || params.has("context")) {
+      await saveFootageBrief(admin, { brandId: brand.id, userId: null, contentId: refootageId, brief: { mode: footageMode(params.get("mode")), context: cleanContext(params.get("context")) } });
+    }
+    await queueFootage(admin, refootageId);
+    return NextResponse.json({ refootage: refootageId, brief: await footageBrief(admin, refootageId) });
   }
 
   // "?revoice=<id>": record one post's voice again with the worker's built-in

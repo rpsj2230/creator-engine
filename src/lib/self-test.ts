@@ -43,11 +43,20 @@ export async function startSelfTest(admin: SupabaseClient, brand: { id: string; 
 
   // Third part: edit raw footage. Two sample recordings ship with the app: a
   // raw take (a synthetic voice with a false start, a repeated sentence, an
-  // aside and long pauses), and footage without speech (four different shots).
-  // Each is put in the library and handed to the footage editor.
+  // aside and long pauses), and footage without speech (four different shots),
+  // which is watched and narrated. Each is put in the library and handed to
+  // the footage editor.
   const samples = [
-    { file: "raw-take.mp4", title: "Sample raw take (start-to-end test)", about: "A sample recording used by the start-to-end test: a synthetic voice with a false start, a repeated sentence, an aside and long pauses. Safe to delete." },
-    { file: "raw-silent.mp4", title: "Sample footage without speech (start-to-end test)", about: "Sample footage used by the start-to-end test: four different shots and no speech. Safe to delete." },
+    { file: "raw-take.mp4", title: "Sample raw take (start-to-end test)", about: "A sample recording used by the start-to-end test: a synthetic voice with a false start, a repeated sentence, an aside and long pauses. Safe to delete.", context: "" },
+    // No speech, so it is narrated: an AI model looks at each shot and a
+    // voiceover is written from that and from this note. The shots are only
+    // coloured test patterns, so the note says what the words should be about.
+    {
+      file: "raw-silent.mp4",
+      title: "Sample footage without speech (start-to-end test)",
+      about: "Sample footage used by the start-to-end test: four different shots and no speech. Safe to delete.",
+      context: "This is test footage of coloured patterns, used only to check that the system can watch a silent video and narrate it. Write a short, friendly voiceover that says this is a test of the automatic video editor and that real footage will go here.",
+    },
   ];
   for (const sample of samples) {
     try {
@@ -65,7 +74,7 @@ export async function startSelfTest(admin: SupabaseClient, brand: { id: string; 
         result.notes.push(`“${sample.title}” has already been edited; open that post in Posts to see the result.`);
         continue;
       }
-      const made = await createFootagePost(admin, { brandId: brand.id, userId: brand.created_by, language: brand.primary_language ?? "English", asset: { id: assetId, title: sample.title } });
+      const made = await createFootagePost(admin, { brandId: brand.id, userId: brand.created_by, language: brand.primary_language ?? "English", asset: { id: assetId, title: sample.title }, brief: { mode: "auto", context: sample.context } });
       if (made.ok) result.created.push({ title: wanted, format: "footage", contentId: made.contentId });
       else result.notes.push(`The footage test could not be started: ${made.error}`);
     } catch (error) {

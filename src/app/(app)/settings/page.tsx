@@ -213,6 +213,13 @@ export default async function SettingsPage({ searchParams }: { searchParams: Fla
           the only way here to get your own accent. If the chosen voice cannot be recorded for any reason, the built-in
           engine&apos;s standard voice is used, so a post is never left without one.
         </p>
+        <p className="hint mt-2">
+          “Hindi and Hinglish, female (Inaya)” is Indus Pocket TTS by Indus Labs (model weights under CC-BY-4.0, derived from
+          Kyutai&apos;s Pocket TTS). It was trained on everyday spoken Hindi with English words mixed in, so it suits posts
+          written that way: Hindi in Devanagari, English words in Latin letters. It needs no account. In Hindi, a speaker&apos;s
+          own verbs differ for a man and a woman (दिखाऊँगा, दिखाऊँगी): every Hindi script is matched to the voice chosen here
+          before it is recorded, so a female voice never reads a man&apos;s wording.
+        </p>
       </section>
 
       <section className="card mb-6">

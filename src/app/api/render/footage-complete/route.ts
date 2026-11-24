@@ -1,7 +1,7 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { describeImage } from "@/lib/ai/vision";
 import { cronAuthorized } from "@/lib/cron-auth";
-import { lintDraft } from "@/lib/content/lint";
+import { LINT_PENALTY, lintDraft } from "@/lib/content/lint";
 import { VIDEO_TAG } from "@/lib/media/system-media";
 import { registerGeneratedAsset } from "@/lib/storage";
 import { adminConfigured, createAdminClient } from "@/lib/supabase/admin";
@@ -9,14 +9,19 @@ import { adminConfigured, createAdminClient } from "@/lib/supabase/admin";
 export const maxDuration = 300;
 
 type Uploaded = { storage_path?: string; storage_target_id?: string | null; external_id?: string | null; size?: number };
-type Clip = Uploaded & { seconds?: number; thumb?: string };
+// A clip the worker already had described (while narrating) carries its
+// description, so it is not looked at a second time.
+type Clip = Uploaded & { seconds?: number; thumb?: string; description?: string; tags?: string[] };
 type Body = Uploaded & {
   contentId?: string;
   ok?: boolean;
   error?: string;
-  // "talk": the owner speaking, edited down. "clips": footage without speech,
-  // joined into a montage, with its clips saved to the library.
-  mode?: "talk" | "clips";
+  // "talk": the owner speaking, edited down. "clips": footage joined into a
+  // montage with music. "narrated": the clips under a voiceover written from
+  // what they show. The last two save their clips to the library.
+  mode?: "talk" | "clips" | "narrated";
+  // Who wrote a narration: the brand's writer, or the owner (their own edit).
+  wordsBy?: "writer" | "owner";
   seconds?: number;
   sourceSeconds?: number;
   title?: string;
@@ -24,7 +29,7 @@ type Body = Uploaded & {
   script?: string;
   caption?: string;
   hashtags?: string[];
-  scenes?: { caption: string; narration?: string; seconds: number }[];
+  scenes?: { caption: string; narration?: string; seconds: number; clip?: number }[];
   summary?: string;
   clips?: Clip[];
 };
@@ -50,7 +55,7 @@ export async function POST(request: NextRequest) {
   if (!body.contentId) return NextResponse.json({ error: "Missing contentId" }, { status: 400 });
 
   const admin = createAdminClient();
-  const { data: item } = await admin.from("content_items").select("id, brand_id, title, language, status, brands(created_by)").eq("id", body.contentId).maybeSingle();
+  const { data: item } = await admin.from("content_items").select("id, brand_id, title, language, status, caption, hashtags, brands(created_by)").eq("id", body.contentId).maybeSingle();
   if (!item) return NextResponse.json({ error: "Content not found" }, { status: 404 });
   const ownerId = ((Array.isArray(item.brands) ? item.brands[0] : item.brands) as { created_by: string } | null)?.created_by ?? null;
 
@@ -94,9 +99,9 @@ export async function POST(request: NextRequest) {
       const name = `${item.title.replace(/^A short from your footage:\s*/i, "").slice(0, 80) || "Footage"} · clip ${index + 1}.mp4`;
       const id = await registerGeneratedAsset(admin, item.brand_id, { storage_path: clip.storage_path as string, storage_target_id: clip.storage_target_id ?? null, external_id: clip.external_id ?? null, name, mime: "video/mp4", size: Number(clip.size) > 0 ? Number(clip.size) : 0, uploadedBy: ownerId });
       clipIds.push(id);
-      let description = "";
-      let tags = [...CLIP_TAGS];
-      if (ownerId && typeof clip.thumb === "string" && clip.thumb.startsWith("data:image/") && clip.thumb.length < 400_000 && Date.now() < deadline) {
+      let description = typeof clip.description === "string" ? clip.description.trim().slice(0, 1000) : "";
+      let tags = [...new Set([...CLIP_TAGS, ...(Array.isArray(clip.tags) ? clip.tags.map((t) => String(t).trim().toLowerCase()).filter(Boolean) : [])])].slice(0, 20);
+      if (!description && ownerId && typeof clip.thumb === "string" && clip.thumb.startsWith("data:image/") && clip.thumb.length < 400_000 && Date.now() < deadline) {
         const seen = await describeImage({ ownerId, brandId: item.brand_id, dataUrl: clip.thumb, kind: "video", filename: name });
         if (seen.ok) {
           description = seen.description;
@@ -111,11 +116,21 @@ export async function POST(request: NextRequest) {
 
   const hook = (body.hook ?? "").trim().slice(0, 500);
   const script = (body.script ?? "").trim().slice(0, 6000);
-  const caption = (body.caption ?? "").trim().slice(0, 2000);
-  const hashtags = (body.hashtags ?? []).map((h) => String(h).replace(/^#+/, "").trim()).filter(Boolean).slice(0, 12);
+  // A caption or hashtags the owner already wrote are kept when this edit brings none
+  // (a montage has no words; a narration rebuilt from the owner's own edit brings only the script).
+  const caption = (body.caption ?? "").trim().slice(0, 2000) || String(item.caption ?? "");
+  const sentTags = (body.hashtags ?? []).map((h) => String(h).replace(/^#+/, "").trim()).filter(Boolean).slice(0, 12);
+  const hashtags = sentTags.length > 0 ? sentTags : Array.isArray(item.hashtags) ? (item.hashtags as string[]) : [];
   const scenes = (body.scenes ?? []).filter((s) => typeof s.caption === "string" && Number(s.seconds) > 0).slice(0, 80);
-  const lint = script ? lintDraft({ hook, script, caption, hashtags, mediaIds: [] }, { format: "short_video", language: item.language ?? "English", hasSources: false }) : null;
+  const linted = script ? lintDraft({ hook, script, caption, hashtags, mediaIds: [] }, { format: "short_video", language: item.language ?? "English", hasSources: false }) : null;
+  // The length of footage decides how long its words are, so the usual
+  // minimum length for a written script does not apply here.
+  const issues = (linted?.issues ?? []).filter((i) => i.rule !== "too_short");
+  const lint = linted ? { issues, score: Math.max(0, 100 - issues.reduce((sum, i) => sum + LINT_PENALTY[i.severity], 0)) } : null;
   const summary = (body.summary ?? "").slice(0, 1400) || "Edited from your own footage.";
+  // A narration is spoken by a voice, so the usual checks on a script apply
+  // and can hold it back; the owner's own words are never blocked.
+  const narrated = body.mode === "narrated" && body.wordsBy !== "owner";
 
   const values: Record<string, unknown> = {
     title,
@@ -130,9 +145,10 @@ export async function POST(request: NextRequest) {
     render_error: null,
     quality_score: lint ? lint.score : null,
     quality_blocked: false,
-    quality_summary: summary,
-    // The words are the owner's own.
-    written_by: "owner",
+    quality_summary: narrated && lint && lint.issues.length > 0 ? `${summary} Checks on the words: ${lint.issues.slice(0, 3).map((i) => i.message).join(" ")}`.slice(0, 1900) : summary,
+    // A narration is written by the brand's writer; everything else here is
+    // the owner's own words.
+    written_by: body.mode === "narrated" && body.wordsBy !== "owner" ? "ai" : "owner",
   };
   // An approved or published post keeps its state; anything else now waits for approval.
   if (item.status !== "approved" && item.status !== "published") values.status = "ready_for_approval";
@@ -156,18 +172,20 @@ export async function POST(request: NextRequest) {
     script,
     caption,
     author: "agent",
-    note: body.mode === "clips" ? "A montage cut from your own footage" : "Edited from your own footage",
+    note: body.mode === "clips" ? "A montage cut from your own footage" : body.mode === "narrated" ? "Narrated from your own footage" : "Edited from your own footage",
     created_by: ownerId,
   });
 
   await admin.from("notifications").insert({
     brand_id: item.brand_id,
     type: "video",
-    title: body.mode === "clips" ? "Your footage was cut into clips" : "Your footage is edited",
+    title: body.mode === "clips" ? "Your footage was cut into clips" : body.mode === "narrated" ? "Your footage was narrated" : "Your footage is edited",
     body:
       body.mode === "clips"
         ? `${clipIds.length} clip${clipIds.length === 1 ? "" : "s"} were added to the Media library and joined into a short montage. Review the montage, add a caption and approve.`
-        : `“${title}”: ${summary.slice(0, 220)} Review and approve.`,
+        : body.mode === "narrated"
+          ? `“${title}”: a voiceover was written for your clips and read over them. Watch it, edit the words if you wish (then build the video again), and approve.`
+          : `“${title}”: ${summary.slice(0, 220)} Review and approve.`,
     link: `/content/${body.contentId}`,
   });
   return NextResponse.json({ ok: true, videoId, clips: clipIds.length });

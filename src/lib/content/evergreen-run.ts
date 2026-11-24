@@ -7,6 +7,7 @@ import { bankLanguage, evergreenBrief, parseTopics, pickTopic, topicPrompt, topU
 import { bestExamples, type PastPost } from "./lessons";
 import { loadPlaybook } from "./playbook-load";
 import { parseIdentity, voiceBrief } from "@/lib/brand-kit/identity";
+import { narratorGender } from "@/lib/media/builtin-voices";
 
 export type TopUpResult = { written: string[]; stopped: string | null };
 
@@ -71,7 +72,7 @@ export async function topUpEvergreen(brandId: string, ownerId: string, opts: { m
     existing.push(topic);
 
     const result = await produceContent(
-      evergreenBrief({ title: topic, pillarName: slot.pillar.name, format: slot.format, language, styleExamples: examples.length > 0 ? examples : undefined, playbook, brandVoice: voiceBrief(identity) || undefined, avoidWords: identity.avoidWords }),
+      evergreenBrief({ title: topic, pillarName: slot.pillar.name, format: slot.format, language, styleExamples: examples.length > 0 ? examples : undefined, playbook, brandVoice: voiceBrief(identity) || undefined, avoidWords: identity.avoidWords, narrator: narratorGender(identity, language) }),
       run,
       { deadline: opts.hardStop },
     );

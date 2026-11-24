@@ -4,6 +4,7 @@ import { cronAuthorized } from "@/lib/cron-auth";
 import { adminConfigured, createAdminClient } from "@/lib/supabase/admin";
 import { parseIdentity } from "@/lib/brand-kit/identity";
 import { builtInVoice, OWN_VOICE_SPEC, voiceLanguage, voiceSpeed } from "@/lib/media/builtin-voices";
+import { agreeWithNarrator } from "@/lib/media/hindi-gender";
 import { waitingVoiceovers } from "@/lib/media/voice-queue";
 import { prepareGeneratedUpload } from "@/lib/storage";
 import type { VoiceJob } from "@/lib/media/render-job";
@@ -52,11 +53,17 @@ export async function POST(request: NextRequest) {
   const language = candidate.language ?? "English";
   const chosen = builtInVoice(voiceLanguage(language) === "Hindi" ? identity.builtInVoiceHindi : identity.builtInVoice, language);
 
+  // In Hindi a speaker's own verbs differ for a man and a woman ("दिखाऊँगा" /
+  // "दिखाऊँगी"), so the script is matched to the voice that will read it. The
+  // stored script is corrected too, so the captions show the words as spoken.
+  const script = agreeWithNarrator(candidate.script, chosen.gender, language);
+  if (script !== candidate.script) await admin.from("content_items").update({ script }).eq("id", candidate.id);
+
   const voiceJob: VoiceJob = {
     contentId: candidate.id,
     brandId: candidate.brand_id,
     language,
-    script: spokenScript(candidate.script),
+    script: spokenScript(script),
     voice: { spec: chosen.spec, lang: chosen.lang, speed: voiceSpeed((kit as { voice_rate?: unknown } | null)?.voice_rate), cloneAssetId: chosen.spec === OWN_VOICE_SPEC ? identity.ownVoiceAssetId : null },
     output,
   };

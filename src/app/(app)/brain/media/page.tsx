@@ -9,6 +9,7 @@ import { canEdit, getActiveBrand } from "@/lib/brand";
 import { tableReady } from "@/lib/guard";
 import { createClient } from "@/lib/supabase/server";
 import { ASSET_KIND_LABEL, formatBytes, type MediaAsset } from "@/lib/campaigns/types";
+import { FOOTAGE_CONTEXT_MAX, FOOTAGE_MODES } from "@/lib/media/footage-narration";
 import { isSystemMade } from "@/lib/media/system-media";
 import { VIDEO_TAG } from "@/lib/media/system-media";
 
@@ -64,10 +65,12 @@ export default async function LibraryPage({ searchParams }: { searchParams: Flas
 
       {isOwner && (
         <p className="hint card mb-4">
-          <span className="font-medium text-text">Your own footage can be edited for you.</span> Upload a video you recorded, then press “Make a short
+          <span className="font-medium text-text">Your own footage can be edited for you.</span> Upload a video you recorded, then open “Make a short
           from this video” on it. If you are speaking in it, the pauses, false starts and repeats are cut out, the strongest
-          sentences are kept in order, and captions follow your words. If there is no speech, it is cut into clips for the library
-          and joined into a short montage. Either way your watermark and music are added, and the result waits for your approval.
+          sentences are kept in order, and captions follow your words. If nobody speaks, or you choose “Watch it and narrate”, an
+          AI model looks at the clips, a voiceover is written from what it sees and from what you say about the video, and the
+          voice chosen in Settings reads it. Either way the clips are saved to this library, your watermark and music are added,
+          and the result waits for your approval.
         </p>
       )}
 
@@ -131,12 +134,36 @@ export default async function LibraryPage({ searchParams }: { searchParams: Flas
                   {asset.tags.length > 0 && <p className="hint mt-1 line-clamp-2">{asset.tags.map((t) => `#${t}`).join(" ")}</p>}
                   {editable && (asset.kind === "image" || asset.kind === "video") && <AutoTagButton item={{ id: asset.id, kind: asset.kind }} />}
                   {isOwner && asset.kind === "video" && !asset.tags.includes(VIDEO_TAG) && (
-                    <form action={makeShortFromFootage} className="mt-2">
-                      <input type="hidden" name="id" value={asset.id} />
-                      <button className="btn-secondary min-h-8 px-2 text-xs" title="Listens to the video, keeps the parts worth keeping, cuts them together, adds captions, your watermark and music">
-                        Make a short from this video
-                      </button>
-                    </form>
+                    <details className="mt-2">
+                      <summary className="cursor-pointer text-xs font-medium text-accent">Make a short from this video</summary>
+                      <form action={makeShortFromFootage} className="mt-2 space-y-2">
+                        <input type="hidden" name="id" value={asset.id} />
+                        <label className="label text-xs" htmlFor={`mode-${asset.id}`}>How should it be edited?</label>
+                        <select className="input text-xs" id={`mode-${asset.id}`} name="mode" defaultValue="auto">
+                          {FOOTAGE_MODES.map((m) => (
+                            <option key={m.key} value={m.key} title={m.note}>
+                              {m.label}
+                            </option>
+                          ))}
+                        </select>
+                        <label className="label text-xs" htmlFor={`context-${asset.id}`}>What is this video, and why did you record it? (optional)</label>
+                        <textarea
+                          className="input text-xs"
+                          id={`context-${asset.id}`}
+                          name="context"
+                          rows={3}
+                          maxLength={FOOTAGE_CONTEXT_MAX}
+                          placeholder="For example: my morning routine before work in Singapore; I want to show how I plan the day in ten minutes."
+                        />
+                        <label className="label text-xs" htmlFor={`language-${asset.id}`}>Language of the voiceover and captions</label>
+                        <select className="input text-xs" id={`language-${asset.id}`} name="language" defaultValue="">
+                          <option value="">The brand&apos;s main language</option>
+                          <option value="English">English</option>
+                          <option value="Hindi">Hindi</option>
+                        </select>
+                        <button className="btn-secondary min-h-8 px-2 text-xs">Start editing</button>
+                      </form>
+                    </details>
                   )}
                   {editable && (
                     <details className="mt-2">

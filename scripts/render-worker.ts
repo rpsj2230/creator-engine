@@ -24,7 +24,8 @@ import { canGhost, parseBbox, placeBlock, SLIDE_FRAME, SLIDE_SCALES, slideAlphaA
 import type { RenderSpec } from "../src/lib/media/render-spec";
 import { buildCaptions, captionsAss, chunkWords, parseSilences, type Silence } from "../src/lib/media/captions";
 import { clipArgs, clipsFor, cutsFor, editedWords, flagSentences, footageCutArgs, isTalk, keptScript, parseSceneTimes, settlePlan, toSentences, type Flag, type HeardWord } from "../src/lib/media/footage";
-import { fitScenesToAudio, planScenes, VOICE_TAIL_SECONDS } from "../src/lib/media/scenes";
+import { chooseEdit, NARRATION_CLIP_SECONDS, narratedClipArgs, narrationScript, type NarrationLine } from "../src/lib/media/footage-narration";
+import { estimateSeconds, fitScenesToAudio, planScenes, VOICE_TAIL_SECONDS } from "../src/lib/media/scenes";
 
 const APP_URL = (process.env.APP_URL ?? "").replace(/\/$/, "");
 const SECRET = process.env.CRON_SECRET ?? "";
@@ -67,15 +68,35 @@ const POCKET_HF_HOME = process.env.POCKET_HF_HOME ?? "";
 function pocketReady(): boolean {
   return process.env.POCKET_ENABLED === "1" && existsSync(POCKET_SCRIPT);
 }
+// The Hindi and Hinglish voice (Indus Pocket TTS): the second engine's package
+// with its own model files, fetched by the workflow when it is needed.
+const INDUS_SCRIPT = process.env.INDUS_SCRIPT || join(dirname(fileURLToPath(import.meta.url)), "indus_voice.py");
+const INDUS_DIR = process.env.INDUS_DIR ?? "";
+function indusReady(): boolean {
+  return process.env.POCKET_ENABLED === "1" && INDUS_DIR !== "" && existsSync(INDUS_SCRIPT) && existsSync(join(INDUS_DIR, "model.safetensors"));
+}
 function offlineReady(): boolean {
   return kokoroReady() || piperReady() || pocketReady();
 }
 
 // Synthesizes the voiceover to a wav with whichever offline engine is set up
 // (Kokoro preferred), and returns which engine ran. Throws on failure.
-async function synthOffline(job: VoiceJob, outWav: string): Promise<{ engine: string; sceneSeconds: number[] | null }> {
-  const text = piperText(job.script); // generic markup stripper, fine for both
-  const wantsPocket = Boolean(job.voice && voiceEngine(job.voice.spec) === "pocket");
+//
+// The words are recorded part by part, so the exact length of each is known:
+// the scenes of a script (planned here exactly as the app plans them from the
+// same words), or the lines given, as for a narration over footage.
+async function synthOffline(job: VoiceJob, outWav: string, lines?: string[]): Promise<{ engine: string; sceneSeconds: number[] | null }> {
+  const parts = (lines ?? planScenes(job.script).map((scene) => scene.narration)).map((part) => piperText(part)); // generic markup stripper, fine for every engine
+  const partsInput = JSON.stringify(parts);
+  const text = lines ? parts.join(" ") : piperText(job.script);
+  const wanted = job.voice ? voiceEngine(job.voice.spec) : "kokoro";
+  if (wanted === "indus" && indusReady()) {
+    // The Hindi and Hinglish voice. If it cannot record, the built-in Hindi voice does.
+    const run = spawnSync(PYTHON_BIN, [INDUS_SCRIPT, "--model-dir", INDUS_DIR, "--segments", "--out", outWav], { input: partsInput, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
+    if (run.status === 0) return { engine: "indus, inaya", sceneSeconds: parseSceneSeconds(run.stdout ?? "", parts.length) };
+    console.error(`the Hindi and Hinglish voice could not record (${(run.stderr ?? "").trim().split(/\r?\n/).pop()?.slice(0, 300) ?? "it exited with an error"}); using the built-in voice`);
+  }
+  const wantsPocket = wanted === "pocket";
   if (wantsPocket && pocketReady() && job.voice) {
     // The second engine: one of its own voices, or the owner's voice copied
     // from their recording. If it cannot record, the built-in voice does.
@@ -90,34 +111,30 @@ async function synthOffline(job: VoiceJob, outWav: string): Promise<{ engine: st
         // At most half a minute, one channel, as the engine expects.
         ffmpegOrThrow(["-y", "-hide_banner", "-t", "30", "-i", raw, "-vn", "-ac", "1", "-ar", "24000", "-c:a", "pcm_s16le", voice], "reading your voice recording");
       }
-      const scenes = planScenes(job.script);
       const run = spawnSync(PYTHON_BIN, [POCKET_SCRIPT, "--voice", voice, "--segments", "--out", outWav], {
-        input: JSON.stringify(scenes.map((scene) => piperText(scene.narration))),
+        input: partsInput,
         encoding: "utf8",
         maxBuffer: 64 * 1024 * 1024,
         env: { ...process.env, ...(POCKET_HF_HOME ? { HF_HOME: POCKET_HF_HOME } : {}) },
       });
       if (run.status !== 0) throw new Error((run.stderr ?? "").trim().split(/\r?\n/).pop()?.slice(0, 300) ?? "it exited with an error");
-      return { engine: job.voice.spec === OWN_VOICE_SPEC ? "pocket, your own voice" : `pocket, ${voice}`, sceneSeconds: parseSceneSeconds(run.stdout ?? "", scenes.length) };
+      return { engine: job.voice.spec === OWN_VOICE_SPEC ? "pocket, your own voice" : `pocket, ${voice}`, sceneSeconds: parseSceneSeconds(run.stdout ?? "", parts.length) };
     } catch (error) {
       console.error(`the second voice engine could not record (${error instanceof Error ? error.message : "failed"}); using the built-in voice`);
     }
   }
   if (kokoroReady()) {
-    // Each scene is recorded on its own, so its exact length is known and the
-    // pictures and captions can follow the voice. The scenes are planned here
-    // exactly as the app plans them from the same words.
-    const scenes = planScenes(job.script);
-    const input = JSON.stringify(scenes.map((scene) => piperText(scene.narration)));
+    // Each part is recorded on its own, so its exact length is known and the
+    // pictures and captions can follow the voice.
     const record = (voice: string, lang: string, speed: number) =>
-      spawnSync(PYTHON_BIN, kokoroArgs({ script: KOKORO_SCRIPT, model: KOKORO_MODEL, voices: KOKORO_VOICES, voice, lang, out: outWav, segments: true, speed }), { input, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
+      spawnSync(PYTHON_BIN, kokoroArgs({ script: KOKORO_SCRIPT, model: KOKORO_MODEL, voices: KOKORO_VOICES, voice, lang, out: outWav, segments: true, speed }), { input: partsInput, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
 
     // First the voice chosen in Settings; if it cannot be recorded, the
     // engine's standard voice for the language, so the post still gets a voice.
     const standard = STANDARD_VOICE[voiceLanguage(job.language)];
     const fromEnv = { spec: kokoroVoiceFor(job.language, { en: KOKORO_VOICE_EN, hi: KOKORO_VOICE_HI }), lang: kokoroLangCode(job.language), speed: 1 };
-    // A voice of the second engine that could not be used falls to the standard voice.
-    const chosen = wantsPocket ? { ...standard, speed: 1 } : job.voice && isVoiceSpec(job.voice.spec) ? job.voice : fromEnv;
+    // A voice of another engine that could not be used falls to the standard voice.
+    const chosen = wanted !== "kokoro" ? { ...standard, speed: 1 } : job.voice && isVoiceSpec(job.voice.spec) ? job.voice : fromEnv;
     let run = record(chosen.spec, chosen.lang, chosen.speed);
     let engine = `kokoro, ${chosen.spec}`;
     if (run.status !== 0 && (chosen.spec !== standard.spec || chosen.lang !== standard.lang)) {
@@ -125,7 +142,7 @@ async function synthOffline(job: VoiceJob, outWav: string): Promise<{ engine: st
       run = record(standard.spec, standard.lang, 1);
       engine = `kokoro, ${standard.spec} (standard voice)`;
     }
-    if (run.status === 0) return { engine, sceneSeconds: parseSceneSeconds(run.stdout ?? "", scenes.length) };
+    if (run.status === 0) return { engine, sceneSeconds: parseSceneSeconds(run.stdout ?? "", parts.length) };
     // Both failed: a second engine takes over when it is installed.
     if (!piperReady()) throw new Error(`kokoro exited ${run.status}: ${(run.stderr ?? "").slice(-400)}`);
     console.error(`kokoro could not record (${(run.stderr ?? "").slice(-200).trim()}); using Piper`);
@@ -586,31 +603,46 @@ async function editTalk(dir: string, job: FootageJob, source: string, duration: 
   };
 }
 
-// Footage without speech: cut it into its separate shots, save each as a clip
-// for the library, and join them into a short montage.
-async function editClips(dir: string, job: FootageJob, source: string, duration: number): Promise<Record<string, unknown>> {
+// A clip cut from footage, saved to the library.
+type SavedClip = { index: number; path: string; length: number; thumb: string; uploaded: { storage_path: string; storage_target_id: string | null; size: number } };
+type SeenFrame = { index: number; description: string; tags: string[] };
+
+// Cuts footage into its separate shots and saves each as a clip for the
+// library, with a small frame from its middle for an AI model to look at.
+async function saveClips(dir: string, job: FootageJob, source: string, duration: number, longest?: number): Promise<SavedClip[]> {
   const detect = spawnSync("ffmpeg", ["-hide_banner", "-i", source, "-an", "-vf", "scale=320:-2,select='gt(scene,0.32)',showinfo", "-f", "null", "-"], { encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
-  const shots = clipsFor(parseSceneTimes(detect.stderr ?? ""), duration, { max: job.clipOutputs.length });
+  const shots = clipsFor(parseSceneTimes(detect.stderr ?? ""), duration, { max: job.clipOutputs.length, ...(longest ? { longest } : {}) });
   if (shots.length === 0) throw new Error("This footage is too short to cut into clips. Upload at least a few seconds of video.");
 
-  const clips: Record<string, unknown>[] = [];
-  const scenes: { seconds: number; path: string }[] = [];
+  const clips: SavedClip[] = [];
   for (const [index, shot] of shots.entries()) {
     const path = join(dir, `clip${index}.mp4`);
     ffmpegOrThrow(clipArgs({ input: source, shot, out: path }), `saving clip ${index + 1}`);
     const length = probeSeconds(path);
     if (!(length > 0.5)) continue;
-    // A frame from the middle, small, for the description.
     const thumbPath = join(dir, `clip${index}.jpg`);
     const frame = spawnSync("ffmpeg", ["-y", "-hide_banner", "-ss", (length / 2).toFixed(2), "-i", path, "-frames:v", "1", "-vf", "scale=512:-2", "-q:v", "5", thumbPath], { encoding: "utf8" });
     const thumb = frame.status === 0 && existsSync(thumbPath) ? `data:image/jpeg;base64,${readFileSync(thumbPath).toString("base64")}` : "";
     const uploaded = await upload(job.clipOutputs[index], path);
-    clips.push({ ...uploaded, seconds: Math.round(length * 100) / 100, thumb });
-    // Leave room for the dissolve into the next clip.
-    scenes.push({ seconds: Math.max(1, Math.min(4.5, length - 0.4)), path });
+    clips.push({ index: clips.length + 1, path, length, thumb, uploaded });
   }
-  if (scenes.length === 0) throw new Error("No clip could be saved from this footage.");
+  if (clips.length === 0) throw new Error("No clip could be saved from this footage.");
+  return clips;
+}
 
+// The clips as the app records them. One that was already described (while a
+// narration was being written) carries its description, so it is not looked at again.
+function clipRecords(clips: SavedClip[], seen: Map<number, SeenFrame> = new Map()): Record<string, unknown>[] {
+  return clips.map((clip) => {
+    const known = seen.get(clip.index);
+    return { ...clip.uploaded, seconds: Math.round(clip.length * 100) / 100, ...(known ? { description: known.description, tags: known.tags } : { thumb: clip.thumb }) };
+  });
+}
+
+// Clips joined into a short montage with music and no words.
+async function montage(dir: string, job: FootageJob, clips: SavedClip[], duration: number, opts: { why: string; seen?: Map<number, SeenFrame> }): Promise<Record<string, unknown>> {
+  // Leave room for the dissolve into the next clip.
+  const scenes = clips.map((clip) => ({ seconds: Math.max(1, Math.min(4.5, clip.length - 0.4)), path: clip.path }));
   const total = scenes.reduce((sum, s) => sum + s.seconds, 0);
   const silence = join(dir, "silence.wav");
   ffmpegOrThrow(["-y", "-hide_banner", "-f", "lavfi", "-t", total.toFixed(3), "-i", "anullsrc=r=48000:cl=stereo", "-c:a", "pcm_s16le", silence], "preparing the sound");
@@ -618,7 +650,7 @@ async function editClips(dir: string, job: FootageJob, source: string, duration:
   // With no voice, the music is the sound, so it plays at a normal level.
   const outPath = finishVideo(dir, job, { scenes, audioPath: silence, captionsAssPath: null, ...extras, musicVolume: 0.7 });
   const uploaded = await upload(job.output, outPath);
-  console.log(`cut ${job.contentId}: ${duration.toFixed(1)} s of footage without speech -> ${clips.length} clips, montage ${total.toFixed(1)} s`);
+  console.log(`cut ${job.contentId}: ${duration.toFixed(1)} s of footage -> ${clips.length} clips, montage ${total.toFixed(1)} s`);
   return {
     mode: "clips",
     ...uploaded,
@@ -629,8 +661,95 @@ async function editClips(dir: string, job: FootageJob, source: string, duration:
     caption: "",
     hashtags: [],
     scenes: scenes.map((s) => ({ caption: "", seconds: Math.round(s.seconds * 100) / 100 })),
-    clips,
-    summary: `“${job.sourceTitle}” has no speech, so it was cut into ${clips.length} clip${clips.length === 1 ? "" : "s"} (saved to the Media library for posts to use) and joined into a ${Math.round(total)}-second montage${extras.musicPath ? " with music" : ""}. Add a caption before approving.`,
+    clips: clipRecords(clips, opts.seen),
+    summary: `${opts.why} “${job.sourceTitle}” was cut into ${clips.length} clip${clips.length === 1 ? "" : "s"} (saved to the Media library for posts to use) and joined into a ${Math.round(total)}-second montage${extras.musicPath ? " with music" : ""}. Add a caption before approving.`.trim(),
+  };
+}
+
+// Footage that is narrated: an AI model looks at a frame from every clip, the
+// brand's writer turns what it saw and what the owner said about the video
+// into one line per clip, the chosen voice reads the lines, and each clip is
+// made to last as long as its line. The original sound is not used. If the
+// words cannot be had or recorded, the clips become a montage with music, and
+// the summary says why.
+async function editNarrated(dir: string, job: FootageJob, source: string, duration: number): Promise<Record<string, unknown>> {
+  const clips = await saveClips(dir, job, source, duration, NARRATION_CLIP_SECONDS);
+  type Reply = { ok?: boolean; by?: string; model?: string | null; lines?: NarrationLine[]; title?: string; caption?: string; hashtags?: string[]; seen?: SeenFrame[]; note?: string; reason?: string };
+  let reply: Reply = {};
+  try {
+    const res = await post("/api/render/footage-narrate", { contentId: job.contentId, sourceTitle: job.sourceTitle, clips: clips.map((clip) => ({ index: clip.index, seconds: Math.round(clip.length * 100) / 100, thumb: clip.thumb })) });
+    reply = res.ok ? ((await res.json()) as Reply) : { ok: false, reason: `the app answered HTTP ${res.status} when asked for the words.` };
+  } catch (error) {
+    reply = { ok: false, reason: `the app could not be reached for the words (${error instanceof Error ? error.message : "failed"}).` };
+  }
+  const seen = new Map((reply.seen ?? []).filter((s) => Number.isInteger(s.index) && typeof s.description === "string").map((s) => [s.index, s]));
+  const byIndex = new Map(clips.map((clip) => [clip.index, clip]));
+  const lines = (reply.lines ?? []).filter((line) => byIndex.has(line.clip) && typeof line.text === "string" && line.text.trim() !== "");
+  const instead = (reason: string) => montage(dir, job, clips, duration, { why: `A voiceover was wanted, but ${reason.replace(/\s+$/, "")} So this is a montage with music instead.`, seen });
+  if (!reply.ok || lines.length === 0) return instead(reply.reason ?? "no words came back.");
+  if (!offlineReady()) return instead("no voice was installed in this run of the worker.");
+
+  // The voice reads the lines one by one, so the length of each is known.
+  const wav = join(dir, "narration.wav");
+  let engine = "";
+  let sceneSeconds: number[] | null = null;
+  try {
+    ({ engine, sceneSeconds } = await synthOffline({ contentId: job.contentId, brandId: job.brandId, language: job.language, script: lines.map((line) => line.text).join(" "), voice: job.voice, output: job.output }, wav, lines.map((line) => line.text)));
+  } catch (error) {
+    return instead(`the voice could not record it (${error instanceof Error ? error.message.slice(0, 200) : "failed"}).`);
+  }
+  const voiceSeconds = probeSeconds(wav);
+  if (!(voiceSeconds > 1)) return instead("the voice recorded nothing.");
+  // When an engine cannot say how long each line took, the time is shared by length of line.
+  const timed = fitScenesToAudio(lines.map((line, index) => ({ seconds: sceneSeconds?.[index] ?? estimateSeconds(line.text) })), voiceSeconds);
+
+  const scenes: { seconds: number; path: string }[] = [];
+  for (const [index, line] of lines.entries()) {
+    const clip = byIndex.get(line.clip) as SavedClip;
+    const path = join(dir, `scene${index}.mp4`);
+    ffmpegOrThrow(narratedClipArgs({ input: clip.path, length: clip.length, need: timed[index].seconds, fps: job.fps, out: path }), `fitting clip ${line.clip} to its line`);
+    scenes.push({ seconds: timed[index].seconds, path });
+  }
+  const captionsAssPath = join(dir, "captions.ass");
+  writeFileSync(
+    captionsAssPath,
+    buildCaptions({
+      width: job.frame.width,
+      height: job.frame.height,
+      scenes: lines.map((line, index) => ({ text: line.text, seconds: timed[index].seconds })),
+      tail: VOICE_TAIL_SECONDS,
+      silences: voiceSilences(wav),
+      textColor: job.colors.text,
+      accentColor: job.colors.accent,
+      font: CAPTION_FONT,
+      hindiFont: CAPTION_FONT_HINDI,
+    }),
+  );
+  const extras = await brandFiles(dir, job);
+  const outPath = finishVideo(dir, job, { scenes, audioPath: wav, captionsAssPath, ...extras });
+  const uploaded = await upload(job.output, outPath);
+  const total = probeSeconds(outPath);
+  const wordCount = lines.reduce((sum, line) => sum + line.text.split(/\s+/).filter(Boolean).length, 0);
+  const byOwner = reply.by === "owner";
+  const summary =
+    `Narrated from “${job.sourceTitle}”: ${Math.round(duration)} seconds of footage cut into ${clips.length} clip${clips.length === 1 ? "" : "s"}; ${lines.length} of them carry a voiceover of ${wordCount} words. ` +
+    (byOwner ? "The words are yours, as you edited them. " : `The words were written by the brand's writer${reply.model ? ` (${reply.model})` : ""} from what an AI model saw in ${seen.size} of the clips and from what you said about the video. `) +
+    `Read by the voice chosen in Settings (${engine}). The original sound is not used. ${reply.note ?? ""}`.trim();
+  console.log(`narrated ${job.contentId}: ${duration.toFixed(1)} s of footage -> ${lines.length} lines over ${clips.length} clips, ${total.toFixed(1)} s (${engine}; words by ${reply.by ?? "writer"}${reply.model ? `, ${reply.model}` : ""}; ${seen.size} clips looked at)`);
+  return {
+    mode: "narrated",
+    wordsBy: byOwner ? "owner" : "writer",
+    ...uploaded,
+    seconds: total,
+    sourceSeconds: duration,
+    title: reply.title ?? "",
+    hook: lines[0].text,
+    script: narrationScript(lines),
+    caption: reply.caption ?? "",
+    hashtags: reply.hashtags ?? [],
+    scenes: lines.map((line, index) => ({ caption: line.text.split(/\s+/).slice(0, 8).join(" "), narration: line.text, seconds: timed[index].seconds, clip: line.clip })),
+    clips: clipRecords(clips, seen),
+    summary,
   };
 }
 
@@ -641,8 +760,16 @@ async function runFootageJob(job: FootageJob): Promise<void> {
     await downloadAsset(job.sourceAssetId, source);
     const duration = probeSeconds(source);
     if (!(duration > 1)) throw new Error("The footage could not be read as a video. Upload it again as an MP4 or MOV file.");
-    const words = hasSound(source) ? listen(source, dir) : [];
-    const result = isTalk(words, Math.min(duration, FOOTAGE_LISTEN_SECONDS)) ? await editTalk(dir, job, source, duration, words) : await editClips(dir, job, source, duration);
+    const mode = job.mode ?? "auto";
+    // The sound is only listened to when the owner's own voice might be kept.
+    const words = (mode === "auto" || mode === "talk") && hasSound(source) ? listen(source, dir) : [];
+    const edit = chooseEdit(mode, isTalk(words, Math.min(duration, FOOTAGE_LISTEN_SECONDS)));
+    const result =
+      edit === "talk"
+        ? await editTalk(dir, job, source, duration, words)
+        : edit === "narrate"
+          ? await editNarrated(dir, job, source, duration)
+          : await montage(dir, job, await saveClips(dir, job, source, duration), duration, { why: "" });
     await footageComplete({ contentId: job.contentId, ok: true, ...result });
   } catch (error) {
     const message = error instanceof Error ? error.message : "The edit failed.";

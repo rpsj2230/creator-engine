@@ -12,7 +12,7 @@ import { canEdit, getActiveBrand } from "@/lib/brand";
 import { FORMAT_LABEL, PLATFORMS, STATUS_LABEL, STATUS_TONE, WRITTEN_BY_LABEL } from "@/lib/content/labels";
 import { RUBRIC, type RubricKey } from "@/lib/content/quality";
 import { createClient } from "@/lib/supabase/server";
-import { WORKER_NOTES } from "@/lib/media/voice-note";
+import { FOOTAGE_NOTE, WORKER_NOTES } from "@/lib/media/voice-note";
 
 export const metadata: Metadata = { title: "Content" };
 // AI production runs several model calls in one request.
@@ -65,6 +65,12 @@ export default async function ContentItemPage({ params, searchParams }: { params
   const slidesReady = "slides_status" in item; // the columns arrive with migration 0025
   const slideIds = Array.isArray(item.slide_asset_ids) ? (item.slide_asset_ids as string[]) : [];
   const { data: usedRows } = await supabase.from("content_assets").select("media_assets(id, kind, title)").eq("content_id", id).order("sort_order");
+  // A post whose video is edited from the owner's own footage. Its video is
+  // made by editing that footage, not from a separate voiceover.
+  const { data: footageRows } = await supabase.from("content_assets").select("asset_id").eq("content_id", id).eq("role", "footage").limit(1);
+  const fromFootage = (footageRows ?? []).length > 0;
+  const footageWaiting = item.render_status === "voicing" && item.render_error === FOOTAGE_NOTE;
+  const narrated = fromFootage && Array.isArray(item.scene_plan) && (item.scene_plan as { clip?: unknown }[]).some((scene) => Number.isInteger(scene.clip));
   const usedMedia = (usedRows ?? [])
     .map((r) => (Array.isArray(r.media_assets) ? r.media_assets[0] : r.media_assets) as { id: string; kind: string; title: string } | null)
     .filter((m): m is { id: string; kind: string; title: string } => m !== null);
@@ -396,7 +402,22 @@ export default async function ContentItemPage({ params, searchParams }: { params
             </details>
           )}
 
-          {isOwner && item.status !== "published" && (
+          {isOwner && item.status !== "published" && fromFootage && !item.voiceover_asset_id && (
+            <div className="border-t border-border pt-3">
+              <form action={renderVideoAction}>
+                <input type="hidden" name="id" value={id} />
+                <button className="btn-secondary" disabled={item.render_status === "rendering" || footageWaiting}>
+                  {item.render_status === "rendering" || footageWaiting ? "Editing the footage…" : "Edit the footage again"}
+                </button>
+              </form>
+              <p className="hint mt-2">
+                {narrated
+                  ? "This video is your footage with a voiceover written for it. To change the words, edit the script above (keep one paragraph for each clip), save, and press this button: your words are then read over the same clips. Press it without changing the script to have a new voiceover written."
+                  : "This video was edited from your own footage. Press this to edit it again from the start, for example after changing the voice or the music."}
+              </p>
+            </div>
+          )}
+          {isOwner && item.status !== "published" && !(fromFootage && !item.voiceover_asset_id) && (
             <div className="flex flex-wrap gap-2 border-t border-border pt-3">
               <form action={generateVoiceoverAction}>
                 <input type="hidden" name="id" value={id} />
