@@ -276,3 +276,43 @@ export function topicLines(topic: string, perLine = 11): string[] {
   // Only the last line is tidied: "AI and" over "automation" reads as one phrase.
   return lines.map((line, index) => (index === lines.length - 1 ? line.replace(/\s+(and|for|of|the|in|to|with|&)$/i, "") : line).replace(/[,;]$/, "")).filter(Boolean);
 }
+
+// ------------------------------------------------------------------ kept in the kit
+// Everything a cover is drawn from, as one string: when it changes, covers
+// kept in the Brand Kit are out of date and can be saved again.
+export function coverStamp(style: CoverStyle, text: CoverText, colors: { background: string | null; accent: string | null; text: string | null; secondary: string | null }, logoAssetId: string | null): string {
+  return [style, text.name, text.line, text.topics.join("|"), text.handle, text.note, logoAssetId ?? "", colors.background ?? "", colors.accent ?? "", colors.text ?? "", colors.secondary ?? ""].join("~").slice(0, 400);
+}
+
+// The covers kept in the Brand Kit: which library file holds each, and what
+// they were drawn from.
+export type KeptCovers = { at: string; stamp: string; style: CoverStyle; files: Record<string, string> };
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+export function parseKeptCovers(raw: unknown): KeptCovers | null {
+  const r = (raw && typeof raw === "object" ? raw : null) as Record<string, unknown> | null;
+  if (!r || typeof r.at !== "string" || typeof r.stamp !== "string" || !r.files || typeof r.files !== "object") return null;
+  const files: Record<string, string> = {};
+  for (const [key, id] of Object.entries(r.files as Record<string, unknown>)) {
+    if (/^[a-z0-9-]{2,30}$/.test(key) && typeof id === "string" && UUID.test(id)) files[key] = id;
+  }
+  return Object.keys(files).length > 0 ? { at: r.at, stamp: r.stamp, style: coverStyle(r.style), files } : null;
+}
+
+// Whether the kept covers still match the Brand Kit and the chosen design.
+export const keptCoversCurrent = (kept: KeptCovers | null, stamp: string): boolean => Boolean(kept) && kept!.stamp === stamp;
+
+// The kit's own profile picture is replaced by the drawn one only when there
+// is none, or when it is one this page put there before: a photo the owner
+// chose themselves is never overwritten.
+export function shouldSetAvatar(currentAvatar: string | null | undefined, kept: KeptCovers | null): boolean {
+  if (!currentAvatar) return true;
+  return Boolean(kept) && Object.values(kept!.files).includes(currentAvatar);
+}
+
+// Every picture kept in the kit: each cover, and a highlight cover per topic.
+export function coversToKeep(topics: string[]): { key: string; cover: CoverKey; topic: number | null; file: string; title: string }[] {
+  const out: { key: string; cover: CoverKey; topic: number | null; file: string; title: string }[] = COVERS.map((c) => ({ key: c.key, cover: c.key, topic: null, file: c.file, title: c.label }));
+  topics.slice(0, COVER_LIMITS.topics).forEach((topic, index) => out.push({ key: `highlight-${index + 1}`, cover: "highlight", topic: index, file: `instagram-highlight-${index + 1}.png`, title: `Instagram highlight cover: ${topic}` }));
+  return out;
+}

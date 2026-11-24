@@ -318,13 +318,17 @@ allowance.
 
 ## Channel covers
 
-**Brand Brain → Channel covers** draws a YouTube banner, a Facebook cover, an
+**Brand Brain → Brand Kit → Channel covers** draws a YouTube banner, a Facebook cover, an
 X header, a LinkedIn banner, a profile picture, Instagram highlight covers and
 the logo for Google's sign-in screen from the Brand Kit. Sizes, safe areas,
 colours and words are pure (`src/lib/brand-kit/covers.ts`); the picture is
 made with `next/og` from boxes and text (`cover-render.tsx`), so no design
 tool or video software is involved. Three designs share one layout; the words
 always get enough contrast, and the logo always sits on a dark disc.
+`keepCoversInKit` stores the set in the Media library tagged as the kit's own
+(so no post is offered them as a scene picture), points the kit's cover at the
+YouTube banner, sets its profile picture only when the owner has not chosen
+one, and replaces the set kept before.
 
 ## Proving the fall-over
 

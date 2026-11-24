@@ -195,7 +195,7 @@ export async function saveLogoVariant(input: { kind: keyof typeof VARIANT_FIELD;
 // Saves the design and the words of the channel covers. The covers are drawn
 // again from these and the Brand Kit each time they are shown or downloaded.
 export async function saveCovers(formData: FormData) {
-  const back = (kind: "notice" | "error", message: string): never => redirect(`/brain/covers?${kind}=${encodeURIComponent(message)}`);
+  const back = (kind: "notice" | "error", message: string): never => redirect(`/brain/kit/covers?${kind}=${encodeURIComponent(message)}`);
   const brand = await getActiveBrand();
   if (brand.role !== "owner") back("error", "Only the brand owner can change the covers.");
   const { adminConfigured, createAdminClient } = await import("@/lib/supabase/admin");
@@ -205,6 +205,32 @@ export async function saveCovers(formData: FormData) {
   const user = await getUser();
   const settings = parseCoverSettings({ style: formData.get("style"), line: formData.get("line"), topics: [formData.get("topic_1"), formData.get("topic_2"), formData.get("topic_3")], note: formData.get("note") });
   await saveCoverSettings(createAdminClient(), brand.id, settings, user.id);
-  revalidatePath("/brain/covers");
-  back("notice", "Saved. The covers below are drawn again with it.");
+  revalidatePath("/brain/kit", "layout");
+  back("notice", "Saved. The covers below are drawn again with it. Press “Keep them again” to update the set in your Brand Kit.");
+}
+
+// Keeps the drawn covers in the Brand Kit: every size goes into the Media
+// library as part of the kit, and the kit's cover (and, when it has none of
+// the owner's own, its profile picture) points at them.
+export async function keepCovers() {
+  const back = (kind: "notice" | "error", message: string): never => redirect(`/brain/kit/covers?${kind}=${encodeURIComponent(message)}`);
+  const brand = await getActiveBrand();
+  if (brand.role !== "owner") back("error", "Only the brand owner can keep the covers in the Brand Kit.");
+  const { adminConfigured, createAdminClient } = await import("@/lib/supabase/admin");
+  if (!adminConfigured()) back("error", "The server is missing SUPABASE_SECRET_KEY, so the covers cannot be kept yet.");
+  const { keepCoversInKit } = await import("@/lib/brand-kit/cover-data");
+  const user = await getUser();
+  let result;
+  try {
+    result = await keepCoversInKit(createAdminClient(), { id: brand.id, name: brand.name }, user.id);
+  } catch (error) {
+    back("error", `The covers could not be kept: ${error instanceof Error ? error.message : "unknown error"}`);
+  }
+  revalidatePath("/brain", "layout");
+  back(
+    "notice",
+    `${result!.kept} cover images are now kept in your Brand Kit and in the Media library. The kit's “Cover / banner” is the YouTube banner. ${
+      result!.avatarSet ? "Its profile picture is the drawn one." : "Its profile picture was left as it is, because you chose that one yourself; pick the drawn one in the Brand Kit if you prefer it."
+    }`,
+  );
 }

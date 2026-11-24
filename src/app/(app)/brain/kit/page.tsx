@@ -1,3 +1,7 @@
+import Link from "next/link";
+import { coverFacts, readKeptCovers } from "@/lib/brand-kit/cover-data";
+import { coverStamp, keptCoversCurrent, type KeptCovers } from "@/lib/brand-kit/covers";
+import { adminConfigured, createAdminClient } from "@/lib/supabase/admin";
 import type { Metadata } from "next";
 import { BrainNav } from "@/components/brain-nav";
 import { BrandKitEditor } from "@/components/brand-kit-editor";
@@ -36,6 +40,24 @@ export default async function BrandKitPage({ searchParams }: { searchParams: Fla
   const kit: BrandKit = { brand_id: brand.id, ...DEFAULT_KIT, ...(kitR.data ?? {}) } as BrandKit;
   const images = (imagesR.data ?? []) as { id: string; title: string }[];
   const audio = (audioR.data ?? []) as { id: string; title: string }[];
+  // The channel covers are part of the kit: whether a set is kept here, and
+  // whether it still matches the kit as it is now.
+  const coversReady = adminConfigured();
+  let keptCovers: KeptCovers | null = null;
+  let coversCurrent = false;
+  let coverVersion = "";
+  if (coversReady) {
+    try {
+      const admin = createAdminClient();
+      const [facts, kept] = await Promise.all([coverFacts(supabase, admin, { id: brand.id, name: brand.name }), readKeptCovers(admin, brand.id)]);
+      const stamp = coverStamp(facts.settings.style, facts.text, facts.colors, facts.logoAssetId);
+      keptCovers = kept;
+      coversCurrent = keptCoversCurrent(kept, stamp);
+      coverVersion = encodeURIComponent(stamp.slice(0, 300));
+    } catch {
+      // The covers are an extra on this page; the kit itself still opens.
+    }
+  }
 
   return (
     <div>
@@ -51,6 +73,30 @@ export default async function BrandKitPage({ searchParams }: { searchParams: Fla
           Upload your logo and cover to the <a href="/brain/media" className="text-accent">media library</a> first, then pick them here.
         </p>
       )}
+      <section className="card mb-6">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div className="min-w-0">
+            <h2 className="font-semibold">Channel covers</h2>
+            <p className="hint mt-1">
+              A banner for YouTube, a cover for Facebook, headers for X and LinkedIn, a profile picture, Instagram highlight covers and
+              the logo for Google, all drawn from this kit so they match.{" "}
+              {keptCovers
+                ? `${Object.keys(keptCovers.files).length} are kept in this kit${coversCurrent ? "" : ", but the kit has changed since: keep them again to update them"}.`
+                : "They are not kept in this kit yet."}
+            </p>
+          </div>
+          <Link href="/brain/kit/covers" className={keptCovers && coversCurrent ? "btn-secondary" : "btn"}>
+            {keptCovers ? "Open the covers" : "Make the covers"}
+          </Link>
+        </div>
+        {coversReady && (
+          <Link href="/brain/kit/covers" className="mt-3 block">
+            {/* Drawn by this app for the signed-in member; shown as it will be uploaded. */}
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img src={`/api/brand/cover/facebook?v=${coverVersion}`} alt={`Facebook cover for ${brand.name}`} width={1640} height={624} loading="lazy" className="h-auto w-full rounded-lg border border-border" />
+          </Link>
+        )}
+      </section>
       <BrandKitEditor kit={kit} images={images} audio={audio} musicReady={musicReady} identityReady={identityReady} canEdit={brand.role === "owner"} />
     </div>
   );

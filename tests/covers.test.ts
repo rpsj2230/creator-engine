@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { contrast, COVERS, COVER_STYLES, coverScale, coverSpec, coverStyle, coverText, coverTheme, EMPTY_COVER_SETTINGS, fitFont, isCoverKey, luminance, mix, parseCoverSettings, textWidthEm, topicLabel, topicLines } from "@/lib/brand-kit/covers";
+import { contrast, COVERS, COVER_STYLES, coverScale, coverSpec, coverStamp, coverStyle, coversToKeep, coverText, coverTheme, EMPTY_COVER_SETTINGS, fitFont, isCoverKey, keptCoversCurrent, luminance, mix, parseCoverSettings, parseKeptCovers, shouldSetAvatar, textWidthEm, topicLabel, topicLines } from "@/lib/brand-kit/covers";
 
 describe("the cover sizes", () => {
   it("cover every channel, at the size each asks for", () => {
@@ -116,5 +116,47 @@ describe("the words on the covers", () => {
     expect(size).toBeLessThan(112);
     expect(textWidthEm(long) * size).toBeLessThanOrEqual(1182);
     expect(fitFont("x".repeat(200), 112, 500)).toBe(56);
+  });
+});
+
+describe("covers kept in the Brand Kit", () => {
+  const colors = { background: "#0b1220", accent: "#38bdf8", text: "#ffffff", secondary: null };
+  const text = { name: "The NRI Techie", line: "A line", topics: ["One", "Two"], handle: "@x", note: "" };
+  const ID = (n: number) => `00000000-0000-4000-8000-00000000000${n}`;
+
+  it("are out of date as soon as anything they are drawn from changes", () => {
+    const stamp = coverStamp("midnight", text, colors, ID(1));
+    const kept = { at: "2026-11-24T12:00:00Z", stamp, style: "midnight" as const, files: { youtube: ID(2) } };
+    expect(keptCoversCurrent(kept, stamp)).toBe(true);
+    expect(keptCoversCurrent(kept, coverStamp("bold", text, colors, ID(1)))).toBe(false);
+    expect(keptCoversCurrent(kept, coverStamp("midnight", { ...text, line: "Another line" }, colors, ID(1)))).toBe(false);
+    expect(keptCoversCurrent(kept, coverStamp("midnight", text, { ...colors, accent: "#ff0000" }, ID(1)))).toBe(false);
+    expect(keptCoversCurrent(kept, coverStamp("midnight", text, colors, ID(3)))).toBe(false);
+    expect(keptCoversCurrent(null, stamp)).toBe(false);
+  });
+
+  it("never replace a profile picture the owner chose", () => {
+    const kept = { at: "x", stamp: "s", style: "midnight" as const, files: { profile: ID(5), youtube: ID(6) } };
+    expect(shouldSetAvatar(null, null)).toBe(true);
+    expect(shouldSetAvatar("", kept)).toBe(true);
+    // A picture this page put there before may be replaced by the new one.
+    expect(shouldSetAvatar(ID(5), kept)).toBe(true);
+    // The owner's own photo is left alone.
+    expect(shouldSetAvatar(ID(9), kept)).toBe(false);
+    expect(shouldSetAvatar(ID(9), null)).toBe(false);
+  });
+
+  it("keep every cover, and a highlight cover for each topic", () => {
+    const list = coversToKeep(["AI", "NRI life", "Singapore", "A fourth"]);
+    expect(list.map((item) => item.key)).toEqual(["youtube", "facebook", "x", "linkedin", "profile", "highlight", "google", "highlight-1", "highlight-2", "highlight-3"]);
+    expect(new Set(list.map((item) => item.file)).size).toBe(list.length);
+    expect(coversToKeep([]).length).toBe(7);
+  });
+
+  it("read back only well-formed records", () => {
+    expect(parseKeptCovers(null)).toBeNull();
+    expect(parseKeptCovers({ at: "x", stamp: "s", files: {} })).toBeNull();
+    const parsed = parseKeptCovers({ at: "2026-11-24T12:00:00Z", stamp: "s", style: "neon", files: { youtube: ID(1), "../x": ID(2), profile: "not-an-id" } });
+    expect(parsed).toEqual({ at: "2026-11-24T12:00:00Z", stamp: "s", style: "midnight", files: { youtube: ID(1) } });
   });
 });

@@ -353,15 +353,20 @@ not set up*, and anything that needs attention says what to do.
 
 ### Channel covers
 
-- [ ] **Brand Brain → Channel covers**: choose one of three designs, adjust
-      the line and topics, **Save**, then press **Download** on each image and
-      upload it where the page says: a YouTube banner, a Facebook cover, an X
+- [ ] **Brand Brain → Brand Kit → Channel covers**: choose one of three
+      designs, adjust the line and topics, **Save**, press **Keep these covers
+      in my Brand Kit**, then **Download** each image and upload it where the
+      page says: a YouTube banner, a Facebook cover, an X
       header, a LinkedIn banner, a profile picture, Instagram highlight covers
       and the 120 by 120 logo Google's Branding page asks for.
 
-They are drawn from your Brand Kit (logo, colours, tagline, handle), so they
-match one another, and the words sit inside the part of each image that every
-device shows. Change the Brand Kit and they follow.
+They are part of your Brand Kit and are drawn from it (logo, colours, tagline,
+handle), so they match one another, and the words sit inside the part of each
+image that every device shows. Keeping them stores every size in the Media
+library as the kit's own files and makes the YouTube banner the kit's
+"Cover / banner". A profile picture you chose yourself is never replaced. When
+the Brand Kit changes, the page says the kept set is out of date: press
+**Keep them again**.
 
 ### When an AI model fails
 

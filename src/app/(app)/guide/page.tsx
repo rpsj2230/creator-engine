@@ -362,12 +362,13 @@ export default function GuidePage() {
 
       <Section id="covers" title="Channel covers">
         <p className="text-sm">
-          <Link href="/brain/covers" className="font-medium text-accent">
-            Brand Brain → Channel covers
+          <Link href="/brain/kit/covers" className="font-medium text-accent">
+            Brand Brain → Brand Kit → Channel covers
           </Link>{" "}
           draws the cover images for every channel from your Brand Kit: a YouTube banner, a Facebook cover, an X header, a LinkedIn banner,
           a profile picture, Instagram highlight covers, and the small logo Google&apos;s Branding page asks for. Choose one of three designs,
-          adjust the line and the topics, then download each image and upload it where the page says.
+          adjust the line and the topics, press “Keep these covers in my Brand Kit” so the set is stored with your logo and colours, then
+          download each image and upload it where the page says.
         </p>
         <p className="hint">
           Each service crops its cover differently on phones, computers and televisions. The words and logo sit inside the part every

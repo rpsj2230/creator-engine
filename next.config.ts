@@ -8,6 +8,8 @@ const nextConfig: NextConfig = {
   outputFileTracingIncludes: {
     "/api/brand/cover/[platform]": ["./assets/fonts/*"],
     "/api/cron/cover": ["./assets/fonts/*"],
+    // "Keep these covers in my Brand Kit" draws them from this page.
+    "/brain/kit/covers": ["./assets/fonts/*"],
   },
   turbopack: {
     rules: {
