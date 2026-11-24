@@ -8,6 +8,7 @@ import { getActiveBrand, getUser } from "@/lib/brand";
 import { BRAND_FONTS } from "@/lib/brand-kit/kit";
 import { isMusicPreset, MUSIC_NONE } from "@/lib/media/music";
 import { parseIdentity } from "@/lib/brand-kit/identity";
+import { KIT_ASSET_FIELDS, KIT_ASSET_LABEL, replacedNote, settleChoice, settleKitAssets } from "@/lib/brand-kit/kit-assets";
 
 function go(kind: "error" | "notice", message: string): never {
   redirect(`/brain/kit?${kind}=${encodeURIComponent(message)}`);
@@ -53,17 +54,43 @@ export async function saveBrandKit(formData: FormData) {
   // that saving the Brand Kit does not reset it.
   const { data: before } = await supabase.from("brand_kits").select("*").eq("brand_id", brand.id).maybeSingle();
   const kept = parseIdentity((before as { identity?: unknown } | null)?.identity);
+  const stored = (before ?? {}) as Record<string, string | null | undefined>;
+
+  // Every picture and track the form names must still be in this brand's
+  // Media library. One replaced while the page was open gives way to the
+  // kit's current choice, so the save never fails on it.
+  const logoVariants = { logoOnDarkAssetId: formData.get("id_logo_dark"), logoOnLightAssetId: formData.get("id_logo_light"), iconAssetId: formData.get("id_icon") };
+  const named = [
+    ...KIT_ASSET_FIELDS.flatMap((field) => [parsed.data[field], stored[field]]),
+    ...Object.values(logoVariants),
+    kept.logoOnDarkAssetId,
+    kept.logoOnLightAssetId,
+    kept.iconAssetId,
+  ].filter((id): id is string => typeof id === "string" && /^[0-9a-f-]{36}$/i.test(id));
+  const { data: present } = named.length ? await supabase.from("media_assets").select("id").eq("brand_id", brand.id).in("id", [...new Set(named)]) : { data: [] };
+  const existing = new Set(((present ?? []) as { id: string }[]).map((row) => row.id));
+  const exists = (id: string) => existing.has(id);
+  const assets = settleKitAssets(parsed.data, stored, exists);
+  const replaced: string[] = assets.replaced.map((field) => KIT_ASSET_LABEL[field]);
+  const variant = (key: keyof typeof logoVariants, label: string): string | null => {
+    const raw = logoVariants[key];
+    const settled = settleChoice(typeof raw === "string" ? raw : null, kept[key], exists);
+    if (settled.replaced) replaced.push(label);
+    return settled.value;
+  };
+
   const payload: Record<string, unknown> = {
     brand_id: brand.id,
     ...parsed.data,
+    ...assets.values,
     tagline: parsed.data.tagline || null,
     handle: parsed.data.handle || null,
     watermark_enabled: formData.get("watermark_enabled") === "on",
     // Everything in the identity sections, checked and tidied before saving.
     identity: parseIdentity({
-      logoOnDarkAssetId: formData.get("id_logo_dark"),
-      logoOnLightAssetId: formData.get("id_logo_light"),
-      iconAssetId: formData.get("id_icon"),
+      logoOnDarkAssetId: variant("logoOnDarkAssetId", "the logo for dark backgrounds"),
+      logoOnLightAssetId: variant("logoOnLightAssetId", "the logo for light backgrounds"),
+      iconAssetId: variant("iconAssetId", "the logo icon"),
       secondaryColor: formData.get("id_secondary_on") === "on" ? formData.get("id_secondary") : null,
       neutralColor: formData.get("id_neutral_on") === "on" ? formData.get("id_neutral") : null,
       mission: formData.get("id_mission"),
@@ -109,11 +136,12 @@ export async function saveBrandKit(formData: FormData) {
   }
   if (error) go("error", error.message);
   revalidatePath("/brain/kit");
+  const note = replacedNote(replaced);
   if (skipped.length > 0) {
     const migrations = [...new Set(skipped.map((column) => OPTIONAL_COLUMNS[column]))].join(", ");
-    go("notice", `Brand Kit saved, except ${skipped.map((column) => COLUMN_LABEL[column]).join(" and ")}: run migration ${migrations} in Supabase, then save again.`);
+    go("notice", `Brand Kit saved, except ${skipped.map((column) => COLUMN_LABEL[column]).join(" and ")}: run migration ${migrations} in Supabase, then save again.${note}`);
   }
-  go("notice", "Brand Kit saved. Every new image and video will use it.");
+  go("notice", `Brand Kit saved. Every new image and video will use it.${note}`);
 }
 
 // ------------------------------------------------------------------ fill it in for me
