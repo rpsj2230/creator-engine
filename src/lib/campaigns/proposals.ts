@@ -3,7 +3,8 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { runAgent } from "@/lib/ai/gateway";
 import { extractJson } from "@/lib/content/quality";
 import { createAdminClient } from "@/lib/supabase/admin";
-import { buildStrategyPrompt, parseIdeas, parseProposals, type GeneratedIdea, type Proposal, type StrategyContext } from "./strategy";
+import { buildStrategyPrompt, nextMonthWindow, parseIdeas, parseProposals, type GeneratedIdea, type Proposal, type StrategyContext } from "./strategy";
+import { parseTechTopics, TECH_TOPICS_ACTION, techTopicsFor } from "./tech-track";
 
 const SIX_MONTHS_MS = 183 * 86_400_000;
 
@@ -44,9 +45,14 @@ export async function gatherContext(admin: SupabaseClient, brandId: string, camp
   const sections = (docR.data?.content as { sections?: { title: string; body: string }[] } | undefined)?.sections ?? [];
   const constitutionSummary = sections.map((s) => `${s.title}: ${s.body.slice(0, 240)}`).join("\n");
 
+  // The technical track: the topics for the month being planned.
+  const { data: techRow } = await admin.from("audit_logs").select("details").eq("brand_id", brandId).eq("action", TECH_TOPICS_ACTION).order("id", { ascending: false }).limit(1);
+  const techTopics = techTopicsFor(nextMonthWindow(today).start.slice(0, 7), parseTechTopics((techRow?.[0] as { details?: unknown } | undefined)?.details ?? null));
+
   const ctx: StrategyContext = {
     brandName: brandR.data?.name ?? "Brand",
     today,
+    techTopics,
     constitutionSummary,
     pillars: pillars.map((p) => ({
       id: p.id,
@@ -106,9 +112,10 @@ async function notifyOwner(admin: SupabaseClient, brandId: string, title: string
 
 // Asks the strategist for new campaign suggestions. They are stored as proposals
 // for the owner to accept or reject; nothing is created until then.
-export async function requestProposals(brandId: string, ownerId: string): Promise<AiResult> {
+export async function requestProposals(brandId: string, ownerId: string, direction?: string): Promise<AiResult> {
   const admin = createAdminClient();
   const ctx = await gatherContext(admin, brandId);
+  if (direction) ctx.direction = direction;
   const result = await runAgent({
     brandId,
     ownerId,

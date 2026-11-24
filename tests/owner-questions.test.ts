@@ -21,7 +21,10 @@ describe("questions for the owner", () => {
   });
 
   it("come from the blanks when there is no note", () => {
-    expect(questionsFromDraft("My rent is [your rent range] and I learned [the lesson you learned]. See [https://example.com].").questions).toEqual(["Your rent range", "The lesson you learned"]);
+    expect(questionsFromDraft("My rent is [your rent range] and I learned [the lesson you learned]. See [https://example.com].").questions).toEqual([
+      "Your rent range (in: “My rent is ___ and I learned ___”)",
+      "The lesson you learned (in: “My rent is ___ and I learned ___”)",
+    ]);
     expect(draftGaps("Nothing missing here.").blanks).toEqual([]);
   });
 
@@ -53,5 +56,26 @@ describe("answers", () => {
     expect(note).toContain("Q: The city you moved from\nA: Pune");
     expect(note).toContain("leave these parts out rather than invent anything");
     expect(note.length).toBeLessThanOrEqual(2000);
+  });
+});
+
+describe("blanks written in other styles", () => {
+  const LUNCH = `[DRAFT: the owner must fill every bracket with confirmed details before recording.]
+[ON SCREEN: the owner's own B-roll of a real weekday lunch.]
+In India, my weekday lunch was usually [OWNER TO CONFIRM: for example a home-packed tiffin or the office canteen].
+The biggest surprise was [OWNER TO CONFIRM].
+I spend about [OWNER RANGE: S$X to S$Y, as of month and year] on a workday lunch.`;
+
+  it("show the draft's own sentence with a gap and its hint, and skip notes for the editor", () => {
+    expect(questionsFromDraft(LUNCH).questions).toEqual([
+      "In India, my weekday lunch was usually ___ (for example a home-packed tiffin or the office canteen)",
+      "The biggest surprise was ___.",
+      "I spend about ___ on a workday lunch (S$X to S$Y, as of month and year)",
+    ]);
+  });
+
+  it("count a topic about the owner's own life as personal", () => {
+    expect(needsOwnerDetails("A finished script.", [], "Easier, harder, different: daily life in Singapore vs what I expected")).toBe(true);
+    expect(needsOwnerDetails("A finished script.", [], "Here is how a small business could copy this agent chain")).toBe(false);
   });
 });

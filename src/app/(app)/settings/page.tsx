@@ -1,8 +1,10 @@
 import type { Metadata } from "next";
 import { headers } from "next/headers";
-import { saveAppUrl, saveBackupUrl, saveDefaultChannels, savePostingSchedule, savePublicPages, saveVoiceChoice, updateBrandSettings } from "@/app/settings-actions";
+import { saveAppUrl, saveBackupUrl, saveDefaultChannels, savePostingSchedule, savePublicPages, saveTechTopics, saveVoiceChoice, updateBrandSettings } from "@/app/settings-actions";
 import { CHANNEL_FORMATS, PUBLISHABLE_LABELS } from "@/lib/content/default-channels";
 import { readAutoSchedule, readCarouselVideo, readDefaultChannels } from "@/lib/content/default-channels-server";
+import { parseTechTopics, TECH_TOPICS_ACTION, techTopicsFor } from "@/lib/campaigns/tech-track";
+import { nextMonthWindow } from "@/lib/campaigns/strategy";
 import { normalizePlatform } from "@/lib/social/core";
 import { outsideSettings } from "@/lib/app-addresses";
 import { readAppAddresses } from "@/lib/app-addresses-server";
@@ -35,7 +37,14 @@ export default async function SettingsPage({ searchParams }: { searchParams: Fla
   const host = h.get("x-forwarded-host") ?? h.get("host") ?? "";
   const here = host ? `https://${host}` : "";
   const saved = data?.app_url ?? null;
-  const [defaultChannels, carouselVideo, autoSchedule] = await Promise.all([readDefaultChannels(supabase, active.id), readCarouselVideo(supabase, active.id), readAutoSchedule(supabase, active.id)]);
+  const [defaultChannels, carouselVideo, autoSchedule, techRows] = await Promise.all([
+    readDefaultChannels(supabase, active.id),
+    readCarouselVideo(supabase, active.id),
+    readAutoSchedule(supabase, active.id),
+    supabase.from("audit_logs").select("details").eq("brand_id", active.id).eq("action", TECH_TOPICS_ACTION).order("id", { ascending: false }).limit(1),
+  ]);
+  const techTopics = parseTechTopics((techRows.data?.[0] as { details?: unknown } | undefined)?.details ?? null);
+  const nextTechTopics = techTopicsFor(nextMonthWindow(new Date().toISOString().slice(0, 10)).start.slice(0, 7), techTopics);
   // The backup address, and whether each address answers right now.
   const addresses = adminConfigured() ? await readAppAddresses(createAdminClient()) : { main: saved, backup: process.env.APP_BASE_URL?.trim() || null };
   const [mainCheck, backupCheck] = await Promise.all([
@@ -152,6 +161,19 @@ export default async function SettingsPage({ searchParams }: { searchParams: Fla
             </span>
           </label>
           {active.role === "owner" && <button className="btn-secondary">Save the default channels</button>}
+        </form>
+      </section>
+
+      <section className="card mb-6" id="technical">
+        <h2 className="text-lg font-semibold">Technical track</h2>
+        <p className="hint mt-1">
+          Every month the campaign suggestions include one technical campaign that explains how AI systems are built, three topics at
+          a time, starting again at the top when the list runs out. Next month: {nextTechTopics.join(" · ")}.
+        </p>
+        <form action={saveTechTopics} className="mt-3 space-y-2">
+          <label className="label" htmlFor="topics">Topics, one per line</label>
+          <textarea id="topics" name="topics" className="input" rows={8} defaultValue={techTopics.join("\n")} disabled={active.role !== "owner"} />
+          {active.role === "owner" && <button className="btn-secondary">Save the technical topics</button>}
         </form>
       </section>
 

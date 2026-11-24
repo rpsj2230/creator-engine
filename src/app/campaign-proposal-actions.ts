@@ -134,7 +134,8 @@ export async function rejectProposal(formData: FormData) {
 // The AI's work runs in the background: the button answers at once, the page
 // shows that the AI is working and updates itself, and the bell says when the
 // suggestions are ready. Free models often take one to three minutes.
-export async function requestProposalsAction() {
+export async function requestProposalsAction(formData?: FormData) {
+  const direction = String(formData?.get("direction") ?? "").replace(/\s+/g, " ").trim().slice(0, 1500);
   const brand = await getActiveBrand();
   if (brand.role !== "owner") go("/campaigns", "error", "Only the brand owner can ask for suggestions.");
   const user = await getUser();
@@ -146,7 +147,7 @@ export async function requestProposalsAction() {
     // requestProposals tells the owner itself, as it does for the monthly run.
     notify: false,
     work: async () => {
-      const result = await requestProposals(brand.id, user.id);
+      const result = await requestProposals(brand.id, user.id, direction || undefined);
       return result.ok ? { ok: true, message: `${result.count} new suggestion${result.count === 1 ? "" : "s"} ready for review below.` } : { ok: false, message: result.error };
     },
   });

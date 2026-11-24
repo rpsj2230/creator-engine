@@ -3,6 +3,7 @@ import Link from "next/link";
 import { ChevronLeft, ChevronRight, Download } from "lucide-react";
 import { approveContent, bulkPostsAction, planMonthAction } from "@/app/content-actions";
 import { BulkPostBar } from "@/components/bulk-post-bar";
+import { CampaignFilter } from "@/components/campaign-filter";
 import { postsAwaitingAnswers } from "@/lib/content/owner-questions";
 import { Flash } from "@/components/flash";
 import { canEdit, getActiveBrand } from "@/lib/brand";
@@ -86,6 +87,19 @@ export default async function ContentPage({
   const campaignById = new Map(campaigns.map((c) => [c.id, c]));
   const selectedCampaign = params.campaign && campaignById.has(params.campaign) ? params.campaign : null;
   const keep = (i: Item) => !selectedCampaign || i.campaign_id === selectedCampaign;
+  // How many of this month's posts each campaign has, for the campaign picker.
+  const monthCounts = new Map<string, number>();
+  for (const row of (monthR.data ?? []) as unknown as Item[]) if (row.campaign_id && row.status !== "rejected") monthCounts.set(row.campaign_id, (monthCounts.get(row.campaign_id) ?? 0) + 1);
+  const monthStart = `${month}-01`;
+  const monthEnd = `${month}-${String(lastDay).padStart(2, "0")}`;
+  const campaignOptions = campaigns.map((c) => ({
+    id: c.id,
+    name: c.name,
+    color: campaignColor(c),
+    count: monthCounts.get(c.id) ?? 0,
+    // Running this month: its dates overlap the month (no dates counts as running).
+    current: (!c.starts_on || c.starts_on <= monthEnd) && (!c.ends_on || c.ends_on >= monthStart),
+  }));
 
   // The column list is built at run time, so the rows are typed here by hand.
   let items = (monthR.data ?? []) as unknown as Item[];
@@ -248,14 +262,12 @@ export default async function ContentPage({
       <Flash error={params.error} notice={params.notice} />
 
       {campaigns.length > 0 && (
-        <div className="mb-4 flex flex-wrap items-center gap-2">
-          <Link href={qs({ campaign: "" })} className={`rounded-full border px-3 py-1 text-sm font-medium ${!selectedCampaign ? "border-accent bg-accent text-accent-text" : "border-border bg-surface hover:bg-surface-2"}`}>All campaigns</Link>
-          {campaigns.map((c) => (
-            <Link key={c.id} href={qs({ campaign: c.id })} className={`flex items-center gap-1.5 rounded-full border px-3 py-1 text-sm font-medium ${selectedCampaign === c.id ? "border-accent bg-accent text-accent-text" : "border-border bg-surface hover:bg-surface-2"}`}>
-              <span className="h-2 w-2 rounded-full" style={{ backgroundColor: campaignColor(c) }} />
-              {c.name}
-            </Link>
-          ))}
+        <div className="mb-4">
+          <CampaignFilter
+            options={campaignOptions}
+            selected={selectedCampaign}
+            hrefFor={Object.fromEntries([["", qs({ campaign: "" })], ...campaigns.map((c) => [c.id, qs({ campaign: c.id })])])}
+          />
         </div>
       )}
 

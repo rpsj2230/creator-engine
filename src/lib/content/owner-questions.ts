@@ -34,11 +34,12 @@ export async function askOwnerForDetails(
   post: Post,
   issues: string[],
   run?: (input: string) => Promise<string | null>,
+  opts: { redo?: boolean } = {},
 ): Promise<OwnerQuestions | null> {
   const text = `${post.hook ?? ""}\n${post.script ?? ""}`;
-  if (!needsOwnerDetails(text, issues)) return null;
+  if (!needsOwnerDetails(text, issues, post.title)) return null;
   const existing = await readOwnerQuestions(admin, post.brand_id, post.id);
-  if (existing && !existing.answered) return existing;
+  if (existing && !existing.answered && !opts.redo) return existing;
 
   const fromDraft = questionsFromDraft(text);
   let questions: OwnerQuestions = { questions: fromDraft.questions, note: fromDraft.note, answered: false, source: "draft" };
@@ -59,6 +60,8 @@ export async function askOwnerForDetails(
   if (questions.questions.length === 0) questions = { questions: questionsFromTopic(post.title), note: "", answered: false, source: "topic" };
 
   await saveOwnerQuestions(admin, post, questions, { type: "system", id: null });
+  // Asked again with better questions: the owner was told already.
+  if (existing && !existing.answered) return questions;
   await admin.from("notifications").insert({
     brand_id: post.brand_id,
     type: "approval",

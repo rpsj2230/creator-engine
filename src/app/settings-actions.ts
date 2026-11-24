@@ -198,3 +198,17 @@ export async function savePublicPages(formData: FormData) {
     `Saved. The public pages now show it${googleVerification ? ", and the home page carries the Google code: go back to Search Console and press Verify" : ""}. ${contactEmail ? "" : "Add a contact email before asking Google to review the app: the privacy policy must say where questions go."}`.trim(),
   );
 }
+
+// The topics the monthly technical campaign works through, one per line.
+export async function saveTechTopics(formData: FormData) {
+  const user = await getUser();
+  const brand = await getActiveBrand();
+  if (brand.role !== "owner") go("error", "Only the brand owner can change the technical topics.");
+  const { TECH_TOPICS_ACTION, topicsFromText } = await import("@/lib/campaigns/tech-track");
+  const topics = topicsFromText(String(formData.get("topics") ?? ""));
+  const supabase = await createClient();
+  const { error } = await supabase.from("audit_logs").insert({ brand_id: brand.id, actor_id: user.id, actor_type: "user", action: TECH_TOPICS_ACTION, entity_type: "brand", entity_id: brand.id, details: { topics } });
+  if (error) go("error", error.message);
+  revalidatePath("/settings");
+  go("notice", topics.length > 0 ? `Saved ${topics.length} technical topics. Each month's suggestions include one technical campaign, three topics at a time.` : "Saved. The built-in list of technical topics is used.");
+}

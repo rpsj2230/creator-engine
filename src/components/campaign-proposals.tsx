@@ -24,14 +24,24 @@ export async function CampaignProposals() {
 
   return (
     <section className="mb-6 space-y-3">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <h2 className="text-lg font-semibold">AI suggestions ({proposals.length})</h2>
-        {isOwner && (
-          <form action={requestProposalsAction}>
+      <h2 className="text-lg font-semibold">AI suggestions ({proposals.length})</h2>
+      {isOwner && (
+        <form action={requestProposalsAction} className="card space-y-2">
+          <label className="label" htmlFor="direction">What should the campaigns be about? (optional)</label>
+          <textarea
+            className="input"
+            id="direction"
+            name="direction"
+            rows={2}
+            maxLength={1500}
+            placeholder="e.g. A 2-week series on how RAG works, for beginners, with short videos. Or: first-year money tips for Indians moving to Singapore."
+          />
+          <div className="flex flex-wrap items-center gap-3">
             <button className="btn-secondary" disabled={working}>{working ? "The AI is working…" : "Ask AI for new suggestions"}</button>
-          </form>
-        )}
-      </div>
+            <span className="hint">Leave it empty to let the AI choose from your Brand Brain, the news and what you have posted. Each suggestion comes with its own ideas; accepting one plans its posts.</span>
+          </div>
+        </form>
+      )}
       <AiTaskStatus task={task} />
       {proposals.length === 0 ? (
         <p className="hint card">

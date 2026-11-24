@@ -112,7 +112,7 @@ export async function GET(request: NextRequest) {
       const asked = await askOwnerForDetails(admin, post, issues, async (input) => {
         const reply = await runAgent({ brandId: brand.id, ownerId: brand.created_by, agentKey: "scriptwriter", task: "owner_questions", input, maxTokens: 600, budgetMs: 60_000 });
         return reply.ok ? reply.text : null;
-      });
+      }, { redo: params.get("redo") === "1" });
       results.push({ title: post.title, questions: asked?.questions.length ?? 0, source: asked?.source ?? null });
     }
     return NextResponse.json({ checked: results.length, results });

@@ -45,12 +45,47 @@ export function draftGaps(text: string): { asks: string[]; note: string; blanks:
     }
   }
   const blanks: string[] = [];
-  for (const match of text.matchAll(/\[([^\]\n]{2,80})\]/g)) {
-    const blank = strip(match[1]);
-    if (/^owner\b/i.test(blank) || /^https?:/i.test(blank)) continue;
-    if (!blanks.some((b) => b.toLowerCase() === blank.toLowerCase())) blanks.push(blank);
+  const seen = new Set<string>();
+  for (const match of text.matchAll(/\[([^\]\n]{1,200})\]/g)) {
+    const inside = strip(match[1]);
+    // Notes for the editor or the camera are not questions.
+    if (DIRECTIVE.test(inside) || /^https?:/i.test(inside)) continue;
+    // The numbered owner note is handled above.
+    if (/^owner\s*:/i.test(inside) && /\d\)\s/.test(inside)) continue;
+    // "OWNER TO CONFIRM: a hint", "OWNER RANGE: S$X to S$Y", or a plain blank.
+    const labelled = /^owner[\w\s]*?(?::|$)\s*(.*)$/i.exec(inside);
+    const hint = strip(labelled ? labelled[1] : inside);
+    const sentence = sentenceAround(text, match.index ?? 0, match[0].length);
+    const blanksInSentence = (sentence.match(/___/g) ?? []).length;
+    const ask =
+      !sentence || sentence === "___"
+        ? capital(hint)
+        : blanksInSentence > 1 && hint
+          ? `${capital(hint)} (in: “${sentence.replace(/[.!?]+$/, "")}”)`
+          : hint && !sentence.includes(hint)
+            ? `${sentence.replace(/[.!?]+$/, "")} (${hint})`
+            : sentence;
+    if (!ask || ask.length < 3) continue;
+    const key = ask.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    blanks.push(ask);
   }
   return { asks, note: rules.join(". "), blanks };
+}
+
+// Square-bracket notes meant for the editor, the camera or the publisher.
+const DIRECTIVE = /^(draft|on screen|on-screen|b-roll|broll|visual|shot|cut|sfx|music|text on screen|caption|note|editor|thumbnail|cover|title card|pause|beat)\b/i;
+
+// The sentence a blank sits in, with every blank in it shown as "___".
+function sentenceAround(text: string, start: number, length: number): string {
+  const before = text.slice(0, start);
+  const after = text.slice(start + length);
+  const from = Math.max(before.lastIndexOf("\n"), before.search(/[.!?](?=[^.!?]*$)/) >= 0 ? before.search(/[.!?](?=[^.!?]*$)/) : -1) + 1;
+  const toMatch = /[.!?\n]/.exec(after);
+  const to = toMatch ? toMatch.index + 1 : after.length;
+  const sentence = `${before.slice(from)}[[BLANK]]${after.slice(0, to)}`;
+  return tidy(sentence.replace(/\[\[BLANK\]\]/, "___").replace(/\[[^\]\n]{1,200}\]/g, "___"));
 }
 
 const capital = (text: string) => (text ? text[0].toUpperCase() + text.slice(1) : text);
@@ -65,9 +100,11 @@ export function questionsFromDraft(text: string): { questions: string[]; note: s
 
 // Whether a failed post failed for want of the owner's own details: it has
 // blanks for them, or the reviewers said its personal parts are missing.
-export function needsOwnerDetails(text: string, issues: string[]): boolean {
+export function needsOwnerDetails(text: string, issues: string[], title = ""): boolean {
   const gaps = draftGaps(text);
   if (gaps.asks.length > 0 || gaps.blanks.length > 0) return true;
+  // A topic about the owner's own life ("what I expected", "my commute").
+  if (/\b(I|I'm|I've|I'd|my|me|mine)\b/.test(title)) return true;
   return issues.some((issue) => /placeholder|fill-in template|no (confirmed )?personal|personal (detail|experience|lesson|story|moment)|first-hand|own experience|real experience|confirmed personal/i.test(issue));
 }
 
