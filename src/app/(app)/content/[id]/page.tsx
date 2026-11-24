@@ -36,10 +36,34 @@ export default async function ContentItemPage({ params, searchParams }: { params
   const supabase = await createClient();
   const { data: item } = await supabase.from("content_items").select("*, content_pillars(name)").eq("id", id).eq("brand_id", brand.id).maybeSingle();
   if (!item) notFound();
-  const [reviewsR, versionsR] = await Promise.all([
+  // Everything else the page needs is read at the same time, not one after
+  // another: each read is a round trip to the database.
+  const publishJobsRead = async (): Promise<PublishJobView[]> => {
+    if (!(await tableReady(supabase, "publish_jobs"))) return [];
+    // The address and time of a published post arrive with migration 0029;
+    // before it, the plainer list is read.
+    const full = await supabase.from("publish_jobs").select("platform, status, error, scheduled_at, external_post_id, post_url, published_at, updated_at").eq("content_id", id);
+    return ((full.error ? (await supabase.from("publish_jobs").select("platform, status, error, scheduled_at, external_post_id, updated_at").eq("content_id", id)).data : full.data) ?? []) as PublishJobView[];
+  };
+  const [reviewsR, versionsR, jobR, publishReady, publishJobs, defaultChannels, coverR, kitR, usedR, footageR] = await Promise.all([
     supabase.from("content_reviews").select("*").eq("content_id", id).order("attempt", { ascending: false }).order("id"),
     supabase.from("content_versions").select("id, version, author, note, script, created_at").eq("content_id", id).order("version", { ascending: false }).limit(20),
+    supabase.from("generation_jobs").select("status, attempts, next_attempt_at, last_error").eq("content_id", id).maybeSingle(),
+    tableReady(supabase, "publish_jobs"),
+    publishJobsRead(),
+    readDefaultChannels(supabase, brand.id),
+    item.video_asset_id
+      ? supabase.from("media_assets").select("id").eq("brand_id", brand.id).contains("tags", [coverOf(id)]).order("created_at", { ascending: false }).limit(1)
+      : Promise.resolve({ data: [] as { id: string }[] }),
+    supabase.from("brand_kits").select("*").eq("brand_id", brand.id).maybeSingle(),
+    supabase.from("content_assets").select("media_assets(id, kind, title)").eq("content_id", id).order("sort_order"),
+    supabase.from("content_assets").select("asset_id").eq("content_id", id).eq("role", "footage").limit(1),
   ]);
+  const job = jobR.data;
+  const kitRow = kitR.data;
+  const usedRows = usedR.data;
+  const footageRows = footageR.data;
+  const coverRows = coverR.data;
   const reviews = (reviewsR.data ?? []) as Review[];
   const versions = (versionsR.data ?? []) as Version[];
   const latestAttempt = reviews[0]?.attempt;
@@ -50,25 +74,13 @@ export default async function ContentItemPage({ params, searchParams }: { params
   const editable = canEdit(brand.role) && item.status !== "published" && item.status !== "in_review";
   const isOwner = brand.role === "owner";
   const approvable = ["draft", "ready_for_approval", "needs_revision"].includes(item.status) && !item.quality_blocked && (item.quality_score === null || item.quality_score >= 85);
-  const { data: job } = await supabase.from("generation_jobs").select("status, attempts, next_attempt_at, last_error").eq("content_id", id).maybeSingle();
-  const publishReady = await tableReady(supabase, "publish_jobs");
-  // Where the post goes and has gone. The address and time of a published
-  // post arrive with migration 0029; before it, the plainer list is read.
-  let publishJobs: PublishJobView[] = [];
-  if (publishReady) {
-    const full = await supabase.from("publish_jobs").select("platform, status, error, scheduled_at, external_post_id, post_url, published_at, updated_at").eq("content_id", id);
-    publishJobs = ((full.error ? (await supabase.from("publish_jobs").select("platform, status, error, scheduled_at, external_post_id, updated_at").eq("content_id", id)).data : full.data) ?? []) as PublishJobView[];
-  }
   const publishedWhere = publishSummary(publishJobs);
   // A post with no channels of its own shows the brand's defaults ticked.
-  const shownChannels = effectiveChannels((item.platforms ?? []) as string[], await readDefaultChannels(supabase, brand.id));
+  const shownChannels = effectiveChannels((item.platforms ?? []) as string[], defaultChannels);
   // A channel is going out right now (or is due and about to): the page
   // updates itself until it has.
   const goingOut = publishingNow(publishJobs, new Date());
   // The cover drawn with the video (sent to each channel as its thumbnail).
-  const { data: coverRows } = item.video_asset_id
-    ? await supabase.from("media_assets").select("id").eq("brand_id", brand.id).contains("tags", [coverOf(id)]).order("created_at", { ascending: false }).limit(1)
-    : { data: [] };
   const coverId = (coverRows?.[0]?.id as string | undefined) ?? null;
   // Channels a published post has not reached: cancelled, failed, or chosen
   // but never sent. "Publish to the rest now" sends it there.
@@ -80,7 +92,6 @@ export default async function ContentItemPage({ params, searchParams }: { params
     ]),
   ].filter((p) => !sentOrGoing.has(p));
   // Which music this video gets: the post's own choice, else the Brand Kit's.
-  const { data: kitRow } = await supabase.from("brand_kits").select("*").eq("brand_id", brand.id).maybeSingle();
   const musicPerPost = "music_preset" in item; // the column arrives with migration 0024
   const pillarLabel = (Array.isArray(item.content_pillars) ? item.content_pillars[0]?.name : item.content_pillars?.name) ?? "";
   const music = resolveMusic({
@@ -94,10 +105,8 @@ export default async function ContentItemPage({ params, searchParams }: { params
   const musicLabel = music.assetId ? "your uploaded track" : music.track ? (MUSIC_TRACKS.find((t) => t.key === music.track)?.title ?? music.track) : "no music";
   const slidesReady = "slides_status" in item; // the columns arrive with migration 0025
   const slideIds = Array.isArray(item.slide_asset_ids) ? (item.slide_asset_ids as string[]) : [];
-  const { data: usedRows } = await supabase.from("content_assets").select("media_assets(id, kind, title)").eq("content_id", id).order("sort_order");
   // A post whose video is edited from the owner's own footage. Its video is
   // made by editing that footage, not from a separate voiceover.
-  const { data: footageRows } = await supabase.from("content_assets").select("asset_id").eq("content_id", id).eq("role", "footage").limit(1);
   const fromFootage = (footageRows ?? []).length > 0;
   const footageWaiting = item.render_status === "voicing" && item.render_error === FOOTAGE_NOTE;
   // Who made the stock photographs in the finished video.

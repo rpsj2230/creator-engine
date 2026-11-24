@@ -9,11 +9,11 @@ import { MobileNav } from "@/components/shell/mobile-nav";
 import { BusyIndicator } from "@/components/busy-indicator";
 
 export default async function AppLayout({ children }: { children: React.ReactNode }) {
-  const user = await getUser();
-  const brands = await getBrands();
-  const chosen = (await cookies()).get(ACTIVE_BRAND_COOKIE)?.value;
+  const [user, brands, cookieStore] = await Promise.all([getUser(), getBrands(), cookies()]);
+  const chosen = cookieStore.get(ACTIVE_BRAND_COOKIE)?.value;
   const active = brands.find((b) => b.id === chosen) ?? brands[0];
 
+  // Unread notifications (a small count of the unread ones only).
   let unread = 0;
   if (active) {
     const supabase = await createClient();

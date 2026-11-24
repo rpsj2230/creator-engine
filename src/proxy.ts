@@ -25,9 +25,11 @@ export async function proxy(request: NextRequest) {
     },
   );
 
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
+  // The signed sign-in token is checked here, on the server, against the
+  // project's published signing keys (fetched once and kept), instead of
+  // asking the sign-in service on every click. An expired token is renewed.
+  const { data } = await supabase.auth.getClaims();
+  const user = data?.claims?.sub ? data.claims : null;
 
   const path = request.nextUrl.pathname;
   const isPublic = isPublicPath(path);

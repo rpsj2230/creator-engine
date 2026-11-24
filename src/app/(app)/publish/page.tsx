@@ -46,7 +46,16 @@ export default async function ChannelsPage({ searchParams }: { searchParams: Fla
   const supabase = await createClient();
   const isOwner = brand.role === "owner";
 
-  const ready = await tableReady(supabase, "social_connections");
+  // The reads below do not depend on one another, so they run together.
+  const admin = adminConfigured() ? createAdminClient() : null;
+  const [ready, connectionsR, settingsR, addressesRead, attemptsRead, linkedinRead] = await Promise.all([
+    tableReady(supabase, "social_connections"),
+    supabase.from("social_connections").select("id, platform, account_name, enabled").eq("brand_id", brand.id),
+    supabase.from("app_settings").select("app_url").maybeSingle(),
+    admin ? readAppAddresses(admin) : Promise.resolve(null),
+    admin ? readAttempts(admin, brand.id) : Promise.resolve(new Map<string, ConnectAttempt>()),
+    admin ? linkedinAccepted(admin) : Promise.resolve(true),
+  ]);
   const connected = new Map<string, string | null>();
   // For each connected channel: whether the service has set an end date for
   // the sign-in (Google in "Testing", LinkedIn always), or has ended it.
@@ -54,15 +63,13 @@ export default async function ChannelsPage({ searchParams }: { searchParams: Fla
   let attempts = new Map<string, ConnectAttempt>();
   let linkedinReady = true;
   if (ready) {
-    const { data } = await supabase.from("social_connections").select("id, platform, account_name, enabled").eq("brand_id", brand.id);
-    const rows = (data ?? []).filter((c) => c.enabled);
+    const rows = (connectionsR.data ?? []).filter((c) => c.enabled);
     for (const c of rows) connected.set(c.platform, c.account_name);
-    if (adminConfigured()) {
-      const admin = createAdminClient();
+    if (admin) {
       const health = await readHealth(admin, rows.map((c) => c.id as string));
       for (const c of rows) if (isSocialPlatform(c.platform)) notices.set(c.platform, connectionNotice(health.get(c.id as string) ?? null, new Date(), brand.timezone, c.platform));
-      if (!connected.has("linkedin")) linkedinReady = await linkedinAccepted(admin);
-      attempts = await readAttempts(admin, brand.id);
+      if (!connected.has("linkedin")) linkedinReady = linkedinRead;
+      attempts = attemptsRead;
     }
   }
   const noticeFor = (channel: Channel): { platform: string; notice: ConnectionNotice } | null => {
@@ -74,13 +81,13 @@ export default async function ChannelsPage({ searchParams }: { searchParams: Fla
   };
 
   // The address the outside services must send people back to.
-  const { data: settings } = await supabase.from("app_settings").select("app_url").maybeSingle();
+  const settings = settingsR.data;
   const h = await headers();
   const host = h.get("x-forwarded-host") ?? h.get("host") ?? "";
   const base = (settings?.app_url as string | null) ?? (host ? `https://${host}` : "");
   // Return addresses go in for both the main and the backup address, so
   // connecting works on either.
-  const addresses = adminConfigured() ? await readAppAddresses(createAdminClient()) : { main: base || null, backup: null };
+  const addresses = addressesRead ?? { main: base || null, backup: null };
   const both = (path: string) => atBoth(addresses.main || addresses.backup ? addresses : { main: base, backup: null }, path, base);
 
   const channels: Channel[] = [

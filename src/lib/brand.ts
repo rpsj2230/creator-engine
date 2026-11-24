@@ -7,13 +7,16 @@ import type { Brand, MemberRole } from "@/lib/types";
 
 export const ACTIVE_BRAND_COOKIE = "active_brand";
 
-export const getUser = cache(async () => {
+// The signed-in person: their id and email, read from the verified sign-in
+// token (checked against the project's signing keys, no call to the sign-in
+// service). Once per request.
+export type AppUser = { id: string; email: string | null };
+export const getUser = cache(async (): Promise<AppUser> => {
   const supabase = await createClient();
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
-  if (!user) redirect("/login");
-  return user;
+  const { data } = await supabase.auth.getClaims();
+  const claims = data?.claims;
+  if (!claims?.sub) redirect("/login");
+  return { id: claims.sub, email: typeof claims.email === "string" && claims.email ? claims.email : null };
 });
 
 export const getBrands = cache(async (): Promise<(Brand & { role: MemberRole })[]> => {

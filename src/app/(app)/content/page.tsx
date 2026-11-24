@@ -60,9 +60,15 @@ export default async function ContentPage({
   const brand = await getActiveBrand();
   const supabase = await createClient();
 
-  const hasCampaigns = await tableReady(supabase, "campaigns");
-  // "How it was written" arrives with migration 0022; include it only once it exists.
-  const select: string = (await columnReady(supabase, "content_items", "written_by")) ? `${SELECT}, written_by` : SELECT;
+  // "How it was written" arrives with migration 0022; include it only once it
+  // exists. These checks, the time zone and the publishing table are read together.
+  const [hasCampaigns, writtenBy, schedule, publishReady] = await Promise.all([
+    tableReady(supabase, "campaigns"),
+    columnReady(supabase, "content_items", "written_by"),
+    brandSchedule(supabase, brand.id, brand.timezone),
+    tableReady(supabase, "publish_jobs"),
+  ]);
+  const select: string = writtenBy ? `${SELECT}, written_by` : SELECT;
   const [monthR, undatedR, pillarsR, campaignsR] = await Promise.all([
     supabase.from("content_items").select(select).eq("brand_id", brand.id).gte("proposed_date", `${month}-01`).lte("proposed_date", `${month}-${lastDay}`).order("proposed_date"),
     supabase.from("content_items").select(select).eq("brand_id", brand.id).is("proposed_date", null).order("created_at", { ascending: false }).limit(50),
@@ -87,14 +93,14 @@ export default async function ContentPage({
   // Where each listed post has gone: one badge per post, e.g. "On 2 of 3 channels".
   const channelsOf = new Map<string, PublishJobView[]>();
   const listedIds = [...items, ...undated].filter((i) => i.status === "approved" || i.status === "published").map((i) => i.id);
-  if (listedIds.length > 0 && (await tableReady(supabase, "publish_jobs"))) {
+  if (listedIds.length > 0 && publishReady) {
     const full = await supabase.from("publish_jobs").select("content_id, platform, status, published_at, updated_at").in("content_id", listedIds);
     const jobRows = full.error ? (await supabase.from("publish_jobs").select("content_id, platform, status, updated_at").in("content_id", listedIds)).data : full.data;
     for (const job of (jobRows ?? []) as (PublishJobView & { content_id: string })[]) channelsOf.set(job.content_id, [...(channelsOf.get(job.content_id) ?? []), job]);
   }
   // A post that went out without a date is shown on the day it first went
   // out, in that month, rather than under "Without a date".
-  const zone = (await brandSchedule(supabase, brand.id, brand.timezone)).timezone;
+  const zone = schedule.timezone;
   const wentOutOn = (id: string): string | null => {
     const first = (channelsOf.get(id) ?? []).map(publishedAt).filter((t): t is string => Boolean(t)).sort()[0];
     return first ? dateInZone(new Date(first), zone) : null;
@@ -168,7 +174,7 @@ export default async function ContentPage({
   let publishedRows: PublishedRow[] = [];
   if (view === "published") {
     const { start, end } = monthInZone(month, zone);
-    const jobsInMonth = (await tableReady(supabase, "publish_jobs"))
+    const jobsInMonth = publishReady
       ? await supabase.from("publish_jobs").select("content_id, platform, status, published_at, updated_at, post_url, external_post_id").eq("brand_id", brand.id).eq("status", "published").gte("published_at", start.toISOString()).lt("published_at", end.toISOString())
       : { data: [], error: null };
     const jobRows = (jobsInMonth.error ? [] : (jobsInMonth.data ?? [])) as (PublishJobView & { content_id: string })[];
