@@ -21,10 +21,10 @@ written here.
 | GitHub secrets (`APP_URL`, `CRON_SECRET`) | Done; verified, the workers run successfully |
 | Database migrations `0001`–`0025` | Done |
 | App settings, AI keys, Constitution and pillars, Brand Kit logo and watermark, music | Done (you confirmed) |
-| Database migrations `0026`, `0027`, `0028` | **To do** (Step 1) |
-| Database timer switched on | **To do** (Step 2) |
-| GitHub token so work starts by itself | **To do** (Step 3) |
-| Posting schedule, Brand Kit identity, describe your media | **To do** (Steps 4–6) |
+| Database migrations `0026`, `0027`, `0028`, database timer, GitHub token, posting schedule | Done (you confirmed) |
+| Video worker on GitHub | Done; verified: about 40 seconds a run, FFmpeg installed from its cache |
+| Brand Kit identity | **To do**: one button (Step 5) |
+| Describe your media | **To do again** (Step 6): the first attempt met a model that was not available; every model is now tried in turn |
 | Azure voice, AI images, auto-publishing, extra storage | Optional (Part B) |
 
 ---
@@ -79,12 +79,18 @@ When the token expires, GitHub emails you; make a new one and update the variabl
       India audience (evening first, then lunch, then the morning commute; a
       later start at weekends). **Save**.
 
-### Step 5 — Complete the Brand Kit (10 min)
+### Step 5 — Complete the Brand Kit (1 min)
 
-- [ ] **Brand Brain → Brand Kit**, the new sections below Text: logo variants,
-      secondary colour, voice and messaging, brand hashtags and sign-off,
-      imagery style, profiles, legal. The *Kit completeness* list on the right
-      shows what is still empty. Each section says what the system does with it.
+- [ ] **Brand Brain → Brand Kit** → **Fill in the rest for me**. It writes your
+      mission, audience, tone, words to avoid, hashtags, sign-off, imagery
+      style, secondary colour and copyright line from your brand's own name,
+      handle, pillars and colours, and makes the logo versions from your own
+      logo. It shows each step as it goes. Nothing you wrote is changed, and
+      you can edit anything afterwards (then press **Save Brand Kit**).
+
+If your logo is on a solid background rather than a transparent one, the logo
+versions cannot be made from it and the page says so; everything else is still
+filled in.
 
 ### Step 6 — Describe the media you already uploaded (2 min)
 
