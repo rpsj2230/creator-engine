@@ -28,6 +28,9 @@ const VIDEO_WAIT_TRIES = 24;
 const VIDEO_BEING_MADE = ["voicing", "voiced", "rendering"];
 export const WAITING_FOR_VIDEO = "Waiting for the video to finish; it goes out as soon as it is ready.";
 class WaitForVideo extends Error {}
+// A post whose approval was lifted (its words were changed) is not sent; its
+// waiting channels are cancelled quietly, not reported as failures.
+class NotApproved extends Error {}
 
 // Publishes one post to one platform. Throws on failure with a readable
 // message. A sign-in the service no longer accepts is recorded, so the owner
@@ -53,7 +56,7 @@ async function publishWith(admin: Admin, job: JobRow, noteConnection: (id: strin
     .eq("id", job.content_id)
     .maybeSingle();
   if (!item) throw new Error("Post not found.");
-  if (item.status !== "approved" && item.status !== "published") throw new Error("Only approved posts are published.");
+  if (item.status !== "approved" && item.status !== "published") throw new NotApproved("The post's words changed after it was approved, so it waits for approval again. Approving it schedules it again.");
   // A carousel or image post goes to Instagram, Facebook and LinkedIn as its
   // slide images, and a carousel's own video goes beside it as a second post
   // (unless turned off in Settings). YouTube always takes the video. (The
@@ -351,6 +354,10 @@ export async function processPublishQueue(limit = 3, opts: { contentId?: string 
       await markPostPublished(admin, job.content_id, job.brand_id);
       published++;
     } catch (error) {
+      if (error instanceof NotApproved) {
+        await admin.from("publish_jobs").update({ status: "canceled", error: error.message }).eq("id", job.id);
+        continue;
+      }
       if (error instanceof WaitForVideo) {
         // Not a failure: it is looked at again shortly, and nobody is told.
         await admin.from("publish_jobs").update({ status: "queued", scheduled_at: new Date(Date.now() + VIDEO_WAIT_MS).toISOString(), error: error.message }).eq("id", job.id);

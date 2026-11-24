@@ -155,6 +155,30 @@ export function nextPostingDay(schedule: PostingSchedule, date: string): string 
   return date;
 }
 
+// The first posting time from `from` onwards that no other post has taken:
+// on each posting day, the day's times in order of preference, skipping as
+// many as that day already has posts (`taken`). A time less than `leadMs`
+// away is not offered, so there is room to get the post ready. Looks up to
+// `days` ahead; if every time is taken, the best time on the next posting day
+// is shared.
+export function nextFreeSlot(schedule: PostingSchedule, from: Date, taken: Map<string, number>, opts: { leadMs?: number; days?: number } = {}): { date: string; time: string; at: Date } {
+  const lead = opts.leadMs ?? 10 * 60_000;
+  const today = dateInZone(from, schedule.timezone);
+  const days = opts.days ?? 60;
+  for (let i = 0; i < days; i++) {
+    const date = addDays(today, i);
+    if (!isPostingDay(schedule, date)) continue;
+    const day = weekdayOf(date);
+    const count = (day === 0 || day === 6 ? schedule.weekendTimes : schedule.weekdayTimes).length;
+    for (let position = taken.get(date) ?? 0; position < count; position++) {
+      const slot = slotFor(schedule, date, position);
+      if (slot.at.getTime() >= from.getTime() + lead) return { date, ...slot };
+    }
+  }
+  const date = nextPostingDay(schedule, addDays(today, 1));
+  return { date, ...slotFor(schedule, date, 0) };
+}
+
 // "Tue 24 Nov, 8:00 pm" in the audience's zone, for showing a scheduled moment.
 export function formatInZone(at: Date, zone: string): string {
   return new Intl.DateTimeFormat("en-GB", { timeZone: zone, weekday: "short", day: "numeric", month: "short", hour: "numeric", minute: "2-digit", hour12: true }).format(at);

@@ -1,6 +1,6 @@
 import "server-only";
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { DEFAULT_CHANNELS, DEFAULT_CHANNELS_ACTION, parseCarouselVideo, parseDefaultChannels } from "./default-channels";
+import { DEFAULT_CHANNELS, DEFAULT_CHANNELS_ACTION, parseAutoSchedule, parseCarouselVideo, parseDefaultChannels } from "./default-channels";
 
 // The brand's default channels: the latest saved choice, or YouTube,
 // Instagram and Facebook.
@@ -16,4 +16,9 @@ export async function readDefaultChannels(db: SupabaseClient, brandId: string): 
 // Whether a carousel's video also goes out beside its slides (on by default).
 export async function readCarouselVideo(db: SupabaseClient, brandId: string): Promise<boolean> {
   return parseCarouselVideo(await latest(db, brandId));
+}
+
+// Whether approving a post also schedules it (on by default).
+export async function readAutoSchedule(db: SupabaseClient, brandId: string): Promise<boolean> {
+  return parseAutoSchedule(await latest(db, brandId));
 }

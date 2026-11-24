@@ -34,6 +34,12 @@ export function parseCarouselVideo(raw: unknown): boolean {
   return (raw as { carouselVideo?: unknown } | null)?.carouselVideo !== false;
 }
 
+// Whether approving a post also schedules it. On unless the owner turned it
+// off in Settings; saved with the default channels.
+export function parseAutoSchedule(raw: unknown): boolean {
+  return (raw as { autoSchedule?: unknown } | null)?.autoSchedule !== false;
+}
+
 export type PostShape = {
   // The post has a finished video, or one is being made.
   hasVideo: boolean;

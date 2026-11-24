@@ -16,7 +16,7 @@ import { createClient } from "@/lib/supabase/server";
 import { isSocialPlatform, normalizePlatform, PLATFORM_LABEL, postLinks, publishedAt, publishingNow, publishSummary, type PublishJobView, type SocialPlatform } from "@/lib/social/core";
 import { AutoRefresh } from "@/components/auto-refresh";
 import { effectiveChannels } from "@/lib/content/default-channels";
-import { readDefaultChannels } from "@/lib/content/default-channels-server";
+import { readAutoSchedule, readDefaultChannels } from "@/lib/content/default-channels-server";
 import { FOOTAGE_NOTE, WORKER_NOTES } from "@/lib/media/voice-note";
 import { isPictureInfo, isWaitingForPictures, missingPicturesLine, stockCredits } from "@/lib/media/pictures";
 
@@ -45,13 +45,14 @@ export default async function ContentItemPage({ params, searchParams }: { params
     const full = await supabase.from("publish_jobs").select("platform, status, error, scheduled_at, external_post_id, post_url, published_at, updated_at").eq("content_id", id);
     return ((full.error ? (await supabase.from("publish_jobs").select("platform, status, error, scheduled_at, external_post_id, updated_at").eq("content_id", id)).data : full.data) ?? []) as PublishJobView[];
   };
-  const [reviewsR, versionsR, jobR, publishReady, publishJobs, defaultChannels, coverR, kitR, usedR, footageR] = await Promise.all([
+  const [reviewsR, versionsR, jobR, publishReady, publishJobs, defaultChannels, autoSchedule, coverR, kitR, usedR, footageR] = await Promise.all([
     supabase.from("content_reviews").select("*").eq("content_id", id).order("attempt", { ascending: false }).order("id"),
     supabase.from("content_versions").select("id, version, author, note, script, created_at").eq("content_id", id).order("version", { ascending: false }).limit(20),
     supabase.from("generation_jobs").select("status, attempts, next_attempt_at, last_error").eq("content_id", id).maybeSingle(),
     tableReady(supabase, "publish_jobs"),
     publishJobsRead(),
     readDefaultChannels(supabase, brand.id),
+    readAutoSchedule(supabase, brand.id),
     item.video_asset_id
       ? supabase.from("media_assets").select("id").eq("brand_id", brand.id).contains("tags", [coverOf(id)]).order("created_at", { ascending: false }).limit(1)
       : Promise.resolve({ data: [] as { id: string }[] }),
@@ -637,8 +638,11 @@ export default async function ContentItemPage({ params, searchParams }: { params
             <form action={approveContent}>
               <input type="hidden" name="ids" value={id} />
               <input type="hidden" name="back" value={`/content/${id}`} />
-              <button className="btn">Approve and lock this version</button>
-              <p className="hint mt-2">Save any edits first.</p>
+              <button className="btn">{autoSchedule ? "Approve and schedule" : "Approve and lock this version"}</button>
+              <p className="hint mt-2">
+                Save any edits first.
+                {autoSchedule ? " Approving locks the words and schedules the post on your channels at its posting time (Settings → Channels for every post)." : ""}
+              </p>
             </form>
           )}
           {!approvable && !["approved", "published", "rejected", "in_review"].includes(item.status) && (

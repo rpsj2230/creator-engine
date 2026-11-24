@@ -320,7 +320,7 @@ export default async function ContentPage({
             <input type="hidden" name="back" value={qs({})} />
             <ul className="mb-3 space-y-2">{awaiting.map((item) => row(item, true))}</ul>
             <button className="btn">Approve selected</button>
-            <p className="hint mt-2">Approval locks the wording. Any later change to the words needs approval again.</p>
+            <p className="hint mt-2">Approval locks the wording and schedules each post at its posting time (unless switched off in Settings). Any later change to the words needs approval again.</p>
           </form>
         </section>
       )}

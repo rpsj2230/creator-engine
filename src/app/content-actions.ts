@@ -3,7 +3,7 @@
 import { NO_PICTURES_NOTE } from "@/lib/media/pictures";
 import { redirect } from "next/navigation";
 import { after } from "next/server";
-import { dateInZone, formatInZone, parseSchedule, slotFor, zoneLabel, type PostingSchedule } from "@/lib/content/posting-schedule";
+import { dateInZone, formatInZone, nextFreeSlot, parseSchedule, slotFor, zoneLabel, type PostingSchedule } from "@/lib/content/posting-schedule";
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { createClient } from "@/lib/supabase/server";
@@ -14,7 +14,7 @@ import { enqueue } from "@/lib/content/queue";
 import { normalizePlatform, PLATFORM_LABEL, type SocialPlatform } from "@/lib/social/core";
 import { channelsThatTake, effectiveChannels, partsFor } from "@/lib/content/default-channels";
 import { hasSlides } from "@/lib/media/slides-queue";
-import { readCarouselVideo, readDefaultChannels } from "@/lib/content/default-channels-server";
+import { readAutoSchedule, readCarouselVideo, readDefaultChannels } from "@/lib/content/default-channels-server";
 import type { Pillar } from "@/lib/types";
 
 // The brand's posting schedule. The column arrives with migration 0027; before
@@ -232,17 +232,40 @@ export async function approveContent(formData: FormData) {
 
   let approved = 0;
   const problems: string[] = [];
+  const approvedPosts: { id: string; title: string }[] = [];
   for (const id of ids) {
     const { data, error } = await supabase.from("content_items").update({ status: "approved" }).eq("id", id).eq("brand_id", brand.id).select("title").maybeSingle();
     if (error) problems.push(error.message);
-    else if (data) approved += 1;
+    else if (data) {
+      approved += 1;
+      approvedPosts.push({ id, title: String(data.title ?? "") });
+    }
   }
   if (approved > 0) {
     await supabase.from("audit_logs").insert({ brand_id: brand.id, actor_id: user.id, action: "content.approved", entity_type: "content_item", details: { count: approved, ids } });
   }
+
+  // Approval also schedules each post (unless switched off in Settings): the
+  // best free time on its date, or the next free posting time.
+  const scheduled: string[] = [];
+  const notScheduled: string[] = [];
+  if (approvedPosts.length > 0 && (await readAutoSchedule(supabase, brand.id))) {
+    for (const post of approvedPosts) {
+      const result = await queuePublishing(supabase, brand, post.id, "auto");
+      if (!result.ok) notScheduled.push(`“${post.title.slice(0, 60)}”: ${result.message}`);
+      else {
+        scheduled.push(approvedPosts.length === 1 ? result.message : `“${post.title.slice(0, 60)}”: ${result.message.split(".")[0]}`);
+        if (result.runNow) await publishSoon(post.id, result.count);
+      }
+    }
+  }
   revalidatePath("/", "layout");
-  if (problems.length > 0) go(back, "error", `${approved} approved. ${problems.length} could not be approved: ${[...new Set(problems)].join("; ")}.`);
-  go(back, "notice", `${approved} piece${approved === 1 ? "" : "s"} approved and locked.`);
+  const scheduleNote = [
+    scheduled.length > 0 ? (approvedPosts.length === 1 ? ` ${scheduled[0]}` : ` Scheduled: ${scheduled.join("; ")}.`) : "",
+    notScheduled.length > 0 ? ` Not scheduled yet (press Schedule to publish on the post once it is ready): ${notScheduled.join("; ")}` : "",
+  ].join("");
+  if (problems.length > 0) go(back, "error", `${approved} approved. ${problems.length} could not be approved: ${[...new Set(problems)].join("; ")}.${scheduleNote}`);
+  go(back, "notice", `${approved} piece${approved === 1 ? "" : "s"} approved and locked.${scheduleNote}`);
 }
 
 export async function rejectContent(formData: FormData) {
@@ -267,8 +290,10 @@ export async function reopenContent(formData: FormData) {
   const supabase = await createClient();
   const { error } = await supabase.from("content_items").update({ status: "ready_for_approval", rejection_reason: null }).eq("id", id).eq("brand_id", brand.id);
   if (error) go(path, "error", error.message);
+  // A post no longer approved must not go out: its waiting channels are cancelled.
+  const { data: stopped } = await supabase.from("publish_jobs").update({ status: "canceled", error: "Approval withdrawn." }).eq("content_id", id).eq("brand_id", brand.id).eq("status", "queued").select("id");
   revalidatePath("/", "layout");
-  go(path, "notice", "Sent back for approval.");
+  go(path, "notice", `Sent back for approval.${(stopped ?? []).length > 0 ? " Its scheduled publishing is cancelled; approving it again schedules it again." : ""}`);
 }
 
 // ------------------------------------------------------------------ AI production
@@ -328,34 +353,43 @@ export async function fillFromLibraryAction(formData: FormData) {
 // "Publish now" (when=now) queues the post for this moment and starts the
 // publisher at once, in the background; the post's page shows each channel's
 // progress and updates itself.
-export async function schedulePublish(formData: FormData) {
-  const id = String(formData.get("id"));
-  const path = `/content/${id}`;
-  const now = formData.get("when") === "now";
-  const brand = await getActiveBrand();
-  if (brand.role !== "owner") go(path, "error", "Only the brand owner can schedule publishing.");
-  const supabase = await createClient();
+// How a post is put in the publishing queue:
+//   "now"  – at once ("Publish now");
+//   "slot" – the best free time on its date, or at once when it has no date
+//            or the date has passed (the Schedule button);
+//   "auto" – on approval: the best free time on its date, or, when it has no
+//            date or the date has passed, the next free time in the posting
+//            schedule (and the post takes that date).
+type QueueMode = "now" | "slot" | "auto";
+type QueueResult = { ok: false; message: string } | { ok: true; runNow: boolean; count: number; message: string };
+type ActiveBrand = Awaited<ReturnType<typeof getActiveBrand>>;
+
+async function queuePublishing(supabase: Awaited<ReturnType<typeof createClient>>, brand: ActiveBrand, id: string, mode: QueueMode): Promise<QueueResult> {
   const { data: item } = await supabase
     .from("content_items")
-    .select("status, platforms, proposed_date, video_asset_id, render_status, format")
+    .select("status, title, platforms, proposed_date, video_asset_id, render_status, format")
     .eq("id", id)
     .eq("brand_id", brand.id)
     .maybeSingle();
-  if (!item) go(path, "error", "Content not found.");
+  if (!item) return { ok: false, message: "Content not found." };
   // A published post can still go to the channels it has not reached (ones
   // cancelled, failed or added later); it is never sent twice to the others.
-  if (item.status !== "approved" && item.status !== "published") go(path, "error", "Approve the post before scheduling it to publish.");
+  if (item.status !== "approved" && item.status !== "published") return { ok: false, message: "Approve the post before scheduling it to publish." };
   // A carousel or image post publishes its slide images; anything else its video.
   const { data: slideRow } = await supabase.from("content_items").select("slide_asset_ids").eq("id", id).maybeSingle();
   const hasSlideImages = Array.isArray(slideRow?.slide_asset_ids) && slideRow.slide_asset_ids.length > 0;
   // A video still being made counts: each channel that takes it waits for it.
   const videoComing = !item.video_asset_id && ["voicing", "voiced", "rendering"].includes(String(item.render_status ?? ""));
-  if (!item.video_asset_id && !videoComing && !hasSlideImages) go(path, "error", "Create the video (or the slide images) before scheduling it to publish.");
+  if (!item.video_asset_id && !videoComing && !hasSlideImages) return { ok: false, message: "Create the video (or the slide images) before scheduling it to publish." };
 
-  const { data: conns } = await supabase.from("social_connections").select("platform").eq("brand_id", brand.id).eq("enabled", true);
+  const [{ data: conns }, defaults, carouselVideo] = await Promise.all([
+    supabase.from("social_connections").select("platform").eq("brand_id", brand.id).eq("enabled", true),
+    readDefaultChannels(supabase, brand.id),
+    readCarouselVideo(supabase, brand.id),
+  ]);
   const connected = new Set((conns ?? []).map((c) => c.platform as string));
   // A post with no channels ticked goes to the brand's default channels.
-  const chosen = effectiveChannels((item.platforms ?? []) as string[], await readDefaultChannels(supabase, brand.id));
+  const chosen = effectiveChannels((item.platforms ?? []) as string[], defaults);
   const named = [...new Set(chosen.map((p) => normalizePlatform(p)).filter((p): p is SocialPlatform => p !== null))];
   const notConnected = named.filter((p) => !connected.has(p));
   // Each channel takes only what it can: a post of slide images cannot go to
@@ -365,7 +399,7 @@ export async function schedulePublish(formData: FormData) {
     hasVideo: Boolean(item.video_asset_id) || videoComing,
     slideCount,
     asSlides: hasSlideImages && hasSlides(item.format),
-    alsoVideo: item.format === "carousel" && (await readCarouselVideo(supabase, brand.id)),
+    alsoVideo: item.format === "carousel" && carouselVideo,
   };
   const fit = channelsThatTake(named.filter((p) => connected.has(p)), shape);
   const wanted = fit.ok;
@@ -374,57 +408,82 @@ export async function schedulePublish(formData: FormData) {
     ...notConnected.map((p) => `${PLATFORM_LABEL[p]}: not connected`),
   ];
   const leftOutNote = leftOut.length ? ` Not sent to ${leftOut.join("; ")}.` : "";
-  if (wanted.length === 0) go(path, "error", `No channel can take this post.${leftOutNote || " Connect YouTube, Facebook, Instagram or LinkedIn in Channels."}`);
+  if (wanted.length === 0) return { ok: false, message: `No channel can take this post.${leftOutNote || " Connect YouTube, Facebook, Instagram or LinkedIn in Channels."}` };
   // A channel that has already published the post is never sent it twice:
   // rescheduling after one channel failed retries only the ones still owed.
   const { data: already } = await supabase.from("publish_jobs").select("platform").eq("content_id", id).eq("status", "published");
   const done = new Set((already ?? []).map((row) => row.platform as string));
   const owed = wanted.filter((platform) => !done.has(platform));
-  if (owed.length === 0) go(path, "notice", `Already published on ${wanted.map((p) => PLATFORM_LABEL[p]).join(", ")}. Nothing more to send.`);
+  if (owed.length === 0) return { ok: true, runNow: false, count: 0, message: `Already published on ${wanted.map((p) => PLATFORM_LABEL[p]).join(", ")}. Nothing more to send.` };
 
   // The moment is taken from the brand's posting schedule: the audience's own
-  // time zone and the best free slot on that day. A date already past, or no
-  // date, publishes now.
+  // time zone and the best free slot on that day.
   const schedule = await brandSchedule(supabase, brand.id, brand.timezone);
-  let when = new Date().toISOString();
-  let whenLabel = "now";
-  if (item.proposed_date && !now) {
+  const nowAt = new Date();
+  let when: Date | null = null; // null: at once
+  if (mode !== "now" && item.proposed_date) {
     const { data: sameDay } = await supabase.from("content_items").select("id").eq("brand_id", brand.id).eq("proposed_date", item.proposed_date).order("created_at", { ascending: true });
     const position = Math.max(0, (sameDay ?? []).findIndex((row) => row.id === id));
     const slot = slotFor(schedule, item.proposed_date, position);
-    if (slot.at.getTime() > Date.now()) {
-      when = slot.at.toISOString();
-      whenLabel = `${formatInZone(slot.at, schedule.timezone)} (${zoneLabel(schedule.timezone, slot.at)})`;
-    }
+    if (slot.at.getTime() > nowAt.getTime()) when = slot.at;
   }
+  if (mode === "auto" && !when) {
+    // No date, or its date has passed: the next posting time no other post has.
+    const today = dateInZone(nowAt, schedule.timezone);
+    const { data: upcoming } = await supabase.from("content_items").select("id, proposed_date").eq("brand_id", brand.id).gte("proposed_date", today).neq("id", id).in("status", ["approved", "published", "ready_for_approval", "in_review", "draft", "needs_revision"]).limit(500);
+    const taken = new Map<string, number>();
+    for (const row of (upcoming ?? []) as { proposed_date: string }[]) taken.set(row.proposed_date, (taken.get(row.proposed_date) ?? 0) + 1);
+    const free = nextFreeSlot(schedule, nowAt, taken);
+    when = free.at;
+    if (free.date !== item.proposed_date) await supabase.from("content_items").update({ proposed_date: free.date }).eq("id", id).eq("brand_id", brand.id);
+  }
+  const whenLabel = when ? `${formatInZone(when, schedule.timezone)} (${zoneLabel(schedule.timezone, when)})` : "now";
   // The post's earlier progress on a channel is kept (a carousel already out
   // there is not sent again when only its video failed).
-  const rows = owed.map((platform) => ({ brand_id: brand.id, content_id: id, platform, scheduled_at: when, status: "queued", error: null }));
+  const rows = owed.map((platform) => ({ brand_id: brand.id, content_id: id, platform, scheduled_at: (when ?? nowAt).toISOString(), status: "queued", error: null }));
   const { error } = await supabase.from("publish_jobs").upsert(rows, { onConflict: "content_id,platform" });
   if (error) {
-    if (error.code === "23514" && owed.includes("linkedin")) go(path, "error", "LinkedIn needs a one-time database update: run supabase/migrations/0029_linkedin.sql in Supabase → SQL Editor, then schedule again.");
-    go(path, "error", error.message);
+    if (error.code === "23514" && owed.includes("linkedin")) return { ok: false, message: "LinkedIn needs a one-time database update: run supabase/migrations/0029_linkedin.sql in Supabase → SQL Editor, then schedule again." };
+    return { ok: false, message: error.message };
   }
-  revalidatePath(path);
-  const both = owed.filter((platform) => { const parts = partsFor(platform, shape); return parts.slides && parts.video; });
+  const both = owed.filter((platform) => {
+    const parts = partsFor(platform, shape);
+    return parts.slides && parts.video;
+  });
   const twoPosts = both.length > 0 ? ` ${both.map((p) => PLATFORM_LABEL[p]).join(", ")} get${both.length === 1 ? "s" : ""} the carousel and its video as two posts.` : "";
   const waiting = videoComing ? " The video is still being made; it goes out as soon as it is ready." : "";
   const skipped = done.size > 0 ? ` Already published on ${[...done].map((p) => (p in PLATFORM_LABEL ? PLATFORM_LABEL[p as SocialPlatform] : p)).join(", ")}, so not sent again.` : "";
-  // "Publish now", or a schedule whose time has already passed (or no date):
-  // the publisher runs for this post right away, after the page has answered,
-  // rather than waiting for its next round.
-  if (now || whenLabel === "now") {
-    const { processPublishQueue } = await import("@/lib/social/publish");
-    after(async () => {
-      try {
-        await processPublishQueue(owed.length, { contentId: id });
-      } catch (error) {
-        console.error(`publish now ${id}: ${error instanceof Error ? error.message : "failed"}`);
-      }
-    });
-    go(path, "notice", `Publishing now to ${owed.map((p) => PLATFORM_LABEL[p]).join(", ")}.${twoPosts}${waiting} This page shows each channel as it goes out; a video can take a minute or two.${skipped}${leftOutNote}`);
-  }
-  go(path, "notice", `Scheduled to publish on ${owed.map((p) => PLATFORM_LABEL[p]).join(", ")}: ${whenLabel}.${twoPosts}${waiting}${skipped}${leftOutNote}`);
+  const channels = owed.map((p) => PLATFORM_LABEL[p]).join(", ");
+  return when
+    ? { ok: true, runNow: false, count: owed.length, message: `Scheduled to publish on ${channels}: ${whenLabel}.${twoPosts}${waiting}${skipped}${leftOutNote}` }
+    : { ok: true, runNow: true, count: owed.length, message: `Publishing now to ${channels}.${twoPosts}${waiting} This page shows each channel as it goes out; a video can take a minute or two.${skipped}${leftOutNote}` };
+}
+
+// Runs the publisher for one post right away, after the page has answered,
+// rather than waiting for its next round.
+async function publishSoon(id: string, count: number) {
+  const { processPublishQueue } = await import("@/lib/social/publish");
+  after(async () => {
+    try {
+      await processPublishQueue(Math.max(1, count), { contentId: id });
+    } catch (error) {
+      console.error(`publish now ${id}: ${error instanceof Error ? error.message : "failed"}`);
+    }
+  });
+}
+
+// "Publish now" or "Schedule to publish" on a post's page.
+export async function schedulePublish(formData: FormData) {
+  const id = String(formData.get("id"));
+  const path = `/content/${id}`;
+  const brand = await getActiveBrand();
+  if (brand.role !== "owner") go(path, "error", "Only the brand owner can schedule publishing.");
+  const supabase = await createClient();
+  const result = await queuePublishing(supabase, brand, id, formData.get("when") === "now" ? "now" : "slot");
+  if (!result.ok) go(path, "error", result.message);
+  revalidatePath(path);
+  if (result.runNow) await publishSoon(id, result.count);
+  go(path, "notice", result.message);
 }
 
 // Cancels any queued or failed publish jobs for the post.
