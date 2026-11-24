@@ -11,7 +11,7 @@ import { createClient } from "@/lib/supabase/server";
 import type { MediaAsset } from "@/lib/campaigns/types";
 import { FOOTAGE_CONTEXT_MAX, FOOTAGE_MODES } from "@/lib/media/footage-narration";
 import { isSystemMade } from "@/lib/media/system-media";
-import { libraryItems, storageKeyOf, storageLabel, type StorageTarget } from "@/lib/media/library-view";
+import { BUILT_IN_STORAGE, libraryItems, storageKeyOf, storageLabel, type StorageTarget } from "@/lib/media/library-view";
 
 // Describing a file may try several AI models in turn.
 export const maxDuration = 300;
@@ -59,8 +59,10 @@ export default async function LibraryPage({ searchParams }: { searchParams: Flas
     assets.map((a) => ({ id: a.id, kind: a.kind, title: a.title, description: a.description, tags: a.tags ?? [], size: a.size_bytes, createdAt: a.created_at, mime: a.mime_type, body: a.body ? a.body.slice(0, 4000) : null, storage_path: a.storage_path, storage_target_id: a.storage_target_id })),
     owners,
   );
-  const storageKeys = [...new Set(assets.map((a) => storageKeyOf(a)))];
-  const storages = storageKeys.map((key) => ({ key, label: storageLabel(key, targets) })).sort((a, b) => a.label.localeCompare(b.label));
+  // Every place files can be: the built-in storage and each connected one
+  // (even before it holds anything), and any place an existing file is in.
+  const storageKeys = [...new Set([BUILT_IN_STORAGE, ...targets.map((t) => `target:${t.id}`), ...assets.map((a) => storageKeyOf(a))])];
+  const storages = storageKeys.map((key) => ({ key, label: storageLabel(key, targets) })).sort((a, b) => (a.key === BUILT_IN_STORAGE ? -1 : b.key === BUILT_IN_STORAGE ? 1 : a.label.localeCompare(b.label)));
 
   const byKind = (k: string) => assets.filter((a) => a.kind === k).length;
 
@@ -69,7 +71,7 @@ export default async function LibraryPage({ searchParams }: { searchParams: Flas
       <h1 className="text-2xl font-bold">Media &amp; knowledge library</h1>
       <p className="hint mb-4 mt-1">
         Your photos, videos, audio and notes for {brand.name}. Upload once; reuse across any campaign.
-        {assets.length > 0 && ` · ${assets.length} items (${byKind("image")} images, ${byKind("video")} videos, ${byKind("text")} notes)`}
+        {assets.length > 0 && ` · ${assets.length} files (${byKind("image")} images, ${byKind("video")} videos, ${byKind("text")} notes); a post's slides show as one item`}
       </p>
       <BrainNav current="/brain/media" />
       <Flash {...flash} />

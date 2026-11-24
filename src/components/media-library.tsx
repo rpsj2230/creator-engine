@@ -279,7 +279,7 @@ export function MediaLibrary(props: Props) {
             </Chip>
           ))}
         </div>
-        {storages.length > 1 && (
+        {storages.length > 0 && (
           <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="Stored in">
             <span className="mr-1 text-xs font-semibold uppercase tracking-wide text-muted">Stored in</span>
             <Chip active={filter.storage === "all"} onClick={() => setFilter({ ...filter, storage: "all" })}>
