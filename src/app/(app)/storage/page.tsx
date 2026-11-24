@@ -161,6 +161,32 @@ export default async function StoragePage({ searchParams }: { searchParams: Flas
               file on the account unavailable.
             </p>
           </div>
+          <details className="rounded-lg border border-border px-3 py-2" open>
+            <summary className="cursor-pointer text-sm font-semibold text-accent">Backblaze B2, step by step (free, no card, about 5 minutes)</summary>
+            <ol className="mt-2 list-decimal space-y-1.5 pl-5 text-sm">
+              <li>Sign up at backblaze.com → B2 Cloud Storage (no card is asked for the free 10 GB).</li>
+              <li>
+                <span className="font-medium">Buckets → Create a Bucket</span>: a name of your own in lowercase (for example
+                “nri-techie-media”), Files in Bucket: <span className="font-medium">Private</span> → Create a Bucket. On the bucket, copy
+                the <span className="font-medium">Endpoint</span> (it looks like s3.us-west-004.backblazeb2.com).
+              </li>
+              <li>
+                <span className="font-medium">Application Keys → Add a New Application Key</span>: any name; Allow access to Bucket(s): your
+                bucket; Type of Access: <span className="font-medium">Read and Write</span> → Create New Key. Copy the{" "}
+                <span className="font-medium">keyID</span> and the <span className="font-medium">applicationKey</span> at once: the second is
+                shown only this once. Do not use the Master Application Key at the top of that page: Backblaze does not allow it here.
+              </li>
+              <li>
+                Below: Provider Backblaze B2; Endpoint: what you copied; Bucket: the bucket&apos;s name; Access key ID: the keyID; Secret
+                access key: the applicationKey. The region is read from the endpoint.
+              </li>
+              <li>
+                After it connects, if the app says so: Buckets → your bucket → <span className="font-medium">CORS Rules</span> → “Share
+                everything in this bucket with all HTTPS origins”, applied to the S3 Compatible API (or both) → Update CORS Rules. This lets
+                your browser upload straight to the bucket.
+              </li>
+            </ol>
+          </details>
           <form action={addStorageTarget} className="grid gap-3 sm:grid-cols-2">
             <div>
               <label className="label" htmlFor="name">Name</label>
@@ -184,7 +210,7 @@ export default async function StoragePage({ searchParams }: { searchParams: Flas
             </div>
             <div>
               <label className="label" htmlFor="region">Region</label>
-              <input className="input" id="region" name="region" defaultValue="" placeholder="e.g. us-west-004 (Backblaze) or auto (R2)" />
+              <input className="input" id="region" name="region" defaultValue="" placeholder="Backblaze: read from the endpoint · R2: auto" />
             </div>
             <div>
               <label className="label" htmlFor="capacity_gb">Capacity (GB)</label>

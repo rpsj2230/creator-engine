@@ -1,5 +1,5 @@
 import "server-only";
-import { DeleteObjectCommand, GetObjectCommand, PutObjectCommand, S3Client } from "@aws-sdk/client-s3";
+import { DeleteObjectCommand, GetObjectCommand, PutBucketCorsCommand, PutObjectCommand, S3Client } from "@aws-sdk/client-s3";
 import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
 
 export type S3Credentials = {
@@ -45,4 +45,15 @@ export async function testConnection(c: S3Credentials, brandId: string): Promise
   const key = `${brandId}/.probe/${crypto.randomUUID()}.txt`;
   await client.send(new PutObjectCommand({ Bucket: c.bucket, Key: key, Body: "ok", ContentType: "text/plain" }));
   await client.send(new DeleteObjectCommand({ Bucket: c.bucket, Key: key }));
+}
+
+// Lets the app's own pages upload straight to the bucket: PUT and GET from
+// the given addresses. Needs a key that may change bucket settings.
+export async function setUploadCors(c: S3Credentials, origins: string[]): Promise<void> {
+  await clientFor(c).send(
+    new PutBucketCorsCommand({
+      Bucket: c.bucket,
+      CORSConfiguration: { CORSRules: [{ AllowedOrigins: origins, AllowedMethods: ["PUT", "GET", "HEAD"], AllowedHeaders: ["*"], ExposeHeaders: ["ETag"], MaxAgeSeconds: 3600 }] },
+    }),
+  );
 }

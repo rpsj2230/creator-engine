@@ -105,6 +105,25 @@ export async function boxAccessToken(target: TargetRow): Promise<string> {
   return renewed.accessToken;
 }
 
+// Allows browser uploads from the app's addresses on an S3-compatible bucket.
+// Returns false when the key may not change the bucket's settings.
+export async function allowBrowserUploads(target: TargetRow): Promise<boolean> {
+  if (target.provider === "google_drive" || target.provider === "box") return true;
+  try {
+    const { adminConfigured, createAdminClient } = await import("@/lib/supabase/admin");
+    const { readAppAddresses } = await import("@/lib/app-addresses-server");
+    const { peopleOrder } = await import("@/lib/app-addresses");
+    const addresses = adminConfigured() ? peopleOrder(await readAppAddresses(createAdminClient())) : [];
+    const origins = [...new Set([...addresses, process.env.APP_BASE_URL?.trim()].filter((x): x is string => Boolean(x)))];
+    if (origins.length === 0) return false;
+    const { setUploadCors } = await import("./s3");
+    await setUploadCors(await credentialsFor(target), origins);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export async function testTarget(target: TargetRow): Promise<void> {
   if (target.provider === "google_drive") {
     await folderCheck(await driveToken(target), target.bucket);

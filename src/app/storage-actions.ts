@@ -6,7 +6,8 @@ import { z } from "zod";
 import { createClient } from "@/lib/supabase/server";
 import { getActiveBrand } from "@/lib/brand";
 import { BUCKET_NAME_PATTERN, GB } from "@/lib/storage/keys";
-import { TARGET_COLUMNS, secretFor, testTarget, type TargetRow } from "@/lib/storage";
+import { TARGET_COLUMNS, allowBrowserUploads, secretFor, testTarget, type TargetRow } from "@/lib/storage";
+import { explainStorageError, normalizeTarget } from "@/lib/storage/target-input";
 import { revokeToken } from "@/lib/storage/drive";
 import { revokeBox } from "@/lib/storage/box";
 
@@ -17,7 +18,7 @@ function go(kind: "error" | "notice", message: string): never {
 const targetInput = z.object({
   name: z.string().trim().min(2, "Give the target a name.").max(80),
   provider: z.enum(["cloudflare_r2", "backblaze_b2", "s3_compatible"]),
-  endpoint: z.string().trim().url("Enter the full endpoint address.").startsWith("https://", "The endpoint must start with https://"),
+  endpoint: z.string().trim().min(4, "Enter the endpoint address.").max(300),
   region: z.string().trim().max(40).optional(),
   bucket: z.string().trim().regex(BUCKET_NAME_PATTERN, "Bucket names use lowercase letters, numbers, dots and hyphens."),
   capacity_gb: z.coerce.number().positive("Enter the free or paid capacity in GB.").max(100000),
@@ -32,8 +33,15 @@ export async function addStorageTarget(formData: FormData) {
   const brand = await getActiveBrand();
   if (brand.role !== "owner") go("error", "Only the brand owner can add storage.");
   const input = parsed.data;
-  const url = new URL(input.endpoint);
-  const endpoint = `${url.protocol}//${url.host}`;
+  // The endpoint, region and keys made right for the provider, with a plain
+  // reason when something cannot be right (a master key, swapped keys).
+  let fixed;
+  try {
+    fixed = normalizeTarget({ provider: input.provider, endpoint: input.endpoint, region: input.region ?? "", accessKeyId: input.access_key_id, secretAccessKey: input.secret_access_key });
+  } catch (error) {
+    go("error", error instanceof Error ? error.message : "Check the connection details.");
+  }
+  const endpoint = fixed!.endpoint;
 
   const supabase = await createClient();
   const { data, error } = await supabase
@@ -43,7 +51,7 @@ export async function addStorageTarget(formData: FormData) {
       name: input.name,
       provider: input.provider,
       endpoint,
-      region: input.region || "auto",
+      region: fixed!.region,
       bucket: input.bucket,
       capacity_bytes: Math.round(input.capacity_gb * GB),
       priority: input.priority,
@@ -56,7 +64,7 @@ export async function addStorageTarget(formData: FormData) {
 
   const { error: secretError } = await supabase.rpc("set_storage_target_secret", {
     p_target: data.id,
-    p_secret: JSON.stringify({ accessKeyId: input.access_key_id, secretAccessKey: input.secret_access_key }),
+    p_secret: JSON.stringify({ accessKeyId: fixed!.accessKeyId, secretAccessKey: fixed!.secretAccessKey }),
   });
   if (secretError) {
     await supabase.from("storage_targets").delete().eq("id", data.id);
@@ -69,11 +77,20 @@ export async function addStorageTarget(formData: FormData) {
     await testTarget(fresh as unknown as TargetRow);
   } catch (e) {
     await supabase.from("storage_targets").delete().eq("id", data.id);
-    go("error", `Not saved, because the connection failed. ${e instanceof Error ? e.message : ""}`.trim());
+    go("error", `Not saved, because the connection failed. ${explainStorageError(input.provider, e instanceof Error ? e.message : "")}`.trim());
   }
 
+  // Uploads go straight from the browser to the bucket, which the bucket
+  // allows only for the addresses in its CORS rules. They are set when the
+  // key may set them; otherwise the owner is told how to set them.
+  const corsSet = await allowBrowserUploads(fresh as unknown as TargetRow);
   revalidatePath("/storage");
-  go("notice", `"${input.name}" connected and tested.`);
+  go(
+    "notice",
+    corsSet
+      ? `"${input.name}" connected and tested, and uploads from this app are allowed on the bucket.`
+      : `"${input.name}" connected and tested. One more step so uploads from your browser work: ${input.provider === "backblaze_b2" ? "Backblaze → Buckets → your bucket → CORS Rules → “Share everything in this bucket with all HTTPS origins”, apply to the S3 Compatible API (or both) → Update CORS Rules." : "in the bucket's CORS settings, allow PUT and GET from this app's addresses."}`,
+  );
 }
 
 export async function testStorageTarget(formData: FormData) {
@@ -89,7 +106,8 @@ export async function testStorageTarget(formData: FormData) {
   try {
     await testTarget(data as unknown as TargetRow);
   } catch (e) {
-    go("error", `Test failed: ${e instanceof Error ? e.message : "unknown error"}`);
+    const provider = (data as unknown as TargetRow).provider;
+    go("error", `Test failed: ${provider === "backblaze_b2" || provider === "cloudflare_r2" || provider === "s3_compatible" ? explainStorageError(provider, e instanceof Error ? e.message : "") : e instanceof Error ? e.message : "unknown error"}`);
   }
   go("notice", "Connection works. A test file was written and removed.");
 }
