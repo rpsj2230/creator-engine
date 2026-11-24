@@ -67,14 +67,23 @@ export async function updateCampaign(formData: FormData) {
   if (!parsed.success) go(path, "error", parsed.error.issues[0].message);
   const pillar = optId.safeParse(formData.get("pillar_id"));
   const { brand, supabase } = await editorContext(path);
+  const { data: before } = await supabase.from("campaigns").select("starts_on, ends_on").eq("id", id).eq("brand_id", brand.id).maybeSingle();
   const { error } = await supabase
     .from("campaigns")
     .update({ ...parsed.data, brief: parsed.data.brief || null, objective: parsed.data.objective || null, pillar_id: pillar.success ? pillar.data : null })
     .eq("id", id)
     .eq("brand_id", brand.id);
   if (error) go(path, "error", error.message);
+  // New dates: the posts not approved yet move onto them (at most three a day).
+  let moved = 0;
+  const datesChanged = before && (before.starts_on !== parsed.data.starts_on || before.ends_on !== parsed.data.ends_on);
+  if (datesChanged && formData.get("respread") === "on") {
+    const { respreadCampaignPosts } = await import("@/lib/campaigns/respread");
+    moved = await respreadCampaignPosts(supabase, brand.id, id, { start: parsed.data.starts_on, end: parsed.data.ends_on });
+  }
   revalidatePath("/campaigns");
-  go(path, "notice", "Campaign saved.");
+  revalidatePath("/", "layout");
+  go(path, "notice", moved > 0 ? `Campaign saved. ${moved} post${moved === 1 ? " was" : "s were"} moved onto the new dates, at most three a day.` : "Campaign saved.");
 }
 
 export async function deleteCampaign(formData: FormData) {

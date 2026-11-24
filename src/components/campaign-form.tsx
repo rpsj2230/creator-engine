@@ -91,6 +91,12 @@ export function CampaignFields({ campaign, pillars }: { campaign?: Campaign; pil
           <p className="hint mt-1">A goal, not a limit: the campaign page offers to make the posts still missing to reach it.</p>
         </div>
       </div>
+      {campaign && (
+        <label className="flex items-start gap-2 text-sm">
+          <input type="checkbox" name="respread" defaultChecked className="mt-1" />
+          <span>When the dates change, move this campaign&apos;s posts that are not approved yet onto the new dates (at most three a day).</span>
+        </label>
+      )}
     </>
   );
 }

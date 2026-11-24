@@ -127,7 +127,7 @@ Generate 8 to 15 distinct post ideas for this campaign. Reply with only a JSON o
   return `${shared}
 
 Plan for next month. Propose up to 3 campaigns whose dates fall within ${nextMonthWindow(ctx.today).start} to ${nextMonthWindow(ctx.today).end}. Each must fit the approved pillar shares overall, build on the research above, avoid repeating recent posts, and use owner media only where it fits. Make the brief detailed: who it is for, what must be covered, concrete examples and local details to use, what to avoid, and the call to action.
-${ctx.direction ? `\nThe owner's direction (follow it closely; it takes priority over the usual mix): ${ctx.direction}\nAt least one campaign must do exactly what the owner asked, with idea titles that match it.\n` : ""}${ctx.techTopics && ctx.techTopics.length > 0 && !ctx.direction ? `\n${techTrackRuleWithResearch(ctx.techTopics, ctx.techResearch ?? [])}\n` : ""}
+${ctx.direction ? `\nThe owner's direction (follow it closely; it takes priority over the usual mix): ${ctx.direction}\nAt least one campaign must do exactly what the owner asked, with idea titles that match it. If the owner gives dates, use exactly those dates (any date from today, ${ctx.today}, is allowed), and set target_count to what fits them at no more than 3 posts a day.\n` : ""}${ctx.techTopics && ctx.techTopics.length > 0 && !ctx.direction ? `\n${techTrackRuleWithResearch(ctx.techTopics, ctx.techResearch ?? [])}\n` : ""}
 Reply with only a JSON object:
 {"campaigns": [{"name": string, "objective": string, "brief": string, "audience": string, "key_points": string, "examples": string, "avoid": string, "call_to_action": string, "pillar": string, "start_date": "YYYY-MM-DD", "end_date": "YYYY-MM-DD", "target_count": number, "rationale": string, "idea_titles": string[], "media_ids": string[], "research_topics": string[]}]}
 "pillar" must be an exact approved pillar name. "media_ids" only from the library list. "research_topics" are short news search topics to follow for this campaign.`;
@@ -143,12 +143,18 @@ export function parseProposals(text: string, ctx: StrategyContext, extractJson: 
     const c = raw as Record<string, unknown>;
     const name = clean(c.name, 120);
     if (name.length < 2) continue;
+    // The monthly plan covers next month. When the owner gave a direction,
+    // any dates from today on are kept, so "from 26 Nov to 1 Dec" stays as asked.
     const window = nextMonthWindow(ctx.today);
-    const start = typeof c.start_date === "string" && ISO_DATE.test(c.start_date) && c.start_date >= window.start ? c.start_date : window.start;
+    const earliest = ctx.direction ? ctx.today : window.start;
+    const start = typeof c.start_date === "string" && ISO_DATE.test(c.start_date) && c.start_date >= earliest ? c.start_date : earliest;
     let end = typeof c.end_date === "string" && ISO_DATE.test(c.end_date) ? c.end_date : "";
     if (!end || end < start) {
       end = new Date(Date.parse(`${start}T00:00:00Z`) + 29 * 86_400_000).toISOString().slice(0, 10);
     }
+    // Never more than three months long.
+    const latest = new Date(Date.parse(`${start}T00:00:00Z`) + 92 * 86_400_000).toISOString().slice(0, 10);
+    if (end > latest) end = latest;
     const target = Number(c.target_count);
     proposals.push({
       name,

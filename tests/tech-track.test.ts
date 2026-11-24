@@ -64,3 +64,21 @@ describe("the technical track is not limited to the list", () => {
     expect(TECH_NEWS_TOPICS).toEqual(expect.arrayContaining(["AI agents", "large language models", "retrieval augmented generation", "vector database", "LangGraph", "Model Context Protocol"]));
   });
 });
+
+describe("campaign dates", () => {
+  const reply = (start: string, end: string) => JSON.stringify({ campaigns: [{ name: "RAG basics", start_date: start, end_date: end, target_count: 12, idea_titles: ["What is RAG?"] }] });
+  const extract = (t: string) => JSON.parse(t) as Record<string, unknown>;
+
+  it("keep the owner's dates from today on when the owner gave a direction", async () => {
+    const { parseProposals } = await import("@/lib/campaigns/strategy");
+    const [p] = parseProposals(reply("2026-11-26", "2026-12-01"), ctx({ direction: "RAG from 26 Nov to 1 Dec" }), extract);
+    expect(p.startDate).toBe("2026-11-26");
+    expect(p.endDate).toBe("2026-12-01");
+  });
+
+  it("keep the monthly plan within next month", async () => {
+    const { parseProposals } = await import("@/lib/campaigns/strategy");
+    const [p] = parseProposals(reply("2026-11-26", "2026-12-10"), ctx(), extract);
+    expect(p.startDate).toBe("2026-12-01");
+  });
+});

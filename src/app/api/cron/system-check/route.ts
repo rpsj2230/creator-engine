@@ -136,6 +136,23 @@ export async function GET(request: NextRequest) {
     return NextResponse.json({ campaigns: rows.length, changed });
   }
 
+  // ?respread=<campaign id>&start=YYYY-MM-DD&end=YYYY-MM-DD: sets a
+  // campaign's dates and moves its posts not approved yet onto them.
+  const respread = params.get("respread");
+  if (respread && /^[0-9a-f-]{36}$/i.test(respread)) {
+    const start = params.get("start");
+    const end = params.get("end");
+    if (!start || !end || !/^\d{4}-\d{2}-\d{2}$/.test(start) || !/^\d{4}-\d{2}-\d{2}$/.test(end) || end < start) return NextResponse.json({ error: "Give start and end as YYYY-MM-DD, end not before start." }, { status: 400 });
+    const { data: campaign } = await admin.from("campaigns").update({ starts_on: start, ends_on: end }).eq("id", respread).eq("brand_id", brand.id).select("name").maybeSingle();
+    if (!campaign) return NextResponse.json({ error: "Campaign not found" }, { status: 404 });
+    const { respreadCampaignPosts } = await import("@/lib/campaigns/respread");
+    const moved = await respreadCampaignPosts(admin, brand.id, respread, { start, end });
+    const { data: dated } = await admin.from("content_items").select("proposed_date").eq("campaign_id", respread).not("status", "in", "(rejected)");
+    const perDay: Record<string, number> = {};
+    for (const row of (dated ?? []) as { proposed_date: string | null }[]) if (row.proposed_date) perDay[row.proposed_date] = (perDay[row.proposed_date] ?? 0) + 1;
+    return NextResponse.json({ campaign: campaign.name, moved, perDay });
+  }
+
   // ?needsme=1: what the owner's "Needs me" page lists, in numbers.
   if (params.get("needsme") === "1") {
     const { readNeedsMe } = await import("@/lib/needs-me");
@@ -154,7 +171,7 @@ export async function GET(request: NextRequest) {
 
   // ?posts=1: the latest posts with their state, to pick one to check.
   if (params.get("posts") === "1") {
-    const { data: posts } = await admin.from("content_items").select("id, title, format, status, proposed_date, render_status, slides_status, video_asset_id, updated_at").eq("brand_id", brand.id).order("updated_at", { ascending: false }).limit(30);
+    const { data: posts } = await admin.from("content_items").select("id, title, format, status, proposed_date, render_status, slides_status, video_asset_id, campaign_id, updated_at").eq("brand_id", brand.id).order("updated_at", { ascending: false }).limit(30);
     return NextResponse.json({ posts });
   }
 
