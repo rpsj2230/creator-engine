@@ -14,7 +14,8 @@ describe("connecting Backblaze B2", () => {
   });
 
   it("says plainly when the master key is used, the keys are swapped, or the endpoint is not Backblaze's", () => {
-    expect(() => normalizeTarget({ ...b2, accessKeyId: "1a2b3c4d5e6f" })).toThrow("Master Application Key");
+    // A 12-character key is tried, not refused in advance: Backblaze has the last word.
+    expect(normalizeTarget({ ...b2, accessKeyId: "1a2b3c4d5e6f" }).accessKeyId).toBe("1a2b3c4d5e6f");
     expect(() => normalizeTarget({ ...b2, accessKeyId: "K004abcdefghijklmnopqrstuvwxyz1", secretAccessKey: "0041a2b3c4d5e6f0000000001" })).toThrow("swapped");
     expect(() => normalizeTarget({ ...b2, endpoint: "backblaze.com" })).toThrow("s3.us-west-004.backblazeb2.com");
     expect(() => normalizeTarget({ ...b2, endpoint: "http://s3.us-west-004.backblazeb2.com" })).toThrow("https");
@@ -27,7 +28,9 @@ describe("connecting Backblaze B2", () => {
 
 describe("Backblaze's refusals in plain words", () => {
   it("explains each common one", () => {
-    expect(explainStorageError("backblaze_b2", "Malformed Access Key Id")).toContain("not the Master Application Key");
+    const malformed = explainStorageError("backblaze_b2", "Malformed Access Key Id", "1a2b3c4d5e6f");
+    expect(malformed).toContain("The Access key ID you entered has 12 characters and starts with “1a”.");
+    expect(malformed).toContain("refuses its Master Application Key and the account ID");
     expect(explainStorageError("backblaze_b2", "SignatureDoesNotMatch: The request signature we calculated does not match")).toContain("applicationKey");
     expect(explainStorageError("backblaze_b2", "The specified bucket does not exist (NoSuchBucket)")).toContain("bucket name");
     expect(explainStorageError("backblaze_b2", "AccessDenied: not entitled")).toContain("Read and Write");

@@ -77,7 +77,7 @@ export async function addStorageTarget(formData: FormData) {
     await testTarget(fresh as unknown as TargetRow);
   } catch (e) {
     await supabase.from("storage_targets").delete().eq("id", data.id);
-    go("error", `Not saved, because the connection failed. ${explainStorageError(input.provider, e instanceof Error ? e.message : "")}`.trim());
+    go("error", `Not saved, because the connection failed. ${explainStorageError(input.provider, e instanceof Error ? e.message : "", fixed!.accessKeyId)}`.trim());
   }
 
   // Uploads go straight from the browser to the bucket, which the bucket

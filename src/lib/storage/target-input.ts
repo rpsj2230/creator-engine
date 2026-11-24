@@ -28,11 +28,6 @@ export function normalizeTarget(input: TargetInput): TargetInput {
     const match = B2_HOST.exec(host);
     if (!match) throw new Error("For Backblaze, the endpoint looks like s3.us-west-004.backblazeb2.com. Copy the “Endpoint” shown on your bucket (Buckets → your bucket).");
     region = match[1];
-    if (/^[0-9a-f]{12}$/i.test(accessKeyId)) {
-      throw new Error(
-        "The Access key ID you entered has 12 characters: that is your Backblaze account ID, or the Master Application Key's keyID, and Backblaze does not allow either for this kind of connection. Create a key of your own: Application Keys → Add a New Application Key → allow access to your bucket, Read and Write → Create New Key. Then copy from the green box that appears: the keyID (25 characters, starting 00) into “Access key ID”, and the applicationKey (31 characters, starting K00) into “Secret access key”.",
-      );
-    }
     if (/^K0/.test(accessKeyId) && /^00/.test(secretAccessKey)) {
       throw new Error("The two keys look swapped: the keyID (starting 00…) goes in “Access key ID”, the applicationKey (starting K0…) in “Secret access key”.");
     }
@@ -43,13 +38,15 @@ export function normalizeTarget(input: TargetInput): TargetInput {
 }
 
 // The storage service's own refusal, with what to change.
-export function explainStorageError(provider: TargetProvider, message: string): string {
+export function explainStorageError(provider: TargetProvider, message: string, accessKeyId = ""): string {
   const m = message || "unknown error";
   const b2 = provider === "backblaze_b2";
   if (/malformed access key/i.test(m)) {
+    const key = accessKeyId.replace(/\s+/g, "");
+    const what = key ? ` The Access key ID you entered has ${key.length} characters and starts with “${key.slice(0, 2)}”.` : "";
     return b2
-      ? "Backblaze did not recognise the Access key ID. Use the keyID of an Application Key you created (not the Master Application Key, and not the account ID)."
-      : "The service did not recognise the Access key ID. Copy it again from the key you created.";
+      ? `Backblaze did not accept the Access key ID.${what} Backblaze refuses its Master Application Key and the account ID here (both are 12 characters). Use the keyID of a key you created under Application Keys → Add a New Application Key (with access to your bucket, Read and Write), copied from the box shown right after you create it; the applicationKey from the same box goes in “Secret access key”.`
+      : `The service did not recognise the Access key ID.${what} Copy it again from the key you created.`;
   }
   if (/invalidaccesskeyid|access key id you provided does not exist/i.test(m)) return "The Access key ID does not exist on this service. Check that it is the key's ID, copied in full, and that the key was not deleted.";
   if (/signaturedoesnotmatch|signature/i.test(m)) return `The Secret access key does not match the key ID. Copy the ${b2 ? "applicationKey" : "secret"} again (it is shown only once when the key is created; if it is lost, create a new key).`;
