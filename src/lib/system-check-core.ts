@@ -163,3 +163,20 @@ export function aiHistoryCheck(ok: number, failed: number, lastOk: string | null
   const detail = `${ok} of ${ok + failed} AI calls in the last 7 days succeeded (${share}%); the last success was ${ago(lastOk, now)}. Failed calls are retried on the next model automatically.`;
   return share < 50 ? { state: "attention", detail, fix: "More than half the calls fail before a model answers. In AI Gateway, switch off the models that always fail so the good ones are tried first." } : { state: "ok", detail };
 }
+
+// The nightly database backup (the database-backup workflow, which saves an
+// encrypted copy on the repository's "backup" branch). `lastAt` is when the
+// branch was last written; `known` is false when GitHub could not be asked.
+export const BACKUP_STALE_HOURS = 36;
+export function backupCheck(lastAt: string | null, known: boolean, now: Date = new Date()): Pick<Check, "state" | "detail" | "fix"> {
+  const setup = "In GitHub → Settings → Secrets and variables → Actions, add SUPABASE_DB_URL (Supabase → Connect → Session pooler, with your database password) and BACKUP_PASSPHRASE (20+ characters, kept in your password manager), then Actions → database-backup → Run workflow. Details: docs/BACKUP.md.";
+  if (!known) return { state: "attention", detail: "GitHub could not be asked when the last database backup was made." };
+  if (!lastAt) return { state: "attention", detail: "No nightly database backup has been made yet.", fix: setup };
+  const hours = (now.getTime() - new Date(lastAt).getTime()) / 3_600_000;
+  if (hours <= BACKUP_STALE_HOURS) return { state: "ok", detail: `The last encrypted database backup was saved ${ago(lastAt, now)}. The last 30 nights are kept on the backup branch.` };
+  return {
+    state: "problem",
+    detail: `The last database backup was saved ${ago(lastAt, now)}; one is made every night.`,
+    fix: "Open GitHub → Actions → database-backup and read the failed run's message (most often a changed database password in SUPABASE_DB_URL).",
+  };
+}

@@ -1,0 +1,128 @@
+name: database-backup
+
+# Every night: a full copy of the Supabase database (its roles, its structure
+# and all its data), made with the Supabase CLI as Supabase documents
+# ("Automated backups using GitHub Actions"), kept on the "backup" branch for
+# the last 30 nights.
+#
+# This repository is public, and the data includes sign-in emails and
+# password hashes, so every file is encrypted (AES-256, GnuPG) before it
+# leaves the runner and nothing readable is ever pushed: without the
+# passphrase the workflow stops. Each night's files are decrypted again
+# before they are saved, to prove the backup can be read.
+#
+# Two repository secrets (GitHub → Settings → Secrets and variables → Actions):
+#   SUPABASE_DB_URL    Supabase → Connect → "Session pooler" connection string,
+#                      with the database password in it. (GitHub's runners
+#                      have no IPv6, so the direct connection does not work.)
+#   BACKUP_PASSPHRASE  A long random passphrase (20+ characters). Keep a copy in
+#                      your password manager: without it no backup can be opened.
+#
+# How to restore: see README.md on the backup branch (or docs/BACKUP.md).
+on:
+  schedule:
+    - cron: "37 20 * * *" # 2:07 am in India, every night
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: database-backup
+  cancel-in-progress: false
+
+jobs:
+  backup:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
+      BACKUP_PASSPHRASE: ${{ secrets.BACKUP_PASSPHRASE }}
+      KEEP_NIGHTS: 30
+    steps:
+      - name: Check the two secrets are set
+        run: |
+          if [ -z "$SUPABASE_DB_URL" ]; then
+            echo "::error::Add the SUPABASE_DB_URL secret: Supabase → Connect → Session pooler → copy the string and put your database password in it."
+            exit 1
+          fi
+          case "$SUPABASE_DB_URL" in
+            postgres://*|postgresql://*) ;;
+            *) echo "::error::SUPABASE_DB_URL must start with postgresql://"; exit 1 ;;
+          esac
+          if [ "${#BACKUP_PASSPHRASE}" -lt 20 ]; then
+            echo "::error::Add a BACKUP_PASSPHRASE secret of at least 20 characters. Nothing is backed up without it, because this repository is public."
+            exit 1
+          fi
+
+      - name: Check out this repository (for the restore guide)
+        uses: actions/checkout@v5
+
+      - name: Install the Supabase CLI
+        uses: supabase/setup-cli@v1
+        with:
+          version: latest
+
+      - name: Copy the database (roles, structure, data)
+        run: |
+          mkdir -p "$RUNNER_TEMP/dump"
+          cd "$RUNNER_TEMP/dump"
+          supabase db dump --remote="$SUPABASE_DB_URL" -f roles.sql --role-only
+          supabase db dump --remote="$SUPABASE_DB_URL" -f schema.sql
+          supabase db dump --remote="$SUPABASE_DB_URL" -f data.sql --use-copy --data-only -x "storage.buckets_vectors" -x "storage.vector_indexes"
+          # A copy that is empty or has no rows is a failed copy, not a backup.
+          test -s schema.sql && test -s data.sql
+          grep -q "^COPY " data.sql
+          ls -l
+
+      - name: Encrypt, and prove each file decrypts again
+        run: |
+          cd "$RUNNER_TEMP/dump"
+          for name in roles schema data; do
+            gzip -9 "$name.sql"
+            printf '%s' "$BACKUP_PASSPHRASE" | gpg --batch --yes --quiet --pinentry-mode loopback --passphrase-fd 0 \
+              --symmetric --cipher-algo AES256 --s2k-digest-algo SHA512 --s2k-count 65011712 \
+              -o "$name.sql.gz.gpg" "$name.sql.gz"
+            printf '%s' "$BACKUP_PASSPHRASE" | gpg --batch --quiet --pinentry-mode loopback --passphrase-fd 0 \
+              --decrypt "$name.sql.gz.gpg" > "$name.check.gz"
+            cmp "$name.sql.gz" "$name.check.gz"
+            # Only the encrypted file may leave this step.
+            shred -u "$name.sql.gz" "$name.check.gz"
+          done
+          sha256sum *.gpg > SHA256SUMS
+          ls -l
+
+      - name: Save tonight's files on the backup branch (last 30 nights kept)
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          night=$(date -u +%Y-%m-%d)
+          repo="https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
+          store="$RUNNER_TEMP/store"
+          mkdir -p "$store"
+          cd "$store"
+          git init -q -b backup
+          git config user.name "database-backup"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          # The nights already kept come along; the branch is then written as
+          # one fresh commit, so the repository does not grow night after night.
+          if git ls-remote --exit-code --heads "$repo" backup > /dev/null; then
+            git fetch -q --depth 1 "$repo" backup
+            git checkout -q FETCH_HEAD -- .
+          fi
+          mkdir -p "nightly/$night"
+          cp "$RUNNER_TEMP"/dump/*.gpg "$RUNNER_TEMP/dump/SHA256SUMS" "nightly/$night/"
+          for old in $(ls -1 nightly | sort | head -n "-$KEEP_NIGHTS"); do
+            rm -r "nightly/$old"
+          done
+          cp "$GITHUB_WORKSPACE/docs/BACKUP.md" README.md
+          # Never push anything that is not encrypted (the guide aside).
+          if find nightly -type f ! -name '*.gpg' ! -name 'SHA256SUMS' | grep -q .; then
+            echo "::error::An unencrypted file reached the backup folder; nothing was pushed."
+            exit 1
+          fi
+          git add -A
+          git commit -q -m "Database backup $night ($(ls -1 nightly | wc -l) nights kept)"
+          git push -q --force "$repo" HEAD:backup
+          echo "Saved nightly/$night; nights kept: $(ls -1 nightly | tr '\n' ' ')"

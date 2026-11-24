@@ -16,7 +16,7 @@ import { ownVoiceCheck, voiceChoiceCheck, voiceEnginesCheck } from "./media/voic
 import { waitingVoiceovers } from "./media/voice-queue";
 import { isSystemMade } from "./media/system-media";
 import { googleConfigured, instagramConfigured, linkedinConfigured, metaConfigured } from "./social/oauth";
-import { ago, aiHistoryCheck, databaseCheck, MIGRATION_PROBES, timerCheck, type Check, type Proof, type SystemReport } from "./system-check-core";
+import { ago, aiHistoryCheck, backupCheck, databaseCheck, MIGRATION_PROBES, timerCheck, type Check, type Proof, type SystemReport } from "./system-check-core";
 import { migrationPresent } from "./migration-probe";
 import { renderWorkerStatus } from "./worker-dispatch";
 import { appBase } from "./worker-dispatch-core";
@@ -205,6 +205,9 @@ export async function runSystemCheck(admin: SupabaseClient, brand: Brand, opts: 
       ? { id: "github_timer", stage: "background", label: "GitHub's backup timer", state: "ok", detail: `GitHub last called the app ${ago(githubBeat.at, now)}. It is only a backup: GitHub's own timer fires every few hours.` }
       : { id: "github_timer", stage: "background", label: "GitHub's backup timer", state: "off", detail: "GitHub has not called the app since this check was added. It is only a backup and fires every few hours, so this fills in by itself." },
   );
+
+  const backup = await lastBackup();
+  add({ id: "backup", stage: "background", label: "Nightly database backup", ...backupCheck(backup.at, backup.known, now) });
 
   const worker = await renderWorkerStatus();
   if (!worker.configured) {
@@ -401,4 +404,24 @@ export async function runSystemCheck(admin: SupabaseClient, brand: Brand, opts: 
   ];
 
   return { brand: brand.name, ranAt: now.toISOString(), checks, proofs };
+}
+
+// When the "backup" branch was last written, asked of GitHub (the repository
+// is public; the dispatch token is used when there is one).
+async function lastBackup(): Promise<{ at: string | null; known: boolean }> {
+  const repo = process.env.GITHUB_REPO?.trim() || (process.env.VERCEL_GIT_REPO_OWNER && process.env.VERCEL_GIT_REPO_SLUG ? `${process.env.VERCEL_GIT_REPO_OWNER}/${process.env.VERCEL_GIT_REPO_SLUG}` : "");
+  if (!/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repo)) return { at: null, known: false };
+  const token = process.env.GITHUB_DISPATCH_TOKEN?.trim();
+  try {
+    const res = await fetch(`https://api.github.com/repos/${repo}/branches/backup`, {
+      headers: { Accept: "application/vnd.github+json", "User-Agent": "creator-engine", ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+      signal: AbortSignal.timeout(8_000),
+    });
+    if (res.status === 404) return { at: null, known: true };
+    if (!res.ok) return { at: null, known: false };
+    const data = (await res.json()) as { commit?: { commit?: { committer?: { date?: string } } } };
+    return { at: data.commit?.commit?.committer?.date ?? null, known: true };
+  } catch {
+    return { at: null, known: false };
+  }
 }
