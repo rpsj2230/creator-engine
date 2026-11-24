@@ -13,14 +13,29 @@ export async function GET(request: NextRequest) {
   if (!adminConfigured()) return NextResponse.json({ error: "SUPABASE_SECRET_KEY is not set" }, { status: 503 });
 
   const admin = createAdminClient();
-  const { data: brands } = await admin.from("brands").select("id, name, created_by, ai_paused").eq("ai_paused", false).order("created_at").limit(20);
+  // "?brand=<id>" is the owner pressing "Write one more now": one post for that
+  // brand, and a notification either way so they know how it ended.
+  const only = request.nextUrl.searchParams.get("brand");
+  const manual = Boolean(only && /^[0-9a-f-]{36}$/i.test(only));
+  let query = admin.from("brands").select("id, name, created_by, ai_paused").eq("ai_paused", false).order("created_at").limit(20);
+  if (manual) query = query.eq("id", only as string);
+  const { data: brands } = await query;
   // Leave headroom inside the function's time limit; unfinished brands continue next run.
   const deadline = Date.now() + 220_000;
   const results: { brand: string; written: number; stopped: string | null }[] = [];
   for (const brand of brands ?? []) {
     if (Date.now() > deadline) break;
-    const outcome = await topUpEvergreen(brand.id, brand.created_by, { max: 2, deadline });
+    const outcome = await topUpEvergreen(brand.id, brand.created_by, { max: manual ? 1 : 2, deadline });
     results.push({ brand: brand.name, written: outcome.written.length, stopped: outcome.stopped });
+    if (manual) {
+      await admin.from("notifications").insert({
+        brand_id: brand.id,
+        type: "approval",
+        title: outcome.written.length > 0 ? `Added to your evergreen bank: ${outcome.written[0]}` : "No evergreen post was added",
+        body: outcome.written.length > 0 ? "It was written and passed review, and is now in reserve." : (outcome.stopped ?? "Every pillar already has its reserve, or the draft did not pass review. Try again later.").slice(0, 500),
+        link: "/brain/evergreen",
+      });
+    }
   }
   return NextResponse.json({ ran_at: new Date().toISOString(), results });
 }

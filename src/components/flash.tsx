@@ -1,3 +1,5 @@
+import { FlashCleaner } from "./flash-cleaner";
+
 // Shows the result of the last action, passed back in the URL.
 export function Flash({ error, notice }: { error?: string; notice?: string }) {
   if (!error && !notice) return null;
@@ -9,6 +11,7 @@ export function Flash({ error, notice }: { error?: string; notice?: string }) {
       }`}
     >
       {error ?? notice}
+      <FlashCleaner />
     </div>
   );
 }

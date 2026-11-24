@@ -38,13 +38,14 @@ export async function startRenderWorker(): Promise<StartResult> {
 // Calls one of the app's own cron routes so queued work starts at once. Only
 // the request has to be sent; the route carries on by itself, so this waits
 // briefly and moves on.
-export async function kickApp(path: "/api/cron/worker" | "/api/cron/publish"): Promise<void> {
+export async function kickApp(path: "/api/cron/worker" | "/api/cron/publish" | `/api/cron/evergreen${string}`): Promise<boolean> {
   const base = appBase(process.env);
   const secret = process.env.CRON_SECRET;
-  if (!base || !secret) return;
+  if (!base || !secret) return false;
   try {
     await quick(`${base}${path}`, { headers: { Authorization: `Bearer ${secret}` } }, 1500);
   } catch {
     // A timeout here is expected: the route keeps working after we stop waiting.
   }
+  return true;
 }

@@ -6,6 +6,7 @@ import { ACTIVE_BRAND_COOKIE, getBrands, getUser } from "@/lib/brand";
 import { createClient } from "@/lib/supabase/server";
 import { SidebarNav } from "@/components/shell/nav";
 import { MobileNav } from "@/components/shell/mobile-nav";
+import { BusyIndicator } from "@/components/busy-indicator";
 
 export default async function AppLayout({ children }: { children: React.ReactNode }) {
   const user = await getUser();
@@ -94,6 +95,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
           </div>
         </header>
         <main className="flex-1 px-4 py-6 md:px-8">
+          <BusyIndicator />
           <div className="mx-auto max-w-5xl">{children}</div>
         </main>
       </div>

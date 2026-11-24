@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { cleanTags, filenameTags, isVisionModel, looksLikeFilename, parseVisionReply, validThumb, visionPrompt } from "@/lib/ai/vision-core";
+import { cleanTags, filenameTags, isPermanentFailure, isVisionModel, looksLikeFilename, orderCandidates, parseVisionReply, validThumb, visionPrompt, visionRank } from "@/lib/ai/vision-core";
 
 describe("isVisionModel", () => {
   it("recognises models that can look at images", () => {
@@ -78,5 +78,42 @@ describe("the request", () => {
     expect(validThumb("https://example.com/a.jpg")).toBe(false);
     expect(validThumb(`data:image/jpeg;base64,${"A".repeat(2_000_000)}`)).toBe(false);
     expect(validThumb(null)).toBe(false);
+  });
+});
+
+describe("choosing which model to ask", () => {
+  const m = (modelId: string, providerId: string, strong = false, priority = 100) => ({ modelId, providerId, strong, priority });
+  const models = [
+    m("google/gemma-3-12b-it", "nvidia"),
+    m("meta/llama-3.2-11b-vision-instruct", "nvidia"),
+    m("meta-llama/llama-4-scout-17b-16e-instruct", "groq"),
+    m("qwen/qwen2.5-vl-72b-instruct:free", "openrouter", true),
+    m("llama-3.3-70b-versatile", "groq", true),
+  ];
+  it("leaves out models that cannot see, and tries the ones that say they can first", () => {
+    const order = orderCandidates(models).map((c) => c.modelId);
+    expect(order).not.toContain("llama-3.3-70b-versatile");
+    expect(order).toHaveLength(4);
+    expect(visionRank(order[0])).toBe(0);
+    // The model whose family only usually sees is asked last.
+    expect(order.at(-1)).toBe("google/gemma-3-12b-it");
+  });
+  it("takes providers in turn, so one provider being down does not use up the attempts", () => {
+    const many = [m("a-vision-1", "nvidia"), m("a-vision-2", "nvidia"), m("a-vision-3", "nvidia"), m("b-vision-1", "groq")];
+    const order = orderCandidates(many).map((c) => c.providerId);
+    expect(order.slice(0, 2).sort()).toEqual(["groq", "nvidia"]);
+  });
+  it("starts with the model that worked last time and skips ones that cannot work", () => {
+    const order = orderCandidates(models, { prefer: "google/gemma-3-12b-it", skip: ["meta/llama-3.2-11b-vision-instruct"] }).map((c) => c.modelId);
+    expect(order[0]).toBe("google/gemma-3-12b-it");
+    expect(order).not.toContain("meta/llama-3.2-11b-vision-instruct");
+    expect(orderCandidates(models, { skip: models.map((x) => x.modelId) })).toEqual([]);
+  });
+  it("tells a model that will never work here from one that is only busy", () => {
+    expect(isPermanentFailure("HTTP 404: {\"title\":\"Not Found\",\"detail\":\"Function 'x': Not found for account\"}")).toBe(true);
+    expect(isPermanentFailure("HTTP 400: this model does not support image input")).toBe(true);
+    expect(isPermanentFailure("HTTP 429: rate limit exceeded")).toBe(false);
+    expect(isPermanentFailure("Request timed out")).toBe(false);
+    expect(isPermanentFailure("HTTP 503: overloaded")).toBe(false);
   });
 });

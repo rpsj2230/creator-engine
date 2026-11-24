@@ -105,7 +105,8 @@ export default async function EvergreenPage({ searchParams }: { searchParams: Fl
               <button className="btn-secondary">Write one more now</button>
               <p className="hint mt-2">
                 Asks AI for a timeless topic in the pillar that has the fewest in reserve, writes and reviews it, and saves it
-                only if it passes. Takes a few minutes and needs AI to be available.
+                only if it passes. It runs in the background for a few minutes, so you can leave this page; the bell tells you
+                when it is added, or why it was not.
               </p>
             </form>
           )}

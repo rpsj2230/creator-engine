@@ -7,6 +7,8 @@ import { watermarkCssPercent } from "@/lib/brand-kit/overlay";
 import { MUSIC_AUTO, MUSIC_NONE, MUSIC_TRACKS, musicUrl } from "@/lib/media/music";
 import { MusicPreview } from "@/components/music-preview";
 import { BrandIdentityFields } from "@/components/brand-identity-fields";
+import { BrandKitAutofill } from "@/components/brand-kit-autofill";
+import { luminance } from "@/lib/brand-kit/identity";
 import { identityChecklist, parseIdentity } from "@/lib/brand-kit/identity";
 
 type ImageOption = { id: string; title: string };
@@ -182,7 +184,16 @@ export function BrandKitEditor({
             </div>
           </section>
 
-          <BrandIdentityFields identity={identity} images={images} ready={identityReady} />
+          {canEdit && identityReady && (
+            <BrandKitAutofill
+              logoAssetId={kit.watermark_asset_id ?? kit.logo_asset_id}
+              darkColour={luminance(kit.background_color) < 0.4 ? kit.background_color : kit.text_color}
+              missing={checklist.length - setCount}
+              have={{ onDark: Boolean(identity.logoOnDarkAssetId), onLight: Boolean(identity.logoOnLightAssetId), icon: Boolean(identity.iconAssetId) }}
+            />
+          )}
+          {/* Re-made when the saved identity changes, so filled-in values show at once. */}
+          <BrandIdentityFields key={JSON.stringify(identity)} identity={identity} images={images} ready={identityReady} />
 
           {canEdit && <button className="btn">Save Brand Kit</button>}
         </fieldset>

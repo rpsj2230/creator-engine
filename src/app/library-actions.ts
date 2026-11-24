@@ -179,14 +179,19 @@ export async function updateAssetMeta(formData: FormData) {
   go("notice", "Description saved.");
 }
 
-export type AutoTagResult = { ok: true; tags: string[]; description: string; by: "ai" | "filename"; note?: string } | { ok: false; error: string };
+export type AutoTagHint = { prefer?: string | null; skip?: string[] };
+export type AutoTagResult =
+  // `model` is the one that worked and `failed` the ones that cannot: pass both
+  // back as the hint for the next file, so each file does not repeat the search.
+  | { ok: true; tags: string[]; description: string; by: "ai" | "filename"; note?: string; model?: string; failed?: string[] }
+  | { ok: false; error: string };
 
 // Describes and tags one image or video by looking at it. The browser sends a
 // small copy (a frame, for a video); a model that can see writes a title, a
 // description and tags, which are saved on the asset. Tags the owner already
 // added are kept. Without a model that can see, tags are taken from the file
 // name instead, and the reason is reported.
-export async function autoTagAsset(assetId: string, thumb: string): Promise<AutoTagResult> {
+export async function autoTagAsset(assetId: string, thumb: string, hint: AutoTagHint = {}): Promise<AutoTagResult> {
   const brand = await getActiveBrand();
   if (!canEdit(brand.role)) return { ok: false, error: "You do not have permission to edit the library." };
   const { validThumb, filenameTags, looksLikeFilename, cleanTags } = await import("@/lib/ai/vision-core");
@@ -197,12 +202,12 @@ export async function autoTagAsset(assetId: string, thumb: string): Promise<Auto
   if (asset.kind !== "image" && asset.kind !== "video") return { ok: false, error: "Only images and videos can be described by looking at them." };
   const existing = cleanTags((asset.tags ?? []) as string[], 20);
 
-  let seen: Awaited<ReturnType<typeof import("@/lib/ai/vision").describeImage>> = { ok: false, reason: "The server is missing SUPABASE_SECRET_KEY, so AI work cannot run yet." };
+  let seen: Awaited<ReturnType<typeof import("@/lib/ai/vision").describeImage>> = { ok: false, reason: "The server is missing SUPABASE_SECRET_KEY, so AI work cannot run yet.", failed: [], tried: 0 };
   if (adminConfigured()) {
     const { describeImage } = await import("@/lib/ai/vision");
     const { data: owner } = await supabase.from("brand_members").select("user_id").eq("brand_id", brand.id).eq("role", "owner").limit(1).maybeSingle();
     const user = await getUser();
-    seen = await describeImage({ ownerId: (owner?.user_id as string | undefined) ?? user.id, brandId: brand.id, dataUrl: thumb, kind: asset.kind, filename: asset.title });
+    seen = await describeImage({ ownerId: (owner?.user_id as string | undefined) ?? user.id, brandId: brand.id, dataUrl: thumb, kind: asset.kind, filename: asset.title, hint: { prefer: typeof hint.prefer === "string" ? hint.prefer.slice(0, 200) : null, skip: Array.isArray(hint.skip) ? hint.skip.filter((m) => typeof m === "string").slice(0, 50) : [] } });
   }
 
   if (seen.ok) {
@@ -214,7 +219,7 @@ export async function autoTagAsset(assetId: string, thumb: string): Promise<Auto
     const { error } = await supabase.from("media_assets").update(update).eq("id", assetId).eq("brand_id", brand.id);
     if (error) return { ok: false, error: error.message };
     revalidatePath("/brain/media");
-    return { ok: true, tags, description: (update.description as string | undefined) ?? asset.description ?? "", by: "ai" };
+    return { ok: true, tags, description: (update.description as string | undefined) ?? asset.description ?? "", by: "ai", model: seen.model, failed: seen.failed };
   }
 
   // No model could look at it: fall back to what the file name says.
@@ -223,5 +228,5 @@ export async function autoTagAsset(assetId: string, thumb: string): Promise<Auto
     await supabase.from("media_assets").update({ tags }).eq("id", assetId).eq("brand_id", brand.id);
     revalidatePath("/brain/media");
   }
-  return { ok: true, tags, description: asset.description ?? "", by: "filename", note: seen.reason };
+  return { ok: true, tags, description: asset.description ?? "", by: "filename", note: seen.reason, failed: seen.failed };
 }

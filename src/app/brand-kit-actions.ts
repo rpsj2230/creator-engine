@@ -108,3 +108,78 @@ export async function saveBrandKit(formData: FormData) {
   }
   go("notice", "Brand Kit saved. Every new image and video will use it.");
 }
+
+// ------------------------------------------------------------------ fill it in for me
+export type AutofillResult = { ok: true; filled: string[] } | { ok: false; error: string };
+
+// Fills every empty part of the brand identity from what the brand already
+// has (its name, handle, pillars and colours). Nothing the owner wrote is
+// replaced, and no AI is involved.
+export async function autofillBrandKit(): Promise<AutofillResult> {
+  const brand = await getActiveBrand();
+  if (brand.role !== "owner") return { ok: false, error: "Only the brand owner can change the Brand Kit." };
+  const user = await getUser();
+  const supabase = await createClient();
+  const [{ data: kit, error: kitError }, { data: pillars }] = await Promise.all([
+    supabase.from("brand_kits").select("*").eq("brand_id", brand.id).maybeSingle(),
+    supabase.from("content_pillars").select("name").eq("brand_id", brand.id).limit(20),
+  ]);
+  if (kitError) return { ok: false, error: kitError.message };
+  const { suggestIdentity, fillMissing } = await import("@/lib/brand-kit/suggest");
+  const suggestion = suggestIdentity({
+    brandName: brand.name,
+    handle: (kit?.handle as string | null) ?? null,
+    pillars: (pillars ?? []).map((p) => String(p.name)),
+    background: (kit?.background_color as string | undefined) ?? "#04050c",
+    accent: (kit?.accent_color as string | undefined) ?? "#38bdf8",
+    text: (kit?.text_color as string | undefined) ?? "#ffffff",
+    year: new Date().getFullYear(),
+  });
+  const { identity, filled } = fillMissing(parseIdentity(kit?.identity), suggestion);
+  if (filled.length === 0) return { ok: true, filled };
+  const { error } = await supabase.from("brand_kits").upsert({ brand_id: brand.id, identity, updated_by: user.id, updated_at: new Date().toISOString() }, { onConflict: "brand_id" });
+  if (error) return { ok: false, error: error.code === "PGRST204" || /identity/.test(error.message) ? "Run migration 0028_brand_identity.sql in Supabase first." : error.message };
+  revalidatePath("/brain/kit");
+  return { ok: true, filled };
+}
+
+const VARIANT_FIELD = { onDark: "logoOnDarkAssetId", onLight: "logoOnLightAssetId", icon: "iconAssetId" } as const;
+const VARIANT_TITLE = { onDark: "Logo for dark backgrounds", onLight: "Logo for light backgrounds", icon: "Logo icon (square)" } as const;
+
+// Sets one logo version: either an existing image in the library, or a new PNG
+// drawn in the browser from the owner's own logo, which is stored first.
+export async function saveLogoVariant(input: { kind: keyof typeof VARIANT_FIELD; assetId?: string; png?: string }): Promise<{ ok: true } | { ok: false; error: string }> {
+  const brand = await getActiveBrand();
+  if (brand.role !== "owner") return { ok: false, error: "Only the brand owner can change the Brand Kit." };
+  if (!(input.kind in VARIANT_FIELD)) return { ok: false, error: "Unknown logo version." };
+  const user = await getUser();
+  const supabase = await createClient();
+
+  let assetId = input.assetId ?? null;
+  if (assetId) {
+    const { data: asset } = await supabase.from("media_assets").select("id, kind").eq("id", assetId).eq("brand_id", brand.id).maybeSingle();
+    if (!asset || asset.kind !== "image") return { ok: false, error: "That image is not in your library." };
+  } else {
+    const match = /^data:image\/png;base64,([A-Za-z0-9+/=]+)$/.exec(input.png ?? "");
+    if (!match) return { ok: false, error: "The logo version could not be read." };
+    const bytes = Buffer.from(match[1], "base64");
+    if (bytes.length < 200 || bytes.length > 900_000) return { ok: false, error: "The logo version is too large to save." };
+    const path = `${brand.id}/brand-kit/logo-${input.kind}-${Date.now()}.png`;
+    const { error: uploadError } = await supabase.storage.from("media").upload(path, bytes, { contentType: "image/png", upsert: false });
+    if (uploadError) return { ok: false, error: uploadError.message };
+    const { data: created, error: insertError } = await supabase
+      .from("media_assets")
+      .insert({ brand_id: brand.id, kind: "image", title: `${VARIANT_TITLE[input.kind]} (made from your logo)`, storage_path: path, storage_target_id: null, mime_type: "image/png", size_bytes: bytes.length, tags: ["brand-kit", "logo"], uploaded_by: user.id })
+      .select("id")
+      .single();
+    if (insertError || !created) return { ok: false, error: insertError?.message ?? "Could not save the logo version." };
+    assetId = created.id as string;
+  }
+
+  const { data: kit } = await supabase.from("brand_kits").select("identity").eq("brand_id", brand.id).maybeSingle();
+  const identity = { ...parseIdentity((kit as { identity?: unknown } | null)?.identity), [VARIANT_FIELD[input.kind]]: assetId };
+  const { error } = await supabase.from("brand_kits").upsert({ brand_id: brand.id, identity, updated_by: user.id, updated_at: new Date().toISOString() }, { onConflict: "brand_id" });
+  if (error) return { ok: false, error: error.code === "PGRST204" || /identity/.test(error.message) ? "Run migration 0028_brand_identity.sql in Supabase first." : error.message };
+  revalidatePath("/brain/kit");
+  return { ok: true };
+}

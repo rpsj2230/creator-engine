@@ -10,6 +10,9 @@ import { tableReady } from "@/lib/guard";
 import { createClient } from "@/lib/supabase/server";
 import { ASSET_KIND_LABEL, formatBytes, type MediaAsset } from "@/lib/campaigns/types";
 
+// Describing a file may try several AI models in turn.
+export const maxDuration = 300;
+
 export const metadata: Metadata = { title: "Media library" };
 
 const KIND_ICON = { video: Film, audio: Music, document: FileText, text: StickyNote } as const;
@@ -87,7 +90,7 @@ export default async function LibraryPage({ searchParams }: { searchParams: Flas
           <AutoTagAll
             items={assets
               .filter((a) => (a.kind === "image" || a.kind === "video") && !a.description?.trim() && !a.tags.includes("generated-slide"))
-              .map((a) => ({ id: a.id, kind: a.kind as "image" | "video" }))}
+              .map((a) => ({ id: a.id, kind: a.kind as "image" | "video", title: a.title }))}
           />
         )}
         <ul className="grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-4">

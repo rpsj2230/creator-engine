@@ -82,3 +82,36 @@ export function looksLikeFilename(title: string): boolean {
 export function validThumb(dataUrl: unknown, maxBytes = 600_000): dataUrl is string {
   return typeof dataUrl === "string" && /^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(dataUrl) && dataUrl.length <= maxBytes * 1.4;
 }
+
+// How sure the name makes us that a model can see: models that say so in their
+// name are tried first, families that usually can come after.
+export function visionRank(modelId: string): number {
+  if (/vision|llava|pixtral|[-/_.]vl[-/_.\d]|[-/_.]vl$|qwen.*vl|internvl|paligemma|multimodal/i.test(modelId)) return 0;
+  if (/gemini|gpt-4o|gpt-4\.1|gpt-5|claude|llama-4|llama4/i.test(modelId)) return 1;
+  return 2;
+}
+
+export type VisionCandidate = { modelId: string; providerId: string; strong: boolean; priority: number };
+
+// The order to try models in: the caller's known-good model first, never one
+// that has just failed, then by how likely it is to see, taking providers in
+// turn so one provider being down does not use up all the attempts.
+export function orderCandidates<T extends VisionCandidate>(models: T[], hint: { prefer?: string | null; skip?: string[] } = {}): T[] {
+  const skip = new Set(hint.skip ?? []);
+  const usable = models.filter((m) => isVisionModel(m.modelId) && !skip.has(m.modelId));
+  const sorted = [...usable].sort((a, b) => visionRank(a.modelId) - visionRank(b.modelId) || Number(b.strong) - Number(a.strong) || a.priority - b.priority || a.modelId.localeCompare(b.modelId));
+  // Round-robin across providers, keeping each provider's own order.
+  const byProvider = new Map<string, T[]>();
+  for (const m of sorted) byProvider.set(m.providerId, [...(byProvider.get(m.providerId) ?? []), m]);
+  const queues = [...byProvider.values()];
+  const mixed: T[] = [];
+  for (let i = 0; queues.some((q) => q.length > i); i++) for (const q of queues) if (q[i]) mixed.push(q[i]);
+  const preferred = hint.prefer ? mixed.find((m) => m.modelId === hint.prefer) : undefined;
+  return preferred ? [preferred, ...mixed.filter((m) => m !== preferred)] : mixed;
+}
+
+// Whether a failure means "this model will not work here" (so do not try it
+// again in this session) rather than "busy right now".
+export function isPermanentFailure(message: string): boolean {
+  return /HTTP (400|401|403|404|405|410|415|422)\b/.test(message) || /not found|does not support|unsupported|invalid model|no such model|not a multimodal|image input/i.test(message);
+}

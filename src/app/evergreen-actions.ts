@@ -15,16 +15,25 @@ const PATH = "/brain/evergreen";
 const go = (kind: "notice" | "error", message: string): never => redirect(`${PATH}?${kind}=${encodeURIComponent(message)}`);
 
 // Writes one more evergreen post now (the scheduled job does this twice a week).
+// The writing takes a few minutes, so it is started in the background and this
+// returns at once: closing or leaving the page does not stop it, and a
+// notification says how it ended.
 export async function writeEvergreenNow() {
   const brand = await getActiveBrand();
   if (brand.role !== "owner") go("error", "Only the brand owner can do this.");
   if (!adminConfigured()) go("error", "The server is missing SUPABASE_SECRET_KEY, so AI work cannot run yet.");
-  const user = await getUser();
-  const { topUpEvergreen } = await import("@/lib/content/evergreen-run");
-  const result = await topUpEvergreen(brand.id, user.id, { max: 1 });
-  revalidatePath(PATH);
-  if (result.written.length > 0) go("notice", `Added “${result.written[0]}” to your evergreen bank.`);
-  go("error", result.stopped ?? "Nothing was added: every pillar already has its reserve, or the draft did not pass review. Try again later.");
+  const { kickApp } = await import("@/lib/worker-dispatch");
+  const started = await kickApp(`/api/cron/evergreen?brand=${brand.id}`);
+  if (!started) {
+    // No way to reach the background route (for example in local development): do it here.
+    const user = await getUser();
+    const { topUpEvergreen } = await import("@/lib/content/evergreen-run");
+    const result = await topUpEvergreen(brand.id, user.id, { max: 1 });
+    revalidatePath(PATH);
+    if (result.written.length > 0) go("notice", `Added “${result.written[0]}” to your evergreen bank.`);
+    go("error", result.stopped ?? "Nothing was added: every pillar already has its reserve, or the draft did not pass review. Try again later.");
+  }
+  go("notice", "Started. A new evergreen post is being written and reviewed in the background, which takes a few minutes. You can leave this page; a notification (the bell) tells you when it is added, or why it was not.");
 }
 
 // Removes an unused post from the bank.
