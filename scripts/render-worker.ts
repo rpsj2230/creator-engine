@@ -26,7 +26,7 @@ const SECRET = process.env.CRON_SECRET ?? "";
 const FONT = process.env.RENDER_FONT ?? "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf";
 const FONT_BOLD = process.env.RENDER_FONT_BOLD ?? "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf";
 // Hindi captions need a font with Devanagari letters; used only if it is installed.
-const FONT_HINDI_PATH = process.env.RENDER_FONT_HINDI ?? "/usr/share/fonts/truetype/noto/NotoSansDevanagari-Bold.ttf";
+const FONT_HINDI_PATH = process.env.RENDER_FONT_HINDI ?? join(dirname(fileURLToPath(import.meta.url)), "..", "assets", "fonts", "NotoSansDevanagari-Bold.ttf");
 const FONT_HINDI = existsSync(FONT_HINDI_PATH) ? FONT_HINDI_PATH : undefined;
 const MAX_JOBS = Number(process.env.RENDER_MAX_JOBS ?? "3") || 3;
 const auth = { Authorization: `Bearer ${SECRET}` };
