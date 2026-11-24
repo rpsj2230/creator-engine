@@ -6,7 +6,7 @@
 // falls back to another installed font for any character the brand font lacks.
 // The worker measures the drawn text and shrinks it until it fits, so a long
 // slide can never run off the edge. Pure and tested: no files, no network.
-import { splitSentences } from "./scenes";
+import { carouselChunks, splitSentences } from "./scenes";
 
 // 4:5 portrait: the tallest shape Instagram and Facebook show in the feed.
 export const SLIDE_FRAME = { width: 1080, height: 1350 } as const;
@@ -44,7 +44,6 @@ export type SlideTheme = {
   language: string;
 };
 
-const isSeparator = /^\s*-{3,}\s*$/m;
 const tidy = (s: string) => s.replace(/\s+/g, " ").trim();
 const stripEnd = (s: string) => s.replace(/[.।॥:]+$/u, "").trim();
 
@@ -77,7 +76,7 @@ export function parseSlides(format: string, hook: string, script: string): Slide
   }
   if (kind !== "carousel") return [];
 
-  const chunks = (isSeparator.test(script) ? script.split(/^\s*-{3,}\s*$/m) : script.split(/\n{2,}/)).map((c) => c.trim()).filter(Boolean);
+  const chunks = carouselChunks(script);
   const total = chunks.length;
   return chunks.map((chunk, index) => {
     const role: SlideRole = index === 0 ? "cover" : index === total - 1 && total >= 3 ? "closing" : "point";

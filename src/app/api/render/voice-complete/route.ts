@@ -3,7 +3,7 @@ import { cronAuthorized } from "@/lib/cron-auth";
 import { adminConfigured, createAdminClient } from "@/lib/supabase/admin";
 import { WORKER_VOICE_FAILED } from "@/lib/media/voice-note";
 import { registerGeneratedAsset } from "@/lib/storage";
-import { planScenes, totalSeconds, spokenScript } from "@/lib/media/scenes";
+import { totalSeconds, voiceScenes } from "@/lib/media/scenes";
 
 export const maxDuration = 60;
 
@@ -36,7 +36,7 @@ export async function POST(request: NextRequest) {
   if (!body.contentId) return NextResponse.json({ error: "Missing contentId" }, { status: 400 });
 
   const admin = createAdminClient();
-  const { data: item } = await admin.from("content_items").select("id, brand_id, title, script").eq("id", body.contentId).maybeSingle();
+  const { data: item } = await admin.from("content_items").select("id, brand_id, title, script, format").eq("id", body.contentId).maybeSingle();
   if (!item) return NextResponse.json({ error: "Content not found" }, { status: 404 });
 
   if (!body.ok) {
@@ -69,7 +69,7 @@ export async function POST(request: NextRequest) {
   // When the worker recorded scene by scene, the scenes take their real
   // lengths, so pictures and captions follow the voice exactly. Otherwise the
   // estimate stands and is fitted to the recording when the video is built.
-  const planned = planScenes(spokenScript(item.script ?? ""));
+  const planned = voiceScenes(item.format, item.script ?? "");
   const real = Array.isArray(body.sceneSeconds) && body.sceneSeconds.length === planned.length && body.sceneSeconds.every((n) => Number(n) > 0) ? body.sceneSeconds.map(Number) : null;
   const scenes = real ? planned.map((scene, i) => ({ ...scene, seconds: Math.round(real[i] * 100) / 100 })) : planned;
   const seconds = Number(body.seconds) > 0 ? Number(body.seconds) : totalSeconds(scenes);

@@ -32,3 +32,13 @@ describe("srtFromScenes", () => {
     expect(srt).toContain("00:00:02,000 --> 00:00:04,000\nTwo");
   });
 });
+
+describe("subtitles for a carousel's video", () => {
+  it("use what is said when a slide has no caption", () => {
+    const cues = cuesFromScenes([
+      { caption: "", narration: "Money habits for your first year abroad.", seconds: 3 },
+      { caption: "Short", narration: "A longer line that is said.", seconds: 2 },
+    ]);
+    expect(cues.map((c) => c.text)).toEqual(["Money habits for your first year abroad.", "Short"]);
+  });
+});

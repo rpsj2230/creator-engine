@@ -11,7 +11,7 @@ export const STATUS_LABEL: Record<string, string> = {
 export const STATUS_TONE: Record<string, string> = {
   ready_for_approval: "border-warn text-warn",
   approved: "border-accent text-accent",
-  published: "border-accent text-accent",
+  published: "border-ok text-ok",
   rejected: "border-danger text-danger",
   needs_revision: "border-danger text-danger",
 };
@@ -28,11 +28,11 @@ export const PLATFORMS = ["YouTube", "Instagram", "Facebook", "LinkedIn", "Whats
 // Dot colour per status for the calendar chips (readable on light and dark).
 export const STATUS_DOT: Record<string, string> = {
   draft: "#94a3b8",
-  in_review: "#3b82f6",
+  in_review: "#a855f7",
   needs_revision: "#ef4444",
   ready_for_approval: "#f59e0b",
-  approved: "#22c55e",
-  published: "#14b8a6",
+  approved: "#3b82f6",
+  published: "#16a34a",
   rejected: "#cbd5e1",
 };
 

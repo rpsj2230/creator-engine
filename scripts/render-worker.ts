@@ -309,7 +309,7 @@ async function runVoiceJob(job: VoiceJob): Promise<void> {
   try {
     const wav = join(dir, "voice.wav");
     const mp3 = join(dir, "voice.mp3");
-    const { engine, sceneSeconds } = await synthOffline(job, wav);
+    const { engine, sceneSeconds } = await synthOffline(job, wav, job.parts && job.parts.length > 0 ? job.parts : undefined);
 
     const enc = spawnSync("ffmpeg", wavToMp3Args(wav, mp3), { encoding: "utf8" });
     if (enc.status !== 0) throw new Error(`mp3 encode failed: ${(enc.stderr ?? "").slice(-300)}`);
@@ -484,13 +484,18 @@ async function renderJob(job: RenderJob): Promise<void> {
         seconds: s.seconds,
         mediaUrl: scenePaths[index],
         mediaKind: sceneKinds[index],
+        // A slide the worker actually has is shown whole.
+        fit: s.fit === "contain" && scenePaths[index] ? ("contain" as const) : undefined,
       })),
     };
+    // A video made of slides carries no running captions: every slide already
+    // shows its words, and captions would be drawn over them.
+    const allSlides = spec.scenes.length > 0 && spec.scenes.every((scene) => scene.fit === "contain");
 
     // Captions that keep time with the voice: a few words at a time, each
     // appearing as it is spoken, large and outlined on a dark band.
-    const captionsAssPath = join(dir, "captions.ass");
-    writeFileSync(
+    const captionsAssPath = allSlides ? null : join(dir, "captions.ass");
+    if (captionsAssPath) writeFileSync(
       captionsAssPath,
       buildCaptions({
         width: job.frame.width,

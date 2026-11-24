@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import { headers } from "next/headers";
 import { saveAppUrl, saveBackupUrl, saveDefaultChannels, savePostingSchedule, savePublicPages, saveVoiceChoice, updateBrandSettings } from "@/app/settings-actions";
 import { CHANNEL_FORMATS, PUBLISHABLE_LABELS } from "@/lib/content/default-channels";
-import { readDefaultChannels } from "@/lib/content/default-channels-server";
+import { readCarouselVideo, readDefaultChannels } from "@/lib/content/default-channels-server";
 import { normalizePlatform } from "@/lib/social/core";
 import { outsideSettings } from "@/lib/app-addresses";
 import { readAppAddresses } from "@/lib/app-addresses-server";
@@ -35,7 +35,7 @@ export default async function SettingsPage({ searchParams }: { searchParams: Fla
   const host = h.get("x-forwarded-host") ?? h.get("host") ?? "";
   const here = host ? `https://${host}` : "";
   const saved = data?.app_url ?? null;
-  const defaultChannels = await readDefaultChannels(supabase, active.id);
+  const [defaultChannels, carouselVideo] = await Promise.all([readDefaultChannels(supabase, active.id), readCarouselVideo(supabase, active.id)]);
   // The backup address, and whether each address answers right now.
   const addresses = adminConfigured() ? await readAppAddresses(createAdminClient()) : { main: saved, backup: process.env.APP_BASE_URL?.trim() || null };
   const [mainCheck, backupCheck] = await Promise.all([
@@ -129,6 +129,17 @@ export default async function SettingsPage({ searchParams }: { searchParams: Fla
               </label>
             ))}
           </div>
+          <label className="flex items-start gap-2 text-sm">
+            <input type="checkbox" name="carousel_video" className="mt-1" defaultChecked={carouselVideo} disabled={active.role !== "owner"} />
+            <span>
+              <span className="font-medium">For a carousel, also post its video on Instagram, Facebook and LinkedIn.</span>{" "}
+              <span className="text-muted">
+                Every carousel gets a video made from its slides, read aloud. YouTube always takes that video (it does not take
+                images). With this ticked, the other channels get the carousel and the video as two separate posts; unticked,
+                they get the carousel only.
+              </span>
+            </span>
+          </label>
           {active.role === "owner" && <button className="btn-secondary">Save the default channels</button>}
         </form>
       </section>

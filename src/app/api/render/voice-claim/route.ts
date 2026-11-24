@@ -1,5 +1,5 @@
 import { NextResponse, type NextRequest } from "next/server";
-import { spokenScript } from "@/lib/media/scenes";
+import { spokenScript, voiceScenes } from "@/lib/media/scenes";
 import { cronAuthorized } from "@/lib/cron-auth";
 import { adminConfigured, createAdminClient } from "@/lib/supabase/admin";
 import { parseIdentity } from "@/lib/brand-kit/identity";
@@ -64,6 +64,7 @@ export async function POST(request: NextRequest) {
     brandId: candidate.brand_id,
     language,
     script: spokenScript(script),
+    parts: voiceScenes(candidate.format, script).map((scene) => scene.narration),
     voice: { spec: chosen.spec, lang: chosen.lang, speed: voiceSpeed((kit as { voice_rate?: unknown } | null)?.voice_rate), cloneAssetId: chosen.spec === OWN_VOICE_SPEC ? identity.ownVoiceAssetId : null },
     output,
   };

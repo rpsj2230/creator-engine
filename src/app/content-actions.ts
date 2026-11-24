@@ -3,7 +3,7 @@
 import { NO_PICTURES_NOTE } from "@/lib/media/pictures";
 import { redirect } from "next/navigation";
 import { after } from "next/server";
-import { formatInZone, parseSchedule, slotFor, zoneLabel, type PostingSchedule } from "@/lib/content/posting-schedule";
+import { dateInZone, formatInZone, parseSchedule, slotFor, zoneLabel, type PostingSchedule } from "@/lib/content/posting-schedule";
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { createClient } from "@/lib/supabase/server";
@@ -12,9 +12,9 @@ import { canEdit, getActiveBrand, getUser } from "@/lib/brand";
 import { planMonth, type PlannerIdea } from "@/lib/content/planner";
 import { enqueue } from "@/lib/content/queue";
 import { normalizePlatform, PLATFORM_LABEL, type SocialPlatform } from "@/lib/social/core";
-import { channelsThatTake, effectiveChannels } from "@/lib/content/default-channels";
+import { channelsThatTake, effectiveChannels, partsFor } from "@/lib/content/default-channels";
 import { hasSlides } from "@/lib/media/slides-queue";
-import { readDefaultChannels } from "@/lib/content/default-channels-server";
+import { readCarouselVideo, readDefaultChannels } from "@/lib/content/default-channels-server";
 import type { Pillar } from "@/lib/types";
 
 // The brand's posting schedule. The column arrives with migration 0027; before
@@ -337,7 +337,7 @@ export async function schedulePublish(formData: FormData) {
   const supabase = await createClient();
   const { data: item } = await supabase
     .from("content_items")
-    .select("status, platforms, proposed_date, video_asset_id, format")
+    .select("status, platforms, proposed_date, video_asset_id, render_status, format")
     .eq("id", id)
     .eq("brand_id", brand.id)
     .maybeSingle();
@@ -346,7 +346,9 @@ export async function schedulePublish(formData: FormData) {
   // A carousel or image post publishes its slide images; anything else its video.
   const { data: slideRow } = await supabase.from("content_items").select("slide_asset_ids").eq("id", id).maybeSingle();
   const hasSlideImages = Array.isArray(slideRow?.slide_asset_ids) && slideRow.slide_asset_ids.length > 0;
-  if (!item.video_asset_id && !hasSlideImages) go(path, "error", "Create the video (or the slide images) before scheduling it to publish.");
+  // A video still being made counts: each channel that takes it waits for it.
+  const videoComing = !item.video_asset_id && ["voicing", "voiced", "rendering"].includes(String(item.render_status ?? ""));
+  if (!item.video_asset_id && !videoComing && !hasSlideImages) go(path, "error", "Create the video (or the slide images) before scheduling it to publish.");
 
   const { data: conns } = await supabase.from("social_connections").select("platform").eq("brand_id", brand.id).eq("enabled", true);
   const connected = new Set((conns ?? []).map((c) => c.platform as string));
@@ -357,7 +359,13 @@ export async function schedulePublish(formData: FormData) {
   // Each channel takes only what it can: a post of slide images cannot go to
   // YouTube without a video, Instagram takes at most ten images.
   const slideCount = hasSlideImages ? (slideRow!.slide_asset_ids as string[]).length : 0;
-  const fit = channelsThatTake(named.filter((p) => connected.has(p)), { hasVideo: Boolean(item.video_asset_id), slideCount, asSlides: hasSlideImages && hasSlides(item.format) });
+  const shape = {
+    hasVideo: Boolean(item.video_asset_id) || videoComing,
+    slideCount,
+    asSlides: hasSlideImages && hasSlides(item.format),
+    alsoVideo: item.format === "carousel" && (await readCarouselVideo(supabase, brand.id)),
+  };
+  const fit = channelsThatTake(named.filter((p) => connected.has(p)), shape);
   const wanted = fit.ok;
   const leftOut = [
     ...fit.skipped.map((s) => `${PLATFORM_LABEL[s.platform]}: ${s.reason}`),
@@ -387,13 +395,18 @@ export async function schedulePublish(formData: FormData) {
       whenLabel = `${formatInZone(slot.at, schedule.timezone)} (${zoneLabel(schedule.timezone, slot.at)})`;
     }
   }
-  const rows = owed.map((platform) => ({ brand_id: brand.id, content_id: id, platform, scheduled_at: when, status: "queued", error: null, external_post_id: null }));
+  // The post's earlier progress on a channel is kept (a carousel already out
+  // there is not sent again when only its video failed).
+  const rows = owed.map((platform) => ({ brand_id: brand.id, content_id: id, platform, scheduled_at: when, status: "queued", error: null }));
   const { error } = await supabase.from("publish_jobs").upsert(rows, { onConflict: "content_id,platform" });
   if (error) {
     if (error.code === "23514" && owed.includes("linkedin")) go(path, "error", "LinkedIn needs a one-time database update: run supabase/migrations/0029_linkedin.sql in Supabase → SQL Editor, then schedule again.");
     go(path, "error", error.message);
   }
   revalidatePath(path);
+  const both = owed.filter((platform) => { const parts = partsFor(platform, shape); return parts.slides && parts.video; });
+  const twoPosts = both.length > 0 ? ` ${both.map((p) => PLATFORM_LABEL[p]).join(", ")} get${both.length === 1 ? "s" : ""} the carousel and its video as two posts.` : "";
+  const waiting = videoComing ? " The video is still being made; it goes out as soon as it is ready." : "";
   const skipped = done.size > 0 ? ` Already published on ${[...done].map((p) => (p in PLATFORM_LABEL ? PLATFORM_LABEL[p as SocialPlatform] : p)).join(", ")}, so not sent again.` : "";
   if (now) {
     // The publisher runs for this post right away, after the page has answered.
@@ -405,9 +418,9 @@ export async function schedulePublish(formData: FormData) {
         console.error(`publish now ${id}: ${error instanceof Error ? error.message : "failed"}`);
       }
     });
-    go(path, "notice", `Publishing now to ${owed.map((p) => PLATFORM_LABEL[p]).join(", ")}. This page shows each channel as it goes out; a video can take a minute or two.${skipped}${leftOutNote}`);
+    go(path, "notice", `Publishing now to ${owed.map((p) => PLATFORM_LABEL[p]).join(", ")}.${twoPosts}${waiting} This page shows each channel as it goes out; a video can take a minute or two.${skipped}${leftOutNote}`);
   }
-  go(path, "notice", `Scheduled to publish on ${owed.map((p) => PLATFORM_LABEL[p]).join(", ")}: ${whenLabel}.${skipped}${leftOutNote}`);
+  go(path, "notice", `Scheduled to publish on ${owed.map((p) => PLATFORM_LABEL[p]).join(", ")}: ${whenLabel}.${twoPosts}${waiting}${skipped}${leftOutNote}`);
 }
 
 // Cancels any queued or failed publish jobs for the post.
@@ -436,10 +449,12 @@ export async function markPublished(formData: FormData) {
   const brand = await getActiveBrand();
   if (brand.role !== "owner") go(path, "error", "Only the brand owner can mark a post published.");
   const supabase = await createClient();
-  const { data: item } = await supabase.from("content_items").select("status").eq("id", id).eq("brand_id", brand.id).maybeSingle();
+  const { data: item } = await supabase.from("content_items").select("status, proposed_date").eq("id", id).eq("brand_id", brand.id).maybeSingle();
   if (!item) go(path, "error", "Content not found.");
   if (item.status !== "approved") go(path, "error", "Approve the post before marking it published.");
-  const { error } = await supabase.from("content_items").update({ status: "published" }).eq("id", id).eq("brand_id", brand.id);
+  // A post without a date takes today's, so it shows on the calendar.
+  const today = item.proposed_date ? {} : { proposed_date: dateInZone(new Date(), (await brandSchedule(supabase, brand.id, brand.timezone)).timezone) };
+  const { error } = await supabase.from("content_items").update({ status: "published", ...today }).eq("id", id).eq("brand_id", brand.id);
   if (error) go(path, "error", error.message);
   revalidatePath(path);
   revalidatePath("/schedule");

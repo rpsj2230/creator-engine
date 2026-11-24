@@ -65,11 +65,13 @@ export async function saveDefaultChannels(formData: FormData) {
   if (brand.role !== "owner") go("error", "Only the brand owner can change the default channels.");
   const { PUBLISHABLE_LABELS, DEFAULT_CHANNELS_ACTION } = await import("@/lib/content/default-channels");
   const channels = formData.getAll("channels").map(String).filter((c) => PUBLISHABLE_LABELS.includes(c));
+  const carouselVideo = formData.get("carousel_video") === "on";
   const supabase = await createClient();
-  const { error } = await supabase.from("audit_logs").insert({ brand_id: brand.id, actor_id: user.id, actor_type: "user", action: DEFAULT_CHANNELS_ACTION, entity_type: "brand", entity_id: brand.id, details: { channels } });
+  const { error } = await supabase.from("audit_logs").insert({ brand_id: brand.id, actor_id: user.id, actor_type: "user", action: DEFAULT_CHANNELS_ACTION, entity_type: "brand", entity_id: brand.id, details: { channels, carouselVideo } });
   if (error) go("error", error.message);
   revalidatePath("/settings");
-  go("notice", channels.length ? `Saved. Every post now goes to ${channels.join(", ")} unless you tick other channels on the post.` : "Saved. Posts now go only to the channels ticked on each post.");
+  const where = channels.length ? `Saved. Every post now goes to ${channels.join(", ")} unless you tick other channels on the post.` : "Saved. Posts now go only to the channels ticked on each post.";
+  go("notice", `${where} ${carouselVideo ? "A carousel's video is also posted beside its slides." : "A carousel's video goes to YouTube only."}`);
 }
 
 const LANGUAGES = ["English", "Hindi", "Hinglish"] as const;

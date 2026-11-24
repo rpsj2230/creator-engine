@@ -5,7 +5,8 @@ import { approveContent, planMonthAction } from "@/app/content-actions";
 import { Flash } from "@/components/flash";
 import { canEdit, getActiveBrand } from "@/lib/brand";
 import { FORMAT_LABEL, PIPELINE, STATUS_DOT, STATUS_LABEL, STATUS_TONE, WRITTEN_BY_SHORT } from "@/lib/content/labels";
-import { isSocialPlatform, PLATFORM_LABEL, publishSummary, type PublishJobView } from "@/lib/social/core";
+import { isSocialPlatform, PLATFORM_LABEL, postLinks, publishedAt, publishSummary, type PublishJobView } from "@/lib/social/core";
+import { monthInZone, parseSchedule } from "@/lib/content/posting-schedule";
 import { columnReady, tableReady } from "@/lib/guard";
 import { createClient } from "@/lib/supabase/server";
 import { campaignColor, type Campaign } from "@/lib/campaigns/types";
@@ -37,6 +38,12 @@ function shift(month: string, by: number) {
 
 const WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 
+// The audience's time zone, from the posting schedule (or the brand's own).
+async function brandSchedule(supabase: Awaited<ReturnType<typeof createClient>>, brandId: string, timezone: string) {
+  const { data } = await supabase.from("brands").select("posting_schedule").eq("id", brandId).maybeSingle();
+  return parseSchedule((data as { posting_schedule?: unknown } | null)?.posting_schedule ?? null, timezone);
+}
+
 export default async function ContentPage({
   searchParams,
 }: {
@@ -47,7 +54,7 @@ export default async function ContentPage({
   const month = /^\d{4}-(0[1-9]|1[0-2])$/.test(params.month ?? "")
     ? params.month!
     : `${now.getUTCFullYear()}-${String(now.getUTCMonth() + 1).padStart(2, "0")}`;
-  const view = params.view === "list" ? "list" : "calendar";
+  const view = params.view === "list" ? "list" : params.view === "published" ? "published" : "calendar";
   const [year, monthNumber] = month.split("-").map(Number);
   const lastDay = new Date(Date.UTC(year, monthNumber, 0)).getUTCDate();
   const brand = await getActiveBrand();
@@ -92,7 +99,7 @@ export default async function ContentPage({
     const names = jobs.filter((j) => j.status === "published").map((j) => (isSocialPlatform(j.platform) ? PLATFORM_LABEL[j.platform] : j.platform)).join(", ");
     const failed = jobs.some((j) => j.status === "failed");
     return (
-      <span className={`badge ${failed ? "border-danger text-danger" : summary.tone === "all" ? "border-accent text-accent" : ""}`} title={summary.text}>
+      <span className={`badge ${failed ? "border-danger text-danger" : summary.tone === "all" ? "border-ok text-ok" : ""}`} title={summary.text}>
         {summary.tone === "none" ? (failed ? "Publishing failed" : `Scheduled: ${summary.total} channel${summary.total === 1 ? "" : "s"}`) : `On ${summary.published} of ${summary.total}: ${names}`}
       </span>
     );
@@ -140,6 +147,45 @@ export default async function ContentPage({
     </li>
   );
 
+  // The posts that went out this month, by the moment each first went out,
+  // with every channel it reached. Posts marked published by hand (posted
+  // from the download kit) count on their calendar date.
+  type PublishedRow = { item: Item; at: string | null; jobs: PublishJobView[] };
+  let publishedRows: PublishedRow[] = [];
+  if (view === "published") {
+    const zone = (await brandSchedule(supabase, brand.id, brand.timezone)).timezone;
+    const { start, end } = monthInZone(month, zone);
+    const jobsInMonth = (await tableReady(supabase, "publish_jobs"))
+      ? await supabase.from("publish_jobs").select("content_id, platform, status, published_at, updated_at, post_url, external_post_id").eq("brand_id", brand.id).eq("status", "published").gte("published_at", start.toISOString()).lt("published_at", end.toISOString())
+      : { data: [], error: null };
+    const jobRows = (jobsInMonth.error ? [] : (jobsInMonth.data ?? [])) as (PublishJobView & { content_id: string })[];
+    const ids = [...new Set(jobRows.map((j) => j.content_id))];
+    const [byJobR, byHandR] = await Promise.all([
+      ids.length > 0 ? supabase.from("content_items").select(select).in("id", ids) : Promise.resolve({ data: [], error: null }),
+      supabase.from("content_items").select(select).eq("brand_id", brand.id).eq("status", "published").gte("proposed_date", `${month}-01`).lte("proposed_date", `${month}-${lastDay}`),
+    ]);
+    const posts = new Map<string, Item>();
+    for (const row of [...((byJobR.data ?? []) as unknown as Item[]), ...((byHandR.data ?? []) as unknown as Item[])]) posts.set(row.id, row);
+    // Every channel of each post, so the list shows them all (also ones that went out in another month).
+    const allJobs = ids.length > 0 ? ((await supabase.from("publish_jobs").select("content_id, platform, status, published_at, updated_at, post_url, external_post_id").in("content_id", [...posts.keys()])).data ?? []) as (PublishJobView & { content_id: string })[] : [];
+    publishedRows = [...posts.values()]
+      .filter(keep)
+      .map((item) => {
+        const jobs = allJobs.filter((j) => j.content_id === item.id);
+        const times = jobs.filter((j) => j.status === "published").map((j) => publishedAt(j)).filter((t): t is string => Boolean(t)).sort();
+        return { item, at: times[0] ?? null, jobs };
+      })
+      .filter((row) => row.jobs.length > 0 || row.item.status === "published")
+      .sort((a, b) => (a.at ?? `${a.item.proposed_date}T12:00:00Z`).localeCompare(b.at ?? `${b.item.proposed_date}T12:00:00Z`))
+      .reverse();
+  }
+  const publishedWhen = (row: PublishedRow) =>
+    row.at
+      ? new Date(row.at).toLocaleString("en-IN", { day: "numeric", month: "short", weekday: "short", hour: "numeric", minute: "2-digit", timeZone: brand.timezone ?? "Asia/Kolkata" })
+      : row.item.proposed_date
+        ? `${new Date(`${row.item.proposed_date}T00:00:00Z`).toLocaleDateString("en-IN", { day: "numeric", month: "short", weekday: "short", timeZone: "UTC" })} (posted by you)`
+        : "";
+
   const firstWeekday = new Date(Date.UTC(year, monthNumber - 1, 1)).getUTCDay();
   const weeks = Math.ceil((firstWeekday + lastDay) / 7);
   const byDay = new Map<number, Item[]>();
@@ -163,6 +209,7 @@ export default async function ContentPage({
           <div className="flex items-center overflow-hidden rounded-lg border border-border text-sm font-semibold">
             <Link href={qs({ view: "calendar" })} className={`min-h-9 px-3 leading-9 ${view === "calendar" ? "bg-accent text-accent-text" : "bg-surface hover:bg-surface-2"}`}>Calendar</Link>
             <Link href={qs({ view: "list" })} className={`min-h-9 px-3 leading-9 ${view === "list" ? "bg-accent text-accent-text" : "bg-surface hover:bg-surface-2"}`}>List</Link>
+            <Link href={qs({ view: "published" })} className={`min-h-9 px-3 leading-9 ${view === "published" ? "bg-accent text-accent-text" : "bg-surface hover:bg-surface-2"}`}>Published</Link>
           </div>
           <a href={`/api/export/schedule?month=${month}`} className="btn-secondary min-h-9 px-3" title="A spreadsheet of this month's posts, for planning or for scheduling in each platform's own tools">
             <Download className="h-4 w-4" /> Month (CSV)
@@ -259,7 +306,49 @@ export default async function ContentPage({
         </section>
       )}
 
-      {view === "list" ? (
+      {view === "published" ? (
+        <section className="mb-8">
+          <h2 className="mb-1 text-lg font-semibold">Published in {monthLabel} ({publishedRows.length})</h2>
+          <p className="hint mb-3">Every post that went out this month, newest first, with the channels it reached. Use the arrows above to see other months.</p>
+          {publishedRows.length === 0 ? (
+            <p className="hint card">Nothing was published in {monthLabel}.</p>
+          ) : (
+            <ul className="space-y-2">
+              {publishedRows.map((row) => (
+                <li key={row.item.id} className="card" style={campaignBorder(row.item)}>
+                  <div className="flex flex-wrap items-start justify-between gap-2">
+                    <div className="min-w-0 flex-1">
+                      <Link href={`/content/${row.item.id}`} className="font-semibold hover:underline">{row.item.title}</Link>
+                      <p className="hint mt-1">
+                        {publishedWhen(row)} · {pillarName(row.item.pillar_id)} · {FORMAT_LABEL[row.item.format]}
+                      </p>
+                    </div>
+                    <span className={`badge ${STATUS_TONE[row.item.status] ?? ""}`}>{STATUS_LABEL[row.item.status]}</span>
+                  </div>
+                  {row.jobs.length > 0 && (
+                    <ul className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-sm">
+                      {row.jobs.map((j) => (
+                        <li key={j.platform} className="flex flex-wrap items-center gap-1.5">
+                          <span className={j.status === "published" ? "font-medium text-ok" : j.status === "failed" ? "font-medium text-danger" : "font-medium text-muted"}>
+                            {isSocialPlatform(j.platform) ? PLATFORM_LABEL[j.platform] : j.platform}
+                            {j.status === "published" ? " ✓" : j.status === "failed" ? " (failed)" : " (waiting)"}
+                          </span>
+                          {j.status === "published" &&
+                            postLinks(j.platform, j.external_post_id, j.post_url).map((link) => (
+                              <a key={link.url} href={link.url} target="_blank" rel="noopener noreferrer" className="text-accent underline-offset-2 hover:underline">
+                                {link.label.replace("Open the ", "")} ↗
+                              </a>
+                            ))}
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </li>
+              ))}
+            </ul>
+          )}
+        </section>
+      ) : view === "list" ? (
         <section className="mb-8">
           <h2 className="mb-2 text-lg font-semibold">{monthLabel}</h2>
           {items.length === 0 ? <p className="hint card">Nothing planned for {monthLabel}.</p> : <ul className="space-y-2">{items.map((item) => row(item, false))}</ul>}

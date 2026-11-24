@@ -239,3 +239,36 @@ describe("fitting scenes to the recorded voice", () => {
     expect(fitScenesToAudio([], 30)).toEqual([]);
   });
 });
+
+describe("a carousel's video", () => {
+  const slides = baseSpec({
+    watermark: null,
+    scenes: [
+      { index: 0, caption: "", seconds: 4, mediaUrl: "a", mediaKind: "image", fit: "contain" },
+      { index: 1, caption: "", seconds: 5, mediaUrl: "b", mediaKind: "image", fit: "contain" },
+    ],
+  });
+  const slideFiles = files({ scenePaths: ["/t/s0.jpg", "/t/s1.jpg"], captionFiles: [null, null], watermarkPath: null });
+
+  it("shows each slide whole over a blurred copy of itself, without zooming or cropping it", () => {
+    const args = buildFfmpegArgs(slides, slideFiles);
+    const graph = args[args.indexOf("-filter_complex") + 1];
+    expect(graph).toContain("split=2[s0fg0][s0bg0]");
+    expect(graph).toContain("[s0fg0]scale=1080:1920:force_original_aspect_ratio=decrease");
+    expect(graph).toContain("boxblur=");
+    expect(graph).toContain("overlay=(W-w)/2:(H-h)/2");
+    expect(graph).not.toContain("zoompan");
+    // The slide itself is never cut to fill the frame.
+    expect(graph).not.toContain("[0:v]scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920");
+    // Each still is held for its scene (plus the cross-dissolve overlap).
+    expect(args.join(" ")).toContain("-loop 1 -t 4.3 -i /t/s0.jpg");
+    expect(graph).toContain("xfade=transition=fade");
+  });
+
+  it("is a valid graph that FFmpeg could run", () => {
+    const graph = buildFfmpegArgs(slides, slideFiles)[buildFfmpegArgs(slides, slideFiles).indexOf("-filter_complex") + 1];
+    // Every label made is used once.
+    const made = [...graph.matchAll(/\[(s\d+(?:fg0|bg0|fg|bg|pre))\]/g)].map((m) => m[1]);
+    for (const label of new Set(made)) expect(made.filter((l) => l === label)).toHaveLength(2);
+  });
+});

@@ -12,7 +12,7 @@ import { canEdit, getActiveBrand } from "@/lib/brand";
 import { FORMAT_LABEL, PLATFORMS, STATUS_LABEL, STATUS_TONE, WRITTEN_BY_LABEL } from "@/lib/content/labels";
 import { RUBRIC, type RubricKey } from "@/lib/content/quality";
 import { createClient } from "@/lib/supabase/server";
-import { isSocialPlatform, PLATFORM_LABEL, postLink, publishedAt, publishingNow, publishSummary, type PublishJobView } from "@/lib/social/core";
+import { isSocialPlatform, PLATFORM_LABEL, postLinks, publishedAt, publishingNow, publishSummary, type PublishJobView } from "@/lib/social/core";
 import { AutoRefresh } from "@/components/auto-refresh";
 import { effectiveChannels } from "@/lib/content/default-channels";
 import { readDefaultChannels } from "@/lib/content/default-channels-server";
@@ -125,7 +125,7 @@ export default async function ContentItemPage({ params, searchParams }: { params
               <button className="btn-secondary min-h-9 px-3">Mark as published</button>
             </form>
           )}
-          {item.status === "published" && <span className="badge">Published</span>}
+          {item.status === "published" && <span className="badge border-ok text-ok">Published</span>}
           <span className="hint w-full">Video, caption and hashtags in one zip — post it on any platform, then mark it published.</span>
 
           {publishReady && (
@@ -157,26 +157,26 @@ export default async function ContentItemPage({ params, searchParams }: { params
                 <p className="hint">Auto-publishes to your connected accounts (YouTube, Facebook, Instagram, LinkedIn) on the scheduled date. Connect accounts in Channels and tick the post&apos;s platforms.</p>
               ) : (
                 <>
-                  <p className={`mb-2 text-sm font-medium ${publishedWhere.tone === "all" ? "text-accent" : ""}`}>{publishedWhere.text}</p>
+                  <p className={`mb-2 text-sm font-medium ${publishedWhere.tone === "all" ? "text-ok" : ""}`}>{publishedWhere.text}</p>
                   {goingOut && <AutoRefresh seconds={8} />}
                   <ul className="space-y-1.5 text-sm">
                     {publishJobs.map((j) => {
                       const when = (iso: string | null | undefined) => (iso ? new Date(iso).toLocaleString("en-IN", { dateStyle: "medium", timeStyle: "short", timeZone: brand.timezone ?? "Asia/Kolkata" }) : "");
-                      const link = j.status === "published" ? (j.post_url ?? postLink(j.platform, j.external_post_id)) : null;
+                      const links = j.status === "published" ? postLinks(j.platform, j.external_post_id, j.post_url) : [];
                       return (
                         <li key={j.platform} className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border px-3 py-1.5">
                           <span className="font-medium">{isSocialPlatform(j.platform) ? PLATFORM_LABEL[j.platform] : j.platform}</span>
-                          <span className={j.status === "failed" ? "text-danger" : j.status === "published" ? "text-accent" : "hint"}>
-                            {j.status === "queued" && `Scheduled for ${when(j.scheduled_at)}`}
+                          <span className={j.status === "failed" ? "text-danger" : j.status === "published" ? "text-ok" : "hint"}>
+                            {j.status === "queued" && `Scheduled for ${when(j.scheduled_at)}${j.error ? ` · ${j.error}` : ""}`}
                             {j.status === "publishing" && "Publishing now…"}
                             {j.status === "published" && `Published ✓ ${when(publishedAt(j))}`}
                             {j.status === "failed" && `Failed: ${j.error ?? "unknown reason"}`}
                             {j.status === "canceled" && "Canceled"}
-                            {link && (
-                              <a href={link} target="_blank" rel="noopener noreferrer" className="ml-2 font-medium text-accent underline-offset-2 hover:underline">
-                                Open the post ↗
+                            {links.map((link) => (
+                              <a key={link.url} href={link.url} target="_blank" rel="noopener noreferrer" className="ml-2 font-medium text-accent underline-offset-2 hover:underline">
+                                {link.label} ↗
                               </a>
-                            )}
+                            ))}
                           </span>
                         </li>
                       );
@@ -451,11 +451,17 @@ export default async function ContentItemPage({ params, searchParams }: { params
             </div>
           )}
 
-          {hasSlides(item.format) && (
+          {item.format === "carousel" && (
             <p className="mb-3 rounded-lg border border-border px-3 py-2 text-sm">
-              This is a carousel: Instagram, Facebook and LinkedIn get its slide images as one post. A voiceover and a video are optional
-              extras: if you make them (Generate voiceover, then Create the video), the video goes to YouTube, which takes videos only. The
-              carousel itself is posted either way.
+              This is a carousel. It also gets a video made from its own slides: the voiceover is read slide by slide, and each slide is
+              shown whole while it is read. YouTube gets the video; Instagram, Facebook and LinkedIn get the carousel and the video as two
+              posts (change this in <Link href="/settings#channels" className="font-medium text-accent">Settings → Channels for every post</Link>).
+              If the slides were drawn before this was set up, press Generate voiceover again so the voice follows the slides.
+            </p>
+          )}
+          {item.format === "image" && (
+            <p className="mb-3 rounded-lg border border-border px-3 py-2 text-sm">
+              This is an image post: Instagram, Facebook and LinkedIn get the image. A video is optional; if you make one, it goes to YouTube.
             </p>
           )}
           {item.voiceover_asset_id ? (

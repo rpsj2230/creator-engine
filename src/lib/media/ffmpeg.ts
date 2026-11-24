@@ -1,5 +1,6 @@
 // Builds the FFmpeg argument list that assembles one post into a vertical MP4:
-// each scene's clip or image is scaled to cover and cropped to the 9:16 frame,
+// each scene's clip or image is scaled to cover and cropped to the 9:16 frame
+// (a carousel slide is shown whole instead, over a blurred copy of itself),
 // still images get a gentle Ken Burns zoom, the caption is burned in from a text
 // file (so no escaping can break it), scenes are joined with short cross-dissolves
 // (duration-compensated so audio never desyncs), the brand watermark is overlaid,
@@ -93,7 +94,9 @@ export function buildFfmpegArgs(spec: RenderSpec, files: RenderFiles): string[] 
     const path = files.scenePaths[i];
     const kind = scene.mediaKind;
     const hasMedia = Boolean(path) && kind !== null;
-    const kenBurns = hasMedia && kind === "image" && motionOn;
+    // A slide is shown whole, so its words are never cut off or zoomed past.
+    const contain = hasMedia && scene.fit === "contain";
+    const kenBurns = hasMedia && kind === "image" && motionOn && !contain;
 
     if (!hasMedia) {
       inputArgs.push("-f", "lavfi", "-t", String(a), "-i", `color=c=${ffColor(spec.backgroundColor)}:s=${W}x${H}:r=${fps}`);
@@ -106,23 +109,38 @@ export function buildFfmpegArgs(spec: RenderSpec, files: RenderFiles): string[] 
     }
     const idx = inputIndex++;
 
-    const chain = [`scale=${W}:${H}:force_original_aspect_ratio=increase`, `crop=${W}:${H}`, `setsar=1`];
-    if (!kenBurns) chain.push(`fps=${fps}`); // zoompan sets fps itself
-    chain.push(`format=yuv420p`);
-    if (hasMedia && enhance) chain.push("eq=contrast=1.06:saturation=1.12:brightness=0.02", "unsharp=5:5:0.4:5:5:0.0");
-    if (kenBurns) {
-      const frames = Math.max(1, Math.round(a * fps));
-      const step = (0.1 / frames).toFixed(6); // ~10% zoom across the scene
-      chain.push(
-        `zoompan=z='min(zoom+${step},1.10)':d=${frames}:x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':s=${W}x${H}:fps=${fps}`,
-      );
-    }
-    // A clip shorter than its scene holds its last frame to the end of the
-    // scene; without this the whole video would stop where the clip runs out.
-    if (hasMedia && kind === "video") chain.push(`tpad=stop_mode=clone:stop_duration=${a}`);
-    chain.push(`trim=duration=${a}`, `setpts=PTS-STARTPTS`);
     const pre = `s${i}pre`;
-    filters.push(`[${idx}:v]${chain.join(",")}[${pre}]`);
+    if (contain) {
+      // The whole slide in the middle, over a softly blurred, darkened,
+      // enlarged copy of itself that fills the rest of the frame. The blur is
+      // made small and scaled up, which is quick. The slide keeps the colours
+      // it was drawn in (no grade or sharpening).
+      const bw = Math.max(2, Math.round(W / 8 / 2) * 2);
+      const bh = Math.max(2, Math.round(H / 8 / 2) * 2);
+      filters.push(
+        `[${idx}:v]setsar=1,split=2[s${i}fg0][s${i}bg0]`,
+        `[s${i}bg0]scale=${bw}:${bh}:force_original_aspect_ratio=increase,crop=${bw}:${bh},boxblur=8:2,eq=brightness=-0.12:saturation=0.9,scale=${W}:${H},setsar=1[s${i}bg]`,
+        `[s${i}fg0]scale=${W}:${H}:force_original_aspect_ratio=decrease,setsar=1[s${i}fg]`,
+        `[s${i}bg][s${i}fg]overlay=(W-w)/2:(H-h)/2,fps=${fps},format=yuv420p,trim=duration=${a},setpts=PTS-STARTPTS[${pre}]`,
+      );
+    } else {
+      const chain = [`scale=${W}:${H}:force_original_aspect_ratio=increase`, `crop=${W}:${H}`, `setsar=1`];
+      if (!kenBurns) chain.push(`fps=${fps}`); // zoompan sets fps itself
+      chain.push(`format=yuv420p`);
+      if (hasMedia && enhance) chain.push("eq=contrast=1.06:saturation=1.12:brightness=0.02", "unsharp=5:5:0.4:5:5:0.0");
+      if (kenBurns) {
+        const frames = Math.max(1, Math.round(a * fps));
+        const step = (0.1 / frames).toFixed(6); // ~10% zoom across the scene
+        chain.push(
+          `zoompan=z='min(zoom+${step},1.10)':d=${frames}:x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':s=${W}x${H}:fps=${fps}`,
+        );
+      }
+      // A clip shorter than its scene holds its last frame to the end of the
+      // scene; without this the whole video would stop where the clip runs out.
+      if (hasMedia && kind === "video") chain.push(`tpad=stop_mode=clone:stop_duration=${a}`);
+      chain.push(`trim=duration=${a}`, `setpts=PTS-STARTPTS`);
+      filters.push(`[${idx}:v]${chain.join(",")}[${pre}]`);
+    }
 
     const label = `v${i}`;
     const caption = files.captionsAssPath ? null : files.captionFiles[i];

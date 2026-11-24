@@ -114,6 +114,21 @@ export function zonedToUtc(date: string, time: string, zone: string): Date {
   return at;
 }
 
+// The calendar date (YYYY-MM-DD) of an instant in `zone`.
+export function dateInZone(at: Date, zone: string): string {
+  const parts = new Intl.DateTimeFormat("en-CA", { timeZone: isValidTimeZone(zone) ? zone : "UTC", year: "numeric", month: "2-digit", day: "2-digit" }).formatToParts(at);
+  const get = (type: string) => parts.find((p) => p.type === type)?.value ?? "";
+  return `${get("year")}-${get("month")}-${get("day")}`;
+}
+
+// The instants a calendar month (YYYY-MM) starts and ends at in `zone`.
+export function monthInZone(month: string, zone: string): { start: Date; end: Date } {
+  const [y, m] = month.split("-").map(Number);
+  const next = new Date(Date.UTC(y, m, 1)).toISOString().slice(0, 10);
+  const safe = isValidTimeZone(zone) ? zone : "UTC";
+  return { start: zonedToUtc(`${month}-01`, "00:00", safe), end: zonedToUtc(next, "00:00", safe) };
+}
+
 export const isPostingDay = (schedule: PostingSchedule, date: string): boolean => schedule.days.includes(weekdayOf(date));
 
 // The time for a post on a date. `position` is how many posts that day already

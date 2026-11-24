@@ -9,6 +9,7 @@ import { parseIdentity } from "@/lib/brand-kit/identity";
 import { categoryFor } from "@/lib/content/templates";
 import { pictureMode, picturesWaits } from "@/lib/media/pictures";
 import { waitingVideos } from "@/lib/media/video-queue";
+import { hasSlides } from "@/lib/media/slides-queue";
 
 export const maxDuration = 60;
 
@@ -63,6 +64,12 @@ export async function POST(request: NextRequest) {
       return m && (m.kind === "image" || m.kind === "video") ? { id: m.id, kind: m.kind as "image" | "video" } : null;
     })
     .filter((m): m is { id: string; kind: "image" | "video" } => m !== null);
+
+  // A carousel's video is its slides, one per scene, each shown whole while
+  // it is read. That needs one drawn slide per spoken part; if the words were
+  // changed since the slides were drawn, the usual pictures are used instead.
+  const slideIds = Array.isArray(candidate.slide_asset_ids) ? candidate.slide_asset_ids.filter((id): id is string => typeof id === "string") : [];
+  const slides = hasSlides(candidate.format) && candidate.slides_status === "ready" && slideIds.length === scenePlan.length ? slideIds : null;
 
   // Background music. A choice made on the post wins; otherwise the Brand Kit
   // applies (an uploaded track first, then its built-in choice). "auto" reads
@@ -120,13 +127,15 @@ export async function POST(request: NextRequest) {
     pictures: pictureMode(candidate.render_error),
     picturesWaited: picturesWaits(candidate.render_error),
     scenes: scenePlan.map((s, i) => {
-      const asset = media.length > 0 ? media[i % media.length] : null;
+      const slide = slides ? slides[i] : null;
+      const asset = slide ? null : media.length > 0 ? media[i % media.length] : null;
       return {
-        caption: typeof s.caption === "string" ? s.caption : "",
+        caption: slide ? "" : typeof s.caption === "string" ? s.caption : "",
         narration: typeof s.narration === "string" ? s.narration : undefined,
         seconds: Number(s.seconds) > 0 ? Number(s.seconds) : 3,
-        mediaAssetId: asset?.id ?? null,
-        mediaKind: asset?.kind ?? null,
+        mediaAssetId: slide ?? asset?.id ?? null,
+        mediaKind: slide ? ("image" as const) : (asset?.kind ?? null),
+        ...(slide ? { fit: "contain" as const } : {}),
       };
     }),
     output,

@@ -1,10 +1,19 @@
 import "server-only";
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { DEFAULT_CHANNELS, DEFAULT_CHANNELS_ACTION, parseDefaultChannels } from "./default-channels";
+import { DEFAULT_CHANNELS, DEFAULT_CHANNELS_ACTION, parseCarouselVideo, parseDefaultChannels } from "./default-channels";
 
 // The brand's default channels: the latest saved choice, or YouTube,
 // Instagram and Facebook.
-export async function readDefaultChannels(db: SupabaseClient, brandId: string): Promise<string[]> {
+async function latest(db: SupabaseClient, brandId: string): Promise<unknown> {
   const { data } = await db.from("audit_logs").select("details").eq("brand_id", brandId).eq("action", DEFAULT_CHANNELS_ACTION).order("id", { ascending: false }).limit(1);
-  return parseDefaultChannels((data?.[0] as { details?: unknown } | undefined)?.details) ?? DEFAULT_CHANNELS;
+  return (data?.[0] as { details?: unknown } | undefined)?.details ?? null;
+}
+
+export async function readDefaultChannels(db: SupabaseClient, brandId: string): Promise<string[]> {
+  return parseDefaultChannels(await latest(db, brandId)) ?? DEFAULT_CHANNELS;
+}
+
+// Whether a carousel's video also goes out beside its slides (on by default).
+export async function readCarouselVideo(db: SupabaseClient, brandId: string): Promise<boolean> {
+  return parseCarouselVideo(await latest(db, brandId));
 }

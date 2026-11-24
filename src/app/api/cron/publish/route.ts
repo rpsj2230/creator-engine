@@ -3,7 +3,7 @@ import { cronAuthorized } from "@/lib/cron-auth";
 import { recordHeartbeat } from "@/lib/heartbeat";
 import { adminConfigured, createAdminClient } from "@/lib/supabase/admin";
 import { checkConnections } from "@/lib/social/health";
-import { processPublishQueue } from "@/lib/social/publish";
+import { datePublishedPosts, processPublishQueue } from "@/lib/social/publish";
 
 export const maxDuration = 300;
 
@@ -23,5 +23,11 @@ export async function GET(request: NextRequest) {
     // The check is a courtesy; publishing goes on without it.
   }
   const results = await processPublishQueue(3);
-  return NextResponse.json({ ran_at: new Date().toISOString(), ...results, connections });
+  let dated = 0;
+  try {
+    dated = await datePublishedPosts(admin);
+  } catch {
+    // Dating old posts is tidying; it never stops publishing.
+  }
+  return NextResponse.json({ ran_at: new Date().toISOString(), ...results, dated, connections });
 }

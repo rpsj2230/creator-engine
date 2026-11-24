@@ -84,7 +84,9 @@ export async function createLibraryPost(client: SupabaseClient, opts: { brandId:
       issues: [],
       blocking: false,
     });
-    if (post.format === "short_video") {
+    // A short video is voiced; so is a carousel, whose video is made from its
+    // slides and goes to YouTube and beside the slides on the other channels.
+    if (post.format === "short_video" || post.format === "carousel") {
       try {
         const { generateVoiceover } = await import("@/lib/media/voiceover");
         await generateVoiceover(contentId, userId);

@@ -1,7 +1,7 @@
 import "server-only";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { uploadGenerated } from "@/lib/storage";
-import { planScenes, spokenScript, totalSeconds } from "./scenes";
+import { spokenScript, totalSeconds, voiceScenes } from "./scenes";
 import { buildSsml, voiceFor } from "./ssml";
 import { engineLabel, onlineVoiceAvailable, synthesizeSpeech, type TtsEngine } from "./tts";
 import { queueWorkerVoice } from "./voice-queue";
@@ -15,7 +15,7 @@ export async function generateVoiceover(contentId: string, ownerId: string): Pro
   const admin = createAdminClient();
   const { data: item } = await admin
     .from("content_items")
-    .select("id, brand_id, script, language, status")
+    .select("id, brand_id, script, language, status, format")
     .eq("id", contentId)
     .single();
   if (!item) return { ok: false, error: "Content not found." };
@@ -55,7 +55,7 @@ export async function generateVoiceover(contentId: string, ownerId: string): Pro
     return { ok: true, seconds: 0, queued: true };
   }
 
-  const scenes = planScenes(spoken);
+  const scenes = voiceScenes(item.format, item.script);
   const seconds = totalSeconds(scenes);
   let assetId: string;
   try {

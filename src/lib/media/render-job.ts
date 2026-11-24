@@ -14,6 +14,9 @@ export type RenderJobScene = {
   seconds: number;
   mediaAssetId: string | null;
   mediaKind: "image" | "video" | null;
+  // "contain" shows the whole picture (a slide with words on it), on the
+  // brand's background; the default fills the frame.
+  fit?: "cover" | "contain";
 };
 
 export type RenderOutputTarget = {
@@ -37,6 +40,9 @@ export type VoiceJob = {
   // so a worker and server on different versions agree.
   // `cloneAssetId` is the owner's recording, when their own voice was chosen.
   voice?: { spec: string; lang: string; speed: number; cloneAssetId?: string | null };
+  // The parts read one by one, so each scene's length is known (a carousel
+  // is read slide by slide). Without it the worker splits the script itself.
+  parts?: string[];
   output: RenderOutputTarget;
 };
 

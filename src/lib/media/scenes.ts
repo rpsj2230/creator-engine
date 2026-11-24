@@ -91,6 +91,37 @@ export function planScenes(script: string): Scene[] {
   return scenes.map((s, index) => ({ ...s, index }));
 }
 
+// The text of each carousel slide: split at "---" lines, or at blank lines
+// when the writer used none. The slide images, the voiceover and the video
+// all use this one split, so slide 3 is always read while slide 3 is shown.
+export function carouselChunks(script: string): string[] {
+  const separated = /^\s*-{3,}\s*$/m.test(script);
+  return (separated ? script.split(/^\s*-{3,}\s*$/m) : script.split(/\n{2,}/)).map((chunk) => chunk.trim()).filter(Boolean);
+}
+
+// A carousel's video shows its slides one by one: one scene per slide, read
+// aloud, with no caption (the slide carries its own words). Each slide stays
+// on screen at least a few seconds so it can be read.
+const MIN_SLIDE_SECONDS = 3;
+export function carouselScenes(script: string): Scene[] {
+  return carouselChunks(script).map((chunk, index) => {
+    // Each line is closed with a full stop, so a heading is read as one.
+    const narration = spokenScript(`${chunk}\n---\n`).trim() || chunk;
+    return { index, narration, caption: "", seconds: Math.max(MIN_SLIDE_SECONDS, estimateSeconds(narration)) };
+  });
+}
+
+// The scenes a post is voiced and built in: a carousel slide by slide, any
+// other post sentence by sentence.
+export function voiceScenes(format: string | null | undefined, script: string): Scene[] {
+  const kind = String(format ?? "").trim().toLowerCase().replace(/[\s-]+/g, "_");
+  if (kind === "carousel") {
+    const slides = carouselScenes(script);
+    if (slides.length > 0) return slides;
+  }
+  return planScenes(spokenScript(script));
+}
+
 // A short breath after the last word before the video ends.
 export const VOICE_TAIL_SECONDS = 0.8;
 

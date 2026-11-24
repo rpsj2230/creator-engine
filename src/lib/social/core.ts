@@ -61,6 +61,29 @@ export function postLink(platform: string, externalPostId: string | null | undef
   return null;
 }
 
+// A channel that takes a carousel and its video gets them as two posts. Once
+// the carousel is out, its id is kept with this mark, so a retry after the
+// video failed never posts the carousel twice. When both are out, the two ids
+// are kept space-separated and the two addresses one per line (carousel first).
+export const SLIDES_SENT = "slides:";
+export const slidesSentId = (externalPostId: string | null | undefined): string | null => {
+  const id = (externalPostId ?? "").trim();
+  return id.startsWith(SLIDES_SENT) && id.length > SLIDES_SENT.length ? id.slice(SLIDES_SENT.length) : null;
+};
+
+// The public links of a published job, labelled when there are two.
+export function postLinks(platform: string, externalPostId: string | null | undefined, postUrl: string | null | undefined, accountId?: string | null): { label: string; url: string }[] {
+  const ids = (externalPostId ?? "").replace(SLIDES_SENT, "").trim().split(/\s+/).filter(Boolean);
+  const urls = (postUrl ?? "").split(/\n+/).map((u) => u.trim());
+  const count = Math.max(ids.length, urls.filter(Boolean).length);
+  const links: { label: string; url: string }[] = [];
+  for (let i = 0; i < count; i++) {
+    const url = urls[i] || postLink(platform, ids[i], accountId);
+    if (url) links.push({ label: count === 2 ? (i === 0 ? "Open the carousel" : "Open the video") : "Open the post", url });
+  }
+  return links;
+}
+
 export type PublishJobView = { platform: string; status: string; error?: string | null; scheduled_at?: string | null; post_url?: string | null; external_post_id?: string | null; published_at?: string | null; updated_at?: string | null };
 
 const labelOf = (platform: string): string => (isSocialPlatform(platform) ? PLATFORM_LABEL[platform] : platform);

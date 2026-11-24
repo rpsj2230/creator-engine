@@ -12,6 +12,7 @@
   --ring: #3b82f6;
   --warn: #b45309;
   --danger: #dc2626;
+  --ok: #15803d;
 }
 
 @media (prefers-color-scheme: dark) {
@@ -27,6 +28,7 @@
     --ring: #60a5fa;
     --warn: #fbbf24;
     --danger: #f87171;
+    --ok: #4ade80;
   }
 }
 
@@ -42,6 +44,7 @@
   --color-ring: var(--ring);
   --color-warn: var(--warn);
   --color-danger: var(--danger);
+  --color-ok: var(--ok);
 }
 
 body {

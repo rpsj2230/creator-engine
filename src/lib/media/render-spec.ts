@@ -10,6 +10,10 @@ export type RenderScene = {
   // A source clip or image for this scene; null means a plain branded background.
   mediaUrl: string | null;
   mediaKind: "image" | "video" | null;
+  // "contain" shows the whole picture (a carousel slide, whose words must not
+  // be cut off) over a blurred, enlarged copy of itself; the default fills
+  // the frame and crops what does not fit.
+  fit?: "cover" | "contain";
 };
 
 export type RenderSpec = {

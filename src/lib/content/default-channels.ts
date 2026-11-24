@@ -27,21 +27,51 @@ export const CHANNEL_FORMATS: Record<SocialPlatform, { video: boolean; maxImages
   linkedin: { video: true, maxImages: 20, says: "videos; one image, or one post of 2 to 20 images" },
 };
 
-// Which channels can take this post as it is: a post of slide images cannot
-// go to YouTube without a video, and Instagram takes at most ten images.
-export function channelsThatTake(platforms: SocialPlatform[], post: { hasVideo: boolean; slideCount: number; asSlides: boolean }): { ok: SocialPlatform[]; skipped: { platform: SocialPlatform; reason: string }[] } {
+// Whether a carousel's own video also goes out beside its slides on the
+// channels that take both (Instagram, Facebook, LinkedIn). On unless the
+// owner turned it off in Settings; it is saved with the default channels.
+export function parseCarouselVideo(raw: unknown): boolean {
+  return (raw as { carouselVideo?: unknown } | null)?.carouselVideo !== false;
+}
+
+export type PostShape = {
+  // The post has a finished video, or one is being made.
+  hasVideo: boolean;
+  slideCount: number;
+  // The post is published as its slide images (a carousel or image post).
+  asSlides: boolean;
+  // A carousel whose video is also posted beside its slides.
+  alsoVideo?: boolean;
+};
+
+// What one channel is sent: the slide images, the video, or both as two posts.
+// YouTube takes only the video. A channel that cannot take that many images
+// gets the video instead, when there is one.
+export function partsFor(platform: SocialPlatform, post: PostShape): { slides: boolean; video: boolean } {
+  const takes = CHANNEL_FORMATS[platform];
+  const slides = post.asSlides && post.slideCount > 0 && post.slideCount <= takes.maxImages;
+  const video = post.hasVideo && (!slides || Boolean(post.alsoVideo));
+  return { slides, video };
+}
+
+// Which channels can take this post as it is, and why the others cannot.
+export function channelsThatTake(platforms: SocialPlatform[], post: PostShape): { ok: SocialPlatform[]; skipped: { platform: SocialPlatform; reason: string }[] } {
   const ok: SocialPlatform[] = [];
   const skipped: { platform: SocialPlatform; reason: string }[] = [];
   for (const platform of platforms) {
-    const takes = CHANNEL_FORMATS[platform];
-    const usesSlides = post.asSlides && platform !== "youtube";
-    if (!usesSlides && !post.hasVideo) {
-      skipped.push({ platform, reason: platform === "youtube" ? "YouTube takes videos only, and this post has no video" : "this post has no video yet" });
-    } else if (usesSlides && post.slideCount > takes.maxImages) {
-      skipped.push({ platform, reason: `it takes at most ${takes.maxImages} images and this post has ${post.slideCount}` });
-    } else {
+    const parts = partsFor(platform, post);
+    if (parts.slides || parts.video) {
       ok.push(platform);
+      continue;
     }
+    const max = CHANNEL_FORMATS[platform].maxImages;
+    const reason =
+      platform === "youtube"
+        ? "YouTube takes videos only, and this post has no video"
+        : post.asSlides && post.slideCount > max
+          ? `it takes at most ${max} images and this post has ${post.slideCount}`
+          : "this post has no video yet";
+    skipped.push({ platform, reason });
   }
   return { ok, skipped };
 }

@@ -4,12 +4,14 @@
 
 export type Cue = { index: number; start: number; end: number; text: string };
 
-export function cuesFromScenes(scenes: { caption: string; seconds: number }[]): Cue[] {
+// A scene with no caption (a carousel slide, which shows its own words) is
+// subtitled with what is said in it.
+export function cuesFromScenes(scenes: { caption: string; narration?: string; seconds: number }[]): Cue[] {
   const cues: Cue[] = [];
   let t = 0;
   for (const scene of scenes) {
     const dur = Math.max(1, Number(scene.seconds) || 1);
-    const text = (scene.caption ?? "").replace(/\s+/g, " ").trim();
+    const text = (scene.caption || scene.narration || "").replace(/\s+/g, " ").trim();
     if (text) cues.push({ index: cues.length + 1, start: t, end: t + dur, text });
     t += dur;
   }
@@ -27,6 +29,6 @@ export function buildSrt(cues: Cue[]): string {
   return cues.map((c) => `${c.index}\n${stamp(c.start)} --> ${stamp(c.end)}\n${c.text}`).join("\n\n") + "\n";
 }
 
-export function srtFromScenes(scenes: { caption: string; seconds: number }[]): string {
+export function srtFromScenes(scenes: { caption: string; narration?: string; seconds: number }[]): string {
   return buildSrt(cuesFromScenes(scenes));
 }
