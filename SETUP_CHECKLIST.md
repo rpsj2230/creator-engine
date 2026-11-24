@@ -29,9 +29,10 @@ what is written here.
 | Voice | Done; the built-in voice records on the worker with no account. A Hindi and Hinglish voice was added (B6) |
 | Editing your own footage | Done; cuts your talk down, or watches a silent video and narrates it (Part C) |
 | A real video and a real set of slides | Done; made on the live system by the start-to-end test |
-| AI images (Cloudflare) | Done; used in the test video |
+| AI images (Cloudflare) | Done; used in the test video. When the free daily allowance runs out, videos now wait for it instead of being built plain (B2) |
+| A Hindi video | Done; a silent sample was narrated in Hindi on the live system, with the feminine wording for your female voice |
 | AI writing | Works on one model; **add a second free provider** (Step 1 below) |
-| YouTube | Keys in place; **connect the channel** (Step 3 below) |
+| YouTube | Keys in place; Google blocked the sign-in: **publish the Google project, then connect** (Step 3 below) |
 | Facebook and Instagram, Azure voice, extra storage | Optional (Part B) |
 
 ---
@@ -55,19 +56,40 @@ free services are fast and need no card:
 
 ### Step 2 — Look at the two test posts (5 min)
 
-The start-to-end test made two real posts that wait for your approval:
+The start-to-end test made real posts that wait for your approval:
 
 - [ ] **Posts** → *Give your AI agent one job* (a video with the new
       word-by-word captions and the male voice).
 - [ ] **Posts** → *Five automations to set up this weekend* (a carousel of
       seven slide images).
+- [ ] **Posts** → *Brief your AI instead of asking it*: this is the video you
+      reported as having no pictures. It is waiting for the free picture
+      allowance and is rebuilt with pictures by itself after midnight UTC
+      (5:30 am in India). See B2.
+- [ ] **Posts** → the two posts made from the sample footage: one cut from a
+      raw take, one silent video narrated in Hindi with your female voice.
 
 Approve, edit or delete them. Nothing is published by the test.
 
-### Step 3 — Connect your YouTube channel (2 min)
+### Step 3 — Connect your YouTube channel (5 min)
 
-- [ ] **Channels** → **Connect YouTube** → sign in with the Google account
-      that owns the channel. The keys are already in place.
+Google blocked the sign-in with "Access blocked: … has not completed the
+Google verification process". The keys are right; the Google project is still
+in *Testing* and your Google account is not on its list of test users.
+
+- [ ] https://console.cloud.google.com → choose the project the keys came
+      from → menu → **APIs & Services → OAuth consent screen** (it opens
+      *Google Auth Platform*) → **Audience**.
+- [ ] Press **Publish app** and confirm, so the status reads *In production*.
+      Google's review is not needed for your own channel. (The other way: stay
+      in *Testing* and add your Gmail address under **Test users → Add
+      users**. That works at once, but Google then ends the connection every
+      7 days.)
+- [ ] In the app: **Channels** → **Connect YouTube** → sign in with the Google
+      account that owns the channel. On the screen *Google hasn't verified
+      this app* choose **Advanced → Go to creator-engine-beta.vercel.app
+      (unsafe) → Allow**. That warning is expected for a project of your own.
+- [ ] **System check** → the YouTube line turns to *Working*.
 
 ---
 
@@ -355,10 +377,17 @@ Your part: approve ideas and posts.
 
 ## Not yet proven on your live system
 
-- Publishing to YouTube (the channel is not connected yet) and to Facebook
-  and Instagram (not set up).
-- A Hindi video on the live system (tested during development only).
+- Publishing to YouTube (the channel is not connected yet: Step 3) and to
+  Facebook and Instagram (not set up).
+- The Hindi and Hinglish voice (Inaya) in a full post: it records on your
+  worker (System check → Voice engines), but your Hindi choice is the built-in
+  female voice, so no post has used it yet. To use it: Settings → Voice →
+  Hindi → *Hindi and Hinglish, female (Inaya)*.
+- Copying your own voice: it needs your Hugging Face token (B7).
+- A video picked up again after the picture allowance renews: the waiting
+  part was seen on the live system; the rebuild happens after midnight UTC.
 - A complete AI-written post saved to the evergreen bank: the writing and
   review steps now run on the live system, but with one slow model answering
   a full cycle has not yet finished inside the hosting time limit. Step 1
   above is what makes this dependable.
+- A long, large raw video of your own: the footage tests used small samples.

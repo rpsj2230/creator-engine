@@ -341,7 +341,7 @@ export async function runSystemCheck(admin: SupabaseClient, brand: Brand, opts: 
     youtube
       ? { id: "youtube", stage: "publishing", label: "YouTube", state: "ok", detail: `Connected${youtube.account_name ? ` to ${youtube.account_name}` : ""}. Approved, scheduled videos are uploaded at their time.`, href: "/publish" }
       : googleConfigured()
-        ? { id: "youtube", stage: "publishing", label: "YouTube", state: "attention", detail: "The Google keys are in place but no channel is connected.", fix: "Channels → Connect YouTube.", href: "/publish" }
+        ? { id: "youtube", stage: "publishing", label: "YouTube", state: "attention", detail: "The Google keys are in place but no channel is connected.", fix: "Channels → Connect YouTube. If Google answers “Access blocked: … has not completed the Google verification process”, open Google Cloud → Google Auth Platform → Audience and press “Publish app” (or add your Google account under Test users), then connect again.", href: "/publish" }
         : { id: "youtube", stage: "publishing", label: "YouTube", state: "off", detail: "Auto-publishing to YouTube is not set up. Until it is, download each post's kit from the post's page and upload it yourself.", fix: "Optional: setup checklist, Part B3.", href: "/publish" },
   );
   add(
