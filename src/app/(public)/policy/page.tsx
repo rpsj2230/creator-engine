@@ -72,7 +72,7 @@ export default async function PolicyPage() {
           what, with its timing and size.
         </p>
         <p>
-          <strong>Connections you choose to make.</strong> When you connect an outside account (YouTube, Facebook, Instagram, or a file
+          <strong>Connections you choose to make.</strong> When you connect an outside account (YouTube, Facebook, Instagram, LinkedIn, or a file
           store such as Google Drive or Box), the app stores the access tokens that account issues, and the name and ID of the channel,
           page or folder, so it can show what is connected and act for you there.
         </p>
@@ -143,11 +143,24 @@ export default async function PolicyPage() {
           token Meta issues and the Page&apos;s and account&apos;s name and ID, and uses them only to publish your approved posts there.
         </p>
         <p>
+          <strong>LinkedIn.</strong> If you connect your LinkedIn profile, the app asks LinkedIn for permission to sign you in (your
+          name and member ID) and to post on your behalf. It stores the access token LinkedIn issues and your name and member ID, and
+          uses them only to publish your approved posts on your own profile. It does not read your connections, messages, feed or
+          other posts.
+        </p>
+        <p>
           <strong>Google Drive, Box or another file store.</strong> If you connect one to hold the app&apos;s files, the app can reach
           only the files and folder it creates there (for Google Drive it asks for the <code>drive.file</code> permission, which covers
           files the app itself created and nothing else in your Drive). It stores your finished videos, voiceovers and uploads there.
         </p>
-        <p>Each of these connections can be removed in the app, which deletes its stored tokens.</p>
+        <p>
+          Each of these connections can be removed in the app, which deletes its stored tokens. How to end the app&apos;s access on each
+          service as well is on the page{" "}
+          <Link href="/data-deletion" className="text-accent underline-offset-2 hover:underline">
+            Deleting your data
+          </Link>
+          .
+        </p>
       </Part>
 
       <Part id="use" title="4. How the app uses information">
@@ -176,11 +189,11 @@ export default async function PolicyPage() {
               {[
                 ["Vercel", "Hosts the app.", "Web requests, with ordinary server logs."],
                 ["Supabase", "Database, file storage and sign-in.", "Everything stored in the app, including the encrypted vault that holds tokens and keys."],
-                ["GitHub Actions", "Runs the worker that records voiceovers and builds videos and slide images.", "The script, pictures, clips, music and logo of the post being built. It receives no tokens for your Google, Facebook or Instagram accounts."],
+                ["GitHub Actions", "Runs the worker that records voiceovers and builds videos and slide images.", "The script, pictures, clips, music and logo of the post being built. It receives no tokens for your Google, Facebook, Instagram or LinkedIn accounts."],
                 ["AI model providers the owner has switched on", "Write and review drafts, describe uploaded pictures.", "The brand's rules, research notes and draft text; a picture you uploaded when it is being described. Never anything from a connected Google account."],
                 ["Cloudflare Workers AI", "Draws scene pictures for videos.", "A plain description of a scene (for example “a person working at a laptop”). No personal information."],
                 ["Microsoft Azure Speech (only if the owner set it up)", "Reads a script aloud.", "The words of the script."],
-                ["YouTube, Facebook, Instagram", "Publish your posts, when you connected them.", "The video or images, title, description, hashtags and captions of a post you approved."],
+                ["YouTube, Facebook, Instagram, LinkedIn", "Publish your posts, when you connected them.", "The video or images, title, description, hashtags and captions of a post you approved."],
                 ["A file store you connected (optional)", "Holds the app's files.", "Your uploads and the finished files the app makes."],
               ].map(([service, part, receives]) => (
                 <tr key={service} className="border-b border-border last:border-b-0">
@@ -225,7 +238,7 @@ export default async function PolicyPage() {
             the law requires to be kept.
           </li>
         </ul>
-        <p>Content already published to YouTube, Facebook or Instagram stays on those services until you remove it there.</p>
+        <p>Content already published to YouTube, Facebook, Instagram or LinkedIn stays on those services until you remove it there.</p>
       </Part>
 
       <Part id="rights" title="9. Your choices">

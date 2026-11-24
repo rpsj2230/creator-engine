@@ -11,8 +11,13 @@ export function googleConfigured(): boolean {
 export function metaConfigured(): boolean {
   return Boolean(process.env.META_APP_ID && process.env.META_APP_SECRET);
 }
+export function linkedinConfigured(): boolean {
+  return Boolean(process.env.LINKEDIN_CLIENT_ID && process.env.LINKEDIN_CLIENT_SECRET);
+}
 export function platformConfigured(platform: SocialPlatform): boolean {
-  return platform === "youtube" ? googleConfigured() : metaConfigured();
+  if (platform === "youtube") return googleConfigured();
+  if (platform === "linkedin") return linkedinConfigured();
+  return metaConfigured();
 }
 
 const YT_SCOPES = [
@@ -30,8 +35,23 @@ const META_SCOPES = [
   "instagram_content_publish",
 ];
 
-// "youtube" authorizes Google; "meta" authorizes Facebook + Instagram together.
-export type OAuthKind = "youtube" | "meta";
+// LinkedIn: sign-in (openid, profile) to learn whose profile it is, and the
+// self-serve permission to post on that member's behalf.
+export const LINKEDIN_SCOPES = ["openid", "profile", "w_member_social"];
+
+// "youtube" authorizes Google; "meta" authorizes Facebook + Instagram
+// together; "linkedin" authorizes the member's own LinkedIn profile.
+export type OAuthKind = "youtube" | "meta" | "linkedin";
+export const OAUTH_KINDS: OAuthKind[] = ["youtube", "meta", "linkedin"];
+export const isOAuthKind = (value: string): value is OAuthKind => (OAUTH_KINDS as string[]).includes(value);
+export function kindConfigured(kind: OAuthKind): boolean {
+  if (kind === "youtube") return googleConfigured();
+  if (kind === "linkedin") return linkedinConfigured();
+  return metaConfigured();
+}
+// Where the owner is sent to sign in, in words.
+export const KIND_SITE: Record<OAuthKind, string> = { youtube: "Google", meta: "Facebook", linkedin: "LinkedIn" };
+export const KIND_KEYS: Record<OAuthKind, [string, string]> = { youtube: ["GOOGLE_CLIENT_ID", "GOOGLE_CLIENT_SECRET"], meta: ["META_APP_ID", "META_APP_SECRET"], linkedin: ["LINKEDIN_CLIENT_ID", "LINKEDIN_CLIENT_SECRET"] };
 
 export function buildAuthUrl(kind: OAuthKind, redirectUri: string, state: string): string {
   if (kind === "youtube") {
@@ -46,6 +66,16 @@ export function buildAuthUrl(kind: OAuthKind, redirectUri: string, state: string
       state,
     });
     return `https://accounts.google.com/o/oauth2/v2/auth?${p.toString()}`;
+  }
+  if (kind === "linkedin") {
+    const p = new URLSearchParams({
+      response_type: "code",
+      client_id: process.env.LINKEDIN_CLIENT_ID ?? "",
+      redirect_uri: redirectUri,
+      state,
+      scope: LINKEDIN_SCOPES.join(" "),
+    });
+    return `https://www.linkedin.com/oauth/v2/authorization?${p.toString()}`;
   }
   const p = new URLSearchParams({
     client_id: process.env.META_APP_ID ?? "",
@@ -102,6 +132,8 @@ export async function exchangeCode(kind: OAuthKind, code: string, redirectUri: s
     return [{ platform: "youtube", accountName, externalId, tokens }];
   }
 
+  if (kind === "linkedin") return [await exchangeLinkedIn(code, redirectUri)];
+
   // Meta: code -> short-lived token -> long-lived token -> page (+ its IG account).
   const short = await j(
     await fetch(
@@ -149,6 +181,38 @@ export async function exchangeCode(kind: OAuthKind, code: string, redirectUri: s
     });
   }
   return seeds;
+}
+
+// LinkedIn: code -> access token (60 days, no refresh for ordinary apps) ->
+// whose profile it is (the OpenID "sub", the member id in urn:li:person:{id}).
+async function exchangeLinkedIn(code: string, redirectUri: string, now = new Date()): Promise<ConnectionSeed> {
+  const d = await j(
+    await fetch("https://www.linkedin.com/oauth/v2/accessToken", {
+      method: "POST",
+      headers: { "Content-Type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams({
+        grant_type: "authorization_code",
+        code,
+        redirect_uri: redirectUri,
+        client_id: process.env.LINKEDIN_CLIENT_ID ?? "",
+        client_secret: process.env.LINKEDIN_CLIENT_SECRET ?? "",
+      }),
+    }),
+  );
+  const accessToken = String(d.access_token ?? "");
+  if (!accessToken) throw new Error("LinkedIn returned no access token.");
+  const seconds = Number(d.expires_in ?? 60 * 86_400);
+  const me = await j(await fetch("https://api.linkedin.com/v2/userinfo", { headers: { Authorization: `Bearer ${accessToken}` } }));
+  const memberId = typeof me.sub === "string" ? me.sub : "";
+  if (!memberId) throw new Error("LinkedIn did not say whose profile this is. In the LinkedIn app, add the product “Sign In with LinkedIn using OpenID Connect”, then connect again.");
+  const name = typeof me.name === "string" && me.name.trim() ? me.name.trim() : [me.given_name, me.family_name].filter((part) => typeof part === "string" && part).join(" ") || "LinkedIn profile";
+  return {
+    platform: "linkedin",
+    accountName: name,
+    externalId: memberId,
+    // The sign-in ends when the access token does: there is nothing to renew it with.
+    tokens: { accessToken, expiresAt: Math.floor(now.getTime() / 1000) + seconds, refreshExpiresAt: expiryFromGrant(seconds, now) },
+  };
 }
 
 // Refreshes a YouTube access token when it is near expiry. Meta long-lived

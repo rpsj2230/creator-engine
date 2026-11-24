@@ -23,7 +23,7 @@ export const FORMAT_LABEL: Record<string, string> = {
   text: "Text post",
 };
 
-export const PLATFORMS = ["YouTube", "Instagram", "Facebook", "WhatsApp"];
+export const PLATFORMS = ["YouTube", "Instagram", "Facebook", "LinkedIn", "WhatsApp"];
 
 // Dot colour per status for the calendar chips (readable on light and dark).
 export const STATUS_DOT: Record<string, string> = {

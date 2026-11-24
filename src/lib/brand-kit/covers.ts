@@ -1,11 +1,12 @@
 // Cover images for the brand's channels: a YouTube banner, a Facebook cover,
 // an X header, a LinkedIn banner, a profile picture, Instagram highlight
-// covers and the small logo Google shows on its sign-in screen. Each is drawn
+// covers, the small logo Google shows on its sign-in screen and the icon
+// Meta shows when Facebook and Instagram are connected. Each is drawn
 // from the Brand Kit (logo, colours, tagline, handle), so they match one
 // another, and each keeps its words inside the part of the image that every
 // device shows. Everything here is pure: sizes, safe areas, colours and words.
 
-export type CoverKey = "youtube" | "facebook" | "x" | "linkedin" | "profile" | "highlight" | "google";
+export type CoverKey = "youtube" | "facebook" | "x" | "linkedin" | "profile" | "highlight" | "google" | "meta";
 export type CoverLayout = "wide" | "mark" | "highlight";
 
 export type CoverSpec = {
@@ -99,6 +100,17 @@ export const COVERS: CoverSpec[] = [
     file: "google-app-logo.png",
     where: "Google Cloud → Google Auth Platform → Branding → App logo.",
     note: "120 by 120 pixels, as Google asks. Your logo on your brand's colour, so it is visible on Google's white screen.",
+  },
+  {
+    key: "meta",
+    label: "App icon for Meta (Facebook and Instagram)",
+    width: 1024,
+    height: 1024,
+    layout: "mark",
+    safe: { x: 64, y: 64, w: 896, h: 896 },
+    file: "meta-app-icon.png",
+    where: "developers.facebook.com → your app → App settings → Basic → App icon.",
+    note: "1024 by 1024 pixels. Meta shows it when you connect Facebook and Instagram, and needs it before the app can go live.",
   },
 ];
 

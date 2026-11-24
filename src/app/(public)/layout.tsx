@@ -33,6 +33,9 @@ export default async function PublicLayout({ children }: { children: React.React
           <Link href="/terms" className="text-accent">
             Terms of use
           </Link>
+          <Link href="/data-deletion" className="text-accent">
+            Deleting your data
+          </Link>
         </nav>
         <p className="mt-2">
           {appName} is run by {operator}.

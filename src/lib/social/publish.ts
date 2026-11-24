@@ -2,12 +2,13 @@ import "server-only";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { fetchAssetBytes, signedAssetUrl } from "@/lib/storage/fetch";
 import { srtFromScenes } from "@/lib/media/srt";
-import { parseTokens, socialCaption, youtubeSnippet, type SocialPlatform } from "./core";
+import { linkedinCommentary, parseTokens, PLATFORM_LABEL, postLink, socialCaption, tokenExpired, youtubeSnippet, type SocialPlatform } from "./core";
 import { markEnded } from "./health";
-import { RECONNECT_MESSAGE } from "./health-core";
+import { isEndedMessage, isMetaReconnectError, LINKEDIN_RECONNECT_MESSAGE, META_RECONNECT_MESSAGE } from "./health-core";
+import { publishLinkedInImages, publishLinkedInVideo } from "./linkedin";
 import { refreshIfNeeded } from "./oauth";
 import { uploadYouTubeCaption, uploadYouTubeVideo } from "./youtube";
-import { publishFacebookPhotos, publishFacebookVideo, publishInstagramImages, publishInstagramReel } from "./meta";
+import { instagramPermalink, publishFacebookPhotos, publishFacebookVideo, publishInstagramImages, publishInstagramReel } from "./meta";
 import { hasSlides } from "@/lib/media/slides-queue";
 import { parseIdentity, withBrandHashtags, withSignOff } from "@/lib/brand-kit/identity";
 
@@ -15,8 +16,24 @@ type Admin = ReturnType<typeof createAdminClient>;
 
 type JobRow = { id: string; brand_id: string; content_id: string; platform: SocialPlatform; attempts: number };
 
-// Publishes one post to one platform. Throws on failure with a readable message.
-async function publishOne(admin: Admin, job: JobRow): Promise<string> {
+// Publishes one post to one platform. Throws on failure with a readable
+// message. A sign-in the service no longer accepts is recorded, so the owner
+// is told once and the Channels page and the System check say so.
+type Published = { id: string; url: string | null };
+
+async function publishOne(admin: Admin, job: JobRow): Promise<Published> {
+  let connId: string | null = null;
+  try {
+    return await publishWith(admin, job, (id) => (connId = id));
+  } catch (error) {
+    let message = error instanceof Error ? error.message : "Publish failed";
+    if ((job.platform === "facebook" || job.platform === "instagram") && isMetaReconnectError(message)) message = META_RECONNECT_MESSAGE;
+    if (connId && isEndedMessage(message)) await markEnded(admin, { id: connId, brand_id: job.brand_id }, new Date(), job.platform);
+    throw message === (error instanceof Error ? error.message : "") ? error : new Error(message);
+  }
+}
+
+async function publishWith(admin: Admin, job: JobRow, noteConnection: (id: string) => void): Promise<Published> {
   const { data: item } = await admin
     .from("content_items")
     .select("id, title, caption, hashtags, status, format, video_asset_id, scene_plan, language")
@@ -28,7 +45,7 @@ async function publishOne(admin: Admin, job: JobRow): Promise<string> {
   // images; everything else, and YouTube always, as the video. (The slide
   // column arrives with migration 0025; before it there are simply none.)
   let slideIds: string[] = [];
-  if (hasSlides(item.format) && (job.platform === "instagram" || job.platform === "facebook")) {
+  if (hasSlides(item.format) && job.platform !== "youtube") {
     const { data: slideRow } = await admin.from("content_items").select("slide_asset_ids").eq("id", job.content_id).maybeSingle();
     slideIds = Array.isArray(slideRow?.slide_asset_ids) ? (slideRow.slide_asset_ids as string[]) : [];
   }
@@ -44,24 +61,26 @@ async function publishOne(admin: Admin, job: JobRow): Promise<string> {
     .eq("platform", job.platform)
     .maybeSingle();
   if (!conn || !conn.enabled) throw new Error(`No connected ${job.platform} account.`);
+  noteConnection(conn.id as string);
 
   const { data: secret } = await admin.rpc("get_social_secret", { p_conn: conn.id });
   let tokens = parseTokens((secret as string) ?? null);
   if (!tokens) throw new Error(`The ${job.platform} connection needs to be reconnected.`);
+  // A LinkedIn sign-in cannot be renewed by the app: once it has run out,
+  // the owner connects again.
+  if (job.platform === "linkedin" && tokenExpired(tokens)) throw new Error(LINKEDIN_RECONNECT_MESSAGE);
   // Refresh (YouTube) and persist if it changed.
-  let refreshed;
-  try {
-    refreshed = await refreshIfNeeded(job.platform, tokens);
-  } catch (error) {
-    // Google no longer accepts the sign-in: note it, so the owner is told once
-    // and the Channels page and the System check say so.
-    if (error instanceof Error && error.message === RECONNECT_MESSAGE) await markEnded(admin, { id: conn.id as string, brand_id: job.brand_id });
-    throw error;
-  }
+  const refreshed = await refreshIfNeeded(job.platform, tokens);
   if (refreshed.accessToken !== tokens.accessToken) {
     await admin.rpc("set_social_secret", { p_conn: conn.id, p_secret: JSON.stringify(refreshed) });
     tokens = refreshed;
   }
+
+  // The post's id, and its public address where one can be had, so the post
+  // page can link to it.
+  const account = (conn.external_id as string | null) ?? null;
+  const accessToken = tokens.accessToken;
+  const done = async (id: string): Promise<Published> => ({ id, url: job.platform === "instagram" ? await instagramPermalink(id, accessToken) : postLink(job.platform, id, account) });
 
   // The brand's own hashtags and sign-off are added to every post. (The
   // identity column arrives with migration 0028; before it nothing is added.)
@@ -86,10 +105,27 @@ async function publishOne(admin: Admin, job: JobRow): Promise<string> {
     } catch (error) {
       console.error(`youtube caption upload: ${error instanceof Error ? error.message : "failed"}`);
     }
-    return videoId;
+    return done(videoId);
   }
 
   if (!conn.external_id) throw new Error(`The ${job.platform} connection is missing its account id; reconnect it.`);
+
+  // LinkedIn takes the files themselves (from any storage), on the member's own profile.
+  if (job.platform === "linkedin") {
+    const commentary = linkedinCommentary(withSignOff(item.caption ?? "", identity), hashtags);
+    if (asSlides) {
+      const images: { bytes: ArrayBuffer; mime: string; altText: string }[] = [];
+      for (const [index, assetId] of slideIds.entries()) {
+        const image = await fetchAssetBytes(admin, assetId);
+        if (!image) throw new Error(`Could not read slide image ${index + 1}.`);
+        images.push({ bytes: image.bytes, mime: image.mime, altText: `${item.title} (${index + 1} of ${slideIds.length})` });
+      }
+      return done(await publishLinkedInImages({ token: tokens.accessToken, memberId: conn.external_id, images, commentary }));
+    }
+    const video = await fetchAssetBytes(admin, item.video_asset_id);
+    if (!video) throw new Error("Could not read the video file.");
+    return done(await publishLinkedInVideo({ token: tokens.accessToken, memberId: conn.external_id, bytes: video.bytes, title: item.title ?? "", commentary }));
+  }
 
   if (asSlides) {
     const urls: string[] = [];
@@ -98,9 +134,11 @@ async function publishOne(admin: Admin, job: JobRow): Promise<string> {
       if (!link) throw new Error("This platform needs the images on Supabase or S3-compatible storage (a public URL); Drive/Box are not supported here.");
       urls.push(link);
     }
-    return job.platform === "facebook"
-      ? publishFacebookPhotos({ pageId: conn.external_id, pageToken: tokens.accessToken, imageUrls: urls, caption })
-      : publishInstagramImages({ igUserId: conn.external_id, token: tokens.accessToken, imageUrls: urls, caption });
+    return done(
+      job.platform === "facebook"
+        ? await publishFacebookPhotos({ pageId: conn.external_id, pageToken: tokens.accessToken, imageUrls: urls, caption })
+        : await publishInstagramImages({ igUserId: conn.external_id, token: tokens.accessToken, imageUrls: urls, caption }),
+    );
   }
 
   // Facebook / Instagram pull the file from a public URL.
@@ -109,9 +147,19 @@ async function publishOne(admin: Admin, job: JobRow): Promise<string> {
   if (!conn.external_id) throw new Error(`The ${job.platform} connection is missing its account id; reconnect it.`);
 
   if (job.platform === "facebook") {
-    return publishFacebookVideo({ pageId: conn.external_id, pageToken: tokens.accessToken, videoUrl: url, caption });
+    return done(await publishFacebookVideo({ pageId: conn.external_id, pageToken: tokens.accessToken, videoUrl: url, caption }));
   }
-  return publishInstagramReel({ igUserId: conn.external_id, token: tokens.accessToken, videoUrl: url, caption });
+  return done(await publishInstagramReel({ igUserId: conn.external_id, token: tokens.accessToken, videoUrl: url, caption }));
+}
+
+// Once every channel a post was scheduled for has published it, the post
+// itself is marked published. While one is still waiting or has failed, it
+// stays approved, so the failed channel can be tried again.
+async function markPostPublished(admin: Admin, contentId: string): Promise<void> {
+  const { data: rows } = await admin.from("publish_jobs").select("status").eq("content_id", contentId);
+  const live = ((rows ?? []) as { status: string }[]).filter((row) => row.status !== "canceled");
+  if (live.length === 0 || live.some((row) => row.status !== "published")) return;
+  await admin.from("content_items").update({ status: "published" }).eq("id", contentId).eq("status", "approved");
 }
 
 // Drains due publish jobs. Each job is claimed, attempted, and marked
@@ -141,15 +189,21 @@ export async function processPublishQueue(limit = 3): Promise<{ attempted: numbe
     if (!claimed) continue;
 
     try {
-      const externalId = await publishOne(admin, job);
-      await admin.from("publish_jobs").update({ status: "published", external_post_id: externalId, error: null }).eq("id", job.id);
+      const result = await publishOne(admin, job);
+      // Where it went and when (the two columns arrive with migration 0029;
+      // before it, the id alone is kept).
+      const base = { status: "published", external_post_id: result.id, error: null };
+      const { error: fuller } = await admin.from("publish_jobs").update({ ...base, post_url: result.url, published_at: new Date().toISOString() }).eq("id", job.id);
+      if (fuller) await admin.from("publish_jobs").update(base).eq("id", job.id);
+      const label = PLATFORM_LABEL[job.platform] ?? job.platform;
       await admin.from("notifications").insert({
         brand_id: job.brand_id,
         type: "publish",
-        title: `Published to ${job.platform}`,
-        body: `Your post is live on ${job.platform}.`,
+        title: `Published to ${label}`,
+        body: `Your post is live on ${label}.${result.url ? ` ${result.url}` : ""}`,
         link: `/content/${job.content_id}`,
       });
+      await markPostPublished(admin, job.content_id);
       published++;
     } catch (error) {
       const message = error instanceof Error ? error.message : "Publish failed";
@@ -158,7 +212,7 @@ export async function processPublishQueue(limit = 3): Promise<{ attempted: numbe
         brand_id: job.brand_id,
         type: "publish",
         severity: "warning",
-        title: `Could not publish to ${job.platform}`,
+        title: `Could not publish to ${PLATFORM_LABEL[job.platform] ?? job.platform}`,
         body: message.slice(0, 300),
         link: `/content/${job.content_id}`,
       });

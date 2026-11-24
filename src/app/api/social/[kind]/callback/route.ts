@@ -5,15 +5,19 @@ import { getActiveBrand, getUser } from "@/lib/brand";
 import { createClient } from "@/lib/supabase/server";
 import { recordConnected } from "@/lib/social/health";
 import { formatWhen } from "@/lib/social/health-core";
-import { exchangeCode, type OAuthKind } from "@/lib/social/oauth";
+import { exchangeCode, isOAuthKind } from "@/lib/social/oauth";
+import { PLATFORM_LABEL } from "@/lib/social/core";
 import { adminConfigured, createAdminClient } from "@/lib/supabase/admin";
 
-// Completes OAuth: exchanges the code, then stores one (YouTube) or two (Meta:
-// Facebook + Instagram) connections with their tokens in Vault.
+// The database accepts LinkedIn connections once migration 0029 has run.
+const NEEDS_MIGRATION = "LinkedIn connections need a one-time database update: run supabase/migrations/0029_linkedin.sql in Supabase → SQL Editor, then connect again.";
+
+// Completes OAuth: exchanges the code, then stores one (YouTube, LinkedIn) or
+// two (Meta: Facebook + Instagram) connections with their tokens in Vault.
 export async function GET(request: NextRequest, { params }: { params: Promise<{ kind: string }> }) {
   const { kind } = await params;
   const fail = (message: string): never => redirect(`/publish?error=${encodeURIComponent(message)}`);
-  if (kind !== "youtube" && kind !== "meta") fail("Unknown connection.");
+  if (!isOAuthKind(kind)) return fail("Unknown connection.");
 
   const url = request.nextUrl;
   const code = url.searchParams.get("code");
@@ -38,7 +42,7 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
   const redirectUri = new URL(`/api/social/${kind}/callback`, url.origin).toString();
   let seeds;
   try {
-    seeds = await exchangeCode(kind as OAuthKind, code as string, redirectUri);
+    seeds = await exchangeCode(kind, code as string, redirectUri);
   } catch (error) {
     fail(`Could not connect: ${error instanceof Error ? error.message : "unknown error"}`);
   }
@@ -63,24 +67,30 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
         .insert({ brand_id: brand.id, platform: seed.platform, account_name: seed.accountName, external_id: seed.externalId, created_by: user.id })
         .select("id")
         .single();
+      if (error?.code === "23514" && seed.platform === "linkedin") fail(NEEDS_MIGRATION);
       if (error || !data) fail(error?.message ?? "Could not save the connection.");
       connId = data!.id;
     }
     const { error: secretError } = await supabase.rpc("set_social_secret", { p_conn: connId, p_secret: JSON.stringify(seed.tokens) });
     if (secretError) fail(secretError.message);
-    // When the sign-in was made, and when Google says it will end (it does for
-    // a Google project in "Testing"), so the owner can be told beforehand.
-    if (seed.platform === "youtube" && adminConfigured()) {
+    // When the sign-in was made, and when the service says it will end
+    // (Google does for a project in "Testing", LinkedIn always does), so the
+    // owner can be told beforehand and a withdrawn sign-in is noticed.
+    if (adminConfigured()) {
       try {
         await recordConnected(createAdminClient(), connId, brand.id, seed.tokens.refreshExpiresAt ?? null);
       } catch {
         // Only a note for reminders; the connection itself is saved.
       }
-      if (seed.tokens.refreshExpiresAt) ends = formatWhen(seed.tokens.refreshExpiresAt, brand.timezone);
     }
+    if (seed.tokens.refreshExpiresAt) ends = formatWhen(seed.tokens.refreshExpiresAt, brand.timezone);
   }
 
-  const names = seeds!.map((s) => s.platform).join(" + ");
-  const note = ends ? ` Your Google project is in “Testing”, so Google will end this sign-in on ${ends}. You will be reminded the day before; “Connect again” on this page starts a fresh 7 days.` : "";
+  const names = seeds!.map((s) => PLATFORM_LABEL[s.platform]).join(" + ");
+  const note = !ends
+    ? ""
+    : kind === "linkedin"
+      ? ` LinkedIn ends every sign-in 60 days after it is made; this one ends on ${ends}. You will be reminded the day before; “Connect again” on this page starts a fresh 60 days.`
+      : ` Your Google project is in “Testing”, so Google will end this sign-in on ${ends}. You will be reminded the day before; “Connect again” on this page starts a fresh 7 days.`;
   redirect(`/publish?notice=${encodeURIComponent(`Connected ${names}.${note}`)}`);
 }

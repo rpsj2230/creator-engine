@@ -12,6 +12,7 @@ import { canEdit, getActiveBrand } from "@/lib/brand";
 import { FORMAT_LABEL, PLATFORMS, STATUS_LABEL, STATUS_TONE, WRITTEN_BY_LABEL } from "@/lib/content/labels";
 import { RUBRIC, type RubricKey } from "@/lib/content/quality";
 import { createClient } from "@/lib/supabase/server";
+import { isSocialPlatform, PLATFORM_LABEL, postLink, publishedAt, publishSummary, type PublishJobView } from "@/lib/social/core";
 import { FOOTAGE_NOTE, WORKER_NOTES } from "@/lib/media/voice-note";
 import { isPictureInfo, isPicturesNote, missingPicturesLine, stockCredits } from "@/lib/media/pictures";
 
@@ -47,9 +48,14 @@ export default async function ContentItemPage({ params, searchParams }: { params
   const approvable = ["draft", "ready_for_approval", "needs_revision"].includes(item.status) && !item.quality_blocked && (item.quality_score === null || item.quality_score >= 85);
   const { data: job } = await supabase.from("generation_jobs").select("status, attempts, next_attempt_at, last_error").eq("content_id", id).maybeSingle();
   const publishReady = await tableReady(supabase, "publish_jobs");
-  const publishJobs = publishReady
-    ? ((await supabase.from("publish_jobs").select("platform, status, error, scheduled_at").eq("content_id", id)).data ?? [])
-    : [];
+  // Where the post goes and has gone. The address and time of a published
+  // post arrive with migration 0029; before it, the plainer list is read.
+  let publishJobs: PublishJobView[] = [];
+  if (publishReady) {
+    const full = await supabase.from("publish_jobs").select("platform, status, error, scheduled_at, external_post_id, post_url, published_at, updated_at").eq("content_id", id);
+    publishJobs = ((full.error ? (await supabase.from("publish_jobs").select("platform, status, error, scheduled_at, external_post_id, updated_at").eq("content_id", id)).data : full.data) ?? []) as PublishJobView[];
+  }
+  const publishedWhere = publishSummary(publishJobs);
   // Which music this video gets: the post's own choice, else the Brand Kit's.
   const { data: kitRow } = await supabase.from("brand_kits").select("*").eq("brand_id", brand.id).maybeSingle();
   const musicPerPost = "music_preset" in item; // the column arrives with migration 0024
@@ -117,7 +123,7 @@ export default async function ContentItemPage({ params, searchParams }: { params
           {publishReady && (
             <div className="mt-2 w-full border-t border-border pt-2">
               <div className="mb-1 flex flex-wrap items-center gap-2">
-                <span className="text-sm font-semibold">Auto-publish</span>
+                <span className="text-sm font-semibold">Channels</span>
                 {isOwner && item.status === "approved" && (
                   <form action={schedulePublish}>
                     <input type="hidden" name="id" value={id} />
@@ -133,22 +139,37 @@ export default async function ContentItemPage({ params, searchParams }: { params
                 <Link href="/publish" className="text-sm font-medium text-accent">Manage connections</Link>
               </div>
               {publishJobs.length === 0 ? (
-                <p className="hint">Auto-publishes to your connected accounts (YouTube/Facebook/Instagram) on the scheduled date. Connect accounts in Channels and set the post&apos;s platforms.</p>
+                <p className="hint">Auto-publishes to your connected accounts (YouTube, Facebook, Instagram, LinkedIn) on the scheduled date. Connect accounts in Channels and tick the post&apos;s platforms.</p>
               ) : (
-                <ul className="space-y-1 text-sm">
-                  {publishJobs.map((j) => (
-                    <li key={j.platform} className="flex items-center justify-between gap-2">
-                      <span className="capitalize">{j.platform}</span>
-                      <span className="hint">
-                        {j.status === "queued" && `scheduled ${new Date(j.scheduled_at).toLocaleString("en-SG", { dateStyle: "medium", timeStyle: "short" })}`}
-                        {j.status === "publishing" && "publishing…"}
-                        {j.status === "published" && "published ✓"}
-                        {j.status === "failed" && `failed: ${j.error ?? "unknown"}`}
-                        {j.status === "canceled" && "canceled"}
-                      </span>
-                    </li>
-                  ))}
-                </ul>
+                <>
+                  <p className={`mb-2 text-sm font-medium ${publishedWhere.tone === "all" ? "text-accent" : ""}`}>{publishedWhere.text}</p>
+                  <ul className="space-y-1.5 text-sm">
+                    {publishJobs.map((j) => {
+                      const when = (iso: string | null | undefined) => (iso ? new Date(iso).toLocaleString("en-IN", { dateStyle: "medium", timeStyle: "short", timeZone: brand.timezone ?? "Asia/Kolkata" }) : "");
+                      const link = j.status === "published" ? (j.post_url ?? postLink(j.platform, j.external_post_id)) : null;
+                      return (
+                        <li key={j.platform} className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border px-3 py-1.5">
+                          <span className="font-medium">{isSocialPlatform(j.platform) ? PLATFORM_LABEL[j.platform] : j.platform}</span>
+                          <span className={j.status === "failed" ? "text-danger" : j.status === "published" ? "text-accent" : "hint"}>
+                            {j.status === "queued" && `Scheduled for ${when(j.scheduled_at)}`}
+                            {j.status === "publishing" && "Publishing now…"}
+                            {j.status === "published" && `Published ✓ ${when(publishedAt(j))}`}
+                            {j.status === "failed" && `Failed: ${j.error ?? "unknown reason"}`}
+                            {j.status === "canceled" && "Canceled"}
+                            {link && (
+                              <a href={link} target="_blank" rel="noopener noreferrer" className="ml-2 font-medium text-accent underline-offset-2 hover:underline">
+                                Open the post ↗
+                              </a>
+                            )}
+                          </span>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                  {publishJobs.some((j) => j.status === "failed") && isOwner && item.status === "approved" && (
+                    <p className="hint mt-2">Press “Reschedule” to try the failed channel again; channels that already published the post are not sent it twice.</p>
+                  )}
+                </>
               )}
             </div>
           )}

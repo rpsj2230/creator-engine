@@ -34,7 +34,7 @@ what is written here.
 | AI writing | Works on one model; **add a second free provider** (Step 1 below) |
 | YouTube | Keys in place, and you are a test user: **connect the channel** (Step 3 below). In Testing the sign-in is renewed weekly; the app reminds you |
 | Public home page, privacy policy, terms | Done; needed only if you take the Google project out of Testing (B3) |
-| Facebook and Instagram, Azure voice, extra storage | Optional (Part B) |
+| Facebook and Instagram (no business needed, B4), LinkedIn (B8), Azure voice, extra storage | Optional (Part B) |
 
 ---
 
@@ -213,24 +213,49 @@ upload on YouTube to confirm.
 
 ### B4 — Auto-publishing to Facebook and Instagram
 
-*Free. Your Instagram must be a Business or Creator account linked to a
-Facebook Page. Facebook can post to Pages only, not personal profiles.*
+*Free, about 20 minutes. No registered business is needed.* Meta's
+**Business verification** and **App Review** are needed only when people other
+than you use the app. You are its admin and it posts only to your own Page and
+Instagram account, so neither applies: on the **Requirements** screen of
+Meta's app creation, press **Next**.
 
-- [ ] https://developers.facebook.com → **My Apps → Create App** → type
-      *Business*.
-- [ ] Add the product **Facebook Login** → **Settings** → **Valid OAuth Redirect
-      URIs:** `https://creator-engine-beta.vercel.app/api/social/meta/callback`.
-- [ ] **App settings → Basic** → copy the **App ID** and **App secret**.
+- [ ] Facebook posts to a **Page**, not a personal profile. If you have none,
+      create one free (Facebook → Pages → Create new Page). Your Instagram
+      must be a professional account, **Creator** or Business, both free
+      (Instagram → Settings → Account type and tools), linked to that Page.
+- [ ] https://developers.facebook.com → **My Apps → Create app**.
+      *App details*: a name and your email. *Use cases*: **Manage everything
+      on your Page** and **Manage messaging & content on Instagram**.
+      *Business*: **I don't want to connect a business portfolio yet**.
+      *Requirements*: **Next**. *Overview*: **Go to dashboard**.
+- [ ] **Use cases → Manage everything on your Page → Customise** → add
+      `pages_manage_posts` and `pages_read_engagement`. **Use cases → Manage
+      messaging & content on Instagram → API setup with Facebook login** → add
+      `instagram_basic` and `instagram_content_publish`. A permission the app
+      asks for that is not added here makes Facebook show "Invalid Scopes".
+- [ ] **Facebook Login for Business → Settings → Valid OAuth Redirect URIs:**
+      `https://creator-engine-beta.vercel.app/api/social/meta/callback`.
+- [ ] **App settings → Basic**: App icon (Brand Kit → Channel covers →
+      *App icon for Meta*, 1024 × 1024); Privacy Policy URL
+      `https://creator-engine-beta.vercel.app/policy`; Terms of Service URL
+      `https://creator-engine-beta.vercel.app/terms`; User data deletion →
+      instructions URL `https://creator-engine-beta.vercel.app/data-deletion`;
+      a category; your contact email. Copy the **App ID** and **App secret**.
 - [ ] **Where it goes:** Vercel → add `META_APP_ID` and `META_APP_SECRET` →
       **Redeploy**.
-- [ ] The app → **Channels** → **Connect Facebook + Instagram**.
-- [ ] For posts to be visible to everyone, switch the Meta app to **Live**. If
-      Meta then asks for it, request the permissions `pages_manage_posts` and
-      `instagram_content_publish` under **App Review**.
+- [ ] **Publish → Go live.** While the app is in Development mode, Meta shows
+      the posts it makes only to people with a role on the app (you); after
+      Go live everyone sees them. Meta's guide says an app used only by people
+      with a role on it needs no review.
+- [ ] The app → **Channels** → **Connect Facebook + Instagram** → choose your
+      Page on Facebook's screen.
 
 What is published: a short video goes out as a video or Reel; a carousel or
 image post goes out as its slide images (Instagram takes up to 10 per carousel).
-X (Twitter) is not offered, because posting there needs a paid plan.
+Facebook's access does not run out on its own. If you remove the app in
+Facebook's settings or change your password, Channels and the System check say
+so, and **Connect again** restores it. X (Twitter) is not offered, because
+posting there needs a paid plan.
 
 ### B5 — More storage
 
@@ -326,6 +351,50 @@ permission to use.
 Until all the steps are done, posts are recorded with the built-in voice, so
 nothing stops working. This part could not be tested without your token.
 Hindi posts keep their Hindi voice: the second engine speaks English only.
+
+### B8 — Auto-publishing to LinkedIn
+
+*Free, about 10 minutes. No business is needed.* Posts go to your **own
+LinkedIn profile**: videos as video posts, carousels as one post of their
+slide images (2 to 20). LinkedIn's "Share on LinkedIn" permission is open to
+every developer without review. A LinkedIn **Company Page** is not offered:
+LinkedIn opens posting to Pages only to registered organisations, after a
+review, with a business email address.
+
+- [ ] **Database, once:** Supabase → SQL Editor → paste and run
+      `supabase/migrations/0029_linkedin.sql`. (It also lets each post keep the
+      address of the live post on every channel.)
+- [ ] https://www.linkedin.com/developers → **Create app**: a name, your logo
+      (Brand Kit → Channel covers → Profile picture), the privacy policy
+      address `https://creator-engine-beta.vercel.app/policy`. If the form asks
+      for a LinkedIn Page, choose yours, or create a free one from its link.
+- [ ] The app → **Products** → request **Share on LinkedIn** and **Sign In with
+      LinkedIn using OpenID Connect**.
+- [ ] **Auth → Authorized redirect URLs for your app** → add
+      `https://creator-engine-beta.vercel.app/api/social/linkedin/callback`.
+- [ ] **Auth** → copy the **Client ID** and **Primary Client Secret** →
+      Vercel → add `LINKEDIN_CLIENT_ID` and `LINKEDIN_CLIENT_SECRET` →
+      **Redeploy**.
+- [ ] The app → **Channels** → **Connect LinkedIn**.
+- [ ] On each post you want there, tick **LinkedIn** under Platforms, then
+      **Schedule to publish**.
+
+LinkedIn ends every sign-in 60 days after it is made and gives ordinary apps
+no way to renew it. Channels shows the date, you are reminded the day before,
+and **Connect again** starts a fresh 60 days.
+
+### Where a post went
+
+Each post's page has a **Channels** box: one line per channel with
+*Scheduled for …*, *Published ✓* with the time, or *Failed* with the reason,
+and **Open the post ↗** to see it live. The line above them says, for
+example, "Published on 3 of 4 channels: YouTube, Instagram, LinkedIn". The
+**Posts** list shows the same as a badge ("On 3 of 4"). When every channel
+has published it, the post itself turns **Published**. If one channel failed,
+**Reschedule** tries only that one again: a channel that already has the post
+is never sent it twice. The address of the live post is kept once
+`0029_linkedin.sql` has been run; before that, links are shown for YouTube,
+Facebook and LinkedIn but not for Instagram.
 
 ---
 

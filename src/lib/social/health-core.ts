@@ -1,10 +1,13 @@
-// Whether a connected YouTube channel can still be used, and for how long.
+// Whether a connected channel can still be used, and for how long.
 //
 // While a Google project is in "Testing", Google ends every sign-in 7 days
-// after it was made: the app then cannot publish until the owner connects
-// again. Google says so when the sign-in is made (the token it issues carries
-// its own end date), so the app can show the date and warn the day before,
-// instead of the owner finding out from a post that did not go out. Pure.
+// after it was made; LinkedIn ends every sign-in 60 days after it was made.
+// Both say so when the sign-in is made, so the app can show the date and warn
+// the day before, instead of the owner finding out from a post that did not
+// go out. Facebook's Page access has no end date, but the owner (or Meta) can
+// withdraw it at any time; the app notices that and says so. Pure.
+
+import type { SocialPlatform } from "./core";
 
 export type ConnectionHealth = {
   state: "ok" | "ended";
@@ -42,6 +45,27 @@ export const isReconnectError = (message: string): boolean => /invalid_grant|exp
 export const RECONNECT_MESSAGE =
   "Google has ended the YouTube sign-in, so nothing can be uploaded until it is connected again. While a Google project is in “Testing”, Google ends every sign-in 7 days after it is made. Open Channels and press “Connect again”.";
 
+export const LINKEDIN_RECONNECT_MESSAGE =
+  "LinkedIn has ended the sign-in, so nothing can be posted to LinkedIn until it is connected again. LinkedIn ends every sign-in 60 days after it is made. Open Channels and press “Connect again”.";
+
+export const META_RECONNECT_MESSAGE =
+  "Facebook has ended the app's access, so nothing can be posted to Facebook or Instagram until it is connected again. This happens when the app is removed in Facebook's settings, the Facebook password is changed, or Meta withdraws the access. Open Channels and press “Connect again”.";
+
+// What the owner is told when a channel's sign-in has ended.
+export function reconnectMessage(platform: SocialPlatform): string {
+  if (platform === "linkedin") return LINKEDIN_RECONNECT_MESSAGE;
+  if (platform === "facebook" || platform === "instagram") return META_RECONNECT_MESSAGE;
+  return RECONNECT_MESSAGE;
+}
+export const isEndedMessage = (message: string): boolean => message === RECONNECT_MESSAGE || message === LINKEDIN_RECONNECT_MESSAGE || message === META_RECONNECT_MESSAGE;
+
+// Meta's way of saying a token no longer works (its error code 190).
+export const isMetaReconnectError = (message: string): boolean =>
+  /error validating access token|has not authorized application|session has expired|session has been invalidated|access token has expired|"code"\s*:\s*190\b/i.test(message);
+
+// LinkedIn's: an HTTP 401, or one of its token errors.
+export const isLinkedInReconnectError = (status: number, message: string): boolean => status === 401 || /invalid_token|expired_token|EXPIRED_ACCESS_TOKEN|REVOKED_ACCESS_TOKEN|INVALID_ACCESS_TOKEN/i.test(message);
+
 const hoursUntil = (iso: string, now: Date): number => (Date.parse(iso) - now.getTime()) / 3_600_000;
 
 export function hasEnded(health: ConnectionHealth, now: Date): boolean {
@@ -75,8 +99,22 @@ const inWords = (hours: number): string => (hours < 1 ? "in less than an hour" :
 // What to tell the owner about a connected channel: nothing to do, the end is
 // coming, or it has ended.
 export type ConnectionNotice = { tone: "ok" | "soon" | "ended"; text: string };
-export function connectionNotice(health: ConnectionHealth | null, now: Date, timeZone?: string | null): ConnectionNotice {
+export function connectionNotice(health: ConnectionHealth | null, now: Date, timeZone?: string | null, platform: SocialPlatform = "youtube"): ConnectionNotice {
   if (!health) return { tone: "ok", text: "" };
+  if (platform === "facebook" || platform === "instagram") {
+    return health.state === "ended"
+      ? { tone: "ended", text: "Facebook has ended the app's access, so nothing can be posted to Facebook or Instagram until you connect again. This happens when the app is removed in Facebook's settings, the Facebook password is changed, or Meta withdraws the access." }
+      : { tone: "ok", text: "" };
+  }
+  if (platform === "linkedin") {
+    if (hasEnded(health, now)) return { tone: "ended", text: "LinkedIn has ended this sign-in, so nothing can be posted to LinkedIn until you connect again. LinkedIn ends every sign-in 60 days after it is made." };
+    if (!health.refreshExpiresAt) return { tone: "ok", text: "" };
+    const hours = hoursUntil(health.refreshExpiresAt, now);
+    const when = `${formatWhen(health.refreshExpiresAt, timeZone)} (${inWords(hours)})`;
+    return hours <= WARN_HOURS_BEFORE
+      ? { tone: "soon", text: `LinkedIn will end this sign-in on ${when}. Connect again now to start a fresh 60 days.` }
+      : { tone: "ok", text: `LinkedIn ends every sign-in 60 days after it is made; this one ends on ${when}. You are told the day before; connecting again starts a fresh 60 days.` };
+  }
   if (hasEnded(health, now)) {
     return { tone: "ended", text: "Google has ended this sign-in, so nothing can be uploaded until you connect again. While your Google project is in “Testing”, Google ends every sign-in 7 days after it is made." };
   }

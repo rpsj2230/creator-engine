@@ -10,7 +10,7 @@ import { adminConfigured, createAdminClient } from "@/lib/supabase/admin";
 import { canEdit, getActiveBrand, getUser } from "@/lib/brand";
 import { planMonth, type PlannerIdea } from "@/lib/content/planner";
 import { enqueue } from "@/lib/content/queue";
-import { normalizePlatform, type SocialPlatform } from "@/lib/social/core";
+import { normalizePlatform, PLATFORM_LABEL, type SocialPlatform } from "@/lib/social/core";
 import type { Pillar } from "@/lib/types";
 
 // The brand's posting schedule. The column arrives with migration 0027; before
@@ -349,7 +349,13 @@ export async function schedulePublish(formData: FormData) {
         .filter((p): p is SocialPlatform => p !== null && connected.has(p)),
     ),
   ];
-  if (wanted.length === 0) go(path, "error", "No matching connected account. Connect YouTube/Facebook/Instagram in Channels and set the post's platforms.");
+  if (wanted.length === 0) go(path, "error", "No matching connected account. Connect YouTube, Facebook, Instagram or LinkedIn in Channels and tick the post's platforms.");
+  // A channel that has already published the post is never sent it twice:
+  // rescheduling after one channel failed retries only the ones still owed.
+  const { data: already } = await supabase.from("publish_jobs").select("platform").eq("content_id", id).eq("status", "published");
+  const done = new Set((already ?? []).map((row) => row.platform as string));
+  const owed = wanted.filter((platform) => !done.has(platform));
+  if (owed.length === 0) go(path, "notice", `Already published on ${wanted.map((p) => PLATFORM_LABEL[p]).join(", ")}. Nothing more to send.`);
 
   // The moment is taken from the brand's posting schedule: the audience's own
   // time zone and the best free slot on that day. A date already past, or no
@@ -366,11 +372,15 @@ export async function schedulePublish(formData: FormData) {
       whenLabel = `${formatInZone(slot.at, schedule.timezone)} (${zoneLabel(schedule.timezone, slot.at)})`;
     }
   }
-  const rows = wanted.map((platform) => ({ brand_id: brand.id, content_id: id, platform, scheduled_at: when, status: "queued", error: null, external_post_id: null }));
+  const rows = owed.map((platform) => ({ brand_id: brand.id, content_id: id, platform, scheduled_at: when, status: "queued", error: null, external_post_id: null }));
   const { error } = await supabase.from("publish_jobs").upsert(rows, { onConflict: "content_id,platform" });
-  if (error) go(path, "error", error.message);
+  if (error) {
+    if (error.code === "23514" && owed.includes("linkedin")) go(path, "error", "LinkedIn needs a one-time database update: run supabase/migrations/0029_linkedin.sql in Supabase → SQL Editor, then schedule again.");
+    go(path, "error", error.message);
+  }
   revalidatePath(path);
-  go(path, "notice", `Scheduled to publish on ${wanted.join(", ")}: ${whenLabel}.`);
+  const skipped = done.size > 0 ? ` Already published on ${[...done].map((p) => (p in PLATFORM_LABEL ? PLATFORM_LABEL[p as SocialPlatform] : p)).join(", ")}, so not sent again.` : "";
+  go(path, "notice", `Scheduled to publish on ${owed.map((p) => PLATFORM_LABEL[p]).join(", ")}: ${whenLabel}.${skipped}`);
 }
 
 // Cancels any queued or failed publish jobs for the post.

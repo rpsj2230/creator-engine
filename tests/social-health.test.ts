@@ -1,5 +1,9 @@
-import { describe, expect, it } from "vitest";
-import { connectionNotice, expiryFromGrant, hasEnded, isReconnectError, newHealth, parseHealth, RECONNECT_MESSAGE, REMOVE_ENDED_AFTER_DAYS, shouldRemove, shouldWarn, WARN_HOURS_BEFORE } from "@/lib/social/health-core";
+import { afterEach, describe, expect, it, vi } from "vitest";
+
+vi.mock("server-only", () => ({}));
+
+import { connectionNotice, expiryFromGrant, hasEnded, isEndedMessage, isLinkedInReconnectError, isMetaReconnectError, isReconnectError, LINKEDIN_RECONNECT_MESSAGE, META_RECONNECT_MESSAGE, newHealth, parseHealth, reconnectMessage, RECONNECT_MESSAGE, REMOVE_ENDED_AFTER_DAYS, shouldRemove, shouldWarn, WARN_HOURS_BEFORE } from "@/lib/social/health-core";
+import { metaAccessState } from "@/lib/social/meta";
 
 const connected = new Date("2026-11-24T12:00:00Z");
 const ends = "2026-12-01T12:00:00.000Z";
@@ -64,5 +68,68 @@ describe("a YouTube sign-in while the Google project is in Testing", () => {
     expect(parseHealth(null)).toBeNull();
     expect(parseHealth({ state: "ok" })).toBeNull();
     expect(parseHealth({ state: "weird", connectedAt: "2026-11-24T12:00:00Z", refreshExpiresAt: "nonsense", warned: "yes" })).toEqual({ state: "ok", connectedAt: "2026-11-24T12:00:00Z", refreshExpiresAt: null, endedAt: null, warned: false });
+  });
+});
+
+afterEach(() => vi.unstubAllGlobals());
+
+describe("a LinkedIn sign-in", () => {
+  const sixtyDays = expiryFromGrant(60 * 86_400, connected)!;
+
+  it("shows its 60-day end, warns the day before, and ends", () => {
+    const health = newHealth(connected, sixtyDays);
+    const now = connectionNotice(health, at("2026-12-01T12:00:00Z"), "Asia/Kolkata", "linkedin");
+    expect(now.tone).toBe("ok");
+    expect(now.text).toContain("LinkedIn ends every sign-in 60 days after it is made");
+    expect(connectionNotice(health, at("2027-01-22T12:00:00Z"), null, "linkedin").tone).toBe("soon");
+    expect(shouldWarn(health, at("2027-01-22T12:00:00Z"))).toBe(true);
+    expect(connectionNotice(health, at("2027-01-24T12:00:00Z"), null, "linkedin")).toEqual({ tone: "ended", text: expect.stringContaining("LinkedIn has ended this sign-in") });
+  });
+
+  it("is told apart from other refusals", () => {
+    expect(isLinkedInReconnectError(401, "")).toBe(true);
+    expect(isLinkedInReconnectError(400, '{"code":"REVOKED_ACCESS_TOKEN"}')).toBe(true);
+    expect(isLinkedInReconnectError(429, "Too many requests")).toBe(false);
+    expect(isLinkedInReconnectError(500, "")).toBe(false);
+  });
+});
+
+describe("a Facebook and Instagram connection", () => {
+  it("has no end date, so says nothing until Meta withdraws it", () => {
+    const health = newHealth(connected, null);
+    expect(connectionNotice(health, at("2027-06-01T00:00:00Z"), null, "facebook")).toEqual({ tone: "ok", text: "" });
+    const ended = { ...health, state: "ended" as const, endedAt: "2026-12-01T00:00:00Z" };
+    expect(connectionNotice(ended, at("2026-12-01T01:00:00Z"), null, "instagram").tone).toBe("ended");
+    expect(shouldRemove(ended, at("2026-12-23T00:00:00Z"))).toBe(true);
+  });
+
+  it("recognises Meta's words for a token that no longer works", () => {
+    expect(isMetaReconnectError("Error validating access token: The user has not authorized application 123.")).toBe(true);
+    expect(isMetaReconnectError('{"error":{"message":"x","type":"OAuthException","code":190}}')).toBe(true);
+    expect(isMetaReconnectError("Facebook publish failed: (#100) Invalid parameter")).toBe(false);
+  });
+
+  it("asks Meta whether the Page token still works", async () => {
+    const answer = (status: number, body: unknown) => vi.stubGlobal("fetch", async () => new Response(JSON.stringify(body), { status }));
+    answer(200, { id: "1" });
+    expect(await metaAccessState("T")).toBe("ok");
+    answer(400, { error: { message: "Error validating access token: Session has expired", type: "OAuthException", code: 190 } });
+    expect(await metaAccessState("T")).toBe("ended");
+    answer(500, { error: { message: "An unexpected error has occurred", code: 2 } });
+    expect(await metaAccessState("T")).toBe("unknown");
+  });
+});
+
+describe("the message for an ended sign-in", () => {
+  it("names the right service and says what to do", () => {
+    expect(reconnectMessage("youtube")).toBe(RECONNECT_MESSAGE);
+    expect(reconnectMessage("linkedin")).toBe(LINKEDIN_RECONNECT_MESSAGE);
+    expect(reconnectMessage("facebook")).toBe(META_RECONNECT_MESSAGE);
+    expect(reconnectMessage("instagram")).toBe(META_RECONNECT_MESSAGE);
+    for (const message of [RECONNECT_MESSAGE, LINKEDIN_RECONNECT_MESSAGE, META_RECONNECT_MESSAGE]) {
+      expect(message).toContain("Connect again");
+      expect(isEndedMessage(message)).toBe(true);
+    }
+    expect(isEndedMessage("Facebook publish failed: (#100) Invalid parameter")).toBe(false);
   });
 });

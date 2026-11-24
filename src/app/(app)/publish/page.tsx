@@ -3,7 +3,9 @@ import { headers } from "next/headers";
 import { Flash, type FlashParams } from "@/components/flash";
 import { getActiveBrand } from "@/lib/brand";
 import { createClient } from "@/lib/supabase/server";
-import { googleConfigured, metaConfigured } from "@/lib/social/oauth";
+import { googleConfigured, KIND_SITE, linkedinConfigured, metaConfigured } from "@/lib/social/oauth";
+import { PLATFORM_LABEL, isSocialPlatform } from "@/lib/social/core";
+import { linkedinAccepted } from "@/lib/migration-probe";
 import { disconnectSocial } from "@/app/publish-actions";
 import { tableReady } from "@/lib/guard";
 import { readHealth } from "@/lib/social/health";
@@ -13,9 +15,9 @@ import { adminConfigured, createAdminClient } from "@/lib/supabase/admin";
 export const metadata: Metadata = { title: "Channels" };
 
 type Channel = {
-  key: "youtube" | "meta";
+  key: "youtube" | "meta" | "linkedin";
   title: string;
-  platforms: ("youtube" | "facebook" | "instagram")[];
+  platforms: ("youtube" | "facebook" | "instagram" | "linkedin")[];
   posts: string;
   configured: boolean;
   connectLabel: string;
@@ -24,6 +26,8 @@ type Channel = {
   note?: string;
   // Optional steps for taking the Google project out of "Testing".
   leaving?: string[];
+  // A database update this channel needs before it can be connected.
+  needsUpdate?: string;
 };
 
 // Where approved posts go out. Each channel shows whether it is connected, a
@@ -37,17 +41,28 @@ export default async function ChannelsPage({ searchParams }: { searchParams: Fla
 
   const ready = await tableReady(supabase, "social_connections");
   const connected = new Map<string, string | null>();
-  // For YouTube: whether Google has set an end date for the sign-in, or ended it.
-  let youtubeNotice: ConnectionNotice = { tone: "ok", text: "" };
+  // For each connected channel: whether the service has set an end date for
+  // the sign-in (Google in "Testing", LinkedIn always), or has ended it.
+  const notices = new Map<string, ConnectionNotice>();
+  let linkedinReady = true;
   if (ready) {
     const { data } = await supabase.from("social_connections").select("id, platform, account_name, enabled").eq("brand_id", brand.id);
-    for (const c of data ?? []) if (c.enabled) connected.set(c.platform, c.account_name);
-    const youtubeId = (data ?? []).find((c) => c.enabled && c.platform === "youtube")?.id as string | undefined;
-    if (youtubeId && adminConfigured()) {
-      const health = (await readHealth(createAdminClient(), [youtubeId])).get(youtubeId) ?? null;
-      youtubeNotice = connectionNotice(health, new Date(), brand.timezone);
+    const rows = (data ?? []).filter((c) => c.enabled);
+    for (const c of rows) connected.set(c.platform, c.account_name);
+    if (adminConfigured()) {
+      const admin = createAdminClient();
+      const health = await readHealth(admin, rows.map((c) => c.id as string));
+      for (const c of rows) if (isSocialPlatform(c.platform)) notices.set(c.platform, connectionNotice(health.get(c.id as string) ?? null, new Date(), brand.timezone, c.platform));
+      if (!connected.has("linkedin")) linkedinReady = await linkedinAccepted(admin);
     }
   }
+  const noticeFor = (channel: Channel): { platform: string; notice: ConnectionNotice } | null => {
+    for (const platform of channel.platforms) {
+      const notice = notices.get(platform);
+      if (notice?.text) return { platform, notice };
+    }
+    return null;
+  };
 
   // The address the outside services must send people back to.
   const { data: settings } = await supabase.from("app_settings").select("app_url").maybeSingle();
@@ -92,16 +107,41 @@ export default async function ChannelsPage({ searchParams }: { searchParams: Fla
       configured: metaConfigured(),
       connectLabel: "Connect Facebook + Instagram",
       setup: {
-        minutes: "about 15 minutes, once",
+        minutes: "about 20 minutes, once",
         steps: [
-          "Your Instagram must be a Business or Creator account linked to a Facebook Page (Instagram app → Settings → Account type). Facebook can post to Pages only, not personal profiles.",
-          "Open developers.facebook.com → My Apps → Create App → type Business.",
-          `Add the product “Facebook Login” → Settings → Valid OAuth Redirect URIs: ${base}/api/social/meta/callback`,
-          "App settings → Basic → copy the App ID and App secret into Vercel → project → Settings → Environment Variables, then redeploy.",
-          "For posts to be visible to everyone, switch the Meta app to Live. If Meta asks, request the permissions pages_manage_posts and instagram_content_publish under App Review.",
+          "You do not need a registered business. Meta's “Business verification” and “App Review” are needed only when people other than you use the app. You are its admin and it posts only to your own Page and Instagram account, so neither applies.",
+          "Facebook can post to a Page, not to a personal profile. If you have no Page, create one free (Facebook → Pages → Create new Page). Your Instagram must be a professional account, Creator or Business, both free (Instagram → Settings → Account type and tools), linked to that Page.",
+          "developers.facebook.com → My Apps → Create app. App details: a name and your email. Use cases: choose “Manage everything on your Page” and “Manage messaging & content on Instagram”. Business: “I don't want to connect a business portfolio yet”. Requirements: press Next (that screen lists what other people's use would need). Overview → Go to dashboard.",
+          "Use cases → “Manage everything on your Page” → Customise → add the permissions pages_manage_posts and pages_read_engagement (pages_show_list and business_management are already there). Use cases → “Manage messaging & content on Instagram” → “API setup with Facebook login” → add instagram_basic and instagram_content_publish. Each permission the app asks for must be added here, or Facebook shows “Invalid Scopes”.",
+          `Facebook Login for Business → Settings → Valid OAuth Redirect URIs: ${base}/api/social/meta/callback → Save.`,
+          `App settings → Basic: App icon (Brand Kit → Channel covers → “App icon for Meta”, 1024 × 1024); Privacy Policy URL ${base}/policy; Terms of Service URL ${base}/terms; User data deletion → Data deletion instructions URL ${base}/data-deletion; a category; your contact email. Save.`,
+          "On the same page copy the App ID and App secret into Vercel → project → Settings → Environment Variables, then redeploy.",
+          "Publish → Go live. While the app is in Development mode, Meta shows the posts it makes only to you and other people with a role on the app; after Go live, everyone sees them. Meta's own guide says an app used only by people with a role on it needs no review.",
         ],
         variables: ["META_APP_ID", "META_APP_SECRET"],
       },
+      note: "If Facebook shows “Invalid Scopes”, a permission from step 4 has not been added to the app's use cases. If the sign-in shows no Page, choose your Page on Facebook's “Choose the Pages” screen. Facebook's access does not run out on its own; if you remove the app in Facebook's settings or change your password, this page and the System check say so, and “Connect again” restores it.",
+    },
+    {
+      key: "linkedin",
+      title: "LinkedIn",
+      platforms: ["linkedin"],
+      posts: "Videos go out as a video post on your own LinkedIn profile, and a carousel as one post of its slide images (2 to 20). A LinkedIn Company Page is not offered: LinkedIn opens posting to Pages only to registered organisations after a review.",
+      configured: linkedinConfigured(),
+      connectLabel: "Connect LinkedIn",
+      setup: {
+        minutes: "about 10 minutes, once",
+        steps: [
+          "You do not need a business. LinkedIn's “Share on LinkedIn” permission, which posts on your own profile, is open to every developer without review.",
+          "Open linkedin.com/developers → Create app. Give it a name, your logo (Brand Kit → Channel covers → Profile picture) and the privacy policy address " + base + "/policy. If the form asks for a LinkedIn Page, choose yours, or create a free Page from the link the form gives.",
+          "In the app → Products: request “Share on LinkedIn” and “Sign In with LinkedIn using OpenID Connect”. Both are self-serve.",
+          `Auth → OAuth 2.0 settings → Authorized redirect URLs for your app → add ${base}/api/social/linkedin/callback → Update.`,
+          "Auth → copy the Client ID and the Primary Client Secret into Vercel → project → Settings → Environment Variables, then redeploy.",
+        ],
+        variables: ["LINKEDIN_CLIENT_ID", "LINKEDIN_CLIENT_SECRET"],
+      },
+      note: "LinkedIn ends every sign-in 60 days after it is made (it gives ordinary apps no way to renew it). This page shows the date, you are reminded the day before, and “Connect again” starts a fresh 60 days. LinkedIn allows about 150 posting calls a day per member, far more than a daily post needs.",
+      needsUpdate: linkedinReady ? undefined : "0029_linkedin.sql",
     },
   ];
 
@@ -138,26 +178,31 @@ export default async function ChannelsPage({ searchParams }: { searchParams: Fla
                 </span>
               </div>
 
-              {isConnected && channel.key === "youtube" && youtubeNotice.text && (
-                <div className={`rounded-lg border px-3 py-2 text-sm ${youtubeNotice.tone === "ok" ? "border-border" : youtubeNotice.tone === "soon" ? "border-warn" : "border-danger text-danger"}`}>
-                  <p>{youtubeNotice.text}</p>
-                  {isOwner && (
-                    <a href="/api/social/youtube/connect" className={`${youtubeNotice.tone === "ok" ? "btn-secondary" : "btn"} mt-2 inline-flex`}>
-                      Connect again
-                    </a>
-                  )}
-                  <p className="hint mt-2">
-                    To stop these weekly sign-ins, the Google project has to leave “Testing”. Google then reviews the app&apos;s home page,
-                    privacy policy and logo; the steps are in Settings → Public pages and under “Leaving Testing” below.
-                  </p>
-                </div>
-              )}
+              {isConnected && noticeFor(channel) && (() => {
+                const { notice } = noticeFor(channel)!;
+                return (
+                  <div className={`rounded-lg border px-3 py-2 text-sm ${notice.tone === "ok" ? "border-border" : notice.tone === "soon" ? "border-warn" : "border-danger text-danger"}`}>
+                    <p>{notice.text}</p>
+                    {isOwner && (
+                      <a href={`/api/social/${channel.key}/connect`} className={`${notice.tone === "ok" ? "btn-secondary" : "btn"} mt-2 inline-flex`}>
+                        Connect again
+                      </a>
+                    )}
+                    {channel.key === "youtube" && (
+                      <p className="hint mt-2">
+                        To stop these weekly sign-ins, the Google project has to leave “Testing”. Google then reviews the app&apos;s home page,
+                        privacy policy and logo; the steps are in Settings → Public pages and under “Leaving Testing” below.
+                      </p>
+                    )}
+                  </div>
+                );
+              })()}
               {isConnected && (
                 <ul className="space-y-2">
                   {accounts.map((platform) => (
                     <li key={platform} className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border px-3 py-2 text-sm">
                       <span>
-                        <span className="font-medium capitalize">{platform}</span>
+                        <span className="font-medium">{isSocialPlatform(platform) ? PLATFORM_LABEL[platform] : platform}</span>
                         {connected.get(platform) ? `: ${connected.get(platform)}` : ""}
                       </span>
                       {isOwner && (
@@ -171,12 +216,18 @@ export default async function ChannelsPage({ searchParams }: { searchParams: Fla
                 </ul>
               )}
 
+              {!isConnected && channel.needsUpdate && (
+                <p role="alert" className="rounded-lg border border-warn px-3 py-2 text-sm">
+                  {channel.title} needs a one-time database update first: in Supabase → SQL Editor, paste and run{" "}
+                  <code>supabase/migrations/{channel.needsUpdate}</code>. The button below then works.
+                </p>
+              )}
               {!isConnected && channel.configured && ready && isOwner && (
                 <div>
                   <a href={`/api/social/${channel.key}/connect`} className="btn">
                     {channel.connectLabel}
                   </a>
-                  <p className="hint mt-2">You are taken to {channel.key === "youtube" ? "Google" : "Facebook"} to sign in and choose the account, then brought back here.</p>
+                  <p className="hint mt-2">You are taken to {KIND_SITE[channel.key]} to sign in and choose the account, then brought back here.</p>
                 </div>
               )}
               {!isConnected && channel.configured && !isOwner && <p className="hint">Only the brand owner can connect a channel.</p>}
@@ -217,6 +268,7 @@ export default async function ChannelsPage({ searchParams }: { searchParams: Fla
         <p className="mb-1 font-semibold">Good to know</p>
         <ul className="hint list-disc space-y-1 pl-5">
           <li>A post goes to a channel only after you approve it and give it a time on its own page.</li>
+          <li>Each post&apos;s page lists every channel it was sent to, with the time it went out and a link to the live post; the Posts list shows a badge such as “On 3 of 4”.</li>
           <li>X (Twitter) is not offered, because posting there needs a paid plan. For WhatsApp, use Meta&apos;s own cross-posting from Facebook or Instagram.</li>
           <li>To post anywhere else, open the post and press “Download kit”: it holds the video or slide images, the caption and the hashtags.</li>
         </ul>

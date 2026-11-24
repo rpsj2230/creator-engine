@@ -6,11 +6,12 @@
 // them past the guard does not make them open. Leaving one out sends the
 // worker to the login page instead, and its job silently never runs.
 //
-// "/welcome", "/policy", "/privacy" and "/terms" are the pages anyone may read:
-// what the app is, its privacy policy and its terms. Google's review of an app
-// that connects to YouTube requires them to be public. "/api/public" serves
+// "/welcome", "/policy", "/privacy", "/terms" and "/data-deletion" are the
+// pages anyone may read: what the app is, its privacy policy, its terms and how
+// to have data deleted. Google's review of an app that connects to YouTube
+// requires them to be public, and Meta asks for the data-deletion address. "/api/public" serves
 // the brand's logo for those pages and nothing else.
-export const PUBLIC_PATHS = ["/login", "/auth", "/api/cron", "/api/render", "/api/health", "/welcome", "/policy", "/privacy", "/terms", "/api/public"];
+export const PUBLIC_PATHS = ["/login", "/auth", "/api/cron", "/api/render", "/api/health", "/welcome", "/policy", "/privacy", "/terms", "/data-deletion", "/api/public"];
 
 // The address a signed-out visitor to the app's root is shown: the public
 // home page, in place of the dashboard.

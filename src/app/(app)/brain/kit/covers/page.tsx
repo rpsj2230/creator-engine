@@ -176,7 +176,7 @@ export default async function CoversPage({ searchParams }: { searchParams: Promi
                 width={cover.width}
                 height={cover.height}
                 loading="lazy"
-                className={`rounded-lg border border-border ${cover.layout === "wide" ? "h-auto w-full" : cover.key === "google" ? "h-[120px] w-[120px]" : cover.layout === "highlight" ? "h-72 w-auto" : "h-56 w-56"}`}
+                className={`rounded-lg border border-border ${cover.layout === "wide" ? "h-auto w-full" : cover.key === "google" ? "h-[120px] w-[120px]" : cover.key === "meta" ? "h-48 w-48" : cover.layout === "highlight" ? "h-72 w-auto" : "h-56 w-56"}`}
               />
               {cover.key === "highlight" &&
                 topics.map((topic, index) => (

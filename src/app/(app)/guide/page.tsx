@@ -231,7 +231,7 @@ export default function GuidePage() {
           rows={[
             [<B key="m">Posts</B>, "Every post on one calendar: planned, being written, waiting for you, approved, published. You review and approve here.", "Daily"],
             [<B key="m">Campaigns</B>, "What the posts are about. The AI suggests themes for the coming weeks; accepting one puts its posts on dates in Posts and starts writing them.", "Monthly, or whenever the calendar looks thin"],
-            [<B key="m">Channels</B>, "The accounts posts go out to: YouTube, Facebook, Instagram. Connect once.", "Once"],
+            [<B key="m">Channels</B>, "The accounts posts go out to: YouTube, Facebook, Instagram, LinkedIn. Connect once.", "Once"],
             [<B key="m">Brand Brain</B>, "What the system knows about your brand: Constitution, pillars, Brand Kit, channel covers, playbook, media library, evergreen bank, research.", "Rarely"],
             [<B key="m">AI Gateway</B>, "The AI providers and models that research, write and review, and which is tried first.", "When adding a provider"],
             [<B key="m">Settings</B>, "Posting days and times, the voice, the app's address.", "Rarely"],
@@ -271,7 +271,7 @@ export default function GuidePage() {
             ["6", <B key="s">Video or slides</B>, "Short video: vertical 1080×1920, captions a few large words at a time as they are spoken, your watermark, music, and your own clips or AI scene pictures. Carousel or image post: one branded image per slide.", "Nothing.", "A few minutes after the voice"],
             ["7", <B key="s">Approval</B>, "Shows the post with its script, voice, video or slides and a quality score, and sends a notification (the bell).", "Open Posts, review, edit if you wish, press “Approve and lock this version”.", "Daily, about 5 minutes"],
             ["8", <B key="s">Schedule</B>, "Gives the post the first free posting time on its day, from the times saved in Settings.", "Choose the date, or accept the one offered.", "On approval"],
-            ["9", <B key="s">Publish</B>, "Uploads to each connected account at the post's time, adds your brand hashtags and sign-off, and records the result.", "Connected account: nothing. Not connected: open the post, press “Download kit” and post it yourself.", "At the post's time"],
+            ["9", <B key="s">Publish</B>, "Uploads to each connected account at the post's time, adds your brand hashtags and sign-off, and records the result: the post's page lists every channel with the time it went out and a link to the live post, and the post turns Published once every channel has it.", "Connected account: nothing. Not connected: open the post, press “Download kit” and post it yourself.", "At the post's time"],
             ["10", <B key="s">Reserve</B>, "Writes extra reviewed posts into the evergreen bank, so there is always something ready for a day when no model answers.", "Nothing.", "Mondays and Thursdays"],
           ]}
         />
@@ -434,7 +434,11 @@ export default function GuidePage() {
             ["Google says “Access blocked” when connecting YouTube", "Your Google account is not on the Google project's list of test users. Google Cloud → Google Auth Platform → Audience → Test users → Add users, then connect again in Channels."],
             ["YouTube says its sign-in has ended, or will end soon", "While your Google project is in “Testing”, Google ends the sign-in every 7 days. Channels → Connect again renews it in a few seconds; you are reminded the day before. Channels also lists what Google asks for to leave Testing."],
             ["A model you switched on is not used by an agent", "AI Gateway → Agent team → the agent's Model routing box lists it under “Tried automatically”. A paid model is skipped while the monthly AI budget is $0: set a budget under Providers and usage."],
-            ["A post did not go out at its time", "The post's own page shows the reason. An expired sign-in is fixed in Channels by connecting the account again."],
+            ["Meta asks for “Business verification” and “App Review” while creating the Facebook app", "Not needed: they are for apps other people use. On the Requirements screen press Next; Channels → Facebook and Instagram → “How to set this up” has every step for a personal account."],
+            ["Facebook shows “Invalid Scopes” when connecting", "A permission the app asks for has not been added to the Meta app's use cases. Channels → Facebook and Instagram → step 4 lists the four to add."],
+            ["LinkedIn says its sign-in has ended, or will end soon", "LinkedIn ends every sign-in 60 days after it is made. Channels → Connect again starts a fresh 60 days; you are reminded the day before."],
+            ["You want to know where a post went", "Its page → Channels lists each channel: scheduled, published with the time and “Open the post”, or failed with the reason. The Posts list shows a badge such as “On 3 of 4”."],
+            ["A post did not go out at its time", "The post's own page shows the reason. An expired sign-in is fixed in Channels by connecting the account again; then press Reschedule, which sends it only to the channels that do not have it yet."],
             ["You are not sure what happened overnight", "The bell lists everything that finished or failed, newest first."],
           ]}
         />

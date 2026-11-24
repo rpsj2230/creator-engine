@@ -52,7 +52,7 @@ describe("what the public pages are told", () => {
 
 describe("the pages anyone may read", () => {
   it("are let through the sign-in guard", () => {
-    for (const page of ["/welcome", "/policy", "/privacy", "/terms", "/api/public/logo"]) expect(isPublicPath(page), page).toBe(true);
+    for (const page of ["/welcome", "/policy", "/privacy", "/terms", "/data-deletion", "/api/public/logo"]) expect(isPublicPath(page), page).toBe(true);
     expect(PUBLIC_HOME).toBe("/welcome");
   });
 

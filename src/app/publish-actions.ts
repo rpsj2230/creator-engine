@@ -35,6 +35,16 @@ export async function disconnectSocial(formData: FormData) {
       // The connection is deleted below whatever Google answered.
     }
   }
+  // The health record of any other channel goes with it.
+  if (platform !== "youtube" && adminConfigured()) {
+    try {
+      const admin = createAdminClient();
+      const { data: conn } = await admin.from("social_connections").select("id").eq("brand_id", brand.id).eq("platform", platform).maybeSingle();
+      if (conn) await forgetConnection(admin, conn.id as string);
+    } catch {
+      // The connection is deleted below all the same.
+    }
+  }
   const { error } = await supabase.from("social_connections").delete().eq("brand_id", brand.id).eq("platform", platform);
   if (error) fail(error.message);
   revalidatePath("/publish");

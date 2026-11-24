@@ -1,4 +1,5 @@
 import "server-only";
+import { isMetaReconnectError } from "./health-core";
 import { META_VERSION } from "./oauth";
 
 const GRAPH = `https://graph.facebook.com/${META_VERSION}`;
@@ -119,4 +120,37 @@ export async function publishFacebookPhotos(opts: { pageId: string; pageToken: s
     photoIds.push((await graphPost(`${opts.pageId}/photos`, { url, published: false, access_token: opts.pageToken }, `Facebook photo ${index + 1}`)).id);
   }
   return (await graphPost(`${opts.pageId}/feed`, { message: opts.caption, attached_media: photoIds.map((id) => ({ media_fbid: id })), access_token: opts.pageToken }, "Facebook post")).id;
+}
+
+// Whether Meta still accepts a Page token: "ended" when it does not (the app
+// was removed in Facebook's settings, the password changed, or Meta withdrew
+// it), "ok" when it does, "unknown" when Meta could not be asked just now.
+export async function metaAccessState(token: string, fetchImpl: typeof fetch = fetch): Promise<"ok" | "ended" | "unknown"> {
+  try {
+    const res = await fetchImpl(`${GRAPH}/me?fields=id&access_token=${encodeURIComponent(token)}`);
+    if (res.ok) return "ok";
+    const text = await res.text().catch(() => "");
+    let code = 0;
+    try {
+      code = Number((JSON.parse(text) as { error?: { code?: number } }).error?.code ?? 0);
+    } catch {
+      /* not JSON */
+    }
+    return code === 190 || isMetaReconnectError(text) ? "ended" : "unknown";
+  } catch {
+    return "unknown";
+  }
+}
+
+// The public address of a published Instagram post. Best effort: null when
+// Meta does not give it.
+export async function instagramPermalink(mediaId: string, token: string, fetchImpl: typeof fetch = fetch): Promise<string | null> {
+  try {
+    const res = await fetchImpl(`${GRAPH}/${encodeURIComponent(mediaId)}?fields=permalink&access_token=${encodeURIComponent(token)}`);
+    if (!res.ok) return null;
+    const link = ((await res.json()) as { permalink?: string }).permalink;
+    return typeof link === "string" && /^https:\/\/(www\.)?instagram\.com\//.test(link) ? link : null;
+  } catch {
+    return null;
+  }
 }

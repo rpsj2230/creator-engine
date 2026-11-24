@@ -50,7 +50,7 @@ export default async function TermsPage() {
         </ul>
       </Part>
 
-      <Part title="3. YouTube, Facebook and Instagram">
+      <Part title="3. YouTube, Facebook, Instagram and LinkedIn">
         <p>
           The app uses YouTube API Services to upload videos to the YouTube channel you connect. By using the app to publish to
           YouTube, you agree to be bound by the{" "}
@@ -61,7 +61,11 @@ export default async function TermsPage() {
           <a href="http://www.google.com/policies/privacy" className="text-accent">
             Google Privacy Policy
           </a>
-          . Publishing to Facebook and Instagram is subject to Meta&apos;s terms for those services.
+          . Publishing to Facebook and Instagram is subject to Meta&apos;s terms for those services, and publishing to LinkedIn to the{" "}
+          <a href="https://www.linkedin.com/legal/user-agreement" className="text-accent">
+            LinkedIn User Agreement
+          </a>
+          .
         </p>
         <p>
           You can disconnect any of these accounts in the app at any time, and remove the app&apos;s access to your Google account on

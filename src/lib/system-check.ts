@@ -15,8 +15,9 @@ import { readVoiceReport } from "./media/voice-report";
 import { ownVoiceCheck, voiceChoiceCheck, voiceEnginesCheck } from "./media/voice-report-core";
 import { waitingVoiceovers } from "./media/voice-queue";
 import { isSystemMade } from "./media/system-media";
-import { googleConfigured, metaConfigured } from "./social/oauth";
+import { googleConfigured, linkedinConfigured, metaConfigured } from "./social/oauth";
 import { ago, aiHistoryCheck, databaseCheck, MIGRATION_PROBES, timerCheck, type Check, type Proof, type SystemReport } from "./system-check-core";
+import { migrationPresent } from "./migration-probe";
 import { renderWorkerStatus } from "./worker-dispatch";
 import { appBase } from "./worker-dispatch-core";
 
@@ -42,14 +43,7 @@ export async function runSystemCheck(admin: SupabaseClient, brand: Brand, opts: 
   const items = () => admin.from("content_items").select("id", { head: true, count: "exact" }).eq("brand_id", brand.id);
 
   // ---------------------------------------------------------------- 1. foundations
-  const probes = await Promise.all(
-    MIGRATION_PROBES.map(async (probe) => {
-      const { error } = probe.column
-        ? await admin.from(probe.table).select(probe.column).limit(1)
-        : await admin.from(probe.table).select("*", { head: true, count: "exact" }).limit(1);
-      return { file: probe.file, present: !error };
-    }),
-  );
+  const probes = await Promise.all(MIGRATION_PROBES.map(async (probe) => ({ file: probe.file, present: await migrationPresent(admin, probe) })));
   const missing = probes.filter((p) => !p.present).map((p) => p.file);
   add({ id: "database", stage: "foundations", label: "Database updates", ...databaseCheck(missing) });
 
@@ -341,6 +335,10 @@ export async function runSystemCheck(admin: SupabaseClient, brand: Brand, opts: 
   // While the Google project is in "Testing", Google ends the sign-in after 7 days.
   const youtubeNotice = youtube ? connectionNotice((await readHealth(admin, [youtube.id])).get(youtube.id) ?? null, now, brand.timezone) : null;
   const meta = connected.filter((c) => c.platform === "facebook" || c.platform === "instagram");
+  const linkedin = connected.find((c) => c.platform === "linkedin");
+  const otherHealth = await readHealth(admin, [...meta, ...(linkedin ? [linkedin] : [])].map((c) => c.id));
+  const metaEnded = meta.find((c) => connectionNotice(otherHealth.get(c.id) ?? null, now, brand.timezone, "facebook").tone === "ended");
+  const linkedinNotice = linkedin ? connectionNotice(otherHealth.get(linkedin.id) ?? null, now, brand.timezone, "linkedin") : null;
   add(
     youtube && youtubeNotice?.tone === "ended"
       ? { id: "youtube", stage: "publishing", label: "YouTube", state: "problem", detail: `${youtube.account_name ? `${youtube.account_name}: ` : ""}${youtubeNotice.text}`, fix: "Channels → Connect again. It takes a few seconds; posts that could not go out can then be retried from their pages.", href: "/publish" }
@@ -353,11 +351,24 @@ export async function runSystemCheck(admin: SupabaseClient, brand: Brand, opts: 
         : { id: "youtube", stage: "publishing", label: "YouTube", state: "off", detail: "Auto-publishing to YouTube is not set up. Until it is, download each post's kit from the post's page and upload it yourself.", fix: "Optional: setup checklist, Part B3.", href: "/publish" },
   );
   add(
-    meta.length > 0
+    metaEnded
+      ? { id: "meta", stage: "publishing", label: "Facebook and Instagram", state: "problem", detail: connectionNotice(otherHealth.get(metaEnded.id) ?? null, now, brand.timezone, "facebook").text, fix: "Channels → Connect again.", href: "/publish" }
+      : meta.length > 0
       ? { id: "meta", stage: "publishing", label: "Facebook and Instagram", state: "ok", detail: `Connected: ${meta.map((c) => `${c.platform}${c.account_name ? ` (${c.account_name})` : ""}`).join(", ")}. Videos go out as Reels and carousels as their slide images.`, href: "/publish" }
       : metaConfigured()
         ? { id: "meta", stage: "publishing", label: "Facebook and Instagram", state: "attention", detail: "The Meta keys are in place but no Page or Instagram account is connected.", fix: "Channels → Connect Facebook + Instagram.", href: "/publish" }
         : { id: "meta", stage: "publishing", label: "Facebook and Instagram", state: "off", detail: "Auto-publishing to Facebook and Instagram is not set up. Until it is, download each post's kit from the post's page and post it yourself.", fix: "Optional: setup checklist, Part B4.", href: "/publish" },
+  );
+  add(
+    linkedin && linkedinNotice?.tone === "ended"
+      ? { id: "linkedin", stage: "publishing", label: "LinkedIn", state: "problem", detail: `${linkedin.account_name ? `${linkedin.account_name}: ` : ""}${linkedinNotice.text}`, fix: "Channels → Connect again. Posts that could not go out can then be retried from their pages.", href: "/publish" }
+      : linkedin && linkedinNotice?.tone === "soon"
+        ? { id: "linkedin", stage: "publishing", label: "LinkedIn", state: "attention", detail: `Connected${linkedin.account_name ? ` to ${linkedin.account_name}` : ""}. ${linkedinNotice.text}`, fix: "Channels → Connect again.", href: "/publish" }
+        : linkedin
+          ? { id: "linkedin", stage: "publishing", label: "LinkedIn", state: "ok", detail: `Connected${linkedin.account_name ? ` to ${linkedin.account_name}` : ""}. Videos and carousels go out on your own profile.${linkedinNotice?.text ? ` ${linkedinNotice.text}` : ""}`, href: "/publish" }
+          : linkedinConfigured()
+            ? { id: "linkedin", stage: "publishing", label: "LinkedIn", state: "attention", detail: missing.includes("0029_linkedin.sql") ? "The LinkedIn keys are in place, but the database update 0029_linkedin.sql has not been run yet." : "The LinkedIn keys are in place but no profile is connected.", fix: missing.includes("0029_linkedin.sql") ? "Supabase → SQL Editor → run supabase/migrations/0029_linkedin.sql, then Channels → Connect LinkedIn." : "Channels → Connect LinkedIn.", href: "/publish" }
+            : { id: "linkedin", stage: "publishing", label: "LinkedIn", state: "off", detail: "Auto-publishing to LinkedIn is not set up. Until it is, download each post's kit from the post's page and post it yourself.", fix: "Optional: setup checklist, Part B8.", href: "/publish" },
   );
 
   const jobs = () => admin.from("publish_jobs").select("id", { head: true, count: "exact" }).eq("brand_id", brand.id);

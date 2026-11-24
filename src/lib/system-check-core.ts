@@ -99,7 +99,11 @@ export function timerCheck(lastSeen: string | null, now: Date = new Date()): Pic
 
 // ------------------------------------------------------------------ database
 // One thing each recent migration adds, to tell which have been applied.
-export const MIGRATION_PROBES: { file: string; table: string; column?: string }[] = [
+// "accepts" is for an update that only widens what a column may hold: the
+// probe tries to save a row that names no real brand, which the database
+// refuses either way, and the reason it gives tells which update is in place.
+export type MigrationProbe = { file: string; table: string; column?: string; accepts?: { column: string; value: string } };
+export const MIGRATION_PROBES: MigrationProbe[] = [
   { file: "0020_social_publishing.sql", table: "publish_jobs" },
   { file: "0022_evergreen_bank.sql", table: "evergreen_posts" },
   { file: "0023_brand_kit_music_preset.sql", table: "brand_kits", column: "music_preset" },
@@ -107,7 +111,14 @@ export const MIGRATION_PROBES: { file: string; table: string; column?: string }[
   { file: "0025_slide_images.sql", table: "content_items", column: "slides_status" },
   { file: "0027_posting_schedule.sql", table: "brands", column: "posting_schedule" },
   { file: "0028_brand_identity.sql", table: "brand_kits", column: "identity" },
+  { file: "0029_linkedin.sql", table: "social_connections", accepts: { column: "platform", value: "linkedin" } },
 ];
+
+// A brand id no brand has, for the "accepts" probes.
+export const NO_BRAND = "00000000-0000-0000-0000-000000000000";
+// The database's answer to such a probe: a refused value (23514, a check
+// constraint) means the update is missing; anything else means it is there.
+export const acceptsValue = (code: string | null | undefined): boolean => code !== "23514";
 
 export function databaseCheck(missing: string[]): Pick<Check, "state" | "detail" | "fix"> {
   if (missing.length === 0) return { state: "ok", detail: "Every database update the app needs has been applied." };

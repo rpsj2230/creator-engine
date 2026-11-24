@@ -5,6 +5,7 @@ import { approveContent, planMonthAction } from "@/app/content-actions";
 import { Flash } from "@/components/flash";
 import { canEdit, getActiveBrand } from "@/lib/brand";
 import { FORMAT_LABEL, PIPELINE, STATUS_DOT, STATUS_LABEL, STATUS_TONE, WRITTEN_BY_SHORT } from "@/lib/content/labels";
+import { isSocialPlatform, PLATFORM_LABEL, publishSummary, type PublishJobView } from "@/lib/social/core";
 import { columnReady, tableReady } from "@/lib/guard";
 import { createClient } from "@/lib/supabase/server";
 import { campaignColor, type Campaign } from "@/lib/campaigns/types";
@@ -76,6 +77,26 @@ export default async function ContentPage({
   let undated = (undatedR.data ?? []) as unknown as Item[];
   items = items.filter(keep);
   undated = undated.filter(keep);
+  // Where each listed post has gone: one badge per post, e.g. "On 2 of 3 channels".
+  const channelsOf = new Map<string, PublishJobView[]>();
+  const listedIds = [...items, ...undated].filter((i) => i.status === "approved" || i.status === "published").map((i) => i.id);
+  if (listedIds.length > 0 && (await tableReady(supabase, "publish_jobs"))) {
+    const { data: jobRows } = await supabase.from("publish_jobs").select("content_id, platform, status").in("content_id", listedIds);
+    for (const job of (jobRows ?? []) as (PublishJobView & { content_id: string })[]) channelsOf.set(job.content_id, [...(channelsOf.get(job.content_id) ?? []), job]);
+  }
+  const channelBadge = (id: string) => {
+    const jobs = channelsOf.get(id);
+    if (!jobs) return null;
+    const summary = publishSummary(jobs);
+    if (summary.total === 0) return null;
+    const names = jobs.filter((j) => j.status === "published").map((j) => (isSocialPlatform(j.platform) ? PLATFORM_LABEL[j.platform] : j.platform)).join(", ");
+    const failed = jobs.some((j) => j.status === "failed");
+    return (
+      <span className={`badge ${failed ? "border-danger text-danger" : summary.tone === "all" ? "border-accent text-accent" : ""}`} title={summary.text}>
+        {summary.tone === "none" ? (failed ? "Publishing failed" : `Scheduled: ${summary.total} channel${summary.total === 1 ? "" : "s"}`) : `On ${summary.published} of ${summary.total}: ${names}`}
+      </span>
+    );
+  };
   const pillars = (pillarsR.data ?? []) as Pillar[];
   const top = pillars.filter((p) => !p.parent_id && p.status === "approved");
   const topOf = (id: string | null) => {
@@ -113,6 +134,7 @@ export default async function ContentPage({
         {item.written_by && WRITTEN_BY_SHORT[item.written_by] && <span className="badge">{WRITTEN_BY_SHORT[item.written_by]}</span>}
         {item.quality_score !== null && <span className="badge">{item.quality_score}/100</span>}
         {item.quality_blocked && <span className="badge border-danger text-danger">Blocking issue</span>}
+        {channelBadge(item.id)}
         <span className={`badge ${STATUS_TONE[item.status] ?? ""}`}>{STATUS_LABEL[item.status]}</span>
       </span>
     </li>

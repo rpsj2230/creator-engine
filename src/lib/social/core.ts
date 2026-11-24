@@ -1,12 +1,13 @@
 // Pure helpers for social publishing: platform metadata, the per-platform
 // post metadata (YouTube snippet, IG/FB caption) and the stored-token shape.
 
-export type SocialPlatform = "youtube" | "facebook" | "instagram";
-export const SOCIAL_PLATFORMS: SocialPlatform[] = ["youtube", "facebook", "instagram"];
+export type SocialPlatform = "youtube" | "facebook" | "instagram" | "linkedin";
+export const SOCIAL_PLATFORMS: SocialPlatform[] = ["youtube", "facebook", "instagram", "linkedin"];
 export const PLATFORM_LABEL: Record<SocialPlatform, string> = {
   youtube: "YouTube",
   facebook: "Facebook Page",
   instagram: "Instagram",
+  linkedin: "LinkedIn",
 };
 
 export function isSocialPlatform(value: string): value is SocialPlatform {
@@ -20,6 +21,7 @@ export function normalizePlatform(label: string): SocialPlatform | null {
   if (l.includes("youtube")) return "youtube";
   if (l.includes("instagram")) return "instagram";
   if (l.includes("facebook")) return "facebook";
+  if (l.includes("linkedin")) return "linkedin";
   return null;
 }
 
@@ -41,6 +43,67 @@ export function youtubeSnippet(input: { title: string; caption: string; hashtags
 export function socialCaption(caption: string, hashtags: string[]): string {
   const tags = hashtags.map((h) => (h.startsWith("#") ? h : `#${h}`)).join(" ");
   return [caption, tags].filter(Boolean).join("\n\n").slice(0, 2100);
+}
+
+// ------------------------------------------------------------------ where a post went
+// The address of a published post, from the id the service returned, for
+// the services whose addresses can be built from it. Instagram's cannot (its
+// permalink is asked for when the post is made), so it is null here.
+export function postLink(platform: string, externalPostId: string | null | undefined, accountId?: string | null): string | null {
+  const id = (externalPostId ?? "").trim();
+  if (!id) return null;
+  if (platform === "youtube") return /^[\w-]{6,20}$/.test(id) ? `https://youtu.be/${id}` : null;
+  if (platform === "facebook") {
+    if (!/^[\d_]+$/.test(id)) return null;
+    return id.includes("_") || !accountId ? `https://www.facebook.com/${id}` : `https://www.facebook.com/${accountId}/videos/${id}/`;
+  }
+  if (platform === "linkedin") return /^urn:li:(share|ugcPost|activity):\d+$/.test(id) ? `https://www.linkedin.com/feed/update/${id}/` : null;
+  return null;
+}
+
+export type PublishJobView = { platform: string; status: string; error?: string | null; scheduled_at?: string | null; post_url?: string | null; external_post_id?: string | null; published_at?: string | null; updated_at?: string | null };
+
+const labelOf = (platform: string): string => (isSocialPlatform(platform) ? PLATFORM_LABEL[platform] : platform);
+
+// One line on where a post has gone: how many of the channels it was
+// scheduled for have published it, and which.
+export function publishSummary(jobs: PublishJobView[]): { published: number; total: number; tone: "none" | "some" | "all"; text: string } {
+  const live = jobs.filter((j) => j.status !== "canceled");
+  const done = live.filter((j) => j.status === "published");
+  const total = live.length;
+  const names = done.map((j) => labelOf(j.platform)).join(", ");
+  if (total === 0) return { published: 0, total: 0, tone: "none", text: "Not scheduled to any channel yet." };
+  if (done.length === 0) return { published: 0, total, tone: "none", text: `Not published yet: scheduled for ${total} channel${total === 1 ? "" : "s"}.` };
+  if (done.length === total) return { published: done.length, total, tone: "all", text: `Published on ${total === 1 ? "its channel" : `all ${total} channels`}: ${names}.` };
+  return { published: done.length, total, tone: "some", text: `Published on ${done.length} of ${total} channels: ${names}.` };
+}
+
+// The moment a post went out: when it was recorded, or the job's last change.
+export const publishedAt = (job: PublishJobView): string | null => (job.status === "published" ? (job.published_at ?? job.updated_at ?? null) : null);
+
+// LinkedIn reads a post's text as "little text": these characters mark links,
+// mentions and hashtags there, so a literal one must carry a backslash, or
+// the post can be cut short or refused.
+const LITTLE_RESERVED = /[\\|{}@[\]()<>#*_~]/g;
+export const escapeLittleText = (text: string): string => text.replace(LITTLE_RESERVED, (ch) => `\\${ch}`);
+// LinkedIn's limit for the text of a post (its widely documented figure).
+export const LINKEDIN_TEXT_MAX = 3000;
+
+// A LinkedIn post's text: the caption with every reserved character escaped,
+// then the hashtags in LinkedIn's own hashtag form, so they are real hashtags
+// and not literal text. The caption is shortened, at a word, to fit.
+export function linkedinCommentary(caption: string, hashtags: string[]): string {
+  const tags = [...new Set(hashtags.map((h) => h.replace(/^[#＃]+/, "").replace(/[^\p{L}\p{N}_]/gu, "")).filter(Boolean))].slice(0, 10);
+  const tagLine = tags.map((tag) => `{hashtag|\\#|${escapeLittleText(tag)}}`).join(" ");
+  const room = LINKEDIN_TEXT_MAX - (tagLine ? tagLine.length + 2 : 0);
+  let text = caption.trim();
+  while (text && escapeLittleText(text).length > room) {
+    const cut = text.slice(0, Math.max(0, text.length - Math.max(20, Math.ceil(text.length / 20))));
+    const space = cut.lastIndexOf(" ");
+    text = `${(space > cut.length / 2 ? cut.slice(0, space) : cut).trimEnd()}…`;
+    if (text === "…") text = "";
+  }
+  return [escapeLittleText(text), tagLine].filter(Boolean).join("\n\n");
 }
 
 // OAuth tokens stored (as JSON) in Vault for a connection.

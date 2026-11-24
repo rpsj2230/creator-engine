@@ -3,12 +3,13 @@ import { contrast, COVERS, COVER_STYLES, coverScale, coverSpec, coverStamp, cove
 
 describe("the cover sizes", () => {
   it("cover every channel, at the size each asks for", () => {
-    expect(COVERS.map((c) => c.key)).toEqual(["youtube", "facebook", "x", "linkedin", "profile", "highlight", "google"]);
+    expect(COVERS.map((c) => c.key)).toEqual(["youtube", "facebook", "x", "linkedin", "profile", "highlight", "google", "meta"]);
     expect(coverSpec("youtube")).toMatchObject({ width: 2560, height: 1440 });
     expect(coverSpec("facebook")).toMatchObject({ width: 1640, height: 624 });
     expect(coverSpec("x")).toMatchObject({ width: 1500, height: 500 });
     expect(coverSpec("linkedin")).toMatchObject({ width: 1584, height: 396 });
     expect(coverSpec("google")).toMatchObject({ width: 120, height: 120 });
+    expect(coverSpec("meta")).toMatchObject({ width: 1024, height: 1024, layout: "mark" });
     expect(isCoverKey("youtube")).toBe(true);
     expect(isCoverKey("tiktok")).toBe(false);
   });
@@ -148,9 +149,9 @@ describe("covers kept in the Brand Kit", () => {
 
   it("keep every cover, and a highlight cover for each topic", () => {
     const list = coversToKeep(["AI", "NRI life", "Singapore", "A fourth"]);
-    expect(list.map((item) => item.key)).toEqual(["youtube", "facebook", "x", "linkedin", "profile", "highlight", "google", "highlight-1", "highlight-2", "highlight-3"]);
+    expect(list.map((item) => item.key)).toEqual(["youtube", "facebook", "x", "linkedin", "profile", "highlight", "google", "meta", "highlight-1", "highlight-2", "highlight-3"]);
     expect(new Set(list.map((item) => item.file)).size).toBe(list.length);
-    expect(coversToKeep([]).length).toBe(7);
+    expect(coversToKeep([]).length).toBe(8);
   });
 
   it("read back only well-formed records", () => {
