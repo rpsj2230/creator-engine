@@ -83,6 +83,21 @@ export async function GET(request: NextRequest) {
     });
   }
 
+  // ?latency=1: how long one small database read takes from the server, and
+  // where the server runs, to see what each click costs.
+  if (params.get("latency") === "1") {
+    const times: number[] = [];
+    for (let i = 0; i < 5; i++) {
+      const started = performance.now();
+      await admin.from("brands").select("id").eq("id", brand.id).maybeSingle();
+      times.push(Math.round(performance.now() - started));
+    }
+    const authStarted = performance.now();
+    await fetch(`${process.env.NEXT_PUBLIC_SUPABASE_URL}/auth/v1/health`, { headers: { apikey: process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY ?? "" } }).catch(() => null);
+    const authMs = Math.round(performance.now() - authStarted);
+    return NextResponse.json({ region: process.env.VERCEL_REGION ?? null, dbReadMs: times, authMs });
+  }
+
   // ?posts=1: the latest posts with their state, to pick one to check.
   if (params.get("posts") === "1") {
     const { data: posts } = await admin.from("content_items").select("id, title, format, status, proposed_date, render_status, slides_status, video_asset_id, updated_at").eq("brand_id", brand.id).order("updated_at", { ascending: false }).limit(30);
