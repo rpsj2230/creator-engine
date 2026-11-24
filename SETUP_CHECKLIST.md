@@ -56,16 +56,16 @@ free services are fast and need no card:
 
 The start-to-end test made two real posts that wait for your approval:
 
-- [ ] **Content** → *Give your AI agent one job* (a video with the new
-      word-by-word captions).
-- [ ] **Content** → *Five automations to set up this weekend* (a carousel of
+- [ ] **Posts** → *Give your AI agent one job* (a video with the new
+      word-by-word captions and the male voice).
+- [ ] **Posts** → *Five automations to set up this weekend* (a carousel of
       seven slide images).
 
 Approve, edit or delete them. Nothing is published by the test.
 
 ### Step 3 — Connect your YouTube channel (2 min)
 
-- [ ] **Publishing** → **Connect YouTube** → sign in with the Google account
+- [ ] **Channels** → **Connect YouTube** → sign in with the Google account
       that owns the channel. The keys are already in place.
 
 ---
@@ -118,7 +118,7 @@ review.*
       `https://creator-engine-beta.vercel.app/api/social/youtube/callback` → Create.
 - [ ] **Where it goes:** Vercel → add `GOOGLE_CLIENT_ID` and
       `GOOGLE_CLIENT_SECRET` → **Redeploy**.
-- [ ] The app → **Publishing** → **Connect YouTube**.
+- [ ] The app → **Channels** → **Connect YouTube**.
 
 ### B4 — Auto-publishing to Facebook and Instagram
 
@@ -132,7 +132,7 @@ Facebook Page. Facebook can post to Pages only, not personal profiles.*
 - [ ] **App settings → Basic** → copy the **App ID** and **App secret**.
 - [ ] **Where it goes:** Vercel → add `META_APP_ID` and `META_APP_SECRET` →
       **Redeploy**.
-- [ ] The app → **Publishing** → **Connect Facebook + Instagram**.
+- [ ] The app → **Channels** → **Connect Facebook + Instagram**.
 - [ ] For posts to be visible to everyone, switch the Meta app to **Live**. If
       Meta then asks for it, request the permissions `pages_manage_posts` and
       `instagram_content_publish` under **App Review**.
@@ -173,14 +173,23 @@ ID, secret access key → Save. New files then go to the target with most room.
 ### B6 — The built-in voice
 
 Nothing to set up. When no online voice is configured, the worker records each
-voiceover with a built-in open-source voice (Kokoro). It is installed only when
-a voiceover is waiting, and its files are cached. English uses an American
-voice and Hindi a Hindi voice; Azure (B1) adds Indian-English voices.
+voiceover with a built-in open-source engine (Kokoro). It is installed only
+when a voiceover is waiting, and its files are cached.
 
-To change the voice, set the repository variable `KOKORO_VOICE_EN` (for example
-`am_michael` or `bf_emma`) or `KOKORO_VOICE_HI` under GitHub → **Settings →
-Secrets and variables → Actions → Variables**. To switch the built-in voice
-off, set `ENABLE_KOKORO` to `false` (posts then need Azure).
+- [ ] **Settings → Voice**: press Play on the samples, choose one voice for
+      English and one for Hindi, **Save voice**. The default is the Indian male
+      voice. To hear a new choice on an existing post, open the post and press
+      **Regenerate voiceover**.
+
+The engine has no voice trained on Indian English. The "Indian" voices are its
+Hindi speakers reading English, and the blends mix one of them with a British
+voice. Azure (B1) is the route to a voice trained on Indian English. Other
+free engines were looked at and not added: Piper has no Indian-English voice;
+MeloTTS has one, but its only packaged version is unverified and tied to an old,
+heavy software stack; Pocket TTS needs an account to download its model.
+
+To switch the built-in voice off entirely, set the repository variable
+`ENABLE_KOKORO` to `false` (posts then need Azure).
 
 ---
 
@@ -208,7 +217,7 @@ If something looks stuck:
 | A post says "Making voiceover…" for more than 15 minutes | System check → Background work, then GitHub → Actions → **video-renderer** |
 | A post says "Last attempt failed" | The reason is on the post; press **Regenerate voiceover** or **Redraw the images** |
 | No new posts are being written | System check → AI models → **Test an AI model now** |
-| A post did not go out at its time | **Publishing** shows the reason; reconnect the account if its sign-in expired |
+| A post did not go out at its time | The post's page shows the reason; reconnect the account in **Channels** if its sign-in expired |
 
 ---
 

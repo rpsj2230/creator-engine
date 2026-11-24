@@ -267,11 +267,32 @@ to the picture model, which would paint them into the image.
 ## The built-in voice
 
 When no online voice answers (Azure is optional), the post is handed to the
-render worker, which records it with Kokoro, an open-source voice: free, with
+render worker, which records it with Kokoro, an open-source engine: free, with
 no account. The worker asks `/api/render/voice-waiting` first and installs the
-voice only when a voiceover is waiting; its packages and model are cached.
+engine only when a voiceover is waiting; its packages and model are cached.
 Microsoft's free read-aloud service, used before, no longer accepts outside
 callers.
+
+The owner chooses the voice in **Settings → Voice**, one for English and one
+for Hindi, from the list in `src/lib/media/builtin-voices.ts`; each has a
+sample in `public/music/voices`. A voice is a Kokoro voice name or a blend
+written as `name:share+name:share`. The engine has no voice trained on Indian
+English: the "Indian" options are its Hindi speakers reading English with
+British pronunciation. If the chosen voice cannot be recorded, the engine's
+standard voice is used, then Piper when it is installed.
+
+## Menu
+
+- **Posts** (`/content`): every post on one calendar, and approval. The old
+  Schedule page was a second calendar of the same posts; `/schedule` now
+  lands here.
+- **Campaigns**: themes for runs of posts. The AI suggests them monthly (or on
+  request); accepting one plans its posts and starts writing them.
+- **Channels** (`/publish`): connect YouTube, Facebook and Instagram, with the
+  one-time setup steps shown where keys are missing.
+
+Posts planned from the idea library (Posts → Fill this month from your idea
+library) are queued for writing at once, like campaign posts.
 
 ## When a model does not answer
 
