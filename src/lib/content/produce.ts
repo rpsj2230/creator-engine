@@ -210,7 +210,8 @@ async function askReviewer<T>(
     if (fix.ok) value = parse(fix.text);
   }
   if (!value) return { ok: false, detail: `The ${label}'s reply was not usable.` };
-  return { ok: true, value, model: first.model };
+  // A review by the writer's own model family is recorded as such.
+  return { ok: true, value, model: first.independent === false ? `${first.model} (same model family as the writer; no other was answering)` : first.model };
 }
 
 type Evaluated = { draft: Draft; score: number; blocking: boolean; attempt: number; points: string[] };

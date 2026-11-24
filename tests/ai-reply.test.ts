@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { emptyReplyReason, isLimitRefusal, MAX_OUTPUT_TOKENS, MIN_OUTPUT_TOKENS, outputLimit, readReply, stripThinking } from "@/lib/ai/reply-core";
-import { deferProvider, extendRoute, healthKey, healthRank, modelHealth, rankByHealth, type Candidate } from "@/lib/ai/router";
+import { deferProvider, extendRoute, healthKey, healthRank, modelHealth, rankByHealth, withSameFamily, type Candidate } from "@/lib/ai/router";
 import type { Model, Provider } from "@/lib/ai/types";
 
 describe("room for the answer", () => {
@@ -109,5 +109,23 @@ describe("remembering what worked and what failed", () => {
   it("changes nothing when nothing is known", () => {
     const list = [cand("nv", "a"), cand("or", "x")];
     expect(rankByHealth(list, {})).toEqual(list);
+  });
+});
+
+describe("a reviewer from the writer's own family, as a last resort", () => {
+  const call = (providerId: string, model: string, status: string, error?: string) => ({ provider_id: providerId, model_id: model, status, error });
+
+  it("is used before other-family models that keep failing, and after ones that have not", () => {
+    const independent = [cand("or", "untried"), cand("nv", "slow-other")];
+    const same = [cand("nv", "writer-family"), cand("or", "untried")];
+    const health = modelHealth([call("nv", "writer-family", "ok"), call("nv", "slow-other", "error", "Request timed out")]);
+    const queue = withSameFamily(independent, same, health);
+    expect(names(queue)).toEqual(["or/untried", "nv/writer-family", "nv/slow-other"]);
+    expect(queue.map((c) => Boolean(c.sameFamily))).toEqual([false, true, false]);
+  });
+
+  it("never goes ahead of a different family that is answering", () => {
+    const health = modelHealth([call("nv", "writer-family", "ok"), call("or", "good", "ok")]);
+    expect(names(withSameFamily([cand("or", "good")], [cand("nv", "writer-family")], health))).toEqual(["or/good", "nv/writer-family"]);
   });
 });

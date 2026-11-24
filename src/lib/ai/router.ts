@@ -12,7 +12,9 @@ export type RouteRequest = {
   allowDegraded?: boolean;
 };
 
-export type Candidate = { provider: Provider; model: Model; degraded: boolean };
+// `sameFamily` marks a model of a family the caller wanted to avoid (a
+// reviewer from the writer's own family), kept only as a last resort.
+export type Candidate = { provider: Provider; model: Model; degraded: boolean; sameFamily?: boolean };
 export type Skipped = { provider: string; model?: string; reason: string };
 export type RoutePlan = { candidates: Candidate[]; skipped: Skipped[] };
 
@@ -189,6 +191,21 @@ export function healthRank(health: ModelHealth | undefined): 0 | 1 | 2 | 3 {
 export function rankByHealth(candidates: Candidate[], health: Record<string, ModelHealth>): Candidate[] {
   const rank = (c: Candidate) => healthRank(health[healthKey(c.provider.id, c.model.model_id)]);
   return [0, 1, 2, 3].flatMap((r) => candidates.filter((c) => rank(c) === r));
+}
+
+// A review is best done by a different model family from the one that wrote
+// the draft. When none of those is answering, a review by the same family is
+// still better than no post at all, so those models are kept as a last
+// resort: after every other-family model that has not been failing, and
+// before the ones that have.
+export function withSameFamily(independent: Candidate[], sameFamily: Candidate[], health: Record<string, ModelHealth>): Candidate[] {
+  const seen = new Set(independent.map((c) => c.model.id));
+  const extra = sameFamily.filter((c) => !seen.has(c.model.id)).map((c) => ({ ...c, sameFamily: true }));
+  const key = (c: Candidate) => healthRank(health[healthKey(c.provider.id, c.model.model_id)]) + (c.sameFamily ? 2.5 : 0);
+  return [...independent, ...extra]
+    .map((candidate, index) => ({ candidate, index, key: key(candidate) }))
+    .sort((a, b) => a.key - b.key || a.index - b.index)
+    .map((entry) => entry.candidate);
 }
 
 // Within one task: once a provider has failed twice running (or said it is

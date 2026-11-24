@@ -247,6 +247,30 @@ export function assColour(hex: string, fallback = "#ffffff"): string {
   return `&H${value.slice(5, 7)}${value.slice(3, 5)}${value.slice(1, 3)}&`.toUpperCase();
 }
 
+// Roughly how wide a piece of text is, in units of the letter size, for a
+// bold sans-serif. Used to keep every group on one line.
+export function textWidth(text: string): number {
+  let width = 0;
+  for (const ch of text) {
+    if (ch === " ") width += 0.28;
+    else if (/[\u0900-\u097F]/.test(ch)) width += /[\u093E-\u094F\u0900-\u0903\u0951-\u0957]/.test(ch) ? 0.22 : 0.66;
+    else if (/[iljtfI.,:;!'|]/.test(ch)) width += 0.34;
+    else if (/[mwMW]/.test(ch)) width += 0.92;
+    else if (/[A-Z0-9]/.test(ch)) width += 0.7;
+    else width += 0.6;
+  }
+  return width;
+}
+
+// How much of the nominal size a drawn letter takes; measured on the caption font.
+const LETTER_SCALE = 0.86;
+
+// The share of full size (in percent) at which a group fits on one line.
+export function fitScale(text: string, fontSize: number, available: number): number {
+  const needed = textWidth(text) * fontSize * LETTER_SCALE;
+  return needed <= available ? 100 : Math.max(55, Math.floor((available / needed) * 100));
+}
+
 const fontName = (name: string, fallback: string) => name.replace(/[,{}\\]/g, " ").trim() || fallback;
 
 // How light a colour is, from 0 (black) to 1 (white).
@@ -296,6 +320,9 @@ export function captionsAss(opts: {
   for (const chunk of opts.chunks) {
     const shown = chunk.words.map((w) => shownWord(w.text));
     const face = shown.some((w) => DEVANAGARI.test(w)) ? `\\fn${hindi}` : "";
+    // A long group is drawn a little smaller so that it stays on one line:
+    // words appear left to right in place, never scattered over two lines.
+    const scale = fitScale(shown.join(" "), size, W - 2 * side);
     chunk.words.forEach((word, i) => {
       const start = word.start;
       const end = i < chunk.words.length - 1 ? chunk.words[i + 1].start : chunk.end;
@@ -304,8 +331,9 @@ export function captionsAss(opts: {
         .map((w, j) => (j < i ? `{\\alpha&H00&\\1c${text}}${w}` : j === i ? `{\\alpha&H00&\\1c${accent}}${w}` : `{\\alpha&HFF&}${w}`))
         .join(" ");
       // The group arrives with a small pop; later words simply light up.
-      const entrance = i === 0 ? `\\fscx88\\fscy88\\t(0,110,\\fscx100\\fscy100)` : "";
-      lines.push(`Dialogue: 0,${assTime(start)},${assTime(end)},Cap,,0,0,0,,{${face}${entrance}}${body}`);
+      const small = Math.round(scale * 0.88);
+      const sizing = i === 0 ? `\\fscx${small}\\fscy${small}\\t(0,110,\\fscx${scale}\\fscy${scale})` : `\\fscx${scale}\\fscy${scale}`;
+      lines.push(`Dialogue: 0,${assTime(start)},${assTime(end)},Cap,,0,0,0,,{\\q2${face}${sizing}}${body}`);
     });
   }
 

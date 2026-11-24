@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { assColour, assTime, buildCaptions, CAPTION_LAYOUT, CAPTION_SCRIM, captionColours, captionsAss, CHUNK_CHARS, chunkWords, lightness, parseSilences, pauseBeats, shownWord, timeWords, wordBeats } from "@/lib/media/captions";
+import { assColour, assTime, buildCaptions, CAPTION_LAYOUT, CAPTION_SCRIM, captionColours, captionsAss, CHUNK_CHARS, chunkWords, fitScale, lightness, parseSilences, pauseBeats, shownWord, textWidth, timeWords, wordBeats } from "@/lib/media/captions";
 import { buildFfmpegArgs, type RenderFiles } from "@/lib/media/ffmpeg";
 import { kokoroArgs, parseSceneSeconds } from "@/lib/media/kokoro";
 import type { RenderSpec } from "@/lib/media/render-spec";
@@ -134,6 +134,16 @@ describe("the subtitle file", () => {
     expect(style[7]).toBe("-1"); // bold
     expect(Number(style[16])).toBeGreaterThanOrEqual(8); // outline
     expect(Number(style[21])).toBe(Math.round(1920 * CAPTION_LAYOUT.bottomMargin));
+  });
+  it("keeps every group on one line: wrapping is off and a long group is drawn smaller", () => {
+    expect(lines.every((l) => l.includes("\\q2"))).toBe(true);
+    expect(fitScale("it ten jobs", 127, 928)).toBe(100);
+    const long = fitScale("Your AI agent fails now", 127, 928);
+    expect(long).toBeLessThan(100);
+    expect(textWidth("Your AI agent fails now") * 127 * 0.86 * (long / 100)).toBeLessThanOrEqual(928);
+  });
+  it("judges wide and narrow letters differently", () => {
+    expect(textWidth("mmmm")).toBeGreaterThan(textWidth("illi"));
   });
   it("uses the Hindi font for Hindi words", () => {
     const hindi = buildCaptions({ width: 1080, height: 1920, scenes: [scene("एक काम से शुरू कीजिए।", 3)], textColor: "#ffffff", accentColor: "#38bdf8", font: "Inter", hindiFont: "Noto Sans Devanagari" });

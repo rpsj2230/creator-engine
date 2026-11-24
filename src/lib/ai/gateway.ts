@@ -5,7 +5,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { ContextIncompleteError, loadBrandContext } from "./context";
 import { chat, listModels, ProviderError } from "./openai-compatible";
-import { deferProvider, estimateCostUsd, extendRoute, guessFamily, guessTier, healthKey, healthRank, isFreeChatModel, isStrongFreeModel, modelHealth, planAgentRoute, planRoute, rankByHealth, type RecentCall, type Skipped } from "./router";
+import { deferProvider, estimateCostUsd, extendRoute, guessFamily, guessTier, healthKey, healthRank, isFreeChatModel, isStrongFreeModel, modelHealth, planAgentRoute, planRoute, rankByHealth, withSameFamily, type RecentCall, type Skipped } from "./router";
 import type { Agent, ChatMessage, Model, Provider, ProviderUsage } from "./types";
 
 export type GatewayResult =
@@ -16,6 +16,9 @@ export type GatewayResult =
       model: string;
       family: string;
       degraded: boolean;
+      // False when a different model family was asked for and only the same
+      // family could answer.
+      independent?: boolean;
       attempts: number;
       constitutionVersion: number;
     }
@@ -184,6 +187,18 @@ export async function runAgent(request: AgentRequest): Promise<GatewayResult> {
       }).candidates
     : [];
   let queue = rankByHealth(extendRoute(plan.candidates, beyond), health);
+  // When the caller asked for a different model family (a reviewer must not be
+  // the writer's own family) and none of those is answering, the same family
+  // is used as a last resort rather than leaving the work undone.
+  if ((request.excludeFamilies ?? []).length > 0) {
+    const anyFamily = planRoute(providers, models, usage, {
+      tier: agent.tier,
+      containsPersonalData: context.containsPersonalData,
+      remainingBudgetUsd: remaining,
+      allowDegraded: true,
+    }).candidates;
+    queue = withSameFamily(queue, anyFamily, health);
+  }
   if (queue.length === 0) {
     const detail = usingRoute
       ? `None of the models pinned to ${agent.name} are available right now.`
@@ -249,6 +264,7 @@ export async function runAgent(request: AgentRequest): Promise<GatewayResult> {
         model: candidate.model.model_id,
         family: candidate.model.family,
         degraded: candidate.degraded,
+        independent: !candidate.sameFamily,
         attempts: attempt + 1,
         constitutionVersion: context.constitutionVersion,
       };
