@@ -173,7 +173,7 @@ A carousel post gets one branded image per slide and an image post gets one (108
 - **Pipeline** (migration `0025`: `content_items.slides_status`, `slides_error`, `slide_asset_ids`): the post is queued (`queueSlides`) whenever its words are written or changed — by the AI writer, a stand-in, **Use this post now**, or the owner's edit — and by the **Create the images** button. The render worker claims it at `/api/render/slides-claim`, uploads one JPEG per slide, and reports to `/api/render/slides-complete`, which records the images in order and removes the set they replace. They show on the post page and are included in the kit download (`slides/01-….jpg`). Generated slides are tagged so they are never matched as another post's visuals.
 - **Fonts**: the render workflow installs Inter, Noto (including Devanagari), Roboto, Lato, Open Sans and Montserrat where available. Video captions containing Hindi now use a Devanagari font (`RENDER_FONT_HINDI`); the default caption font has no Hindi letters and would draw empty boxes.
 
-Auto-publishing currently sends videos; slide images are published by hand from the kit.
+On publish, a carousel or image post goes to Instagram (a single image or a carousel, at most 10 images) and to a Facebook Page (a photo or one multi-photo post) as its slide images (`publishInstagramImages`, `publishFacebookPhotos` in `src/lib/social/meta.ts`); videos and YouTube are unchanged.
 
 ### Background music
 
@@ -188,6 +188,26 @@ A bed is a quiet instrumental track under the narration, so a video does not fee
 Two details in `buildFfmpegArgs` matter and are covered by tests. The music is the *first* input to `amix` and the voice the second: `amix` discards whatever its first input still has buffered when that input ends, and `loudnorm` releases its last ~3 seconds only at the end, so a voice-first mix silently cut the final words off every video with music. And `loudnorm` hands on its internal 192 kHz rate unless told otherwise, so both sides are brought to 48 kHz stereo before mixing and the output is pinned to it.
 
 When a scene has no owner media and Cloudflare Workers AI credentials are set, the worker **generates a relevant image** for it (from the caption) instead of a plain card (`src/lib/media/image-gen.ts`). Set the repository secrets `CF_ACCOUNT_ID` and `CF_API_TOKEN` (optional `CF_IMAGE_MODEL`); without them, media-less scenes stay as branded caption cards.
+
+## When work runs
+
+Work starts when it is queued rather than on a timer (`src/lib/worker-dispatch.ts`): writing is started by the app calling its own `/api/cron/worker`, and a video or a set of slides by asking GitHub to start the render workflow (`GITHUB_DISPATCH_TOKEN`, a fine-grained token with *Actions: Read and write*; the repository and branch come from Vercel's own variables). Without the token nothing changes.
+
+GitHub's `schedule` trigger proved unreliable on this repository (runs every 4 to 12 hours instead of every 15 minutes), so the clock is the database: migration `0026` uses `pg_cron` and `pg_net` to call `/api/cron/worker`, `/api/cron/publish` and `/api/cron/dispatch` every ten minutes, and the evergreen top-up twice a week. The address and password it needs are kept in Vault and set once with `select private.set_timer_secrets(url, secret)`; until then it does nothing. `/api/cron/dispatch` is the safety net that starts the render worker if anything is waiting. The GitHub schedules remain as a backup.
+
+The render job is pinned to `ubuntu-24.04` (FFmpeg 6.1, the version every render was verified against), and the fonts it needs are bundled in `assets/fonts`.
+
+## Posting schedule
+
+Each brand has an audience time zone, posting days and times of day (`brands.posting_schedule`, migration `0027`; `src/lib/content/posting-schedule.ts`), edited in **Settings**. A post scheduled to publish goes out at the best free time on its date in the audience's own time (`slotFor`, `zonedToUtc`), and the month planner only uses the chosen days. The defaults suit an audience in India and are starting points, not measurements.
+
+## Media that describes itself
+
+Every image or video added to the Media library is described and tagged by a model that can see (`src/lib/ai/vision.ts`): the browser makes a small JPEG (a frame, for a video — `src/lib/media/thumb-client.ts`), and the owner's enabled vision-capable models are tried strongest first. Tags the owner added are kept and their own description is never overwritten; without such a model, tags come from the file name. Those tags and descriptions are how media is found later: `matchMedia` attaches fitting media to posts made without AI and offers the AI writer the best matches for each post.
+
+## Brand identity
+
+The Brand Kit also holds the wider identity (`brand_kits.identity`, migration `0028`; `src/lib/brand-kit/identity.ts`), and each part is applied: logo variants (the right one for a dark or light slide), a secondary colour (the slide wash), mission, audience, tone and preferred words (the writer's brief), words to avoid (the brief and a linter rule), brand hashtags and a caption sign-off (added on publish and in the kit download), an imagery style (every AI image request), plus profiles and legal lines.
 
 ## Schedule and publishing (the $0 path)
 
