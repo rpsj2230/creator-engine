@@ -1,7 +1,8 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { ChevronLeft, ChevronRight, Download } from "lucide-react";
-import { approveContent, planMonthAction } from "@/app/content-actions";
+import { approveContent, bulkPostsAction, planMonthAction } from "@/app/content-actions";
+import { BulkPostBar } from "@/components/bulk-post-bar";
 import { Flash } from "@/components/flash";
 import { canEdit, getActiveBrand } from "@/lib/brand";
 import { FORMAT_LABEL, PIPELINE, STATUS_DOT, STATUS_LABEL, STATUS_TONE, WRITTEN_BY_SHORT } from "@/lib/content/labels";
@@ -318,6 +319,7 @@ export default async function ContentPage({
           <h2 className="mb-2 text-lg font-semibold">Awaiting your approval ({awaiting.length})</h2>
           <form action={approveContent}>
             <input type="hidden" name="back" value={qs({})} />
+            <BulkPostBar action={bulkPostsAction} canReject />
             <ul className="mb-3 space-y-2">{awaiting.map((item) => row(item, true))}</ul>
             <button className="btn">Approve selected</button>
             <p className="hint mt-2">Approval locks the wording and schedules each post at its posting time (unless switched off in Settings). Any later change to the words needs approval again.</p>
@@ -370,7 +372,17 @@ export default async function ContentPage({
       ) : view === "list" ? (
         <section className="mb-8">
           <h2 className="mb-2 text-lg font-semibold">{monthLabel}</h2>
-          {items.length === 0 ? <p className="hint card">Nothing planned for {monthLabel}.</p> : <ul className="space-y-2">{items.map((item) => row(item, false))}</ul>}
+          {items.length === 0 ? (
+            <p className="hint card">Nothing planned for {monthLabel}.</p>
+          ) : editable ? (
+            <form>
+              <input type="hidden" name="back" value={qs({})} />
+              <BulkPostBar action={bulkPostsAction} canReject={brand.role === "owner"} />
+              <ul className="space-y-2">{items.map((item) => row(item, item.status !== "published"))}</ul>
+            </form>
+          ) : (
+            <ul className="space-y-2">{items.map((item) => row(item, false))}</ul>
+          )}
         </section>
       ) : (
         <section className="mb-8">
@@ -418,7 +430,15 @@ export default async function ContentPage({
       {undated.length > 0 && (
         <section>
           <h2 className="mb-2 text-lg font-semibold">Without a date ({undated.length})</h2>
-          <ul className="space-y-2">{undated.map((item) => row(item, false))}</ul>
+          {editable ? (
+            <form>
+              <input type="hidden" name="back" value={qs({})} />
+              <BulkPostBar action={bulkPostsAction} canReject={brand.role === "owner"} />
+              <ul className="space-y-2">{undated.map((item) => row(item, item.status !== "published"))}</ul>
+            </form>
+          ) : (
+            <ul className="space-y-2">{undated.map((item) => row(item, false))}</ul>
+          )}
         </section>
       )}
     </div>

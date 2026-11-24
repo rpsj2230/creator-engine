@@ -3,6 +3,8 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { attachAsset, createCampaignPost, deleteCampaign, detachAsset, planCampaignPosts, updateCampaign } from "@/app/campaign-actions";
 import { requestIdeasAction } from "@/app/campaign-proposal-actions";
+import { bulkPostsAction } from "@/app/content-actions";
+import { BulkPostBar } from "@/components/bulk-post-bar";
 import { CampaignFields } from "@/components/campaign-form";
 import { Flash, type FlashParams } from "@/components/flash";
 import { IdeasList, RadarList, SourcesList, type PanelIdea, type PanelItem, type PanelSource } from "@/components/research-panel";
@@ -158,17 +160,22 @@ export default async function CampaignPage({ params, searchParams }: { params: P
             {posts.length === 0 ? (
               <p className="hint card">No posts in this campaign yet.</p>
             ) : (
-              <ul className="space-y-2">
-                {posts.map((p) => (
-                  <li key={p.id} className="card flex flex-wrap items-center justify-between gap-2">
-                    <Link href={`/content/${p.id}`} className="font-medium hover:underline">{p.title}</Link>
-                    <span className="flex items-center gap-2">
-                      {p.proposed_date && <span className="hint">{p.proposed_date}</span>}
-                      <span className={`badge ${STATUS_TONE[p.status] ?? ""}`}>{STATUS_LABEL[p.status]}</span>
-                    </span>
-                  </li>
-                ))}
-              </ul>
+              <form>
+                <input type="hidden" name="back" value={path} />
+                {editable && <BulkPostBar action={bulkPostsAction} canReject={brand.role === "owner"} />}
+                <ul className="space-y-2">
+                  {posts.map((p) => (
+                    <li key={p.id} className="card flex flex-wrap items-center gap-3">
+                      {editable && <input type="checkbox" name="ids" value={p.id} disabled={p.status === "published"} aria-label={`Select ${p.title}`} title={p.status === "published" ? "Published posts cannot be removed here" : undefined} />}
+                      <Link href={`/content/${p.id}`} className="min-w-0 flex-1 font-medium hover:underline">{p.title}</Link>
+                      <span className="flex items-center gap-2">
+                        {p.proposed_date && <span className="hint">{p.proposed_date}</span>}
+                        <span className={`badge ${STATUS_TONE[p.status] ?? ""}`}>{STATUS_LABEL[p.status]}</span>
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              </form>
             )}
           </section>
 

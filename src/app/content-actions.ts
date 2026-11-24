@@ -646,3 +646,42 @@ export async function renderSlidesAction(formData: FormData) {
   const start = await startRenderWorker();
   go(path, "notice", start.started ? "Drawing the slide images now. They appear here in a few minutes and you are notified when they are ready." : "Slide images queued. They are drawn on the video worker's next run and you are notified when they are ready.");
 }
+
+// Several posts at once, ticked in a list: reject them (the brand owner; the
+// reason is kept as feedback for future posts) or delete them. Published
+// posts are never changed here. A post taken out of the plan also stops any
+// publishing that was waiting for it.
+export async function bulkPostsAction(formData: FormData) {
+  const rawBack = String(formData.get("back") ?? "/content");
+  const back = rawBack.startsWith("/") && !rawBack.startsWith("//") ? rawBack : "/content";
+  const op = String(formData.get("op") ?? "");
+  const ids = [...new Set(formData.getAll("ids").map(String).filter((id) => /^[0-9a-f-]{36}$/i.test(id)))];
+  if (ids.length === 0) go(back, "error", "Tick at least one post first.");
+  const brand = await getActiveBrand();
+  const supabase = await createClient();
+
+  const { data: rows } = await supabase.from("content_items").select("id, status").eq("brand_id", brand.id).in("id", ids);
+  const found = (rows ?? []) as { id: string; status: string }[];
+  const published = found.filter((r) => r.status === "published").length;
+  const target = found.filter((r) => r.status !== "published").map((r) => r.id);
+  const kept = published > 0 ? ` ${published} published post${published === 1 ? " was" : "s were"} kept: published posts cannot be removed here.` : "";
+  if (target.length === 0) go(back, "error", `Nothing to change.${kept}`);
+
+  if (op === "reject") {
+    if (brand.role !== "owner") go(back, "error", "Only the brand owner can reject posts.");
+    const reason = String(formData.get("reason") ?? "").trim().slice(0, 1000) || "Not wanted (rejected with others from a list).";
+    const { data: done, error } = await supabase.from("content_items").update({ status: "rejected", rejection_reason: reason }).eq("brand_id", brand.id).in("id", target).select("id");
+    if (error) go(back, "error", error.message);
+    await supabase.from("publish_jobs").update({ status: "canceled", error: "The post was rejected." }).eq("brand_id", brand.id).in("content_id", target).eq("status", "queued");
+    revalidatePath("/", "layout");
+    go(back, "notice", `Rejected ${(done ?? []).length} post${(done ?? []).length === 1 ? "" : "s"}. The reason is saved as feedback for future posts.${kept}`);
+  }
+  if (op === "delete") {
+    if (!canEdit(brand.role)) go(back, "error", "You do not have permission to delete posts.");
+    const { data: done, error } = await supabase.from("content_items").delete().eq("brand_id", brand.id).in("id", target).select("id");
+    if (error) go(back, "error", error.message);
+    revalidatePath("/", "layout");
+    go(back, "notice", `Deleted ${(done ?? []).length} post${(done ?? []).length === 1 ? "" : "s"}.${kept}`);
+  }
+  go(back, "error", "Choose Reject or Delete.");
+}
