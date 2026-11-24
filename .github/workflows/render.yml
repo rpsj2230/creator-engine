@@ -15,7 +15,11 @@ concurrency:
 
 jobs:
   render:
-    runs-on: ubuntu-latest
+    # Pinned on purpose. "ubuntu-latest" moved to a newer release with a
+    # different FFmpeg and, on some runners, a package mirror slow enough to
+    # hold a run for 25 minutes. 24.04 ships FFmpeg 6.1, the version every
+    # render in this project was verified against.
+    runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
@@ -26,7 +30,13 @@ jobs:
       - name: Install dependencies
         run: npm ci
       - name: Install FFmpeg
-        run: sudo apt-get update && sudo apt-get install -y ffmpeg fonts-dejavu-core
+        # Normally under a minute. The limit makes a slow mirror fail quickly,
+        # so the next run can try again, instead of using up the whole job.
+        timeout-minutes: 10
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y -o Acquire::Retries=2 ffmpeg fonts-dejavu-core
+          ffmpeg -version | head -1
       # The fonts every slide and Hindi caption needs ship in the repository
       # (assets/fonts), so nothing is downloaded while a job runs.
       - name: Install bundled fonts
