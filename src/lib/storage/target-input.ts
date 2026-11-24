@@ -29,7 +29,9 @@ export function normalizeTarget(input: TargetInput): TargetInput {
     if (!match) throw new Error("For Backblaze, the endpoint looks like s3.us-west-004.backblazeb2.com. Copy the “Endpoint” shown on your bucket (Buckets → your bucket).");
     region = match[1];
     if (/^[0-9a-f]{12}$/i.test(accessKeyId)) {
-      throw new Error("That is your Master Application Key, which Backblaze does not allow for this kind of connection. Create an Application Key instead (Application Keys → Add a New Application Key, access to your bucket, Read and Write) and use its keyID and applicationKey.");
+      throw new Error(
+        "The Access key ID you entered has 12 characters: that is your Backblaze account ID, or the Master Application Key's keyID, and Backblaze does not allow either for this kind of connection. Create a key of your own: Application Keys → Add a New Application Key → allow access to your bucket, Read and Write → Create New Key. Then copy from the green box that appears: the keyID (25 characters, starting 00) into “Access key ID”, and the applicationKey (31 characters, starting K00) into “Secret access key”.",
+      );
     }
     if (/^K0/.test(accessKeyId) && /^00/.test(secretAccessKey)) {
       throw new Error("The two keys look swapped: the keyID (starting 00…) goes in “Access key ID”, the applicationKey (starting K0…) in “Secret access key”.");
