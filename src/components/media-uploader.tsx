@@ -4,7 +4,8 @@ import { useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { UploadCloud } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
-import { discardUploadAction, prepareUploadAction, recordAsset } from "@/app/library-actions";
+import { autoTagAsset, discardUploadAction, prepareUploadAction, recordAsset } from "@/app/library-actions";
+import { makeThumb } from "@/lib/media/thumb-client";
 import { uploadToBox } from "@/lib/storage/box-upload";
 
 type Row = { name: string; status: "uploading" | "done" | "error"; message?: string };
@@ -78,6 +79,21 @@ export function MediaUploader() {
         });
         if (!recorded.ok) throw new Error(recorded.error);
         setRow(i, { status: "done" });
+        // Describe and tag it by looking at it, so it can be found for posts
+        // later. The upload has already succeeded; this never undoes it.
+        const kind = mime.startsWith("image/") ? "image" : mime.startsWith("video/") ? "video" : null;
+        if (kind) {
+          try {
+            setRow(i, { status: "done", message: "Describing it…" });
+            const tagged = await autoTagAsset(recorded.id, await makeThumb(file, kind));
+            setRow(i, {
+              status: "done",
+              message: !tagged.ok ? `Uploaded. Not described: ${tagged.error}` : tagged.by === "ai" ? `Described and tagged: ${tagged.tags.slice(0, 6).join(", ")}` : `Uploaded. ${tagged.note ?? "No AI model could look at it."}`,
+            });
+          } catch (error) {
+            setRow(i, { status: "done", message: `Uploaded. Not described: ${error instanceof Error ? error.message : "the preview could not be made"}` });
+          }
+        }
       } catch (error) {
         if (planned) await discardUploadAction(planned.key, planned.targetId, planned.externalId).catch(() => {});
         setRow(i, { status: "error", message: error instanceof Error ? error.message : "Failed" });
@@ -112,7 +128,7 @@ export function MediaUploader() {
             <li key={idx} className="flex items-center justify-between gap-2">
               <span className="truncate">{row.name}</span>
               <span className={row.status === "error" ? "text-danger" : row.status === "done" ? "text-accent" : "text-muted"}>
-                {row.status === "uploading" ? "Uploading…" : row.status === "done" ? "Added" : row.message ?? "Failed"}
+                {row.status === "uploading" ? "Uploading…" : row.status === "done" ? (row.message ?? "Added") : (row.message ?? "Failed")}
               </span>
             </li>
           ))}

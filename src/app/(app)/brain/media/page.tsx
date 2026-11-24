@@ -3,6 +3,7 @@ import { FileText, Film, Music, StickyNote } from "lucide-react";
 import { addTextAsset, deleteAsset, updateAssetMeta } from "@/app/library-actions";
 import { BrainNav } from "@/components/brain-nav";
 import { MediaUploader } from "@/components/media-uploader";
+import { AutoTagAll, AutoTagButton } from "@/components/auto-tag";
 import { Flash, type FlashParams } from "@/components/flash";
 import { canEdit, getActiveBrand } from "@/lib/brand";
 import { tableReady } from "@/lib/guard";
@@ -81,6 +82,14 @@ export default async function LibraryPage({ searchParams }: { searchParams: Flas
       {assets.length === 0 ? (
         <p className="hint card">Nothing in the library yet. Upload your first photos or clips above.</p>
       ) : (
+        <>
+        {editable && (
+          <AutoTagAll
+            items={assets
+              .filter((a) => (a.kind === "image" || a.kind === "video") && !a.description?.trim() && !a.tags.includes("generated-slide"))
+              .map((a) => ({ id: a.id, kind: a.kind as "image" | "video" }))}
+          />
+        )}
         <ul className="grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-4">
           {assets.map((asset) => {
             const Icon = KIND_ICON[asset.kind as keyof typeof KIND_ICON];
@@ -103,7 +112,9 @@ export default async function LibraryPage({ searchParams }: { searchParams: Flas
                     <span className="badge">{ASSET_KIND_LABEL[asset.kind]}</span>
                     {asset.size_bytes ? formatBytes(asset.size_bytes) : null}
                   </p>
-                  {asset.tags.length > 0 && <p className="hint mt-1 truncate">{asset.tags.map((t) => `#${t}`).join(" ")}</p>}
+                  {asset.description && <p className="mt-1 line-clamp-3 text-xs">{asset.description}</p>}
+                  {asset.tags.length > 0 && <p className="hint mt-1 line-clamp-2">{asset.tags.map((t) => `#${t}`).join(" ")}</p>}
+                  {editable && (asset.kind === "image" || asset.kind === "video") && <AutoTagButton item={{ id: asset.id, kind: asset.kind }} />}
                   {editable && (
                     <details className="mt-2">
                       <summary className="cursor-pointer text-xs font-medium text-accent">Describe</summary>
@@ -126,6 +137,7 @@ export default async function LibraryPage({ searchParams }: { searchParams: Flas
             );
           })}
         </ul>
+        </>
       )}
     </div>
   );

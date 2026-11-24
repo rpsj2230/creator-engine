@@ -6,6 +6,8 @@ import { learn, type PastPost, type PastReview } from "./lessons";
 import { generateVoiceover } from "@/lib/media/voiceover";
 import { loadPlaybook } from "./playbook-load";
 import { queueSlides } from "@/lib/media/slides-queue";
+import { matchMedia } from "./media-match";
+import { categoryFor } from "./templates";
 import { voiceAvailable } from "@/lib/media/tts";
 
 export type ProductionOutcome = { ok: boolean; message: string; retryable?: boolean };
@@ -59,6 +61,24 @@ export async function produceForItem(contentId: string, ownerId: string): Promis
       .map((m) => ({ id: m.id, kind: m.kind, title: m.title, description: m.description ?? null, tags: m.tags ?? [] }));
   }
   const idea = one(item.ideas as unknown) as { angle: string | null; source_url: string | null; research_items: unknown } | null;
+  // With no campaign media, the writer is offered the pieces of the brand's own
+  // library that fit this post, found by their tags and descriptions. It may
+  // use them or not; only ids it was offered can be attached.
+  if (media.length === 0) {
+    const [{ data: library }, { data: kitAssets }] = await Promise.all([
+      admin.from("media_assets").select("id, kind, title, description, tags").eq("brand_id", item.brand_id).in("kind", ["image", "video"]).order("created_at", { ascending: false }).limit(300),
+      admin.from("brand_kits").select("logo_asset_id, watermark_asset_id, cover_asset_id, avatar_asset_id").eq("brand_id", item.brand_id).maybeSingle(),
+    ]);
+    const refs = ((library ?? []) as { id: string; kind: string; title: string; description: string | null; tags: string[] | null }[]).map((m) => ({ id: m.id, kind: m.kind, title: m.title ?? "", description: m.description ?? null, tags: m.tags ?? [] }));
+    const marks = (kitAssets ?? {}) as Record<string, string | null>;
+    const pillarForMatch = (one(item.content_pillars as unknown) as { name: string } | null)?.name ?? "";
+    const picked = matchMedia(
+      { title: item.title, hook: idea?.angle ?? "", hashtags: [], category: categoryFor(pillarForMatch) },
+      refs,
+      { max: 8, exclude: [marks.logo_asset_id, marks.watermark_asset_id, marks.cover_asset_id, marks.avatar_asset_id] },
+    );
+    media = picked.map((id) => refs.find((r) => r.id === id)!).map((m) => ({ id: m.id, kind: m.kind, title: m.title, description: m.description, tags: m.tags }));
+  }
   const research = one((idea?.research_items ?? null) as unknown) as { title: string; url: string; published_at: string | null } | null;
   const sources = [
     ...((item.sources ?? []) as { title: string; url: string; date: string | null }[]),
