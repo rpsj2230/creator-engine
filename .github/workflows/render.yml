@@ -20,7 +20,7 @@ jobs:
     # hold a run for 25 minutes. 24.04 ships FFmpeg 6.1, the version every
     # render in this project was verified against.
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -29,14 +29,40 @@ jobs:
           cache: "npm"
       - name: Install dependencies
         run: npm ci
+      # FFmpeg is about a hundred packages. They are downloaded once and kept
+      # in the workflow cache; later runs install from the cache with no
+      # download, so a slow package mirror cannot hold a run up.
+      - name: Restore cached FFmpeg packages
+        uses: actions/cache/restore@v4
+        with:
+          path: ~/apt-cache
+          key: ffmpeg-debs-ubuntu-24.04-v1-${{ github.run_id }}
+          restore-keys: ffmpeg-debs-ubuntu-24.04-v1-
       - name: Install FFmpeg
-        # Normally under a minute. The limit makes a slow mirror fail quickly,
-        # so the next run can try again, instead of using up the whole job.
-        timeout-minutes: 10
+        id: ffmpeg
+        timeout-minutes: 30
         run: |
-          sudo apt-get update
-          sudo apt-get install -y -o Acquire::Retries=2 ffmpeg fonts-dejavu-core
+          mkdir -p "$HOME/apt-cache"
+          if ls "$HOME"/apt-cache/*.deb >/dev/null 2>&1; then
+            echo "Installing FFmpeg from the cached packages (no download)."
+            sudo dpkg -i -E -G "$HOME"/apt-cache/*.deb >/dev/null 2>&1 || true
+          fi
+          if ! ffmpeg -version >/dev/null 2>&1; then
+            echo "Downloading FFmpeg (the first run, or the cached packages no longer fit this runner)."
+            sudo apt-get update
+            sudo apt-get install -y -o Acquire::Retries=2 --download-only ffmpeg fonts-dejavu-core
+            rm -f "$HOME"/apt-cache/*.deb
+            cp /var/cache/apt/archives/*.deb "$HOME/apt-cache/"
+            sudo apt-get install -y ffmpeg fonts-dejavu-core
+            echo "fresh=true" >> "$GITHUB_OUTPUT"
+          fi
           ffmpeg -version | head -1
+      - name: Save FFmpeg packages for next time
+        if: steps.ffmpeg.outputs.fresh == 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ~/apt-cache
+          key: ffmpeg-debs-ubuntu-24.04-v1-${{ github.run_id }}
       # The fonts every slide and Hindi caption needs ship in the repository
       # (assets/fonts), so nothing is downloaded while a job runs.
       - name: Install bundled fonts
@@ -45,23 +71,6 @@ jobs:
           cp assets/fonts/*.otf assets/fonts/*.ttf "$HOME/.fonts/"
           fc-cache -f >/dev/null 2>&1 || true
           fc-list | grep -c -i -E "Inter|Devanagari"
-      # Other brand fonts, for a kit that uses one. Strictly optional: the step
-      # has a hard time limit, never waits for input, and can never fail the
-      # job, so a slow mirror or a missing package cannot stop a render.
-      - name: Install extra fonts (optional)
-        continue-on-error: true
-        timeout-minutes: 3
-        env:
-          DEBIAN_FRONTEND: noninteractive
-          NEEDRESTART_MODE: a
-          NEEDRESTART_SUSPEND: "1"
-        run: |
-          sudo -E timeout -k 10 120 apt-get install -y --no-install-recommends \
-            -o Dpkg::Use-Pty=0 -o Acquire::http::Timeout=20 -o Acquire::Retries=1 \
-            fonts-roboto fonts-lato fonts-open-sans fonts-montserrat < /dev/null \
-            || echo "extra fonts not installed (continuing without)"
-          sudo -E timeout -k 10 40 dpkg --configure -a < /dev/null || true
-          timeout 40 fc-cache -f > /dev/null 2>&1 || true
       # Optional offline voice (Piper), used only when the online engines (Azure,
       # Edge) fail. Enable by setting repository variable ENABLE_PIPER=true. The
       # English voice downloads by default; set PIPER_HI_MODEL_URL for Hindi.
