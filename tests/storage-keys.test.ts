@@ -19,9 +19,10 @@ describe("objectKey", () => {
 
 describe("bucket names", () => {
   it("accepts valid names", () => expect(BUCKET_NAME_PATTERN.test("creator-media-01")).toBe(true));
-  it("rejects uppercase, slashes and too-short names", () => {
-    expect(BUCKET_NAME_PATTERN.test("Creator")).toBe(false);
+  it("accepts capitals (Backblaze names keep their case), and rejects slashes, dots and too-short names", () => {
+    expect(BUCKET_NAME_PATTERN.test("NRI-Techie-Media")).toBe(true);
     expect(BUCKET_NAME_PATTERN.test("a/b")).toBe(false);
+    expect(BUCKET_NAME_PATTERN.test("my.bucket")).toBe(false);
     expect(BUCKET_NAME_PATTERN.test("ab")).toBe(false);
     expect(BUCKET_NAME_PATTERN.test("abc")).toBe(true);
     expect(BUCKET_NAME_PATTERN.test("a")).toBe(false);

@@ -8,6 +8,7 @@ import { getActiveBrand } from "@/lib/brand";
 import { BUCKET_NAME_PATTERN, GB } from "@/lib/storage/keys";
 import { TARGET_COLUMNS, allowBrowserUploads, secretFor, testTarget, type TargetRow } from "@/lib/storage";
 import { explainStorageError, normalizeTarget } from "@/lib/storage/target-input";
+import { listBucketNames } from "@/lib/storage/s3";
 import { revokeToken } from "@/lib/storage/drive";
 import { revokeBox } from "@/lib/storage/box";
 
@@ -20,12 +21,17 @@ const targetInput = z.object({
   provider: z.enum(["cloudflare_r2", "backblaze_b2", "s3_compatible"]),
   endpoint: z.string().trim().min(4, "Enter the endpoint address.").max(300),
   region: z.string().trim().max(40).optional(),
-  bucket: z.string().trim().regex(BUCKET_NAME_PATTERN, "Bucket names use lowercase letters, numbers, dots and hyphens."),
+  bucket: z.string().trim().regex(BUCKET_NAME_PATTERN, "Enter the bucket name exactly as it is shown (letters, numbers and hyphens; capitals count)."),
   capacity_gb: z.coerce.number().positive("Enter the free or paid capacity in GB.").max(100000),
   priority: z.coerce.number().int().min(0).max(1000),
   access_key_id: z.string().trim().min(8, "Enter the access key ID.").max(200),
   secret_access_key: z.string().trim().min(16, "Enter the secret access key.").max(400),
 });
+
+// The buckets a key can see at an endpoint, or null when the service will not say.
+async function bucketsVisible(t: { endpoint: string; region: string; accessKeyId: string; secretAccessKey: string }): Promise<string[] | null> {
+  return listBucketNames({ endpoint: t.endpoint, region: t.region, bucket: "", accessKeyId: t.accessKeyId, secretAccessKey: t.secretAccessKey });
+}
 
 export async function addStorageTarget(formData: FormData) {
   const parsed = targetInput.safeParse(Object.fromEntries(formData));
@@ -77,7 +83,14 @@ export async function addStorageTarget(formData: FormData) {
     await testTarget(fresh as unknown as TargetRow);
   } catch (e) {
     await supabase.from("storage_targets").delete().eq("id", data.id);
-    go("error", `Not saved, because the connection failed. ${explainStorageError(input.provider, e instanceof Error ? e.message : "", fixed!.accessKeyId)}`.trim());
+    const message = e instanceof Error ? e.message : "";
+    // A bucket that cannot be found: say which buckets this key can see.
+    let seen = "";
+    if (/nosuchbucket|bucket.*(not exist|not found)/i.test(message)) {
+      const names = await bucketsVisible(fixed!).catch(() => null);
+      seen = names === null ? "" : names.length ? ` This key can see: ${names.join(", ")}.` : " This key can see no bucket at this endpoint: the endpoint may be for another region, or the key may be limited to another bucket.";
+    }
+    go("error", `Not saved, because the connection failed. ${explainStorageError(input.provider, message, fixed!.accessKeyId)}${seen}`.trim());
   }
 
   // Uploads go straight from the browser to the bucket, which the bucket

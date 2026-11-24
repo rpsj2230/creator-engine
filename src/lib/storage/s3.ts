@@ -1,5 +1,5 @@
 import "server-only";
-import { DeleteObjectCommand, GetObjectCommand, PutBucketCorsCommand, PutObjectCommand, S3Client } from "@aws-sdk/client-s3";
+import { DeleteObjectCommand, GetObjectCommand, ListBucketsCommand, PutBucketCorsCommand, PutObjectCommand, S3Client } from "@aws-sdk/client-s3";
 import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
 
 export type S3Credentials = {
@@ -56,4 +56,15 @@ export async function setUploadCors(c: S3Credentials, origins: string[]): Promis
       CORSConfiguration: { CORSRules: [{ AllowedOrigins: origins, AllowedMethods: ["PUT", "GET", "HEAD"], AllowedHeaders: ["*"], ExposeHeaders: ["ETag"], MaxAgeSeconds: 3600 }] },
     }),
   );
+}
+
+// The bucket names a key may see at this endpoint, or null when the key may
+// not list them. Used to tell the owner the exact name when one is not found.
+export async function listBucketNames(c: S3Credentials): Promise<string[] | null> {
+  try {
+    const out = await clientFor(c).send(new ListBucketsCommand({}));
+    return (out.Buckets ?? []).map((b) => b.Name ?? "").filter(Boolean).slice(0, 20);
+  } catch {
+    return null;
+  }
 }

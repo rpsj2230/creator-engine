@@ -4,7 +4,9 @@
 export const GB = 1024 ** 3;
 export const MAX_DIRECT_UPLOAD_BYTES = 5 * GB; // single-request S3 PUT ceiling
 export const MAX_SUPABASE_UPLOAD_BYTES = 500 * 1024 ** 2; // bucket limit from migration 0007
-export const BUCKET_NAME_PATTERN = /^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$/;
+// Letters (Backblaze bucket names may have capitals, and the case matters),
+// numbers and hyphens, as the database accepts them.
+export const BUCKET_NAME_PATTERN = /^[A-Za-z0-9][A-Za-z0-9-]{1,61}[A-Za-z0-9]$/;
 
 // A safe, short extension from the file name, falling back to the MIME type.
 // Anything that could alter a path is removed.

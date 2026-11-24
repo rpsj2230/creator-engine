@@ -51,7 +51,11 @@ export function explainStorageError(provider: TargetProvider, message: string, a
   if (/invalidaccesskeyid|access key id you provided does not exist/i.test(m)) return "The Access key ID does not exist on this service. Check that it is the key's ID, copied in full, and that the key was not deleted.";
   if (/signaturedoesnotmatch|signature/i.test(m)) return `The Secret access key does not match the key ID. Copy the ${b2 ? "applicationKey" : "secret"} again (it is shown only once when the key is created; if it is lost, create a new key).`;
   if (/authorizationheadermalformed|region/i.test(m)) return "The region does not match the endpoint. For Backblaze it is the middle of the endpoint, for example us-west-004.";
-  if (/nosuchbucket|bucket.*(not exist|not found)/i.test(m)) return "There is no bucket with that name at this endpoint. Check the bucket name and that the endpoint is the one shown on that bucket.";
+  if (/nosuchbucket|bucket.*(not exist|not found)/i.test(m)) {
+    return b2
+      ? "There is no bucket with that name at this endpoint. Enter the bucket name exactly as Backblaze shows it (capitals count), use the Endpoint shown on that same bucket, and check that the key was given access to that bucket."
+      : "There is no bucket with that name at this endpoint. Check the bucket name and that the endpoint is the one shown on that bucket.";
+  }
   if (/accessdenied|not entitled|unauthorized|forbidden/i.test(m)) return `The key may not write to this bucket. Give the key access to this bucket with Read and Write${b2 ? " (Application Keys → Add a New Application Key)" : ""}.`;
   if (/enotfound|getaddrinfo|econnrefused|fetch failed|network/i.test(m)) return "The endpoint could not be reached. Check the address for typing mistakes.";
   return m;
