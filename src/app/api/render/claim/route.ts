@@ -10,6 +10,7 @@ import { categoryFor } from "@/lib/content/templates";
 import { pictureMode, picturesWaits } from "@/lib/media/pictures";
 import { waitingVideos } from "@/lib/media/video-queue";
 import { hasSlides } from "@/lib/media/slides-queue";
+import { coverLine } from "@/lib/media/cover";
 
 export const maxDuration = 60;
 
@@ -98,6 +99,24 @@ export async function POST(request: NextRequest) {
   } catch (error) {
     return fail(error instanceof Error ? error.message : "Could not prepare the upload destination.");
   }
+  // The cover people see before they press play: the title's strongest words
+  // over the first picture (a carousel's first slide is its own cover). A
+  // cover that cannot be prepared never stops the video.
+  let cover: RenderJob["cover"] = null;
+  try {
+    let label = pillarName;
+    if (!label && candidate.pillar_id) {
+      const { data: pillar } = await admin.from("content_pillars").select("name").eq("id", candidate.pillar_id).maybeSingle();
+      label = typeof pillar?.name === "string" ? pillar.name : "";
+    }
+    cover = {
+      line: slides ? "" : coverLine(candidate.title ?? "", candidate.hook),
+      label: label.length <= 40 ? label : "",
+      output: await prepareGeneratedUpload(admin, candidate.brand_id, `cover-${candidate.id}.jpg`, "image/jpeg"),
+    };
+  } catch (error) {
+    console.error(`cover upload for ${candidate.id}: ${error instanceof Error ? error.message : "failed"}`);
+  }
 
   const job: RenderJob = {
     contentId: candidate.id,
@@ -126,6 +145,7 @@ export async function POST(request: NextRequest) {
         : null,
     pictures: pictureMode(candidate.render_error),
     picturesWaited: picturesWaits(candidate.render_error),
+    cover,
     scenes: scenePlan.map((s, i) => {
       const slide = slides ? slides[i] : null;
       const asset = slide ? null : media.length > 0 ? media[i % media.length] : null;

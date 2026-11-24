@@ -2,7 +2,7 @@
 // is stored, and which files belong together (the slides of one post are one
 // item). Pure, so the sorting and filtering are tested directly.
 
-export type LibraryCategory = "photo" | "stock" | "video" | "clip" | "finished" | "slides" | "brand" | "audio" | "document" | "note";
+export type LibraryCategory = "photo" | "stock" | "video" | "clip" | "finished" | "cover" | "slides" | "brand" | "audio" | "document" | "note";
 
 export const CATEGORY_LABEL: Record<LibraryCategory, string> = {
   photo: "Your photos",
@@ -10,13 +10,14 @@ export const CATEGORY_LABEL: Record<LibraryCategory, string> = {
   video: "Your videos",
   clip: "Clips from your footage",
   finished: "Finished videos",
+  cover: "Video covers",
   slides: "Slide sets",
   brand: "Brand Kit pictures",
   audio: "Audio and voiceovers",
   document: "Documents",
   note: "Notes",
 };
-export const CATEGORY_ORDER: LibraryCategory[] = ["photo", "stock", "video", "clip", "finished", "slides", "brand", "audio", "document", "note"];
+export const CATEGORY_ORDER: LibraryCategory[] = ["photo", "stock", "video", "clip", "finished", "cover", "slides", "brand", "audio", "document", "note"];
 
 // The tags the system puts on files it made itself.
 const FINISHED_TAG = "generated-video";
@@ -27,6 +28,7 @@ export function categoryOf(asset: { kind: string; tags: readonly string[] | null
   const tags = asset.tags ?? [];
   if (tags.includes(SLIDE_TAG)) return "slides";
   if (tags.includes(FINISHED_TAG)) return "finished";
+  if (tags.includes("video-cover")) return "cover";
   if (tags.includes(BRAND_TAG)) return "brand";
   if (tags.includes("stock-photo")) return "stock";
   if (asset.kind === "video") return tags.includes("clip") || tags.includes("from-footage") ? "clip" : "video";

@@ -296,6 +296,15 @@ export async function runAgent(request: AgentRequest): Promise<GatewayResult> {
       if (rateLimited || /timed out/i.test(message) || failedHere[candidate.provider.id] >= 2) queue = deferProvider(queue, candidate.provider.id);
     }
   }
+  // Paid models are never tried without budget. Say so first, so a failure
+  // of the free models is not read as the fallback skipping them.
+  const unpaid = [...new Set(plan.skipped.flatMap((s) => (/no budget remaining/.test(s.reason) && s.model ? [s.model] : [])))];
+  if (unpaid.length > 0) {
+    const budget = Number(brand.ai_monthly_budget_usd) || 0;
+    errors.unshift(
+      `Not tried: ${unpaid.slice(0, 4).join(", ")}${unpaid.length > 4 ? ` and ${unpaid.length - 4} more` : ""} (paid), because ${budget > 0 ? `this month's AI budget of $${budget} is used up` : "the monthly AI budget is $0"}. Set or raise it in AI Gateway → Providers and usage to let them answer`,
+    );
+  }
   await notify(admin, request.brandId, "AI provider failures", errors.join(" | ").slice(0, 900), "warning");
   return fail("all_attempts_failed", errors.join(" | "), plan.skipped);
 }

@@ -9,7 +9,7 @@
  * Env:       APP_URL, CRON_SECRET, [RENDER_FONT], [RENDER_MAX_JOBS]
  */
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -25,6 +25,7 @@ import type { FootageJob, RenderJob, SlidesJob, VoiceJob } from "../src/lib/medi
 import { canGhost, parseBbox, placeBlock, SLIDE_FRAME, SLIDE_SCALES, slideAlphaArgs, slideAss, slideMeasureArgs, slideRenderArgs } from "../src/lib/media/slides";
 import type { RenderSpec } from "../src/lib/media/render-spec";
 import { buildCaptions, captionsAss, chunkWords, parseSilences, type Silence } from "../src/lib/media/captions";
+import { COVER_MAX_BYTES, coverArgs, coverAss, titleCardEvent, withTitleCard, type CoverTheme } from "../src/lib/media/cover";
 import { clipArgs, clipsFor, cutsFor, editedWords, flagSentences, footageCutArgs, isTalk, keptScript, parseSceneTimes, settlePlan, toSentences, type Flag, type HeardWord } from "../src/lib/media/footage";
 import { chooseEdit, NARRATION_CLIP_SECONDS, narratedClipArgs, narrationScript, type NarrationLine } from "../src/lib/media/footage-narration";
 import { estimateSeconds, fitScenesToAudio, planScenes, VOICE_TAIL_SECONDS } from "../src/lib/media/scenes";
@@ -495,9 +496,12 @@ async function renderJob(job: RenderJob): Promise<void> {
     // Captions that keep time with the voice: a few words at a time, each
     // appearing as it is spoken, large and outlined on a dark band.
     const captionsAssPath = allSlides ? null : join(dir, "captions.ass");
+    const coverTheme: CoverTheme = { accent: job.colors.accent, text: job.colors.text, font: CAPTION_FONT, hindiFont: CAPTION_FONT_HINDI };
+    // The cover's words also open the video for its first seconds.
+    const titleCard = (ass: string) => (job.cover?.line ? withTitleCard(ass, titleCardEvent(job.cover.line, coverTheme, job.frame)) : ass);
     if (captionsAssPath) writeFileSync(
       captionsAssPath,
-      buildCaptions({
+      titleCard(buildCaptions({
         width: job.frame.width,
         height: job.frame.height,
         scenes: scenes.map((s) => ({ text: s.narration?.trim() || s.caption.replace(/\s+/g, " "), seconds: s.seconds })),
@@ -507,7 +511,7 @@ async function renderJob(job: RenderJob): Promise<void> {
         accentColor: job.colors.accent,
         font: CAPTION_FONT,
         hindiFont: CAPTION_FONT_HINDI,
-      }),
+      })),
     );
 
     const outPath = join(dir, "out.mp4");
@@ -530,6 +534,33 @@ async function renderJob(job: RenderJob): Promise<void> {
     const put = await fetch(job.output.url, { method: job.output.method, headers: job.output.headers, body: bytes });
     if (!put.ok) throw new Error(`upload failed: HTTP ${put.status} ${(await put.text()).slice(0, 200)}`);
 
+    // The cover: drawn from the first picture, uploaded beside the video. A
+    // cover that fails is only logged; the video is done either way.
+    let cover: { storage_path: string; storage_target_id: string | null; size: number } | null = null;
+    if (job.cover) {
+      try {
+        const coverPath = join(dir, "cover.jpg");
+        let assPath: string | null = null;
+        if (job.cover.line) {
+          assPath = join(dir, "cover.ass");
+          writeFileSync(assPath, coverAss(job.cover.line, coverTheme, { label: job.cover.label }));
+        }
+        const first = scenePaths[0] && sceneKinds[0] ? { path: scenePaths[0] as string, kind: sceneKinds[0] as "image" | "video", fit: spec.scenes[0]?.fit } : null;
+        const watermark = job.watermark && watermarkPath ? { path: watermarkPath, position: job.watermark.position, scale: job.watermark.scale, opacity: job.watermark.opacity, margin: job.watermark.margin } : null;
+        ffmpegOrThrow(coverArgs({ picture: first, assPath, fontsDir: existsSync(FONTS_DIR) ? FONTS_DIR : null, background: job.colors.background, watermark, outPath: coverPath }), "drawing the cover");
+        if (statSync(coverPath).size > COVER_MAX_BYTES) {
+          const smaller = join(dir, "cover-small.jpg");
+          ffmpegOrThrow(["-y", "-hide_banner", "-loglevel", "error", "-i", coverPath, "-q:v", "8", smaller], "making the cover smaller");
+          renameSync(smaller, coverPath);
+        }
+        const coverPut = await fetch(job.cover.output.url, { method: job.cover.output.method, headers: job.cover.output.headers, body: readFileSync(coverPath) });
+        if (!coverPut.ok) throw new Error(`cover upload failed: HTTP ${coverPut.status}`);
+        cover = { storage_path: job.cover.output.storage_path, storage_target_id: job.cover.output.storage_target_id, size: statSync(coverPath).size };
+      } catch (error) {
+        console.error(`cover for ${job.contentId}: ${error instanceof Error ? error.message : "failed"}`);
+      }
+    }
+
     const without = scenePictures.filter((p) => p === "none").length;
     await complete({
       contentId: job.contentId,
@@ -537,6 +568,7 @@ async function renderJob(job: RenderJob): Promise<void> {
       storage_path: job.output.storage_path,
       storage_target_id: job.output.storage_target_id,
       size: statSync(outPath).size,
+      cover,
       scenePictures,
       sceneCredits,
       picturesProblem: without > 0 ? picturesProblem.slice(0, 300) : "",

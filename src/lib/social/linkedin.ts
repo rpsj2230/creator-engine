@@ -51,13 +51,14 @@ async function postJson<T>(f: Fetch, url: string, token: string, body: unknown, 
 export const personUrn = (memberId: string): string => (memberId.startsWith("urn:li:person:") ? memberId : `urn:li:person:${memberId}`);
 
 type UploadInstruction = { uploadUrl: string; firstByte: number; lastByte: number };
-type VideoInit = { value?: { video?: string; uploadToken?: string; uploadInstructions?: UploadInstruction[] } };
+type VideoInit = { value?: { video?: string; uploadToken?: string; uploadInstructions?: UploadInstruction[]; thumbnailUploadUrl?: string } };
 
 // Uploads a video the member owns and returns its URN (urn:li:video:...).
-export async function uploadLinkedInVideo(opts: { token: string; owner: string; bytes: ArrayBuffer; pollMs?: number; timeoutMs?: number; fetchImpl?: Fetch }): Promise<string> {
+export async function uploadLinkedInVideo(opts: { token: string; owner: string; bytes: ArrayBuffer; thumbnail?: ArrayBuffer | null; pollMs?: number; timeoutMs?: number; fetchImpl?: Fetch }): Promise<string> {
   const f = opts.fetchImpl ?? fetch;
   const size = opts.bytes.byteLength;
-  const { data } = await postJson<VideoInit>(f, `${REST}/videos?action=initializeUpload`, opts.token, { initializeUploadRequest: { owner: opts.owner, fileSizeBytes: size, uploadCaptions: false, uploadThumbnail: false } }, "video upload start");
+  const withThumbnail = Boolean(opts.thumbnail && opts.thumbnail.byteLength > 0);
+  const { data } = await postJson<VideoInit>(f, `${REST}/videos?action=initializeUpload`, opts.token, { initializeUploadRequest: { owner: opts.owner, fileSizeBytes: size, uploadCaptions: false, uploadThumbnail: withThumbnail } }, "video upload start");
   const video = data.value?.video;
   const instructions = data.value?.uploadInstructions ?? [];
   if (!video || instructions.length === 0) throw new Error("LinkedIn video upload start failed: no upload address was returned.");
@@ -71,6 +72,18 @@ export async function uploadLinkedInVideo(opts: { token: string; owner: string; 
     const etag = (res.headers.get("etag") ?? "").replace(/^W\//, "").replace(/"/g, "");
     if (!etag) throw new Error(`LinkedIn video upload (part ${index + 1}) returned no part id.`);
     parts.push(etag);
+  }
+
+  // The cover goes up before the upload is finished, as LinkedIn's steps
+  // order it. A cover LinkedIn refuses leaves its own still in place.
+  const thumbnailUrl = data.value?.thumbnailUploadUrl;
+  if (withThumbnail && thumbnailUrl) {
+    try {
+      const res = await f(thumbnailUrl, { method: "PUT", headers: { Authorization: `Bearer ${opts.token}`, "media-type-family": "STILLIMAGE", "Content-Type": "application/octet-stream" }, body: opts.thumbnail as ArrayBuffer });
+      if (!res.ok) console.error(`linkedin thumbnail: HTTP ${res.status}`);
+    } catch (error) {
+      console.error(`linkedin thumbnail: ${error instanceof Error ? error.message : "failed"}`);
+    }
   }
 
   await postJson(f, `${REST}/videos?action=finalizeUpload`, opts.token, { finalizeUploadRequest: { video, uploadToken: data.value?.uploadToken ?? "", uploadedPartIds: parts } }, "video upload finish");
@@ -133,9 +146,9 @@ export async function createLinkedInPost(opts: { token: string; author: string; 
 }
 
 // A video post on the member's own profile.
-export async function publishLinkedInVideo(opts: { token: string; memberId: string; bytes: ArrayBuffer; title: string; commentary: string; pollMs?: number; timeoutMs?: number; fetchImpl?: Fetch }): Promise<string> {
+export async function publishLinkedInVideo(opts: { token: string; memberId: string; bytes: ArrayBuffer; thumbnail?: ArrayBuffer | null; title: string; commentary: string; pollMs?: number; timeoutMs?: number; fetchImpl?: Fetch }): Promise<string> {
   const author = personUrn(opts.memberId);
-  const video = await uploadLinkedInVideo({ token: opts.token, owner: author, bytes: opts.bytes, pollMs: opts.pollMs, timeoutMs: opts.timeoutMs, fetchImpl: opts.fetchImpl });
+  const video = await uploadLinkedInVideo({ token: opts.token, owner: author, bytes: opts.bytes, thumbnail: opts.thumbnail, pollMs: opts.pollMs, timeoutMs: opts.timeoutMs, fetchImpl: opts.fetchImpl });
   return createLinkedInPost({ token: opts.token, author, commentary: opts.commentary, content: { media: { id: video, title: opts.title.slice(0, 200) } }, fetchImpl: opts.fetchImpl });
 }
 

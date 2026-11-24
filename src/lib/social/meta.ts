@@ -21,6 +21,20 @@ export async function publishFacebookVideo(opts: { pageId: string; pageToken: st
   return data.id;
 }
 
+// Sets the cover of a video already on the Page. Facebook takes the image as
+// a file (not an address), at most 10 MB, and only for a video on a Page.
+export async function setFacebookThumbnail(opts: { videoId: string; pageToken: string; bytes: ArrayBuffer; mime?: string; fetchImpl?: typeof fetch }): Promise<void> {
+  const form = new FormData();
+  form.append("source", new Blob([opts.bytes], { type: opts.mime ?? "image/jpeg" }), "cover.jpg");
+  form.append("is_preferred", "true");
+  form.append("access_token", opts.pageToken);
+  const res = await (opts.fetchImpl ?? fetch)(`${GRAPH}/${opts.videoId}/thumbnails`, { method: "POST", body: form });
+  if (!res.ok) {
+    const data = (await res.json().catch(() => ({}))) as { error?: { message?: string } };
+    throw new Error(`Facebook did not take the cover: ${data.error?.message ?? `HTTP ${res.status}`}`);
+  }
+}
+
 // Publishes an Instagram Reel: create a container from a public video URL, poll
 // until processing finishes, then publish. Returns the media id.
 export async function publishInstagramReel(opts: {
@@ -31,12 +45,14 @@ export async function publishInstagramReel(opts: {
   pollMs?: number;
   timeoutMs?: number;
   graph?: string;
+  // A public JPEG shown as the reel's cover (Instagram shows its middle square in the feed).
+  coverUrl?: string | null;
 }): Promise<string> {
   const host = opts.graph ?? GRAPH;
   const create = await fetch(`${host}/${opts.igUserId}/media`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ media_type: "REELS", video_url: opts.videoUrl, caption: opts.caption, access_token: opts.token }),
+    body: JSON.stringify({ media_type: "REELS", video_url: opts.videoUrl, caption: opts.caption, ...(opts.coverUrl ? { cover_url: opts.coverUrl } : {}), access_token: opts.token }),
   });
   const cj = (await create.json()) as { id?: string; error?: { message?: string } };
   if (!create.ok || !cj.id) throw new Error(`Instagram container failed: ${cj.error?.message ?? `HTTP ${create.status}`}`);

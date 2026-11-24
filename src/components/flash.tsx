@@ -1,18 +1,14 @@
-import { FlashCleaner } from "./flash-cleaner";
+import { Suspense } from "react";
+import { FlashToast } from "./flash-toast";
 
-// Shows the result of the last action, passed back in the URL.
+// Shows the result of the last action, passed back in the URL, as a message
+// fixed at the top of the window (see FlashToast).
 export function Flash({ error, notice }: { error?: string; notice?: string }) {
   if (!error && !notice) return null;
   return (
-    <div
-      role={error ? "alert" : "status"}
-      className={`mb-4 rounded-lg border px-4 py-3 text-sm ${
-        error ? "border-danger text-danger" : "border-accent text-text"
-      }`}
-    >
-      {error ?? notice}
-      <FlashCleaner />
-    </div>
+    <Suspense fallback={null}>
+      <FlashToast error={error} notice={notice} />
+    </Suspense>
   );
 }
 

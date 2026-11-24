@@ -3,6 +3,9 @@
 // and clips. They are told apart by these tags, so they are never offered as a
 // scene visual for another post and never wait for a description.
 export const VIDEO_TAG = "generated-video";
-export const SYSTEM_TAGS = ["generated-slide", VIDEO_TAG, "brand-kit"];
+// A video's cover; the second tag names the post it belongs to.
+export const COVER_TAG = "video-cover";
+export const coverOf = (contentId: string): string => `cover-of:${contentId}`;
+export const SYSTEM_TAGS = ["generated-slide", VIDEO_TAG, COVER_TAG, "brand-kit"];
 
 export const isSystemMade = (tags: readonly string[] | null | undefined): boolean => (tags ?? []).some((t) => SYSTEM_TAGS.includes(t));

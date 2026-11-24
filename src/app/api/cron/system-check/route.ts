@@ -79,6 +79,13 @@ export async function GET(request: NextRequest) {
     });
   }
 
+  // ?datepublished=1: gives every post that went out without a date the day
+  // it first went out (the publisher also does this on each run).
+  if (params.get("datepublished") === "1") {
+    const { datePublishedPosts } = await import("@/lib/social/publish");
+    return NextResponse.json({ dated: await datePublishedPosts(admin) });
+  }
+
   // ?routefirst=<model name>: puts that model first in every agent's order
   // (the same as the owner's "Put it first everywhere" button).
   const routeFirst = params.get("routefirst");

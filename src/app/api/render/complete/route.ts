@@ -2,8 +2,8 @@ import { NextResponse, type NextRequest } from "next/server";
 import { cronAuthorized } from "@/lib/cron-auth";
 import { adminConfigured, createAdminClient } from "@/lib/supabase/admin";
 import { isScenePicture, missingPicturesLine, picturesNote, waitNote } from "@/lib/media/pictures";
-import { VIDEO_TAG } from "@/lib/media/system-media";
-import { registerGeneratedAsset } from "@/lib/storage";
+import { COVER_TAG, coverOf, VIDEO_TAG } from "@/lib/media/system-media";
+import { registerGeneratedAsset, removeStored } from "@/lib/storage";
 
 export const maxDuration = 60;
 
@@ -27,6 +27,7 @@ type CompleteBody = {
   // Who made each stock photograph ("" for scenes without one).
   sceneCredits?: unknown[];
   picturesProblem?: string;
+  cover?: { storage_path?: string; storage_target_id?: string | null; size?: number } | null;
 };
 
 // The worker reports the outcome of a render here. On success it registers the
@@ -98,6 +99,34 @@ export async function POST(request: NextRequest) {
   // Mark it as the system's own work, so it is never offered as a clip for
   // another post or asked for a description.
   await admin.from("media_assets").update({ tags: [VIDEO_TAG], description: `The finished video for “${String(item.title).slice(0, 150)}”.` }).eq("id", assetId);
+
+  // The video's cover, sent to each channel as its thumbnail. The cover of an
+  // earlier build of this video is no longer used, so its file is removed.
+  if (body.cover?.storage_path) {
+    try {
+      const coverId = await registerGeneratedAsset(admin, item.brand_id, {
+        storage_path: body.cover.storage_path,
+        storage_target_id: body.cover.storage_target_id ?? null,
+        external_id: null,
+        name: `cover-${body.contentId}.jpg`,
+        mime: "image/jpeg",
+        size: Number(body.cover.size) > 0 ? Number(body.cover.size) : 0,
+        uploadedBy: null,
+      });
+      await admin.from("media_assets").update({ tags: [COVER_TAG, coverOf(body.contentId)], description: `The cover of the video for “${String(item.title).slice(0, 150)}”.` }).eq("id", coverId);
+      const { data: older } = await admin.from("media_assets").select("id, storage_path, storage_target_id, external_id").eq("brand_id", item.brand_id).contains("tags", [coverOf(body.contentId)]).neq("id", coverId);
+      for (const asset of older ?? []) {
+        try {
+          await removeStored(admin, item.brand_id, asset);
+        } catch {
+          // A file that cannot be removed is left; the record still goes.
+        }
+      }
+      if ((older ?? []).length > 0) await admin.from("media_assets").delete().in("id", (older ?? []).map((a) => a.id));
+    } catch (error) {
+      console.error(`cover for ${body.contentId}: ${error instanceof Error ? error.message : "could not be recorded"}`);
+    }
+  }
 
   // What each scene shows is kept with the scene plan, so the post can say
   // when a scene has no picture, and why.

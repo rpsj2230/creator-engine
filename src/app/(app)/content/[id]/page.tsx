@@ -4,6 +4,7 @@ import { notFound } from "next/navigation";
 import { Download } from "lucide-react";
 import { approveContent, buildWithoutPictures, cancelPublish, deleteContent, generateContent, generateVoiceoverAction, markPublished, recreateWithFeedback, rejectContent, renderSlidesAction, renderVideoAction, reopenContent, saveContent, schedulePublish, setPostMusic, fillFromLibraryAction } from "@/app/content-actions";
 import { hasSlides } from "@/lib/media/slides-queue";
+import { coverOf } from "@/lib/media/system-media";
 import { MUSIC_AUTO, MUSIC_NONE, MUSIC_TRACKS, resolveMusic } from "@/lib/media/music";
 import { categoryFor } from "@/lib/content/templates";
 import { tableReady } from "@/lib/guard";
@@ -12,7 +13,7 @@ import { canEdit, getActiveBrand } from "@/lib/brand";
 import { FORMAT_LABEL, PLATFORMS, STATUS_LABEL, STATUS_TONE, WRITTEN_BY_LABEL } from "@/lib/content/labels";
 import { RUBRIC, type RubricKey } from "@/lib/content/quality";
 import { createClient } from "@/lib/supabase/server";
-import { isSocialPlatform, PLATFORM_LABEL, postLinks, publishedAt, publishingNow, publishSummary, type PublishJobView } from "@/lib/social/core";
+import { isSocialPlatform, normalizePlatform, PLATFORM_LABEL, postLinks, publishedAt, publishingNow, publishSummary, type PublishJobView, type SocialPlatform } from "@/lib/social/core";
 import { AutoRefresh } from "@/components/auto-refresh";
 import { effectiveChannels } from "@/lib/content/default-channels";
 import { readDefaultChannels } from "@/lib/content/default-channels-server";
@@ -64,6 +65,20 @@ export default async function ContentItemPage({ params, searchParams }: { params
   // A channel is going out right now (or is due and about to): the page
   // updates itself until it has.
   const goingOut = publishingNow(publishJobs, new Date());
+  // The cover drawn with the video (sent to each channel as its thumbnail).
+  const { data: coverRows } = item.video_asset_id
+    ? await supabase.from("media_assets").select("id").eq("brand_id", brand.id).contains("tags", [coverOf(id)]).order("created_at", { ascending: false }).limit(1)
+    : { data: [] };
+  const coverId = (coverRows?.[0]?.id as string | undefined) ?? null;
+  // Channels a published post has not reached: cancelled, failed, or chosen
+  // but never sent. "Publish to the rest now" sends it there.
+  const sentOrGoing = new Set(publishJobs.filter((j) => j.status === "published" || j.status === "queued" || j.status === "publishing").map((j) => j.platform));
+  const rest = [
+    ...new Set([
+      ...publishJobs.filter((j) => j.status === "canceled" || j.status === "failed").map((j) => j.platform),
+      ...shownChannels.map((label) => normalizePlatform(label)).filter((p): p is SocialPlatform => p !== null),
+    ]),
+  ].filter((p) => !sentOrGoing.has(p));
   // Which music this video gets: the post's own choice, else the Brand Kit's.
   const { data: kitRow } = await supabase.from("brand_kits").select("*").eq("brand_id", brand.id).maybeSingle();
   const musicPerPost = "music_preset" in item; // the column arrives with migration 0024
@@ -143,6 +158,15 @@ export default async function ContentItemPage({ params, searchParams }: { params
                   <form action={schedulePublish}>
                     <input type="hidden" name="id" value={id} />
                     <button className="btn-secondary min-h-9 px-3">{publishJobs.length ? "Reschedule" : "Schedule to publish"}</button>
+                  </form>
+                )}
+                {isOwner && item.status === "published" && rest.length > 0 && (
+                  <form action={schedulePublish}>
+                    <input type="hidden" name="id" value={id} />
+                    <input type="hidden" name="when" value="now" />
+                    <button className="btn min-h-9 px-3" disabled={goingOut}>
+                      {goingOut ? "Publishing…" : `Publish to the rest now: ${rest.map((p) => (isSocialPlatform(p) ? PLATFORM_LABEL[p] : p)).join(", ")}`}
+                    </button>
                   </form>
                 )}
                 {isOwner && publishJobs.some((j) => j.status === "queued" || j.status === "failed") && (
@@ -429,7 +453,22 @@ export default async function ContentItemPage({ params, searchParams }: { params
                 playsInline
                 className="mx-auto max-h-[70vh] w-auto rounded-lg border border-border bg-black"
                 src={`/api/media/${item.video_asset_id}`}
+                poster={coverId ? `/api/media/${coverId}` : undefined}
               />
+              {coverId && (
+                <div className="mt-3 flex flex-wrap items-start gap-3 rounded-lg border border-border p-3">
+                  <a href={`/api/media/${coverId}`} target="_blank" rel="noreferrer" className="block w-24 shrink-0 overflow-hidden rounded-md border border-border">
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                    <img src={`/api/media/${coverId}`} alt="The video's cover" className="aspect-[9/16] w-full object-cover" loading="lazy" />
+                  </a>
+                  <p className="hint min-w-48 flex-1">
+                    <span className="font-medium text-text">The cover.</span> The title&apos;s strongest words over the first picture, kept inside
+                    the middle square that every app shows. It is sent as the thumbnail to YouTube, Instagram (the Reel&apos;s cover), Facebook
+                    and LinkedIn, and the same words open the video for its first two seconds. To change the words, change the title and
+                    build the video again.
+                  </p>
+                </div>
+              )}
               <p className="hint mt-1">
                 {isWaitingForPictures(item.render_error)
                   ? "This is the earlier version of the video. The new one, with pictures, replaces it once it is built."

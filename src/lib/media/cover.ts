@@ -181,3 +181,6 @@ export function coverArgs(opts: {
   args.push("-filter_complex", steps.join(";"), "-map", `[${last}]`, "-frames:v", "1", "-q:v", "3", "-pix_fmt", "yuvj420p", opts.outPath);
   return args;
 }
+
+// A caption file with the title card added as its last event.
+export const withTitleCard = (ass: string, event: string): string => `${ass.replace(/\s*$/, "")}\n${event}\n`;

@@ -69,6 +69,10 @@ export type RenderJob = {
   pictures?: "wait" | "optional" | "skip";
   // How many renewals this video has already waited for.
   picturesWaited?: number;
+  // The cover: the words drawn on it (none for a carousel, whose first slide
+  // is its cover), a small label above them, and where to upload the JPEG.
+  // Optional so a worker and server on different versions agree.
+  cover?: { line: string; label: string; output: RenderOutputTarget } | null;
   output: RenderOutputTarget;
 };
 

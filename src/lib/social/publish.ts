@@ -7,8 +7,9 @@ import { markEnded } from "./health";
 import { isEndedMessage, isMetaReconnectError, LINKEDIN_RECONNECT_MESSAGE, META_RECONNECT_MESSAGE } from "./health-core";
 import { publishLinkedInImages, publishLinkedInVideo } from "./linkedin";
 import { refreshIfNeeded } from "./oauth";
-import { uploadYouTubeCaption, uploadYouTubeVideo } from "./youtube";
-import { instagramHost, instagramPermalink, publishFacebookPhotos, publishFacebookVideo, publishInstagramImages, publishInstagramReel } from "./meta";
+import { setYouTubeThumbnail, uploadYouTubeCaption, uploadYouTubeVideo, waitForYouTubeProcessing } from "./youtube";
+import { instagramHost, instagramPermalink, publishFacebookPhotos, publishFacebookVideo, publishInstagramImages, publishInstagramReel, setFacebookThumbnail } from "./meta";
+import { coverOf } from "@/lib/media/system-media";
 import { hasSlides } from "@/lib/media/slides-queue";
 import { partsFor } from "@/lib/content/default-channels";
 import { dateInZone, parseSchedule } from "@/lib/content/posting-schedule";
@@ -31,7 +32,7 @@ class WaitForVideo extends Error {}
 // Publishes one post to one platform. Throws on failure with a readable
 // message. A sign-in the service no longer accepts is recorded, so the owner
 // is told once and the Channels page and the System check say so.
-type Published = { id: string; url: string | null };
+type Published = { id: string; url: string | null; note?: string };
 
 async function publishOne(admin: Admin, job: JobRow): Promise<Published> {
   let connId: string | null = null;
@@ -112,6 +113,11 @@ async function publishWith(admin: Admin, job: JobRow, noteConnection: (id: strin
   const hashtags = withBrandHashtags((item.hashtags ?? []) as string[], identity);
   const caption = socialCaption(withSignOff(item.caption ?? "", identity), hashtags);
 
+  // The video's cover (drawn with the video), sent as its thumbnail. A cover
+  // a channel refuses never stops the post; the owner is told why.
+  const coverId = parts.video ? await coverAssetOf(admin, job.brand_id, job.content_id) : null;
+  const coverBytes = async () => (coverId ? await fetchAssetBytes(admin, coverId) : null);
+
   if (job.platform === "youtube") {
     const video = await fetchAssetBytes(admin, item.video_asset_id);
     if (!video) throw new Error("Could not read the video file.");
@@ -128,7 +134,18 @@ async function publishWith(admin: Admin, job: JobRow, noteConnection: (id: strin
     } catch (error) {
       console.error(`youtube caption upload: ${error instanceof Error ? error.message : "failed"}`);
     }
-    return done(videoId);
+    let note: string | undefined;
+    const image = await coverBytes();
+    if (image) {
+      try {
+        // A Short keeps its cover only when it is set after processing.
+        await waitForYouTubeProcessing(tokens.accessToken, videoId, { timeoutMs: 60_000 });
+        await setYouTubeThumbnail(tokens.accessToken, videoId, { bytes: image.bytes, mime: image.mime });
+      } catch (error) {
+        note = error instanceof Error ? error.message : "YouTube did not take the cover.";
+      }
+    }
+    return { ...(await done(videoId)), note };
   }
 
   if (!conn.external_id) throw new Error(`The ${job.platform} connection is missing its account id; reconnect it.`);
@@ -166,13 +183,28 @@ async function publishWith(admin: Admin, job: JobRow, noteConnection: (id: strin
     if (job.platform === "linkedin") {
       const video = await fetchAssetBytes(admin, item.video_asset_id);
       if (!video) throw new Error("Could not read the video file.");
-      return done(await publishLinkedInVideo({ token: accessToken, memberId: externalId, bytes: video.bytes, title: item.title ?? "", commentary }));
+      const image = await coverBytes();
+      return done(await publishLinkedInVideo({ token: accessToken, memberId: externalId, bytes: video.bytes, thumbnail: image?.bytes ?? null, title: item.title ?? "", commentary }));
     }
     // Facebook / Instagram pull the file from a public URL.
     const url = await signedAssetUrl(admin, item.video_asset_id);
     if (!url) throw new Error("This platform needs the video on Supabase or S3-compatible storage (a public URL); Drive/Box are not supported here.");
-    if (job.platform === "facebook") return done(await publishFacebookVideo({ pageId: externalId, pageToken: accessToken, videoUrl: url, caption }));
-    return done(await publishInstagramReel({ igUserId: externalId, token: accessToken, videoUrl: url, caption, graph: igHost }));
+    if (job.platform === "facebook") {
+      const videoId = await publishFacebookVideo({ pageId: externalId, pageToken: accessToken, videoUrl: url, caption });
+      let note: string | undefined;
+      const image = await coverBytes();
+      if (image) {
+        try {
+          await setFacebookThumbnail({ videoId, pageToken: accessToken, bytes: image.bytes, mime: image.mime });
+        } catch (error) {
+          note = error instanceof Error ? error.message : "Facebook did not take the cover.";
+        }
+      }
+      return { ...(await done(videoId)), note };
+    }
+    // Instagram fetches the cover from its address, like the video.
+    const coverUrl = coverId ? await signedAssetUrl(admin, coverId) : null;
+    return done(await publishInstagramReel({ igUserId: externalId, token: accessToken, videoUrl: url, caption, graph: igHost, coverUrl }));
   };
 
   if (parts.slides && parts.video) {
@@ -195,9 +227,15 @@ async function publishWith(admin: Admin, job: JobRow, noteConnection: (id: strin
       const reason = error instanceof Error ? error.message : "failed";
       throw new Error(`The carousel is published; the video was not: ${reason}`);
     }
-    return { id: `${first.id} ${second.id}`, url: [first.url ?? "", second.url ?? ""].join("\n").trim() ? `${first.url ?? ""}\n${second.url ?? ""}` : null };
+    return { note: second.note, id: `${first.id} ${second.id}`, url: [first.url ?? "", second.url ?? ""].join("\n").trim() ? `${first.url ?? ""}\n${second.url ?? ""}` : null };
   }
   return parts.slides ? sendSlides() : sendVideo();
+}
+
+// The newest cover drawn for a post's video, if any.
+async function coverAssetOf(admin: Admin, brandId: string, contentId: string): Promise<string | null> {
+  const { data } = await admin.from("media_assets").select("id").eq("brand_id", brandId).contains("tags", [coverOf(contentId)]).order("created_at", { ascending: false }).limit(1);
+  return (data?.[0]?.id as string | undefined) ?? null;
 }
 
 // Once every channel a post was scheduled for has published it, the post
@@ -210,29 +248,42 @@ async function markPostPublished(admin: Admin, contentId: string, brandId: strin
   const { data: rows } = await admin.from("publish_jobs").select("status").eq("content_id", contentId);
   const live = ((rows ?? []) as { status: string }[]).filter((row) => row.status !== "canceled");
   if (live.length === 0 || live.some((row) => row.status !== "published")) return;
-  const { data: brand } = await admin.from("brands").select("timezone, posting_schedule").eq("id", brandId).maybeSingle();
-  const row = brand as { timezone?: string | null; posting_schedule?: unknown } | null;
-  const zone = parseSchedule(row?.posting_schedule ?? null, row?.timezone ?? "Asia/Kolkata").timezone;
-  await admin.from("content_items").update({ status: "published", proposed_date: dateInZone(new Date(), zone) }).eq("id", contentId).eq("status", "approved");
+  await admin.from("content_items").update({ status: "published", proposed_date: dateInZone(new Date(), await brandZone(admin, brandId)) }).eq("id", contentId).eq("status", "approved");
 }
 
-// Posts published before they were dated on publishing have no calendar date
-// and sit under "Without a date". Each is given the day it first went out.
-// Cheap and idempotent; runs with the publisher.
+// The audience's time zone for a brand (its posting schedule's, else its own).
+async function brandZone(admin: Admin, brandId: string): Promise<string> {
+  const { data: brand } = await admin.from("brands").select("timezone, posting_schedule").eq("id", brandId).maybeSingle();
+  const row = brand as { timezone?: string | null; posting_schedule?: unknown } | null;
+  return parseSchedule(row?.posting_schedule ?? null, row?.timezone ?? "Asia/Kolkata").timezone;
+}
+
+// A post without a date takes the day it first went out on any channel, so
+// it shows on the calendar and in the month's list on that day, even when
+// its other channels were cancelled.
+async function dateIfUndated(admin: Admin, contentId: string, brandId: string, at: Date): Promise<boolean> {
+  const { data, error } = await admin.from("content_items").update({ proposed_date: dateInZone(at, await brandZone(admin, brandId)) }).eq("id", contentId).is("proposed_date", null).select("id");
+  return !error && (data ?? []).length > 0;
+}
+
+// Posts that went out before they were dated this way have no date and sit
+// under "Without a date". Each is given the day it first went out. Cheap and
+// idempotent; runs with the publisher and from the System check.
 export async function datePublishedPosts(admin: Admin = createAdminClient()): Promise<number> {
-  const { data: undated } = await admin.from("content_items").select("id, brand_id").eq("status", "published").is("proposed_date", null).limit(25);
-  let dated = 0;
-  for (const post of (undated ?? []) as { id: string; brand_id: string }[]) {
-    const full = await admin.from("publish_jobs").select("published_at, updated_at").eq("content_id", post.id).eq("status", "published");
-    const rows = (full.error ? (await admin.from("publish_jobs").select("updated_at").eq("content_id", post.id).eq("status", "published")).data : full.data) ?? [];
-    const first = (rows as { published_at?: string | null; updated_at?: string | null }[]).map((r) => r.published_at ?? r.updated_at).filter((t): t is string => Boolean(t)).sort()[0];
-    if (!first) continue;
-    const { data: brand } = await admin.from("brands").select("timezone, posting_schedule").eq("id", post.brand_id).maybeSingle();
-    const row = brand as { timezone?: string | null; posting_schedule?: unknown } | null;
-    const zone = parseSchedule(row?.posting_schedule ?? null, row?.timezone ?? "Asia/Kolkata").timezone;
-    const { error } = await admin.from("content_items").update({ proposed_date: dateInZone(new Date(first), zone) }).eq("id", post.id).is("proposed_date", null);
-    if (!error) dated++;
+  const full = await admin.from("publish_jobs").select("content_id, brand_id, published_at, updated_at, content_items!inner(proposed_date)").eq("status", "published").is("content_items.proposed_date", null).limit(100);
+  const rows = (full.error ? [] : (full.data ?? [])) as { content_id: string; brand_id: string; published_at?: string | null; updated_at?: string | null }[];
+  const first = new Map<string, { brand: string; at: string }>();
+  for (const row of rows) {
+    const at = row.published_at ?? row.updated_at;
+    if (!at) continue;
+    const seen = first.get(row.content_id);
+    if (!seen || at < seen.at) first.set(row.content_id, { brand: row.brand_id, at });
   }
+  // Posts marked published by hand have no channel record; they take the day they were marked.
+  const { data: byHand } = await admin.from("content_items").select("id, brand_id, updated_at").eq("status", "published").is("proposed_date", null).limit(50);
+  for (const post of (byHand ?? []) as { id: string; brand_id: string; updated_at: string }[]) if (!first.has(post.id)) first.set(post.id, { brand: post.brand_id, at: post.updated_at });
+  let dated = 0;
+  for (const [contentId, { brand, at }] of first) if (await dateIfUndated(admin, contentId, brand, new Date(at))) dated++;
   return dated;
 }
 
@@ -275,9 +326,10 @@ export async function processPublishQueue(limit = 3, opts: { contentId?: string 
         brand_id: job.brand_id,
         type: "publish",
         title: `Published to ${label}`,
-        body: `Your post is live on ${label}.${result.url ? ` ${result.url.replace(/\s+/g, " ").trim()}` : ""}`,
+        body: `Your post is live on ${label}.${result.url ? ` ${result.url.replace(/\s+/g, " ").trim()}` : ""}${result.note ? ` Note: ${result.note}` : ""}`,
         link: `/content/${job.content_id}`,
       });
+      await dateIfUndated(admin, job.content_id, job.brand_id, new Date());
       await markPostPublished(admin, job.content_id, job.brand_id);
       published++;
     } catch (error) {

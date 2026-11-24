@@ -342,7 +342,9 @@ export async function schedulePublish(formData: FormData) {
     .eq("brand_id", brand.id)
     .maybeSingle();
   if (!item) go(path, "error", "Content not found.");
-  if (item.status !== "approved") go(path, "error", "Approve the post before scheduling it to publish.");
+  // A published post can still go to the channels it has not reached (ones
+  // cancelled, failed or added later); it is never sent twice to the others.
+  if (item.status !== "approved" && item.status !== "published") go(path, "error", "Approve the post before scheduling it to publish.");
   // A carousel or image post publishes its slide images; anything else its video.
   const { data: slideRow } = await supabase.from("content_items").select("slide_asset_ids").eq("id", id).maybeSingle();
   const hasSlideImages = Array.isArray(slideRow?.slide_asset_ids) && slideRow.slide_asset_ids.length > 0;
@@ -408,8 +410,10 @@ export async function schedulePublish(formData: FormData) {
   const twoPosts = both.length > 0 ? ` ${both.map((p) => PLATFORM_LABEL[p]).join(", ")} get${both.length === 1 ? "s" : ""} the carousel and its video as two posts.` : "";
   const waiting = videoComing ? " The video is still being made; it goes out as soon as it is ready." : "";
   const skipped = done.size > 0 ? ` Already published on ${[...done].map((p) => (p in PLATFORM_LABEL ? PLATFORM_LABEL[p as SocialPlatform] : p)).join(", ")}, so not sent again.` : "";
-  if (now) {
-    // The publisher runs for this post right away, after the page has answered.
+  // "Publish now", or a schedule whose time has already passed (or no date):
+  // the publisher runs for this post right away, after the page has answered,
+  // rather than waiting for its next round.
+  if (now || whenLabel === "now") {
     const { processPublishQueue } = await import("@/lib/social/publish");
     after(async () => {
       try {
