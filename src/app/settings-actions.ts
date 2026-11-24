@@ -113,7 +113,19 @@ export async function saveVoiceChoice(formData: FormData) {
   const user = await getUser();
   const supabase = await createClient();
   const { data: kit } = await supabase.from("brand_kits").select("*").eq("brand_id", brand.id).maybeSingle();
-  const identity = { ...parseIdentity((kit as { identity?: unknown } | null)?.identity), builtInVoice: english, builtInVoiceHindi: hindi };
+  const current = parseIdentity((kit as { identity?: unknown } | null)?.identity);
+  // "My own voice" needs a recording to copy it from, and the owner's word
+  // that the voice is theirs to use.
+  let ownVoiceAssetId = current.ownVoiceAssetId;
+  if (english === "own_voice") {
+    const recording = String(formData.get("own_voice_asset") ?? "");
+    if (!recording) go("error", "Choose the recording of your voice. Upload it to the Media library first (an audio file of 20 to 30 seconds of you speaking).");
+    if (formData.get("own_voice_consent") !== "on") go("error", "Tick the box to confirm the voice in the recording is your own, or one you have permission to use.");
+    const { data: asset } = await supabase.from("media_assets").select("id, kind").eq("id", recording).eq("brand_id", brand.id).maybeSingle();
+    if (!asset || asset.kind !== "audio") go("error", "That recording is no longer in the library. Choose another audio file.");
+    ownVoiceAssetId = recording;
+  }
+  const identity = { ...current, builtInVoice: english, builtInVoiceHindi: hindi, ownVoiceAssetId };
   const { error } = await supabase.from("brand_kits").upsert({ brand_id: brand.id, identity, updated_by: user.id, updated_at: new Date().toISOString() }, { onConflict: "brand_id" });
   if (error) go("error", error.code === "PGRST204" || /identity/.test(error.message) ? "To save a voice, run migration 0028_brand_identity.sql in Supabase first." : error.message);
   revalidatePath("/settings");

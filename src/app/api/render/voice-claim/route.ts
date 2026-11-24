@@ -3,7 +3,7 @@ import { spokenScript } from "@/lib/media/scenes";
 import { cronAuthorized } from "@/lib/cron-auth";
 import { adminConfigured, createAdminClient } from "@/lib/supabase/admin";
 import { parseIdentity } from "@/lib/brand-kit/identity";
-import { builtInVoice, voiceLanguage, voiceSpeed } from "@/lib/media/builtin-voices";
+import { builtInVoice, OWN_VOICE_SPEC, voiceLanguage, voiceSpeed } from "@/lib/media/builtin-voices";
 import { waitingVoiceovers } from "@/lib/media/voice-queue";
 import { prepareGeneratedUpload } from "@/lib/storage";
 import type { VoiceJob } from "@/lib/media/render-job";
@@ -57,7 +57,7 @@ export async function POST(request: NextRequest) {
     brandId: candidate.brand_id,
     language,
     script: spokenScript(candidate.script),
-    voice: { spec: chosen.spec, lang: chosen.lang, speed: voiceSpeed((kit as { voice_rate?: unknown } | null)?.voice_rate) },
+    voice: { spec: chosen.spec, lang: chosen.lang, speed: voiceSpeed((kit as { voice_rate?: unknown } | null)?.voice_rate), cloneAssetId: chosen.spec === OWN_VOICE_SPEC ? identity.ownVoiceAssetId : null },
     output,
   };
   return NextResponse.json({ voiceJob });

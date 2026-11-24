@@ -16,7 +16,7 @@ import { fileURLToPath } from "node:url";
 import { buildFfmpegArgs, type RenderFiles } from "../src/lib/media/ffmpeg";
 import { piperArgs, piperModelFor, piperText, wavToMp3Args } from "../src/lib/media/piper";
 import { kokoroArgs, kokoroLangCode, kokoroVoiceFor, parseSceneSeconds } from "../src/lib/media/kokoro";
-import { isVoiceSpec, STANDARD_VOICE, voiceLanguage } from "../src/lib/media/builtin-voices";
+import { isVoiceSpec, OWN_VOICE_SPEC, STANDARD_VOICE, voiceEngine, voiceLanguage } from "../src/lib/media/builtin-voices";
 import { generateImage, imagePrompt } from "../src/lib/media/image-gen";
 import { withImageStyle } from "../src/lib/brand-kit/identity";
 import type { FootageJob, RenderJob, SlidesJob, VoiceJob } from "../src/lib/media/render-job";
@@ -64,14 +64,49 @@ const KOKORO_SCRIPT = process.env.KOKORO_SCRIPT || join(dirname(fileURLToPath(im
 function kokoroReady(): boolean {
   return process.env.KOKORO_ENABLED === "1" && existsSync(KOKORO_MODEL) && existsSync(KOKORO_VOICES) && existsSync(KOKORO_SCRIPT);
 }
+// The second engine (Pocket TTS): English voices, and the owner's own voice
+// copied from a recording. Installed by the workflow only when it is needed.
+const POCKET_SCRIPT = process.env.POCKET_SCRIPT || join(dirname(fileURLToPath(import.meta.url)), "pocket_voice.py");
+const POCKET_HF_HOME = process.env.POCKET_HF_HOME ?? "";
+function pocketReady(): boolean {
+  return process.env.POCKET_ENABLED === "1" && existsSync(POCKET_SCRIPT);
+}
 function offlineReady(): boolean {
-  return kokoroReady() || piperReady();
+  return kokoroReady() || piperReady() || pocketReady();
 }
 
 // Synthesizes the voiceover to a wav with whichever offline engine is set up
 // (Kokoro preferred), and returns which engine ran. Throws on failure.
-function synthOffline(job: VoiceJob, outWav: string): { engine: string; sceneSeconds: number[] | null } {
+async function synthOffline(job: VoiceJob, outWav: string): Promise<{ engine: string; sceneSeconds: number[] | null }> {
   const text = piperText(job.script); // generic markup stripper, fine for both
+  const wantsPocket = Boolean(job.voice && voiceEngine(job.voice.spec) === "pocket");
+  if (wantsPocket && pocketReady() && job.voice) {
+    // The second engine: one of its own voices, or the owner's voice copied
+    // from their recording. If it cannot record, the built-in voice does.
+    try {
+      let voice = job.voice.spec.slice("pocket:".length);
+      if (job.voice.spec === OWN_VOICE_SPEC) {
+        if (!job.voice.cloneAssetId) throw new Error("no recording of your voice has been chosen in Settings");
+        if (!process.env.HF_TOKEN) throw new Error("the HF_TOKEN secret is not set, which copying a voice needs");
+        const raw = `${outWav}.own-source`;
+        await downloadAsset(job.voice.cloneAssetId, raw);
+        voice = `${outWav}.own.wav`;
+        // At most half a minute, one channel, as the engine expects.
+        ffmpegOrThrow(["-y", "-hide_banner", "-t", "30", "-i", raw, "-vn", "-ac", "1", "-ar", "24000", "-c:a", "pcm_s16le", voice], "reading your voice recording");
+      }
+      const scenes = planScenes(job.script);
+      const run = spawnSync(PYTHON_BIN, [POCKET_SCRIPT, "--voice", voice, "--segments", "--out", outWav], {
+        input: JSON.stringify(scenes.map((scene) => piperText(scene.narration))),
+        encoding: "utf8",
+        maxBuffer: 64 * 1024 * 1024,
+        env: { ...process.env, ...(POCKET_HF_HOME ? { HF_HOME: POCKET_HF_HOME } : {}) },
+      });
+      if (run.status !== 0) throw new Error((run.stderr ?? "").trim().split(/\r?\n/).pop()?.slice(0, 300) ?? "it exited with an error");
+      return { engine: job.voice.spec === OWN_VOICE_SPEC ? "pocket, your own voice" : `pocket, ${voice}`, sceneSeconds: parseSceneSeconds(run.stdout ?? "", scenes.length) };
+    } catch (error) {
+      console.error(`the second voice engine could not record (${error instanceof Error ? error.message : "failed"}); using the built-in voice`);
+    }
+  }
   if (kokoroReady()) {
     // Each scene is recorded on its own, so its exact length is known and the
     // pictures and captions can follow the voice. The scenes are planned here
@@ -85,7 +120,8 @@ function synthOffline(job: VoiceJob, outWav: string): { engine: string; sceneSec
     // engine's standard voice for the language, so the post still gets a voice.
     const standard = STANDARD_VOICE[voiceLanguage(job.language)];
     const fromEnv = { spec: kokoroVoiceFor(job.language, { en: KOKORO_VOICE_EN, hi: KOKORO_VOICE_HI }), lang: kokoroLangCode(job.language), speed: 1 };
-    const chosen = job.voice && isVoiceSpec(job.voice.spec) ? job.voice : fromEnv;
+    // A voice of the second engine that could not be used falls to the standard voice.
+    const chosen = wantsPocket ? { ...standard, speed: 1 } : job.voice && isVoiceSpec(job.voice.spec) ? job.voice : fromEnv;
     let run = record(chosen.spec, chosen.lang, chosen.speed);
     let engine = `kokoro, ${chosen.spec}`;
     if (run.status !== 0 && (chosen.spec !== standard.spec || chosen.lang !== standard.lang)) {
@@ -208,7 +244,7 @@ async function runVoiceJob(job: VoiceJob): Promise<void> {
   try {
     const wav = join(dir, "voice.wav");
     const mp3 = join(dir, "voice.mp3");
-    const { engine, sceneSeconds } = synthOffline(job, wav);
+    const { engine, sceneSeconds } = await synthOffline(job, wav);
 
     const enc = spawnSync("ffmpeg", wavToMp3Args(wav, mp3), { encoding: "utf8" });
     if (enc.status !== 0) throw new Error(`mp3 encode failed: ${(enc.stderr ?? "").slice(-300)}`);

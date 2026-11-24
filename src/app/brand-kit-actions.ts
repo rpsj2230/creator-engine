@@ -76,6 +76,7 @@ export async function saveBrandKit(formData: FormData) {
       imageStyle: formData.get("id_image_style"),
       builtInVoice: kept.builtInVoice,
       builtInVoiceHindi: kept.builtInVoiceHindi,
+      ownVoiceAssetId: kept.ownVoiceAssetId,
       profiles: {
         youtube: formData.get("id_p_youtube"),
         instagram: formData.get("id_p_instagram"),

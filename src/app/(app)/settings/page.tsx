@@ -4,7 +4,7 @@ import { saveAppUrl, savePostingSchedule, saveVoiceChoice, updateBrandSettings }
 import { MusicPreview } from "@/components/music-preview";
 import { parseIdentity } from "@/lib/brand-kit/identity";
 import { azureConfigured } from "@/lib/media/azure-tts";
-import { builtInVoice, voiceSampleUrl, voicesFor } from "@/lib/media/builtin-voices";
+import { builtInVoice, OWN_VOICE_KEY, voiceSampleUrl, voicesFor } from "@/lib/media/builtin-voices";
 import { COMMON_ZONES, DAY_NAMES, formatInZone, parseSchedule, upcomingSlots, zoneLabel } from "@/lib/content/posting-schedule";
 import { renderDispatchConfigured } from "@/lib/worker-dispatch";
 import { Flash, type FlashParams } from "@/components/flash";
@@ -37,6 +37,9 @@ export default async function SettingsPage({ searchParams }: { searchParams: Fla
   const chosenEnglish = builtInVoice(identity.builtInVoice, "English").key;
   const chosenHindi = builtInVoice(identity.builtInVoiceHindi, "Hindi").key;
   const azureOn = azureConfigured();
+  // Audio the owner uploaded themselves (not voiceovers the system recorded).
+  const { data: audioRows } = await supabase.from("media_assets").select("id, title, tags").eq("brand_id", active.id).eq("kind", "audio").order("created_at", { ascending: false }).limit(100);
+  const recordings = ((audioRows ?? []) as { id: string; title: string; tags: string[] | null }[]).filter((a) => !/^voiceover-/.test(a.title));
 
   return (
     <div className="max-w-3xl">
@@ -166,7 +169,35 @@ export default async function SettingsPage({ searchParams }: { searchParams: Fla
                           <span className="hint block">{voice.note}</span>
                         </span>
                       </label>
-                      <MusicPreview src={voiceSampleUrl(voice.key)} title={voice.label} seconds={voice.seconds} />
+                      {voice.seconds > 0 && <MusicPreview src={voiceSampleUrl(voice.key)} title={voice.label} seconds={voice.seconds} />}
+                      {voice.key === OWN_VOICE_KEY && (
+                        <div className="w-full space-y-2 pl-6 text-sm">
+                          <label className="block">
+                            <span className="label">The recording of your voice</span>
+                            <select name="own_voice_asset" className="input" defaultValue={identity.ownVoiceAssetId ?? ""}>
+                              <option value="">Choose an audio file from the Media library</option>
+                              {recordings.map((r) => (
+                                <option key={r.id} value={r.id}>{r.title}</option>
+                              ))}
+                            </select>
+                          </label>
+                          <label className="flex items-start gap-2">
+                            <input type="checkbox" name="own_voice_consent" className="mt-1" defaultChecked={Boolean(identity.ownVoiceAssetId)} />
+                            <span>The voice in this recording is my own, or one I have clear permission to use.</span>
+                          </label>
+                          <details>
+                            <summary className="cursor-pointer font-medium text-accent">One-time setup for your own voice (about 10 minutes)</summary>
+                            <ol className="mt-2 list-decimal space-y-1 pl-5">
+                              <li>Record 20 to 30 seconds of yourself speaking naturally in a quiet room (your phone&apos;s voice recorder is fine), and upload the file in Brand Brain → Media library.</li>
+                              <li>Create a free account at huggingface.co, open the page huggingface.co/kyutai/pocket-tts while signed in, and press the button that accepts its terms.</li>
+                              <li>On huggingface.co open Settings → Access Tokens → Create new token → type “Read” → copy the token (it starts with hf_).</li>
+                              <li>On GitHub open your creator-engine repository → Settings → Secrets and variables → Actions → New repository secret → name <code>HF_TOKEN</code>, value the token → Add secret.</li>
+                              <li>Back here: choose “My own voice”, pick your recording above, tick the box and press Save voice.</li>
+                            </ol>
+                            <p className="hint mt-2">Until all five steps are done, posts are recorded with the built-in engine&apos;s standard voice, so nothing stops working. Hindi posts keep their Hindi voice: this engine speaks English only.</p>
+                          </details>
+                        </div>
+                      )}
                     </li>
                   ))}
                 </ul>
@@ -176,9 +207,11 @@ export default async function SettingsPage({ searchParams }: { searchParams: Fla
           </fieldset>
         </form>
         <p className="hint mt-2">
-          This engine has no voice trained on Indian English. The “Indian” voices are its Hindi speakers reading English, and
-          the blends mix one of them with a British voice for crisper words, so judge them by ear. If the chosen voice cannot
-          be recorded for any reason, the engine&apos;s standard voice is used so a post is never left without one.
+          The built-in engine has no voice trained on Indian English. Its “Indian” voices are Hindi speakers reading English,
+          and the blends mix one of them with a British voice for crisper words, so judge them by ear. The “second engine”
+          voices come from Pocket TTS, another free engine. “My own voice” copies your voice from a short recording, which is
+          the only way here to get your own accent. If the chosen voice cannot be recorded for any reason, the built-in
+          engine&apos;s standard voice is used, so a post is never left without one.
         </p>
       </section>
 

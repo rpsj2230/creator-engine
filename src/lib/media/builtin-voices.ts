@@ -20,9 +20,19 @@ export type BuiltInVoice = {
   spec: string;
   // How the words are pronounced: American, British or Hindi.
   lang: "en-us" | "en-gb" | "hi";
-  // Length of the sample recording, in seconds.
+  // Length of the sample recording, in seconds (0 when there is none to play).
   seconds: number;
 };
+
+// Which engine records a voice. "pocket:name" is the second engine (Pocket
+// TTS, English only); anything else is the built-in engine (Kokoro).
+export type VoiceEngine = "kokoro" | "pocket";
+export const voiceEngine = (spec: string): VoiceEngine => (spec.startsWith("pocket:") ? "pocket" : "kokoro");
+
+// The owner's own voice, copied by the second engine from a recording they
+// upload. It needs the full Pocket TTS model (see the setup checklist).
+export const OWN_VOICE_KEY = "own_voice";
+export const OWN_VOICE_SPEC = "pocket:own";
 
 export const BUILT_IN_VOICES: BuiltInVoice[] = [
   { key: "indian_male", label: "Indian, male", note: "A Hindi speaker's voice reading English.", language: "English", spec: "hm_omega", lang: "en-gb", seconds: 7 },
@@ -35,6 +45,18 @@ export const BUILT_IN_VOICES: BuiltInVoice[] = [
   { key: "indian_female_soft", label: "Indian and British blend, female", note: "The Indian female voice mixed with a British one, for crisper words.", language: "English", spec: "hf_alpha:0.6+bf_emma:0.4", lang: "en-gb", seconds: 6 },
   { key: "british_female", label: "British, female", note: "A clear British voice.", language: "English", spec: "bf_emma", lang: "en-gb", seconds: 5 },
   { key: "american_female", label: "American, female", note: "The engine's most polished voice.", language: "English", spec: "af_heart", lang: "en-us", seconds: 6 },
+  // The second engine's voices. Their accents are not stated by its makers;
+  // "lower" and "higher" are from measuring each sample's pitch.
+  { key: "pocket_george", label: "Second engine: George", note: "Lower-pitched. Pocket TTS.", language: "English", spec: "pocket:george", lang: "en-us", seconds: 5 },
+  { key: "pocket_paul", label: "Second engine: Paul", note: "Lower-pitched. Pocket TTS.", language: "English", spec: "pocket:paul", lang: "en-us", seconds: 6 },
+  { key: "pocket_michael", label: "Second engine: Michael", note: "Deep. Pocket TTS.", language: "English", spec: "pocket:michael", lang: "en-us", seconds: 6 },
+  { key: "pocket_peter_yearsley", label: "Second engine: Peter", note: "Lower-pitched. Pocket TTS.", language: "English", spec: "pocket:peter_yearsley", lang: "en-us", seconds: 6 },
+  { key: "pocket_marius", label: "Second engine: Marius", note: "Lower-pitched. Pocket TTS.", language: "English", spec: "pocket:marius", lang: "en-us", seconds: 6 },
+  { key: "pocket_charles", label: "Second engine: Charles", note: "Very deep. Pocket TTS.", language: "English", spec: "pocket:charles", lang: "en-us", seconds: 6 },
+  { key: "pocket_anna", label: "Second engine: Anna", note: "Higher-pitched. Pocket TTS.", language: "English", spec: "pocket:anna", lang: "en-us", seconds: 6 },
+  { key: "pocket_jane", label: "Second engine: Jane", note: "Higher-pitched. Pocket TTS.", language: "English", spec: "pocket:jane", lang: "en-us", seconds: 6 },
+  { key: "pocket_mary", label: "Second engine: Mary", note: "Higher-pitched. Pocket TTS.", language: "English", spec: "pocket:mary", lang: "en-us", seconds: 6 },
+  { key: OWN_VOICE_KEY, label: "My own voice", note: "Copied from a recording of you speaking. Needs the one-time setup described below.", language: "English", spec: OWN_VOICE_SPEC, lang: "en-us", seconds: 0 },
   { key: "hindi_male", label: "Hindi, male", note: "For posts written in Hindi.", language: "Hindi", spec: "hm_omega", lang: "hi", seconds: 9 },
   { key: "hindi_male_2", label: "Hindi, male (second voice)", note: "For posts written in Hindi.", language: "Hindi", spec: "hm_psi", lang: "hi", seconds: 9 },
   { key: "hindi_female", label: "Hindi, female", note: "For posts written in Hindi.", language: "Hindi", spec: "hf_alpha", lang: "hi", seconds: 8 },
@@ -69,7 +91,8 @@ export function builtInVoice(choice: string | null | undefined, language: string
 export const voiceSampleUrl = (key: string): string => `/music/voices/${key}.mp3`;
 
 // A safe voice description for the script's command line.
-export const isVoiceSpec = (spec: string): boolean => /^[a-z]{2}_[a-z0-9]+(:(0?\.\d+|1(\.0+)?))?(\+[a-z]{2}_[a-z0-9]+(:(0?\.\d+|1(\.0+)?))?)*$/.test(spec);
+export const isVoiceSpec = (spec: string): boolean =>
+  /^pocket:[a-z][a-z_]{1,30}$/.test(spec) || /^[a-z]{2}_[a-z0-9]+(:(0?\.\d+|1(\.0+)?))?(\+[a-z]{2}_[a-z0-9]+(:(0?\.\d+|1(\.0+)?))?)*$/.test(spec);
 
 // How fast the voice reads, kept within what still sounds natural.
 export const voiceSpeed = (rate: unknown): number => {

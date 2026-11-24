@@ -35,7 +35,8 @@ export type VoiceJob = {
   script: string;
   // The voice the owner chose in Settings for this post's language. Optional
   // so a worker and server on different versions agree.
-  voice?: { spec: string; lang: string; speed: number };
+  // `cloneAssetId` is the owner's recording, when their own voice was chosen.
+  voice?: { spec: string; lang: string; speed: number; cloneAssetId?: string | null };
   output: RenderOutputTarget;
 };
 

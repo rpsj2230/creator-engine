@@ -2,7 +2,7 @@ import { existsSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { parseIdentity } from "@/lib/brand-kit/identity";
-import { BUILT_IN_VOICES, builtInVoice, DEFAULT_BUILT_IN_VOICE, isBuiltInVoice, isVoiceSpec, STANDARD_VOICE, voiceLanguage, voiceSampleUrl, voicesFor, voiceSpeed } from "@/lib/media/builtin-voices";
+import { BUILT_IN_VOICES, builtInVoice, DEFAULT_BUILT_IN_VOICE, isBuiltInVoice, isVoiceSpec, OWN_VOICE_KEY, OWN_VOICE_SPEC, STANDARD_VOICE, voiceEngine, voiceLanguage, voiceSampleUrl, voicesFor, voiceSpeed } from "@/lib/media/builtin-voices";
 import { kokoroArgs } from "@/lib/media/kokoro";
 
 describe("the built-in voices", () => {
@@ -12,8 +12,9 @@ describe("the built-in voices", () => {
     expect(voicesFor("Hindi").length).toBeGreaterThanOrEqual(2);
   });
 
-  it("has a sample recording to play for every voice", () => {
-    for (const voice of BUILT_IN_VOICES) {
+  it("has a sample recording to play for every voice, except the owner's own", () => {
+    expect(BUILT_IN_VOICES.filter((v) => v.seconds === 0).map((v) => v.key)).toEqual([OWN_VOICE_KEY]);
+    for (const voice of BUILT_IN_VOICES.filter((v) => v.seconds > 0)) {
       const file = join(process.cwd(), "public", voiceSampleUrl(voice.key));
       expect(existsSync(file), voice.key).toBe(true);
       expect(statSync(file).size, voice.key).toBeGreaterThan(10_000);
@@ -70,6 +71,29 @@ describe("the built-in voices", () => {
     const base = { script: "k.py", model: "m", voices: "v", voice: "hm_omega", lang: "en-gb", out: "o.wav" };
     expect(kokoroArgs(base)).not.toContain("--speed");
     expect(kokoroArgs({ ...base, speed: 1.1 })).toEqual(expect.arrayContaining(["--speed", "1.1"]));
+  });
+});
+
+describe("the second voice engine", () => {
+  it("is used for its own voices and for the owner's voice, and the built-in engine for the rest", () => {
+    expect(voiceEngine("pocket:george")).toBe("pocket");
+    expect(voiceEngine(OWN_VOICE_SPEC)).toBe("pocket");
+    expect(voiceEngine("hm_omega")).toBe("kokoro");
+    expect(voiceEngine("hm_omega:0.6+bm_george:0.4")).toBe("kokoro");
+  });
+  it("offers its voices for English only, since it does not speak Hindi", () => {
+    expect(BUILT_IN_VOICES.filter((v) => voiceEngine(v.spec) === "pocket").every((v) => v.language === "English")).toBe(true);
+    expect(builtInVoice("pocket_george", "Hindi").lang).toBe("hi");
+  });
+  it("accepts only a plain voice name after the engine's prefix", () => {
+    expect(isVoiceSpec("pocket:peter_yearsley")).toBe(true);
+    expect(isVoiceSpec("pocket:../../etc/passwd")).toBe(false);
+    expect(isVoiceSpec("pocket:george --voice x")).toBe(false);
+  });
+  it("keeps the recording chosen for the owner's own voice", () => {
+    const id = "3f2b8c1e-5d47-4a9b-8e21-0c6d7f9a1b2c";
+    expect(parseIdentity({ builtInVoice: OWN_VOICE_KEY, ownVoiceAssetId: id })).toMatchObject({ builtInVoice: OWN_VOICE_KEY, ownVoiceAssetId: id });
+    expect(parseIdentity({ ownVoiceAssetId: "not an id" }).ownVoiceAssetId).toBeNull();
   });
 });
 

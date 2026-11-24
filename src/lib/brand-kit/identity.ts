@@ -39,6 +39,9 @@ export type BrandIdentity = {
   // BUILT_IN_VOICES; empty means the default).
   builtInVoice: string;
   builtInVoiceHindi: string;
+  // The owner's recording of their own voice (a media asset id), used when
+  // "My own voice" is chosen.
+  ownVoiceAssetId: string | null;
   // Profiles and legal.
   profiles: SocialProfiles;
   copyrightLine: string;
@@ -62,6 +65,7 @@ export const EMPTY_IDENTITY: BrandIdentity = {
   imageStyle: "",
   builtInVoice: "",
   builtInVoiceHindi: "",
+  ownVoiceAssetId: null,
   profiles: EMPTY_PROFILES,
   copyrightLine: "",
   disclaimer: "",
@@ -120,6 +124,7 @@ export function parseIdentity(raw: unknown): BrandIdentity {
     imageStyle: text(r.imageStyle, IDENTITY_LIMITS.text),
     builtInVoice: isBuiltInVoice(r.builtInVoice, "English") ? r.builtInVoice : "",
     builtInVoiceHindi: isBuiltInVoice(r.builtInVoiceHindi, "Hindi") ? r.builtInVoiceHindi : "",
+    ownVoiceAssetId: id(r.ownVoiceAssetId),
     profiles: {
       youtube: text(p.youtube, 120),
       instagram: text(p.instagram, 120),
