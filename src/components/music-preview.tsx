@@ -13,15 +13,15 @@ const clock = (seconds: number) => {
 // What went wrong, in words the owner can act on.
 function explain(error: unknown, media: MediaError | null): string {
   if (media) {
-    if (media.code === 2) return "The track could not be downloaded. Check your connection and try again.";
-    if (media.code === 3) return "This browser could not decode the track.";
-    if (media.code === 4) return "The track could not be loaded from the server.";
+    if (media.code === 2) return "The recording could not be downloaded. Check your connection and try again.";
+    if (media.code === 3) return "This browser could not decode the recording.";
+    if (media.code === 4) return "The recording could not be loaded from the server.";
   }
   const name = error instanceof Error ? error.name : "";
   if (name === "NotAllowedError") return "The browser blocked the sound. Allow sound for this site (the icon beside the address), then press play again.";
-  if (name === "NotSupportedError") return "The track could not be loaded from the server.";
+  if (name === "NotSupportedError") return "The recording could not be loaded from the server.";
   if (name === "AbortError") return "";
-  return "The track could not be played in this browser.";
+  return "The recording could not be played in this browser.";
 }
 
 // A play button for one track. It does not rely on the browser's own audio
@@ -88,7 +88,7 @@ export function MusicPreview({ src, title, seconds }: { src: string; title: stri
         <p role="alert" className="mt-1 text-xs text-danger">
           {problem}{" "}
           <a href={src} target="_blank" rel="noreferrer" className="font-medium underline">
-            Open the track in a new tab
+            Open the recording in a new tab
           </a>
         </p>
       )}

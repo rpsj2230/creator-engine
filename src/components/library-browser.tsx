@@ -200,7 +200,7 @@ export function LibraryBrowser({
                             </>
                           )}
                         </div>
-                        {canUse && on && !p.used && <p className="hint">“Use this post now” creates it in Content, awaiting your approval. You can edit it and set a date there.</p>}
+                        {canUse && on && !p.used && <p className="hint">“Use this post now” creates it in Posts, awaiting your approval. You can edit it and set a date there.</p>}
                       </>
                     )}
                   </div>

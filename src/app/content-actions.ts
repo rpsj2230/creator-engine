@@ -72,23 +72,29 @@ export async function planMonthAction(formData: FormData) {
   if (plan.allocation.length === 0) go(path, "error", "Approve the Brand Constitution and content pillars before planning a month.");
   if (plan.items.length === 0) go(path, "error", "No ideas are available for the approved pillars. Add or shortlist ideas in Research first.");
 
-  const { error } = await supabase.from("content_items").insert(
-    plan.items.map((item) => ({
-      brand_id: brand.id,
-      idea_id: item.ideaId,
-      pillar_id: item.pillarId,
-      title: item.title,
-      language: brand.primary_language,
-      proposed_date: item.date,
-      created_by: user.id,
-    })),
-  );
+  const { data: planned, error } = await supabase
+    .from("content_items")
+    .insert(
+      plan.items.map((item) => ({
+        brand_id: brand.id,
+        idea_id: item.ideaId,
+        pillar_id: item.pillarId,
+        title: item.title,
+        language: brand.primary_language,
+        proposed_date: item.date,
+        created_by: user.id,
+      })),
+    )
+    .select("id");
   if (error) go(path, "error", error.message);
   await supabase.from("ideas").update({ status: "used" }).in("id", plan.items.map((i) => i.ideaId));
+  // Every planned post starts being written now, in the background, exactly
+  // as the posts of an accepted campaign do.
+  await enqueue(supabase, brand.id, (planned ?? []).map((post) => post.id));
 
   revalidatePath("/", "layout");
   const gaps = plan.gaps.map((g) => `${g.pillarName} needs ${g.missing} more`).join("; ");
-  go(path, "notice", `Planned ${plan.items.length} of ${count} pieces.${gaps ? ` Not enough ideas: ${gaps}. No filler was added.` : ""}`);
+  go(path, "notice", `Planned ${plan.items.length} of ${count} pieces. They are being written in the background, and you will be notified as each is ready for review.${gaps ? ` Not enough ideas: ${gaps}. No filler was added.` : ""}`);
 }
 
 export async function createFromIdea(formData: FormData) {
@@ -342,7 +348,7 @@ export async function schedulePublish(formData: FormData) {
         .filter((p): p is SocialPlatform => p !== null && connected.has(p)),
     ),
   ];
-  if (wanted.length === 0) go(path, "error", "No matching connected account. Connect YouTube/Facebook/Instagram in Publishing and set the post's platforms.");
+  if (wanted.length === 0) go(path, "error", "No matching connected account. Connect YouTube/Facebook/Instagram in Channels and set the post's platforms.");
 
   // The moment is taken from the brand's posting schedule: the audience's own
   // time zone and the best free slot on that day. A date already past, or no

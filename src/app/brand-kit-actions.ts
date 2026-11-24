@@ -49,6 +49,10 @@ export async function saveBrandKit(formData: FormData) {
   if (brand.role !== "owner") go("error", "Only the brand owner can change the Brand Kit.");
   const user = await getUser();
   const supabase = await createClient();
+  // The voice is chosen in Settings, not on this form; it is carried over so
+  // that saving the Brand Kit does not reset it.
+  const { data: before } = await supabase.from("brand_kits").select("*").eq("brand_id", brand.id).maybeSingle();
+  const kept = parseIdentity((before as { identity?: unknown } | null)?.identity);
   const payload: Record<string, unknown> = {
     brand_id: brand.id,
     ...parsed.data,
@@ -70,6 +74,8 @@ export async function saveBrandKit(formData: FormData) {
       brandHashtags: formData.get("id_hashtags"),
       signOff: formData.get("id_signoff"),
       imageStyle: formData.get("id_image_style"),
+      builtInVoice: kept.builtInVoice,
+      builtInVoiceHindi: kept.builtInVoiceHindi,
       profiles: {
         youtube: formData.get("id_p_youtube"),
         instagram: formData.get("id_p_instagram"),

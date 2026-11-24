@@ -122,7 +122,7 @@ export default async function ContentItemPage({ params, searchParams }: { params
                 <Link href="/publish" className="text-sm font-medium text-accent">Manage connections</Link>
               </div>
               {publishJobs.length === 0 ? (
-                <p className="hint">Auto-publishes to your connected accounts (YouTube/Facebook/Instagram) on the scheduled date. Connect accounts in Publishing and set the post&apos;s platforms.</p>
+                <p className="hint">Auto-publishes to your connected accounts (YouTube/Facebook/Instagram) on the scheduled date. Connect accounts in Channels and set the post&apos;s platforms.</p>
               ) : (
                 <ul className="space-y-1 text-sm">
                   {publishJobs.map((j) => (

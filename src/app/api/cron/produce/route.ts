@@ -5,8 +5,8 @@ import { enqueue, processQueue } from "@/lib/content/queue";
 
 export const maxDuration = 300;
 
-// Daily safety net: queues campaign posts due within 45 days that have no job yet,
-// then works through the queue.
+// Daily safety net: queues planned posts due within 45 days that have no job
+// yet (from a campaign or from the idea library), then works through the queue.
 export async function GET(request: NextRequest) {
   if (!cronAuthorized(request)) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   if (!adminConfigured()) return NextResponse.json({ error: "SUPABASE_SECRET_KEY is not set" }, { status: 503 });
@@ -17,7 +17,6 @@ export async function GET(request: NextRequest) {
     .from("content_items")
     .select("id, brand_id, generation_jobs(id)")
     .eq("status", "draft")
-    .not("campaign_id", "is", null)
     .gte("proposed_date", today)
     .lte("proposed_date", horizon)
     .limit(200);

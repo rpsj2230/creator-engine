@@ -33,6 +33,9 @@ export type VoiceJob = {
   brandId: string;
   language: string;
   script: string;
+  // The voice the owner chose in Settings for this post's language. Optional
+  // so a worker and server on different versions agree.
+  voice?: { spec: string; lang: string; speed: number };
   output: RenderOutputTarget;
 };
 

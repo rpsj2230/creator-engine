@@ -99,3 +99,24 @@ export async function savePostingSchedule(formData: FormData) {
   revalidatePath("/settings");
   go("notice", "Posting schedule saved. It applies to posts you schedule from now on, and to the next month you plan.");
 }
+
+// Saves which built-in voice records English posts and which records Hindi
+// posts. It applies to every voiceover recorded from now on.
+export async function saveVoiceChoice(formData: FormData) {
+  const brand = await getActiveBrand();
+  if (brand.role !== "owner") go("error", "Only the brand owner can change the voice.");
+  const { isBuiltInVoice, BUILT_IN_VOICES } = await import("@/lib/media/builtin-voices");
+  const { parseIdentity } = await import("@/lib/brand-kit/identity");
+  const english = String(formData.get("voice_en") ?? "");
+  const hindi = String(formData.get("voice_hi") ?? "");
+  if (!isBuiltInVoice(english, "English") || !isBuiltInVoice(hindi, "Hindi")) go("error", "Choose one voice for English and one for Hindi.");
+  const user = await getUser();
+  const supabase = await createClient();
+  const { data: kit } = await supabase.from("brand_kits").select("*").eq("brand_id", brand.id).maybeSingle();
+  const identity = { ...parseIdentity((kit as { identity?: unknown } | null)?.identity), builtInVoice: english, builtInVoiceHindi: hindi };
+  const { error } = await supabase.from("brand_kits").upsert({ brand_id: brand.id, identity, updated_by: user.id, updated_at: new Date().toISOString() }, { onConflict: "brand_id" });
+  if (error) go("error", error.code === "PGRST204" || /identity/.test(error.message) ? "To save a voice, run migration 0028_brand_identity.sql in Supabase first." : error.message);
+  revalidatePath("/settings");
+  const label = (key: string) => BUILT_IN_VOICES.find((v) => v.key === key)?.label ?? key;
+  go("notice", `Voice saved: ${label(english)} for English, ${label(hindi)} for Hindi. Every voiceover recorded from now on uses it. To hear it on an existing post, open the post and press Regenerate voiceover.`);
+}

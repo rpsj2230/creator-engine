@@ -1,6 +1,10 @@
 import type { Metadata } from "next";
 import { headers } from "next/headers";
-import { saveAppUrl, savePostingSchedule, updateBrandSettings } from "@/app/settings-actions";
+import { saveAppUrl, savePostingSchedule, saveVoiceChoice, updateBrandSettings } from "@/app/settings-actions";
+import { MusicPreview } from "@/components/music-preview";
+import { parseIdentity } from "@/lib/brand-kit/identity";
+import { azureConfigured } from "@/lib/media/azure-tts";
+import { builtInVoice, voiceSampleUrl, voicesFor } from "@/lib/media/builtin-voices";
 import { COMMON_ZONES, DAY_NAMES, formatInZone, parseSchedule, upcomingSlots, zoneLabel } from "@/lib/content/posting-schedule";
 import { renderDispatchConfigured } from "@/lib/worker-dispatch";
 import { Flash, type FlashParams } from "@/components/flash";
@@ -27,6 +31,12 @@ export default async function SettingsPage({ searchParams }: { searchParams: Fla
   const knownZone = COMMON_ZONES.some((z) => z.zone === schedule.timezone);
   const nextSlots = upcomingSlots(schedule);
   const autoStart = renderDispatchConfigured();
+  // The voice chosen for each language (a default applies until one is saved).
+  const { data: kitRow } = await supabase.from("brand_kits").select("*").eq("brand_id", active.id).maybeSingle();
+  const identity = parseIdentity((kitRow as { identity?: unknown } | null)?.identity);
+  const chosenEnglish = builtInVoice(identity.builtInVoice, "English").key;
+  const chosenHindi = builtInVoice(identity.builtInVoiceHindi, "Hindi").key;
+  const azureOn = azureConfigured();
 
   return (
     <div className="max-w-3xl">
@@ -130,6 +140,45 @@ export default async function SettingsPage({ searchParams }: { searchParams: Fla
           The starting times suit an audience in India: the evening when most people are on their phones, the lunch break, and
           the morning commute, with a later start at weekends. They are sensible starting points rather than measurements of
           your audience, so change them as your own results come in. Type times as 20:00 or 8 pm, separated by commas.
+        </p>
+      </section>
+
+      <section className="card mb-6" id="voice">
+        <h2 className="text-lg font-semibold">Voice</h2>
+        <p className="hint mt-1">
+          The voice that reads your videos. Press Play to hear each one, choose one for English and one for Hindi, then save.
+          {azureOn
+            ? " Azure's voice is set up and is used first; the choice here is used whenever Azure cannot record."
+            : " It is the built-in voice: free, recorded by the worker, with no account needed."}
+        </p>
+        <form action={saveVoiceChoice} className="mt-3 space-y-5">
+          <fieldset disabled={active.role !== "owner"} className="space-y-5">
+            {(["English", "Hindi"] as const).map((language) => (
+              <div key={language}>
+                <p className="label">{language === "English" ? "For posts in English" : "For posts in Hindi"}</p>
+                <ul className="divide-y divide-border rounded-lg border border-border">
+                  {voicesFor(language).map((voice) => (
+                    <li key={voice.key} className="flex flex-wrap items-center justify-between gap-3 px-3 py-2">
+                      <label className="flex min-w-0 flex-1 items-start gap-2 text-sm">
+                        <input type="radio" name={language === "English" ? "voice_en" : "voice_hi"} value={voice.key} defaultChecked={(language === "English" ? chosenEnglish : chosenHindi) === voice.key} className="mt-1" />
+                        <span className="min-w-0">
+                          <span className="font-medium">{voice.label}</span>
+                          <span className="hint block">{voice.note}</span>
+                        </span>
+                      </label>
+                      <MusicPreview src={voiceSampleUrl(voice.key)} title={voice.label} seconds={voice.seconds} />
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            ))}
+            {active.role === "owner" && <button className="btn">Save voice</button>}
+          </fieldset>
+        </form>
+        <p className="hint mt-2">
+          This engine has no voice trained on Indian English. The “Indian” voices are its Hindi speakers reading English, and
+          the blends mix one of them with a British voice for crisper words, so judge them by ear. If the chosen voice cannot
+          be recorded for any reason, the engine&apos;s standard voice is used so a post is never left without one.
         </p>
       </section>
 

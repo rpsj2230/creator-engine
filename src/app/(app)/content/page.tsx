@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import Link from "next/link";
-import { ChevronLeft, ChevronRight } from "lucide-react";
+import { ChevronLeft, ChevronRight, Download } from "lucide-react";
 import { approveContent, planMonthAction } from "@/app/content-actions";
 import { Flash } from "@/components/flash";
 import { canEdit, getActiveBrand } from "@/lib/brand";
@@ -10,7 +10,7 @@ import { createClient } from "@/lib/supabase/server";
 import { campaignColor, type Campaign } from "@/lib/campaigns/types";
 import type { Pillar } from "@/lib/types";
 
-export const metadata: Metadata = { title: "Content and approval" };
+export const metadata: Metadata = { title: "Posts" };
 export const maxDuration = 300;
 
 type Item = {
@@ -93,8 +93,10 @@ export default async function ContentPage({
   };
   const campaignBorder = (i: Item) => (i.campaign_id && campaignById.has(i.campaign_id) ? { borderLeft: `3px solid ${campaignColor(campaignById.get(i.campaign_id)!)}` } : undefined);
 
+  // Posts waiting for approval count whether or not they have a date yet:
+  // they are the owner's to act on now.
   const pipelineCount = (key: string) =>
-    key === "planned" ? items.filter((i) => i.status !== "rejected").length : items.filter((i) => i.status === key).length;
+    key === "planned" ? items.filter((i) => i.status !== "rejected").length : key === "ready_for_approval" ? awaiting.length : items.filter((i) => i.status === key).length;
 
   const row = (item: Item, selectable: boolean) => (
     <li key={item.id} className="card flex flex-wrap items-center gap-3" style={campaignBorder(item)}>
@@ -129,7 +131,7 @@ export default async function ContentPage({
   return (
     <div>
       <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
-        <h1 className="text-2xl font-bold">Content calendar</h1>
+        <h1 className="text-2xl font-bold">Posts</h1>
         <div className="flex flex-wrap items-center gap-2">
           <div className="flex items-center overflow-hidden rounded-lg border border-border">
             <Link href={qs({ month: shift(month, -1) })} className="flex min-h-9 items-center bg-surface px-2 hover:bg-surface-2" aria-label="Previous month"><ChevronLeft className="h-4 w-4" /></Link>
@@ -140,8 +142,16 @@ export default async function ContentPage({
             <Link href={qs({ view: "calendar" })} className={`min-h-9 px-3 leading-9 ${view === "calendar" ? "bg-accent text-accent-text" : "bg-surface hover:bg-surface-2"}`}>Calendar</Link>
             <Link href={qs({ view: "list" })} className={`min-h-9 px-3 leading-9 ${view === "list" ? "bg-accent text-accent-text" : "bg-surface hover:bg-surface-2"}`}>List</Link>
           </div>
+          <a href={`/api/export/schedule?month=${month}`} className="btn-secondary min-h-9 px-3" title="A spreadsheet of this month's posts, for planning or for scheduling in each platform's own tools">
+            <Download className="h-4 w-4" /> Month (CSV)
+          </a>
         </div>
       </div>
+      <p className="hint mb-4">
+        Every post is here, on one calendar: planned, being written, waiting for your approval, approved and published. This is the
+        page you use day to day. <Link href="/campaigns" className="font-medium text-accent">Campaigns</Link> decide what the posts are
+        about; <Link href="/publish" className="font-medium text-accent">Channels</Link> is where they go out.
+      </p>
       <Flash error={params.error} notice={params.notice} />
 
       {campaigns.length > 0 && (
@@ -169,7 +179,7 @@ export default async function ContentPage({
             </li>
           ))}
         </ol>
-        <p className="hint mt-3">Plan the month from your ideas, let AI draft and review each piece, approve what you like, then it is scheduled on its date. Publishing to platforms is added once your accounts are connected.</p>
+        <p className="hint mt-3">A post moves left to right: it is planned on a date, written and reviewed by AI, approved by you, then published on its date (by itself to connected channels, or by you from the post&apos;s download kit).</p>
       </section>
 
       <section className="card mb-6">
@@ -197,7 +207,7 @@ export default async function ContentPage({
 
       {editable && counted.length === 0 && !selectedCampaign && (
         <section className="card mb-6">
-          <h2 className="mb-2 font-semibold">Plan this month</h2>
+          <h2 className="mb-2 font-semibold">Fill this month from your idea library</h2>
           <form action={planMonthAction} className="flex flex-wrap items-end gap-2">
             <input type="hidden" name="month" value={month} />
             <div>
@@ -206,7 +216,12 @@ export default async function ContentPage({
             </div>
             <button className="btn">Plan from the idea library</button>
           </form>
-          <p className="hint mt-2">Pieces are split across the approved pillars by their target shares and spread over the month. Only real ideas are used; if a pillar has too few, you are told instead of getting filler.</p>
+          <p className="hint mt-2">
+            This lays out ideas you already have (saved from Research, typed in yourself, or left over from a campaign) across the
+            month: split by pillar share, on your posting days, and each one starts being written straight away. It does not invent
+            topics; if the library is empty, nothing is planned. To have AI propose what to post about, use{" "}
+            <Link href="/campaigns" className="font-medium text-accent">Campaigns → Ask AI for new suggestions</Link> instead.
+          </p>
         </section>
       )}
 

@@ -22,6 +22,25 @@ import json
 import sys
 
 
+def resolve_voice(kokoro, spec: str):
+    """A voice name, or a blend written as "hf_alpha:0.6+bf_emma:0.4".
+
+    A blend mixes the characters of two or more voices by the given shares
+    (the shares are scaled to add up to one).
+    """
+    if "+" not in spec and ":" not in spec:
+        return spec
+    import numpy as np
+
+    parts = []
+    for piece in spec.split("+"):
+        name, _, weight = piece.partition(":")
+        parts.append((name.strip(), float(weight) if weight else 1.0))
+    total = sum(weight for _, weight in parts) or 1.0
+    style = sum(kokoro.get_voice_style(name) * (weight / total) for name, weight in parts)
+    return np.asarray(style, dtype=np.float32)
+
+
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--model", required=True)
@@ -60,8 +79,9 @@ def main() -> int:
 
     try:
         kokoro = Kokoro(args.model, args.voices)
+        voice = resolve_voice(kokoro, args.voice)
         if segments is None:
-            samples, sample_rate = kokoro.create(text, voice=args.voice, speed=args.speed, lang=args.lang)
+            samples, sample_rate = kokoro.create(text, voice=voice, speed=args.speed, lang=args.lang)
             sf.write(args.out, samples, sample_rate)
             return 0
 
@@ -71,7 +91,7 @@ def main() -> int:
         durations = []
         sample_rate = 24000
         for index, part in enumerate(segments):
-            samples, sample_rate = kokoro.create(part, voice=args.voice, speed=args.speed, lang=args.lang)
+            samples, sample_rate = kokoro.create(part, voice=voice, speed=args.speed, lang=args.lang)
             samples = np.asarray(samples, dtype=np.float32)
             last = index == len(segments) - 1
             pause = np.zeros(0 if last else int(sample_rate * args.gap), dtype=np.float32)

@@ -318,15 +318,15 @@ export async function runSystemCheck(admin: SupabaseClient, brand: Brand, opts: 
     youtube
       ? { id: "youtube", stage: "publishing", label: "YouTube", state: "ok", detail: `Connected${youtube.account_name ? ` to ${youtube.account_name}` : ""}. Approved, scheduled videos are uploaded at their time.`, href: "/publish" }
       : googleConfigured()
-        ? { id: "youtube", stage: "publishing", label: "YouTube", state: "attention", detail: "The Google keys are in place but no channel is connected.", fix: "Publishing → Connect YouTube.", href: "/publish" }
-        : { id: "youtube", stage: "publishing", label: "YouTube", state: "off", detail: "Auto-publishing to YouTube is not set up. Until it is, download each post's kit from Schedule and upload it yourself.", fix: "Optional: setup checklist, Part B3.", href: "/publish" },
+        ? { id: "youtube", stage: "publishing", label: "YouTube", state: "attention", detail: "The Google keys are in place but no channel is connected.", fix: "Channels → Connect YouTube.", href: "/publish" }
+        : { id: "youtube", stage: "publishing", label: "YouTube", state: "off", detail: "Auto-publishing to YouTube is not set up. Until it is, download each post's kit from the post's page and upload it yourself.", fix: "Optional: setup checklist, Part B3.", href: "/publish" },
   );
   add(
     meta.length > 0
       ? { id: "meta", stage: "publishing", label: "Facebook and Instagram", state: "ok", detail: `Connected: ${meta.map((c) => `${c.platform}${c.account_name ? ` (${c.account_name})` : ""}`).join(", ")}. Videos go out as Reels and carousels as their slide images.`, href: "/publish" }
       : metaConfigured()
-        ? { id: "meta", stage: "publishing", label: "Facebook and Instagram", state: "attention", detail: "The Meta keys are in place but no Page or Instagram account is connected.", fix: "Publishing → Connect Facebook + Instagram.", href: "/publish" }
-        : { id: "meta", stage: "publishing", label: "Facebook and Instagram", state: "off", detail: "Auto-publishing to Facebook and Instagram is not set up. Until it is, download each post's kit from Schedule and post it yourself.", fix: "Optional: setup checklist, Part B4.", href: "/publish" },
+        ? { id: "meta", stage: "publishing", label: "Facebook and Instagram", state: "attention", detail: "The Meta keys are in place but no Page or Instagram account is connected.", fix: "Channels → Connect Facebook + Instagram.", href: "/publish" }
+        : { id: "meta", stage: "publishing", label: "Facebook and Instagram", state: "off", detail: "Auto-publishing to Facebook and Instagram is not set up. Until it is, download each post's kit from the post's page and post it yourself.", fix: "Optional: setup checklist, Part B4.", href: "/publish" },
   );
 
   const jobs = () => admin.from("publish_jobs").select("id", { head: true, count: "exact" }).eq("brand_id", brand.id);
@@ -343,19 +343,19 @@ export async function runSystemCheck(admin: SupabaseClient, brand: Brand, opts: 
   if (connected.length > 0 || queued + sent + pFailed.length > 0) {
     add(
       pFailed.length > 0
-        ? { id: "publish_jobs", stage: "publishing", label: "Publishing queue", state: "attention", detail: `${plural(pFailed.length, "post")} could not be published in the last 7 days. Latest (${pFailed[0].platform}): ${String(pFailed[0].error ?? "no reason recorded").slice(0, 200)}`, fix: "Publishing → reconnect the account if its sign-in expired, then press Retry on the post.", href: "/publish" }
+        ? { id: "publish_jobs", stage: "publishing", label: "Publishing queue", state: "attention", detail: `${plural(pFailed.length, "post")} could not be published in the last 7 days. Latest (${pFailed[0].platform}): ${String(pFailed[0].error ?? "no reason recorded").slice(0, 200)}`, fix: "Channels → reconnect the account if its sign-in expired, then press Retry on the post.", href: "/publish" }
         : { id: "publish_jobs", stage: "publishing", label: "Publishing queue", state: "ok", detail: `${plural(sent, "post")} published automatically; ${queued} waiting for ${queued === 1 ? "its" : "their"} time${nextJob?.[0] ? ` (next: ${formatInZone(new Date(nextJob[0].scheduled_at as string), schedule.timezone)} on ${nextJob[0].platform})` : ""}.`, href: "/publish" },
     );
   }
 
   // ---------------------------------------------------------------- the chain
   const proofs: Proof[] = [
-    { label: "A post was written", done: total > 0, detail: total > 0 ? `${plural(total, "post")} in Content.` : "Nothing has been written yet.", href: "/content" },
+    { label: "A post was written", done: total > 0, detail: total > 0 ? `${plural(total, "post")} in Posts.` : "Nothing has been written yet.", href: "/content" },
     { label: "A voiceover was recorded", done: voiced > 0, detail: voiced > 0 ? `${plural(voiced, "post")} with a voiceover.` : "No voiceover yet.", href: "/content" },
     { label: "A video was built", done: videosReady > 0, detail: videosReady > 0 ? `${plural(videosReady, "video")} ready.` : videosWaiting > 0 ? `${videosWaiting} being built now.` : "No video yet.", href: "/content" },
     { label: "Slide images were drawn", done: slideSets > 0, detail: slideSets > 0 ? `${plural(slideSets, "set")} ready.` : slidesWaiting > 0 ? `${slidesWaiting} being drawn now.` : "No slide images yet.", href: "/content" },
-    { label: "You approved a post", done: approved > 0, detail: approved > 0 ? `${plural(approved, "post")} approved.` : "This step is yours: open a post in Content and press Approve.", href: "/content" },
-    { label: "A post was published", done: published > 0 || sent > 0, detail: published > 0 || sent > 0 ? `${plural(Math.max(published, sent), "post")} published.` : connected.length > 0 ? "Approve a post and give it a time; it goes out by itself." : "No account is connected, so posts are downloaded from Schedule and posted by hand.", href: "/schedule" },
+    { label: "You approved a post", done: approved > 0, detail: approved > 0 ? `${plural(approved, "post")} approved.` : "This step is yours: open a post in Posts and press Approve.", href: "/content" },
+    { label: "A post was published", done: published > 0 || sent > 0, detail: published > 0 || sent > 0 ? `${plural(Math.max(published, sent), "post")} published.` : connected.length > 0 ? "Approve a post and give it a time; it goes out by itself." : "No account is connected, so each post's kit is downloaded from its page and posted by hand.", href: "/content" },
   ];
 
   return { brand: brand.name, ranAt: now.toISOString(), checks, proofs };

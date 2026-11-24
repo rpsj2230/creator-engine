@@ -18,8 +18,17 @@ export function kokoroLangCode(language: string): string {
 // Arguments for scripts/kokoro_tts.py; the text itself is passed on stdin.
 // With `segments`, the text on stdin is a JSON list (one entry per scene) and
 // the script reports how long each part came out.
-export function kokoroArgs(opts: { script: string; model: string; voices: string; voice: string; lang: string; out: string; segments?: boolean }): string[] {
-  return [opts.script, "--model", opts.model, "--voices", opts.voices, "--voice", opts.voice, "--lang", opts.lang, "--out", opts.out, ...(opts.segments ? ["--segments"] : [])];
+export function kokoroArgs(opts: { script: string; model: string; voices: string; voice: string; lang: string; out: string; segments?: boolean; speed?: number }): string[] {
+  return [
+    opts.script,
+    "--model", opts.model,
+    "--voices", opts.voices,
+    "--voice", opts.voice,
+    "--lang", opts.lang,
+    "--out", opts.out,
+    ...(opts.speed && opts.speed !== 1 ? ["--speed", String(opts.speed)] : []),
+    ...(opts.segments ? ["--segments"] : []),
+  ];
 }
 
 // The scene lengths the script printed on its last line, or null if it did

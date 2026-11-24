@@ -2,6 +2,8 @@ import { NextResponse, type NextRequest } from "next/server";
 import { spokenScript } from "@/lib/media/scenes";
 import { cronAuthorized } from "@/lib/cron-auth";
 import { adminConfigured, createAdminClient } from "@/lib/supabase/admin";
+import { parseIdentity } from "@/lib/brand-kit/identity";
+import { builtInVoice, voiceLanguage, voiceSpeed } from "@/lib/media/builtin-voices";
 import { waitingVoiceovers } from "@/lib/media/voice-queue";
 import { prepareGeneratedUpload } from "@/lib/storage";
 import type { VoiceJob } from "@/lib/media/render-job";
@@ -43,11 +45,19 @@ export async function POST(request: NextRequest) {
     return fail(error instanceof Error ? error.message : "Could not prepare the upload destination.");
   }
 
+  // The voice chosen in Settings for this post's language (a default applies
+  // until a choice is made).
+  const { data: kit } = await admin.from("brand_kits").select("*").eq("brand_id", candidate.brand_id).maybeSingle();
+  const identity = parseIdentity((kit as { identity?: unknown } | null)?.identity);
+  const language = candidate.language ?? "English";
+  const chosen = builtInVoice(voiceLanguage(language) === "Hindi" ? identity.builtInVoiceHindi : identity.builtInVoice, language);
+
   const voiceJob: VoiceJob = {
     contentId: candidate.id,
     brandId: candidate.brand_id,
-    language: candidate.language ?? "English",
+    language,
     script: spokenScript(candidate.script),
+    voice: { spec: chosen.spec, lang: chosen.lang, speed: voiceSpeed((kit as { voice_rate?: unknown } | null)?.voice_rate) },
     output,
   };
   return NextResponse.json({ voiceJob });

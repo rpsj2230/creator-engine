@@ -29,7 +29,9 @@ export async function CampaignProposals() {
       </div>
       {proposals.length === 0 ? (
         <p className="hint card">
-          No suggestions waiting. The AI reviews trends, what you have already posted, your Brand Brain and your media each month, and suggests campaigns here.
+          No suggestions waiting. On the 1st of each month the AI reviews trends, what you have already posted, your Brand Brain and
+          your media, and suggests campaigns here. Press “Ask AI for new suggestions” to get some now; accepting one plans its posts
+          and starts writing them.
         </p>
       ) : (
         proposals.map((s) => (

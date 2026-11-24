@@ -48,7 +48,12 @@ export default async function CampaignsPage({ searchParams }: { searchParams: Fl
           <Link href="/campaigns/new" className="btn"><Plus className="h-4 w-4" /> New campaign</Link>
         )}
       </div>
-      <p className="hint mb-4">Each campaign draws on the Brand Brain, its own research and your media library to create posts. All approved posts share one calendar.</p>
+      <p className="hint mb-4">
+        A campaign is a theme for a run of posts, for example “Automation basics for busy professionals” over three weeks. Here the AI
+        suggests campaigns from your Brand Brain, recent research and what you have already posted. When you accept one, its posts are
+        put on dates in <Link href="/content" className="font-medium text-accent">Posts</Link> and start being written. You do not plan
+        individual posts on this page.
+      </p>
       <Flash {...flash} />
       <CampaignProposals />
       {campaigns.length === 0 ? (

@@ -30,7 +30,7 @@ export async function startSelfTest(admin: SupabaseClient, brand: { id: string; 
   for (const [format, name] of [["short_video", "video"], ["carousel", "carousel"]] as const) {
     const post = pick(format);
     if (!post) {
-      result.notes.push(`Every ready-made ${name} post is already in your content, so no new ${name} was made. Open one of them in Content to see its result.`);
+      result.notes.push(`Every ready-made ${name} post is already in your content, so no new ${name} was made. Open one of them in Posts to see its result.`);
       continue;
     }
     const made = await createLibraryPost(admin, { brandId: brand.id, userId: brand.created_by, post });

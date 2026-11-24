@@ -13,6 +13,7 @@
 //
 // Pure and tested. Anything missing or malformed reads as "not set".
 
+import { isBuiltInVoice } from "@/lib/media/builtin-voices";
 export type SocialProfiles = { youtube: string; instagram: string; facebook: string; linkedin: string; x: string; whatsapp: string; website: string };
 
 export type BrandIdentity = {
@@ -34,6 +35,10 @@ export type BrandIdentity = {
   signOff: string; // a closing line added to captions
   // Imagery.
   imageStyle: string; // how brand visuals should look
+  // The built-in voice for English posts and for Hindi posts (keys from
+  // BUILT_IN_VOICES; empty means the default).
+  builtInVoice: string;
+  builtInVoiceHindi: string;
   // Profiles and legal.
   profiles: SocialProfiles;
   copyrightLine: string;
@@ -55,6 +60,8 @@ export const EMPTY_IDENTITY: BrandIdentity = {
   brandHashtags: [],
   signOff: "",
   imageStyle: "",
+  builtInVoice: "",
+  builtInVoiceHindi: "",
   profiles: EMPTY_PROFILES,
   copyrightLine: "",
   disclaimer: "",
@@ -111,6 +118,8 @@ export function parseIdentity(raw: unknown): BrandIdentity {
     brandHashtags: hashtagList(r.brandHashtags),
     signOff: text(r.signOff, IDENTITY_LIMITS.line),
     imageStyle: text(r.imageStyle, IDENTITY_LIMITS.text),
+    builtInVoice: isBuiltInVoice(r.builtInVoice, "English") ? r.builtInVoice : "",
+    builtInVoiceHindi: isBuiltInVoice(r.builtInVoiceHindi, "Hindi") ? r.builtInVoiceHindi : "",
     profiles: {
       youtube: text(p.youtube, 120),
       instagram: text(p.instagram, 120),

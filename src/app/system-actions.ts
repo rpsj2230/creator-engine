@@ -22,5 +22,5 @@ export async function runSelfTest() {
   revalidatePath("/", "layout");
   const made = result.created.map((c) => `“${c.title}” (${c.format === "short_video" ? "video" : "carousel"})`).join(" and ");
   if (result.created.length === 0) go("error", result.notes.join(" ") || "Nothing was started.");
-  go("notice", `Test started: ${made} ${result.created.length === 1 ? "is" : "are"} now in Content, awaiting your approval. The voiceover is ready at once; the video and the slide images arrive within a few minutes. Press “Check again” to watch the steps below turn green. ${result.notes.join(" ")}`.trim());
+  go("notice", `Test started: ${made} ${result.created.length === 1 ? "is" : "are"} now in Posts, awaiting your approval. The voiceover is ready at once; the video and the slide images arrive within a few minutes. Press “Check again” to watch the steps below turn green. ${result.notes.join(" ")}`.trim());
 }

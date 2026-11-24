@@ -16,6 +16,7 @@ import { fileURLToPath } from "node:url";
 import { buildFfmpegArgs, type RenderFiles } from "../src/lib/media/ffmpeg";
 import { piperArgs, piperModelFor, piperText, wavToMp3Args } from "../src/lib/media/piper";
 import { kokoroArgs, kokoroLangCode, kokoroVoiceFor, parseSceneSeconds } from "../src/lib/media/kokoro";
+import { isVoiceSpec, STANDARD_VOICE, voiceLanguage } from "../src/lib/media/builtin-voices";
 import { generateImage, imagePrompt } from "../src/lib/media/image-gen";
 import { withImageStyle } from "../src/lib/brand-kit/identity";
 import type { RenderJob, SlidesJob, VoiceJob } from "../src/lib/media/render-job";
@@ -71,18 +72,30 @@ function offlineReady(): boolean {
 function synthOffline(job: VoiceJob, outWav: string): { engine: string; sceneSeconds: number[] | null } {
   const text = piperText(job.script); // generic markup stripper, fine for both
   if (kokoroReady()) {
-    const voice = kokoroVoiceFor(job.language, { en: KOKORO_VOICE_EN, hi: KOKORO_VOICE_HI });
     // Each scene is recorded on its own, so its exact length is known and the
     // pictures and captions can follow the voice. The scenes are planned here
     // exactly as the app plans them from the same words.
     const scenes = planScenes(job.script);
-    const run = spawnSync(
-      PYTHON_BIN,
-      kokoroArgs({ script: KOKORO_SCRIPT, model: KOKORO_MODEL, voices: KOKORO_VOICES, voice, lang: kokoroLangCode(job.language), out: outWav, segments: true }),
-      { input: JSON.stringify(scenes.map((scene) => piperText(scene.narration))), encoding: "utf8", maxBuffer: 64 * 1024 * 1024 },
-    );
-    if (run.status !== 0) throw new Error(`kokoro exited ${run.status}: ${(run.stderr ?? "").slice(-400)}`);
-    return { engine: "kokoro", sceneSeconds: parseSceneSeconds(run.stdout ?? "", scenes.length) };
+    const input = JSON.stringify(scenes.map((scene) => piperText(scene.narration)));
+    const record = (voice: string, lang: string, speed: number) =>
+      spawnSync(PYTHON_BIN, kokoroArgs({ script: KOKORO_SCRIPT, model: KOKORO_MODEL, voices: KOKORO_VOICES, voice, lang, out: outWav, segments: true, speed }), { input, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
+
+    // First the voice chosen in Settings; if it cannot be recorded, the
+    // engine's standard voice for the language, so the post still gets a voice.
+    const standard = STANDARD_VOICE[voiceLanguage(job.language)];
+    const fromEnv = { spec: kokoroVoiceFor(job.language, { en: KOKORO_VOICE_EN, hi: KOKORO_VOICE_HI }), lang: kokoroLangCode(job.language), speed: 1 };
+    const chosen = job.voice && isVoiceSpec(job.voice.spec) ? job.voice : fromEnv;
+    let run = record(chosen.spec, chosen.lang, chosen.speed);
+    let engine = `kokoro, ${chosen.spec}`;
+    if (run.status !== 0 && (chosen.spec !== standard.spec || chosen.lang !== standard.lang)) {
+      console.error(`voice ${chosen.spec} could not be recorded (${(run.stderr ?? "").slice(-200).trim()}); using the standard voice`);
+      run = record(standard.spec, standard.lang, 1);
+      engine = `kokoro, ${standard.spec} (standard voice)`;
+    }
+    if (run.status === 0) return { engine, sceneSeconds: parseSceneSeconds(run.stdout ?? "", scenes.length) };
+    // Both failed: a second engine takes over when it is installed.
+    if (!piperReady()) throw new Error(`kokoro exited ${run.status}: ${(run.stderr ?? "").slice(-400)}`);
+    console.error(`kokoro could not record (${(run.stderr ?? "").slice(-200).trim()}); using Piper`);
   }
   const model = piperModelFor(job.language, {
     en: existsSync(PIPER_VOICE_EN) ? PIPER_VOICE_EN : null,
