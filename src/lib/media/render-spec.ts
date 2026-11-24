@@ -29,6 +29,9 @@ export type RenderSpec = {
   headingFont: string;
   audioUrl: string;
   musicUrl: string | null;
+  // How loud the music is, from 0 to 1. Left out, it sits quietly under the
+  // voice; a video with no voice sets it higher.
+  musicVolume?: number;
   watermark: { url: string; position: WatermarkPosition; opacity: number; scale: number; margin: number } | null;
   scenes: RenderScene[];
 };

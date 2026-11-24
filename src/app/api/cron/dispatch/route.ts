@@ -1,6 +1,7 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { cronAuthorized } from "@/lib/cron-auth";
 import { recordHeartbeat } from "@/lib/heartbeat";
+import { waitingFootage } from "@/lib/media/footage-queue";
 import { waitingVoiceovers } from "@/lib/media/voice-queue";
 import { adminConfigured, createAdminClient } from "@/lib/supabase/admin";
 import { startRenderWorker } from "@/lib/worker-dispatch";
@@ -27,8 +28,9 @@ export async function GET(request: NextRequest) {
     admin.from("content_items").select("id", { head: true, count: "exact" }).eq("slides_status", "pending").gte("updated_at", since),
   ]);
   const voices = (await waitingVoiceovers(admin, 20)).length;
-  const waiting = { voices, videos: videos.count ?? 0, slides: slides.count ?? 0 };
-  if (waiting.voices + waiting.videos + waiting.slides === 0) return NextResponse.json({ waiting, started: false });
+  const footage = (await waitingFootage(admin, 20)).length;
+  const waiting = { voices, footage, videos: videos.count ?? 0, slides: slides.count ?? 0 };
+  if (waiting.voices + waiting.footage + waiting.videos + waiting.slides === 0) return NextResponse.json({ waiting, started: false });
   const result = await startRenderWorker();
   return NextResponse.json({ waiting, ...result });
 }

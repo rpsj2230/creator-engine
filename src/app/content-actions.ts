@@ -5,7 +5,7 @@ import { formatInZone, parseSchedule, slotFor, zoneLabel, type PostingSchedule }
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { createClient } from "@/lib/supabase/server";
-import { adminConfigured } from "@/lib/supabase/admin";
+import { adminConfigured, createAdminClient } from "@/lib/supabase/admin";
 import { canEdit, getActiveBrand, getUser } from "@/lib/brand";
 import { planMonth, type PlannerIdea } from "@/lib/content/planner";
 import { enqueue } from "@/lib/content/queue";
@@ -423,9 +423,20 @@ export async function renderVideoAction(formData: FormData) {
     .eq("brand_id", brand.id)
     .maybeSingle();
   if (!item) go(path, "error", "Content not found.");
-  if (!item.voiceover_asset_id) go(path, "error", "Generate the voiceover first, then create the video.");
   if (item.status === "published") go(path, "error", "Published content is not re-rendered.");
   if (item.render_status === "rendering") go(path, "error", "A video is already being rendered for this post.");
+  // A post made from the owner's footage has no voiceover of its own: its
+  // video is made by editing the footage again.
+  if (!item.voiceover_asset_id && adminConfigured()) {
+    const admin = createAdminClient();
+    const { footageSource, queueFootage } = await import("@/lib/media/footage-queue");
+    if (await footageSource(admin, id)) {
+      await queueFootage(admin, id);
+      revalidatePath(path);
+      go(path, "notice", "The worker is editing the footage again. The new video appears here in a few minutes and you are notified when it is ready.");
+    }
+  }
+  if (!item.voiceover_asset_id) go(path, "error", "Generate the voiceover first, then create the video.");
   const { error } = await supabase
     .from("content_items")
     .update({ render_status: "voiced", render_error: null })

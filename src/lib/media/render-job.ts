@@ -69,3 +69,28 @@ export type SlidesJob = {
   watermark: { assetId: string; scale: number; opacity: number } | null;
   outputs: RenderOutputTarget[];
 };
+
+// A job to edit the owner's own footage. The worker listens to it, asks the
+// app which sentences to keep, and builds the short; footage without speech is
+// cut into clips instead, joined into a short montage, and the clips are saved
+// to the library.
+export type FootageJob = {
+  contentId: string;
+  brandId: string;
+  sourceAssetId: string;
+  sourceTitle: string;
+  // The brand's main language, as a hint for speech recognition.
+  language: string;
+  frame: { width: number; height: number };
+  fps: number;
+  colors: { background: string; accent: string; text: string };
+  musicAssetId: string | null;
+  musicTrack?: string | null;
+  watermark: { assetId: string; position: WatermarkPosition; opacity: number; scale: number; margin: number } | null;
+  targetSeconds: number;
+  maxSeconds: number;
+  // Where the finished short goes.
+  output: RenderOutputTarget;
+  // Where clips go when the footage has no speech.
+  clipOutputs: RenderOutputTarget[];
+};

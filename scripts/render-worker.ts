@@ -19,10 +19,11 @@ import { kokoroArgs, kokoroLangCode, kokoroVoiceFor, parseSceneSeconds } from ".
 import { isVoiceSpec, STANDARD_VOICE, voiceLanguage } from "../src/lib/media/builtin-voices";
 import { generateImage, imagePrompt } from "../src/lib/media/image-gen";
 import { withImageStyle } from "../src/lib/brand-kit/identity";
-import type { RenderJob, SlidesJob, VoiceJob } from "../src/lib/media/render-job";
+import type { FootageJob, RenderJob, SlidesJob, VoiceJob } from "../src/lib/media/render-job";
 import { canGhost, parseBbox, placeBlock, SLIDE_FRAME, SLIDE_SCALES, slideAlphaArgs, slideAss, slideMeasureArgs, slideRenderArgs } from "../src/lib/media/slides";
 import type { RenderSpec } from "../src/lib/media/render-spec";
-import { buildCaptions, parseSilences, type Silence } from "../src/lib/media/captions";
+import { buildCaptions, captionsAss, chunkWords, parseSilences, type Silence } from "../src/lib/media/captions";
+import { clipArgs, clipsFor, cutsFor, editedWords, flagSentences, footageCutArgs, isTalk, keptScript, parseSceneTimes, settlePlan, toSentences, type Flag, type HeardWord } from "../src/lib/media/footage";
 import { fitScenesToAudio, planScenes, VOICE_TAIL_SECONDS } from "../src/lib/media/scenes";
 
 const APP_URL = (process.env.APP_URL ?? "").replace(/\/$/, "");
@@ -387,6 +388,244 @@ async function renderJob(job: RenderJob): Promise<void> {
   }
 }
 
+// ------------------------------------------------------------------ footage
+// Editing the owner's own footage needs speech recognition, which the workflow
+// installs only when footage is waiting.
+const TRANSCRIBE_SCRIPT = process.env.TRANSCRIBE_SCRIPT || join(dirname(fileURLToPath(import.meta.url)), "transcribe.py");
+const WHISPER_MODEL = process.env.WHISPER_MODEL || "base";
+// Only this much of a recording is listened to; a short does not need more.
+const FOOTAGE_LISTEN_SECONDS = 20 * 60;
+function footageReady(): boolean {
+  return process.env.FOOTAGE_ENABLED === "1" && existsSync(TRANSCRIBE_SCRIPT);
+}
+
+async function footageClaim(): Promise<{ footageJob?: FootageJob; empty?: boolean; error?: string }> {
+  const res = await fetch(`${APP_URL}/api/render/footage-claim`, { method: "POST", headers: auth });
+  if (!res.ok) throw new Error(`footage-claim failed: HTTP ${res.status} ${(await res.text()).slice(0, 200)}`);
+  return (await res.json()) as { footageJob?: FootageJob; empty?: boolean; error?: string };
+}
+
+async function footageComplete(body: Record<string, unknown>): Promise<void> {
+  const res = await post("/api/render/footage-complete", body);
+  if (!res.ok) console.error(`footage-complete failed: HTTP ${res.status} ${(await res.text()).slice(0, 200)}`);
+}
+
+function ffmpegOrThrow(args: string[], what: string): string {
+  const run = spawnSync("ffmpeg", args, { encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
+  if (run.status !== 0) throw new Error(`${what}: ffmpeg exited ${run.status}: ${(run.stderr ?? "").slice(-500)}`);
+  return run.stderr ?? "";
+}
+
+function hasSound(path: string): boolean {
+  return spawnSync("ffprobe", ["-v", "error", "-select_streams", "a:0", "-show_entries", "stream=codec_type", "-of", "csv=p=0", path], { encoding: "utf8" }).stdout?.trim() === "audio";
+}
+
+// What was said in a recording, with the time of every word.
+function listen(source: string, dir: string): HeardWord[] {
+  const wav = join(dir, "speech.wav");
+  ffmpegOrThrow(["-y", "-hide_banner", "-t", String(FOOTAGE_LISTEN_SECONDS), "-i", source, "-vn", "-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le", wav], "reading the sound");
+  const run = spawnSync(PYTHON_BIN, [TRANSCRIBE_SCRIPT, "--audio", wav, "--model", WHISPER_MODEL], { encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
+  if (run.status !== 0) throw new Error(`speech recognition failed: ${(run.stderr ?? "").slice(-400)}`);
+  const line = (run.stdout ?? "").trim().split(/\r?\n/).pop() ?? "{}";
+  return ((JSON.parse(line) as { words?: HeardWord[] }).words ?? []).filter((w) => typeof w.w === "string" && Number.isFinite(w.s) && Number.isFinite(w.e));
+}
+
+// The brand's watermark and music as local files (either may be absent).
+async function brandFiles(dir: string, job: { watermark: FootageJob["watermark"]; musicAssetId: string | null; musicTrack?: string | null }): Promise<{ watermarkPath: string | null; musicPath: string | null }> {
+  let watermarkPath: string | null = null;
+  if (job.watermark) {
+    watermarkPath = join(dir, "watermark.png");
+    await downloadAsset(job.watermark.assetId, watermarkPath);
+  }
+  let musicPath: string | null = null;
+  try {
+    if (job.musicAssetId) {
+      musicPath = join(dir, "music.mp3");
+      await downloadAsset(job.musicAssetId, musicPath);
+    } else if (job.musicTrack) {
+      musicPath = await builtInMusic(job.musicTrack, dir);
+    }
+  } catch (error) {
+    console.error(`music: ${error instanceof Error ? error.message : "failed"}`);
+    musicPath = null; // a missing music bed must not fail the edit
+  }
+  return { watermarkPath, musicPath };
+}
+
+// Builds the finished vertical video from prepared scenes and one sound track,
+// with the brand's watermark, music and (when given) captions, and checks it.
+function finishVideo(dir: string, job: FootageJob, opts: { scenes: { seconds: number; path: string }[]; audioPath: string; captionsAssPath: string | null; watermarkPath: string | null; musicPath: string | null; musicVolume?: number }): string {
+  const spec: RenderSpec = {
+    width: job.frame.width,
+    height: job.frame.height,
+    fps: job.fps,
+    backgroundColor: job.colors.background,
+    accentColor: job.colors.accent,
+    textColor: job.colors.text,
+    headingFont: CAPTION_FONT,
+    audioUrl: "",
+    musicUrl: opts.musicPath ? "music" : null,
+    musicVolume: opts.musicVolume,
+    watermark: job.watermark ? { url: "", position: job.watermark.position, opacity: job.watermark.opacity, scale: job.watermark.scale, margin: job.watermark.margin } : null,
+    scenes: opts.scenes.map((scene, index) => ({ index, caption: "", seconds: scene.seconds, mediaUrl: scene.path, mediaKind: "video" as const })),
+  };
+  const outPath = join(dir, "out.mp4");
+  const files: RenderFiles = {
+    scenePaths: opts.scenes.map((scene) => scene.path),
+    captionFiles: opts.scenes.map(() => null),
+    audioPath: opts.audioPath,
+    watermarkPath: opts.watermarkPath,
+    musicPath: opts.musicPath,
+    fontPath: FONT,
+    fontPathBold: FONT_BOLD,
+    fontPathDevanagari: FONT_HINDI,
+    captionsAssPath: opts.captionsAssPath,
+    captionFontsDir: existsSync(FONTS_DIR) ? FONTS_DIR : null,
+    outPath,
+  };
+  ffmpegOrThrow(buildFfmpegArgs(spec, files), "building the video");
+  const dims = spawnSync("ffprobe", ["-v", "error", "-select_streams", "v:0", "-show_entries", "stream=width,height", "-of", "csv=p=0", outPath], { encoding: "utf8" });
+  const [w, h] = (dims.stdout ?? "").trim().split(",").map(Number);
+  if (w !== spec.width || h !== spec.height) throw new Error(`render QC failed: expected ${spec.width}x${spec.height}, got ${w || "?"}x${h || "?"}`);
+  if (!(probeSeconds(outPath) > 0)) throw new Error("render QC failed: output has no duration");
+  if (!hasSound(outPath)) throw new Error("render QC failed: output has no audio track");
+  return outPath;
+}
+
+async function upload(target: FootageJob["output"], path: string): Promise<{ storage_path: string; storage_target_id: string | null; size: number }> {
+  const put = await fetch(target.url, { method: target.method, headers: target.headers, body: readFileSync(path) });
+  if (!put.ok) throw new Error(`upload failed: HTTP ${put.status} ${(await put.text()).slice(0, 200)}`);
+  return { storage_path: target.storage_path, storage_target_id: target.storage_target_id, size: statSync(path).size };
+}
+
+// Someone talking: keep the sentences that make the strongest short, in the
+// order they were said, and put the words on screen as they are spoken.
+async function editTalk(dir: string, job: FootageJob, source: string, duration: number, words: HeardWord[]): Promise<Record<string, unknown>> {
+  const sentences = toSentences(words);
+  let plan: { keep?: number[]; by?: string; model?: string | null; note?: string; title?: string; caption?: string; hashtags?: string[]; flags?: Record<string, Flag[]> } = {};
+  try {
+    const res = await post("/api/render/footage-plan", { contentId: job.contentId, sentences: sentences.map(({ id, start, end, text }) => ({ id, start, end, text })) });
+    if (res.ok) plan = (await res.json()) as typeof plan;
+    else console.error(`footage-plan: HTTP ${res.status}`);
+  } catch (error) {
+    console.error(`footage-plan: ${error instanceof Error ? error.message : "failed"}`);
+  }
+  const flags = flagSentences(sentences);
+  // The app's choice is used as given (it has been checked there); if the app
+  // could not be reached, the same rules are applied here.
+  const keep = Array.isArray(plan.keep) && plan.keep.length > 0 ? plan.keep : settlePlan(null, sentences, flags, { max: job.maxSeconds }).keep;
+  const cuts = cutsFor(keep, sentences, duration);
+  if (cuts.length === 0) throw new Error("Nothing in this footage could be kept: no complete sentence was heard. Record a little more, or check the sound.");
+
+  const edited = join(dir, "edited.mov");
+  ffmpegOrThrow(footageCutArgs({ input: source, cuts, width: job.frame.width, height: job.frame.height, fps: job.fps, out: edited }), "cutting the footage");
+  const length = probeSeconds(edited);
+  const captionsAssPath = join(dir, "captions.ass");
+  writeFileSync(captionsAssPath, captionsAss({ width: job.frame.width, height: job.frame.height, chunks: chunkWords(editedWords(cuts, sentences)), textColor: job.colors.text, accentColor: job.colors.accent, font: CAPTION_FONT, hindiFont: CAPTION_FONT_HINDI }));
+
+  const extras = await brandFiles(dir, job);
+  const outPath = finishVideo(dir, job, { scenes: [{ seconds: length, path: edited }], audioPath: edited, captionsAssPath, ...extras });
+  const uploaded = await upload(job.output, outPath);
+
+  const byId = new Map(sentences.map((s) => [s.id, s]));
+  const count = (flag: Flag) => sentences.filter((s) => flags.get(s.id)?.includes(flag)).length;
+  const removed = [
+    count("retake") > 0 ? `${count("retake")} repeated take${count("retake") === 1 ? "" : "s"}` : "",
+    count("false_start") > 0 ? `${count("false_start")} false start${count("false_start") === 1 ? "" : "s"}` : "",
+    count("meta") > 0 ? `${count("meta")} remark${count("meta") === 1 ? "" : "s"} about the recording` : "",
+  ].filter(Boolean);
+  const kept = cuts.flatMap((c) => c.ids).length;
+  const summary =
+    `Edited from “${job.sourceTitle}”: ${Math.round(duration)} seconds of footage cut to ${Math.round(length)} seconds in ${cuts.length} piece${cuts.length === 1 ? "" : "s"}. ` +
+    `Kept ${kept} of ${sentences.length} sentences, chosen ${plan.by === "writer" ? `by the brand's writer${plan.model ? ` (${plan.model})` : ""}` : "by rule"}. ` +
+    `${removed.length > 0 ? `Removed: ${removed.join(", ")}, and the pauses between sentences. ` : "Removed the pauses between sentences. "}` +
+    `${plan.by === "writer" ? "" : (plan.note ?? "")}`.trim();
+  console.log(`edited ${job.contentId}: ${duration.toFixed(1)} s -> ${length.toFixed(1)} s, ${cuts.length} pieces, kept ${kept}/${sentences.length} (${plan.by ?? "rules, app not reached"})`);
+  return {
+    mode: "talk",
+    ...uploaded,
+    seconds: length,
+    sourceSeconds: duration,
+    title: plan.title ?? "",
+    hook: byId.get(cuts[0].ids[0])?.text ?? "",
+    script: keptScript(cuts, sentences),
+    caption: plan.caption ?? "",
+    hashtags: plan.hashtags ?? [],
+    scenes: cuts.map((c) => {
+      const text = c.ids.map((id) => byId.get(id)?.text ?? "").join(" ");
+      return { caption: text.split(/\s+/).slice(0, 8).join(" "), narration: text, seconds: Math.round((c.end - c.start) * 100) / 100 };
+    }),
+    summary,
+  };
+}
+
+// Footage without speech: cut it into its separate shots, save each as a clip
+// for the library, and join them into a short montage.
+async function editClips(dir: string, job: FootageJob, source: string, duration: number): Promise<Record<string, unknown>> {
+  const detect = spawnSync("ffmpeg", ["-hide_banner", "-i", source, "-an", "-vf", "scale=320:-2,select='gt(scene,0.32)',showinfo", "-f", "null", "-"], { encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
+  const shots = clipsFor(parseSceneTimes(detect.stderr ?? ""), duration, { max: job.clipOutputs.length });
+  if (shots.length === 0) throw new Error("This footage is too short to cut into clips. Upload at least a few seconds of video.");
+
+  const clips: Record<string, unknown>[] = [];
+  const scenes: { seconds: number; path: string }[] = [];
+  for (const [index, shot] of shots.entries()) {
+    const path = join(dir, `clip${index}.mp4`);
+    ffmpegOrThrow(clipArgs({ input: source, shot, out: path }), `saving clip ${index + 1}`);
+    const length = probeSeconds(path);
+    if (!(length > 0.5)) continue;
+    // A frame from the middle, small, for the description.
+    const thumbPath = join(dir, `clip${index}.jpg`);
+    const frame = spawnSync("ffmpeg", ["-y", "-hide_banner", "-ss", (length / 2).toFixed(2), "-i", path, "-frames:v", "1", "-vf", "scale=512:-2", "-q:v", "5", thumbPath], { encoding: "utf8" });
+    const thumb = frame.status === 0 && existsSync(thumbPath) ? `data:image/jpeg;base64,${readFileSync(thumbPath).toString("base64")}` : "";
+    const uploaded = await upload(job.clipOutputs[index], path);
+    clips.push({ ...uploaded, seconds: Math.round(length * 100) / 100, thumb });
+    // Leave room for the dissolve into the next clip.
+    scenes.push({ seconds: Math.max(1, Math.min(4.5, length - 0.4)), path });
+  }
+  if (scenes.length === 0) throw new Error("No clip could be saved from this footage.");
+
+  const total = scenes.reduce((sum, s) => sum + s.seconds, 0);
+  const silence = join(dir, "silence.wav");
+  ffmpegOrThrow(["-y", "-hide_banner", "-f", "lavfi", "-t", total.toFixed(3), "-i", "anullsrc=r=48000:cl=stereo", "-c:a", "pcm_s16le", silence], "preparing the sound");
+  const extras = await brandFiles(dir, job);
+  // With no voice, the music is the sound, so it plays at a normal level.
+  const outPath = finishVideo(dir, job, { scenes, audioPath: silence, captionsAssPath: null, ...extras, musicVolume: 0.7 });
+  const uploaded = await upload(job.output, outPath);
+  console.log(`cut ${job.contentId}: ${duration.toFixed(1)} s of footage without speech -> ${clips.length} clips, montage ${total.toFixed(1)} s`);
+  return {
+    mode: "clips",
+    ...uploaded,
+    seconds: total,
+    sourceSeconds: duration,
+    title: `A short from your footage: ${job.sourceTitle}`.slice(0, 190),
+    script: "",
+    caption: "",
+    hashtags: [],
+    scenes: scenes.map((s) => ({ caption: "", seconds: Math.round(s.seconds * 100) / 100 })),
+    clips,
+    summary: `“${job.sourceTitle}” has no speech, so it was cut into ${clips.length} clip${clips.length === 1 ? "" : "s"} (saved to the Media library for posts to use) and joined into a ${Math.round(total)}-second montage${extras.musicPath ? " with music" : ""}. Add a caption before approving.`,
+  };
+}
+
+async function runFootageJob(job: FootageJob): Promise<void> {
+  const dir = mkdtempSync(join(tmpdir(), "footage-"));
+  try {
+    const source = join(dir, "source.media");
+    await downloadAsset(job.sourceAssetId, source);
+    const duration = probeSeconds(source);
+    if (!(duration > 1)) throw new Error("The footage could not be read as a video. Upload it again as an MP4 or MOV file.");
+    const words = hasSound(source) ? listen(source, dir) : [];
+    const result = isTalk(words, Math.min(duration, FOOTAGE_LISTEN_SECONDS)) ? await editTalk(dir, job, source, duration, words) : await editClips(dir, job, source, duration);
+    await footageComplete({ contentId: job.contentId, ok: true, ...result });
+  } catch (error) {
+    const message = error instanceof Error ? error.message : "The edit failed.";
+    console.error(`footage ${job.contentId} failed: ${message}`);
+    await footageComplete({ contentId: job.contentId, ok: false, error: message });
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
 // ------------------------------------------------------------------ slides
 async function slidesClaim(): Promise<{ slidesJob?: SlidesJob; empty?: boolean; error?: string }> {
   const res = await fetch(`${APP_URL}/api/render/slides-claim`, { method: "POST", headers: auth });
@@ -507,6 +746,28 @@ async function main(): Promise<void> {
     await renderJob(result.job);
     rendered++;
   }
+  // The owner's own footage, edited into shorts.
+  let edited = 0;
+  if (footageReady()) {
+    for (let i = 0; i < 2; i++) {
+      let result;
+      try {
+        result = await footageClaim();
+      } catch (error) {
+        console.error(error instanceof Error ? error.message : "footage-claim error");
+        break;
+      }
+      if (result.empty || !result.footageJob) {
+        if (result.error) {
+          console.error(`footage-claim reported: ${result.error}`);
+          continue;
+        }
+        break;
+      }
+      await runFootageJob(result.footageJob);
+      edited++;
+    }
+  }
   // Slide images for carousel and image posts.
   let slideSets = 0;
   for (let i = 0; i < MAX_JOBS; i++) {
@@ -527,7 +788,7 @@ async function main(): Promise<void> {
     await runSlidesJob(result.slidesJob);
     slideSets++;
   }
-  console.log(`worker finished: ${voiced} voiced, ${rendered} rendered, ${slideSets} slide set(s) drawn.`);
+  console.log(`worker finished: ${voiced} voiced, ${rendered} rendered, ${edited} footage edit(s), ${slideSets} slide set(s) drawn.`);
 }
 
 main().catch((error) => die(error instanceof Error ? error.message : String(error)));

@@ -1,6 +1,7 @@
 "use server";
 
-import { adminConfigured } from "@/lib/supabase/admin";
+import { adminConfigured, createAdminClient } from "@/lib/supabase/admin";
+import { createFootagePost } from "@/lib/media/footage-post";
 import { redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
@@ -229,4 +230,24 @@ export async function autoTagAsset(assetId: string, thumb: string, hint: AutoTag
     revalidatePath("/brain/media");
   }
   return { ok: true, tags, description: asset.description ?? "", by: "filename", note: seen.reason, failed: seen.failed };
+}
+
+// Starts editing one of the owner's videos into a short. A post is created for
+// it and handed to the worker, which listens to the footage, keeps the parts
+// worth keeping, cuts, captions and renders. The post then waits for approval
+// like any other. Leaving the page does not stop the work.
+export async function makeShortFromFootage(formData: FormData) {
+  const assetId = String(formData.get("id") ?? "");
+  const brand = await getActiveBrand();
+  const back = (kind: "notice" | "error", message: string): never => redirect(`/brain/media?${kind}=${encodeURIComponent(message)}`);
+  if (brand.role !== "owner") back("error", "Only the brand owner can do this.");
+  if (!adminConfigured()) back("error", "The server is missing SUPABASE_SECRET_KEY, so the worker cannot be given this job yet.");
+  const user = await getUser();
+  const supabase = await createClient();
+  const { data: asset } = await supabase.from("media_assets").select("id, title, kind, tags").eq("id", assetId).eq("brand_id", brand.id).maybeSingle();
+  if (!asset || asset.kind !== "video") back("error", "Choose a video from the library.");
+  const made = await createFootagePost(createAdminClient(), { brandId: brand.id, userId: user.id, language: brand.primary_language, asset: { id: asset!.id as string, title: asset!.title as string } });
+  if (!made.ok) back("error", made.error);
+  revalidatePath("/", "layout");
+  redirect(`/content/${(made as { contentId: string }).contentId}?notice=${encodeURIComponent("Started. The worker is editing this footage into a short: it listens to it, keeps the parts worth keeping, cuts and captions. It usually takes a few minutes; a notification (the bell) tells you when it is ready. You can leave this page.")}`);
 }

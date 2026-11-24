@@ -75,6 +75,8 @@ export function buildFfmpegArgs(spec: RenderSpec, files: RenderFiles): string[] 
   const t = transitionsOn ? TRANSITION : 0;
   const captionFont = files.fontPathBold || files.fontPath;
 
+  // Music sits far under a voice; with no voice at all (a montage) it is the sound.
+  const musicVolume = Math.min(1, Math.max(0.02, spec.musicVolume ?? MUSIC_VOLUME));
   const durs = scenes.map((s) => Math.max(1, s.seconds));
   const totalD = durs.reduce((sum, d) => sum + d, 0);
 
@@ -115,6 +117,9 @@ export function buildFfmpegArgs(spec: RenderSpec, files: RenderFiles): string[] 
         `zoompan=z='min(zoom+${step},1.10)':d=${frames}:x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':s=${W}x${H}:fps=${fps}`,
       );
     }
+    // A clip shorter than its scene holds its last frame to the end of the
+    // scene; without this the whole video would stop where the clip runs out.
+    if (hasMedia && kind === "video") chain.push(`tpad=stop_mode=clone:stop_duration=${a}`);
     chain.push(`trim=duration=${a}`, `setpts=PTS-STARTPTS`);
     const pre = `s${i}pre`;
     filters.push(`[${idx}:v]${chain.join(",")}[${pre}]`);
@@ -201,7 +206,7 @@ export function buildFfmpegArgs(spec: RenderSpec, files: RenderFiles): string[] 
     // than starting and stopping dead.
     const fadeOut = Math.min(MUSIC_FADE_OUT, totalD / 2);
     filters.push(
-      `[${musicIndex}:a]${AUDIO_FORMAT},volume=${MUSIC_VOLUME},afade=t=in:st=0:d=${Math.min(MUSIC_FADE_IN, totalD / 2).toFixed(3)},` +
+      `[${musicIndex}:a]${AUDIO_FORMAT},volume=${musicVolume},afade=t=in:st=0:d=${Math.min(MUSIC_FADE_IN, totalD / 2).toFixed(3)},` +
         `afade=t=out:st=${Math.max(0, totalD - fadeOut).toFixed(3)}:d=${fadeOut.toFixed(3)}[a2]`,
     );
     filters.push(`${voice},${AUDIO_FORMAT}[a1]`);

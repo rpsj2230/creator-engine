@@ -20,7 +20,8 @@ export async function runSelfTest() {
   if (!row) go("error", "The brand could not be read.");
   const result = await startSelfTest(admin, row as { id: string; created_by: string; primary_language: string | null });
   revalidatePath("/", "layout");
-  const made = result.created.map((c) => `“${c.title}” (${c.format === "short_video" ? "video" : "carousel"})`).join(" and ");
+  const kind = (format: string) => (format === "short_video" ? "video" : format === "footage" ? "edited from sample footage" : "carousel");
+  const made = result.created.map((c) => `“${c.title}” (${kind(c.format)})`).join(", ");
   if (result.created.length === 0) go("error", result.notes.join(" ") || "Nothing was started.");
   go("notice", `Test started: ${made} ${result.created.length === 1 ? "is" : "are"} now in Posts, awaiting your approval. The voiceover is ready at once; the video and the slide images arrive within a few minutes. Press “Check again” to watch the steps below turn green. ${result.notes.join(" ")}`.trim());
 }

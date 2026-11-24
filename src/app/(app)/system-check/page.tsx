@@ -91,10 +91,11 @@ export default async function SystemCheckPage({ searchParams }: { searchParams: 
         <form action={runSelfTest} className="mt-4 border-t border-border pt-4">
           <button className="btn">Run the start-to-end test</button>
           <p className="hint mt-2">
-            Makes one real video post and one real carousel from the ready-made library, which needs no AI model. Each is voiced, built
-            and drawn by the same workers as any other post, with your watermark and music, and then waits for your approval in
-            Content. Nothing is published. It takes about five minutes; press “Check again” to watch the steps turn green. You can
-            keep, edit or delete the two posts afterwards.
+            Makes one real video post and one real carousel from the ready-made library, which needs no AI model, and edits a sample
+            raw recording (with a false start, a repeated sentence and long pauses) into a short. Each is made by the same workers
+            as any other post, with your watermark and music, and then waits for your approval in Posts. Nothing is published. It
+            takes about five minutes; press “Check again” to watch the steps turn green. You can keep, edit or delete the posts
+            afterwards.
           </p>
         </form>
       </section>

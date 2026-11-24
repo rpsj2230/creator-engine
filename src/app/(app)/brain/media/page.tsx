@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import { FileText, Film, Music, StickyNote } from "lucide-react";
-import { addTextAsset, deleteAsset, updateAssetMeta } from "@/app/library-actions";
+import { addTextAsset, deleteAsset, makeShortFromFootage, updateAssetMeta } from "@/app/library-actions";
 import { BrainNav } from "@/components/brain-nav";
 import { MediaUploader } from "@/components/media-uploader";
 import { AutoTagAll, AutoTagButton } from "@/components/auto-tag";
@@ -10,6 +10,7 @@ import { tableReady } from "@/lib/guard";
 import { createClient } from "@/lib/supabase/server";
 import { ASSET_KIND_LABEL, formatBytes, type MediaAsset } from "@/lib/campaigns/types";
 import { isSystemMade } from "@/lib/media/system-media";
+import { VIDEO_TAG } from "@/lib/media/system-media";
 
 // Describing a file may try several AI models in turn.
 export const maxDuration = 300;
@@ -43,6 +44,7 @@ export default async function LibraryPage({ searchParams }: { searchParams: Flas
   if (error) throw new Error(error.message);
   const assets = (data ?? []) as MediaAsset[];
   const editable = canEdit(brand.role);
+  const isOwner = brand.role === "owner";
 
   // Signed thumbnails for images (the bucket is private).
   // Thumbnails load through the authenticated media route, whatever the storage.
@@ -59,6 +61,15 @@ export default async function LibraryPage({ searchParams }: { searchParams: Flas
       </p>
       <BrainNav current="/brain/media" />
       <Flash {...flash} />
+
+      {isOwner && (
+        <p className="hint card mb-4">
+          <span className="font-medium text-text">Your own footage can be edited for you.</span> Upload a video you recorded, then press “Make a short
+          from this video” on it. If you are speaking in it, the pauses, false starts and repeats are cut out, the strongest
+          sentences are kept in order, and captions follow your words. If there is no speech, it is cut into clips for the library
+          and joined into a short montage. Either way your watermark and music are added, and the result waits for your approval.
+        </p>
+      )}
 
       {editable && (
         <div className="mb-6 grid gap-4 lg:grid-cols-2">
@@ -119,6 +130,14 @@ export default async function LibraryPage({ searchParams }: { searchParams: Flas
                   {asset.description && <p className="mt-1 line-clamp-3 text-xs">{asset.description}</p>}
                   {asset.tags.length > 0 && <p className="hint mt-1 line-clamp-2">{asset.tags.map((t) => `#${t}`).join(" ")}</p>}
                   {editable && (asset.kind === "image" || asset.kind === "video") && <AutoTagButton item={{ id: asset.id, kind: asset.kind }} />}
+                  {isOwner && asset.kind === "video" && !asset.tags.includes(VIDEO_TAG) && (
+                    <form action={makeShortFromFootage} className="mt-2">
+                      <input type="hidden" name="id" value={asset.id} />
+                      <button className="btn-secondary min-h-8 px-2 text-xs" title="Listens to the video, keeps the parts worth keeping, cuts them together, adds captions, your watermark and music">
+                        Make a short from this video
+                      </button>
+                    </form>
+                  )}
                   {editable && (
                     <details className="mt-2">
                       <summary className="cursor-pointer text-xs font-medium text-accent">Describe</summary>

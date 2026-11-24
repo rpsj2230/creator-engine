@@ -1,0 +1,3 @@
+# Speech recognition (faster-whisper, MIT) used by the render worker to edit
+# the owner's own footage.
+faster-whisper==1.2.1

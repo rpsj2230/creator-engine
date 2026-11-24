@@ -12,7 +12,7 @@ import { canEdit, getActiveBrand } from "@/lib/brand";
 import { FORMAT_LABEL, PLATFORMS, STATUS_LABEL, STATUS_TONE, WRITTEN_BY_LABEL } from "@/lib/content/labels";
 import { RUBRIC, type RubricKey } from "@/lib/content/quality";
 import { createClient } from "@/lib/supabase/server";
-import { WORKER_VOICE_NOTE } from "@/lib/media/voice-note";
+import { WORKER_NOTES } from "@/lib/media/voice-note";
 
 export const metadata: Metadata = { title: "Content" };
 // AI production runs several model calls in one request.
@@ -354,7 +354,7 @@ export default async function ContentItemPage({ params, searchParams }: { params
             )}
           </div>
           {item.render_error &&
-            (item.render_error === WORKER_VOICE_NOTE ? (
+            (WORKER_NOTES.includes(item.render_error) ? (
               <p className="hint mb-3">{item.render_error}</p>
             ) : (
               <p className="mb-3 rounded-lg border border-danger px-3 py-2 text-sm text-danger">{item.render_error}</p>
