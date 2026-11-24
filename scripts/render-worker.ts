@@ -118,7 +118,15 @@ function imageGenReady(): boolean {
   return Boolean(CF_ACCOUNT_ID && CF_API_TOKEN);
 }
 async function makeSceneImage(dir: string, index: number, caption: string, imageStyle = ""): Promise<string> {
-  const bytes = await generateImage({ accountId: CF_ACCOUNT_ID, token: CF_API_TOKEN, model: CF_IMAGE_MODEL, prompt: withImageStyle(imagePrompt(caption), imageStyle) });
+  const ask = (prompt: string) => generateImage({ accountId: CF_ACCOUNT_ID, token: CF_API_TOKEN, model: CF_IMAGE_MODEL, prompt: withImageStyle(prompt, imageStyle) });
+  let bytes: Uint8Array;
+  try {
+    bytes = await ask(imagePrompt(caption, { index }));
+  } catch {
+    // The picture service sometimes refuses a harmless request. Ask once more
+    // for a plain general scene before falling back to a branded background.
+    bytes = await ask(imagePrompt("", { index: index + 1 }));
+  }
   const path = join(dir, `scene${index}.png`);
   writeFileSync(path, Buffer.from(bytes));
   return path;
