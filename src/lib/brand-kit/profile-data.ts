@@ -5,7 +5,7 @@ import { readPublicSite } from "@/lib/public-site";
 import { readCoverSettings } from "./cover-data";
 import { coverText } from "./covers";
 import { parseIdentity, voiceBrief } from "./identity";
-import { EMPTY_PROFILES, parseProfileReply, parseProfiles, profilePrompt, settleProfiles, templateProfiles, type ProfileFacts, type ProfileTexts } from "./profiles";
+import { distinctTopics, EMPTY_PROFILES, parseProfileReply, parseProfiles, profilePrompt, settleProfiles, templateProfiles, type ProfileFacts, type ProfileTexts } from "./profiles";
 
 // The profile texts are kept as one row of the audit log per brand, with who
 // wrote them last, and replaced when they are saved.
@@ -53,7 +53,7 @@ export async function profileFacts(db: SupabaseClient, admin: SupabaseClient, br
     tagline: covers.line || (k.tagline ?? "").trim() || cover.line,
     mission: identity.mission,
     audience: identity.audience,
-    topics: [...new Set([...cover.topics, ...ordered.map((name) => name.replace(/\s*[(:–—|].*$/, "").trim())])].filter(Boolean).slice(0, 5),
+    topics: distinctTopics([...cover.topics, ...ordered.map((name) => name.replace(/\s*[(:–—|].*$/, "").trim())], 4),
     handle: cover.handle,
     hashtags: identity.brandHashtags,
     links,

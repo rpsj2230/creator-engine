@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { EMPTY_PROFILES, fitKeywords, fitProfiles, fitTo, length, parseProfileReply, parseProfiles, PROFILE_FIELDS, profilePrompt, profilesEmpty, settleProfiles, templateProfiles, type ProfileFacts } from "@/lib/brand-kit/profiles";
+import { distinctTopics, EMPTY_PROFILES, fitKeywords, fitProfiles, fitTo, hashtagWords, length, parseProfileReply, parseProfiles, PROFILE_FIELDS, profilePrompt, profilesEmpty, settleProfiles, templateProfiles, type ProfileFacts } from "@/lib/brand-kit/profiles";
 
 const facts: ProfileFacts = {
   name: "The NRI Techie",
@@ -55,6 +55,22 @@ describe("texts assembled from the Brand Kit", () => {
     expect(texts.instagram_bio.split("\n").length).toBeLessThanOrEqual(3);
     expect(texts.linkedin_headline).toContain("The NRI Techie");
     expect(texts.short_bio).toBe("Bridging Innovation Across Borders.");
+  });
+
+  it("leave out a topic that only repeats another, and read naturally", () => {
+    expect(distinctTopics(["AI, agents and automation", "NRI life and Singapore", "Singapore lifestyle", "Singapore lifestyle and cost of living", "AI agents"])).toEqual(["AI, agents and automation", "NRI life and Singapore", "Singapore lifestyle"]);
+    expect(distinctTopics(["Money", "money", "Career"])).toEqual(["Money", "Career"]);
+    expect(hashtagWords("AIForEveryone")).toBe("AI For Everyone");
+    expect(hashtagWords("#NRILife")).toBe("NRI Life");
+    expect(hashtagWords("IndiansAbroad")).toBe("Indians Abroad");
+    const natural = templateProfiles({ ...facts, audience: "Working professionals and students in India", topics: ["AI, agents and automation", "NRI life and Singapore", "Singapore lifestyle", "AI agents"] });
+    expect(natural.youtube_description).toContain("For working professionals and students in India.");
+    expect(natural.youtube_description).not.toContain("• AI agents");
+    expect(natural.instagram_bio).toContain("AI, agents and automation · NRI life and Singapore · Singapore lifestyle");
+    expect(natural.youtube_keywords).toContain("AI Automation");
+    expect(natural.youtube_keywords).not.toContain("AIAutomation");
+    // A name or an abbreviation keeps its capital after "For".
+    expect(templateProfiles({ ...facts, audience: "Indians living abroad" }).youtube_description).toContain("For Indians living abroad.");
   });
 
   it("still make a complete set from a nearly empty kit", () => {

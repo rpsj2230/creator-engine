@@ -97,17 +97,56 @@ export function fitTo(text: string, limit: number): string {
   return /[.!?।]$/.test(kept) ? kept : `${kept}.`;
 }
 
-const list = (items: string[], max: number): string[] => [...new Set(items.map((item) => item.trim()).filter(Boolean))].slice(0, max);
-const join = (items: string[]): string => (items.length <= 1 ? (items[0] ?? "") : `${items.slice(0, -1).join(", ")} and ${items[items.length - 1]}`);
+const list = (items: string[], max: number): string[] => {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const item of items.map((value) => value.trim()).filter(Boolean)) {
+    const key = item.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(item);
+  }
+  return out.slice(0, max);
+};
+
+const JOINERS = new Set(["and", "or", "for", "of", "the", "in", "to", "with", "a", "an"]);
+const wordsOf = (topic: string): string[] => topic.toLowerCase().replace(/[^\p{L}\p{N}\s]/gu, " ").split(/\s+/).filter((word) => word && !JOINERS.has(word));
+
+// Topics that say different things: one whose words all appear in another
+// ("AI agents" beside "AI, agents and automation") adds nothing and is left out.
+export function distinctTopics(topics: string[], max = 4): string[] {
+  const kept: string[] = [];
+  for (const topic of list(topics, 20)) {
+    const words = wordsOf(topic);
+    if (words.length === 0) continue;
+    const overlaps = kept.some((other) => {
+      const theirs = wordsOf(other);
+      return words.every((word) => theirs.includes(word)) || theirs.every((word) => words.includes(word));
+    });
+    if (!overlaps) kept.push(topic);
+    if (kept.length >= max) break;
+  }
+  return kept;
+}
+
+// A hashtag as the words it is made of: "AIForEveryone" becomes "AI For Everyone".
+export const hashtagWords = (tag: string): string => tag.replace(/^#/, "").replace(/([a-z\d])([A-Z])/g, "$1 $2").replace(/([A-Z]+)([A-Z][a-z])/g, "$1 $2").replace(/[_-]+/g, " ").trim();
+
+// "For Working professionals" reads wrongly: after "For" the first word is
+// lower-cased, unless it is a name or an abbreviation.
+const afterFor = (text: string): string => {
+  const t = text.trim().replace(/^for\s+/i, "");
+  return /^[A-Z][a-z]/.test(t) && !/^(Indian|Indians|India|NRI|NRIs|Singapore|English|Hindi|I)\b/.test(t) ? `${t[0].toLowerCase()}${t.slice(1)}` : t;
+};
 
 // The texts written straight from the Brand Kit, with no AI: always
 // available, always true to what the kit says, always within the limits.
 export function templateProfiles(facts: ProfileFacts): ProfileTexts {
   const name = facts.name.trim() || "This channel";
-  const topics = list(facts.topics, 5);
+  const topics = distinctTopics(facts.topics, 4);
   const promise = sentence(facts.tagline) || firstSentence(facts.mission) || `${name}.`;
   const mission = sentence(facts.mission);
-  const who = facts.audience.trim() ? sentence(`For ${facts.audience.trim().replace(/^for\s+/i, "")}`) : "";
+  const who = facts.audience.trim() ? sentence(`For ${afterFor(facts.audience)}`) : "";
   const cadence = sentence(facts.cadence);
   const handle = facts.handle.trim();
   const links = facts.links.filter((l) => l.url.trim()).slice(0, 6);
@@ -125,11 +164,12 @@ export function templateProfiles(facts: ProfileFacts): ProfileTexts {
     .filter(Boolean)
     .join("\n\n");
 
-  const keywords = list([name, ...topics, ...topics.flatMap((t) => t.split(/,| and /i)), ...facts.hashtags.map((h) => h.replace(/^#/, ""))], 30)
-    .map((k) => k.toLowerCase() === name.toLowerCase() ? name : k.trim())
-    .filter((k) => k.length > 1);
+  // Search phrases: the name, each topic and its parts, and the brand's hashtags as words.
+  const keywords = list([name, ...topics.flatMap((t) => t.split(/,| and /i)), ...topics.filter((t) => !t.includes(",")), ...facts.hashtags.map(hashtagWords)], 30).filter((k) => k.length > 1);
 
-  const short = topics.length > 0 ? `${join(topics.slice(0, 3))}.` : "";
+  // Topics side by side. Each may contain "and" or a comma itself, so they are
+  // set apart with a mark rather than joined into one sentence.
+  const short = topics.slice(0, 3).join(" · ");
   const next = handle ? `Follow ${handle} for more.` : "Follow for more.";
 
   const linkedinAbout = [
@@ -147,7 +187,7 @@ export function templateProfiles(facts: ProfileFacts): ProfileTexts {
     youtube_keywords: keywords.join(", "),
     instagram_bio: [promise, short, next].filter(Boolean).join("\n"),
     facebook_bio: promise,
-    facebook_about: [promise, about || who, short ? `Topics: ${short}` : ""].filter(Boolean).join(" "),
+    facebook_about: [promise, about || who, short ? `Topics: ${short}.` : ""].filter(Boolean).join(" "),
     x_bio: [promise, short].filter(Boolean).join(" "),
     linkedin_headline: [name, promise.replace(/[.!?]$/, "")].filter(Boolean).join(" | "),
     linkedin_about: linkedinAbout,
