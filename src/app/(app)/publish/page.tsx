@@ -6,6 +6,9 @@ import { createClient } from "@/lib/supabase/server";
 import { googleConfigured, instagramConfigured, KIND_SITE, linkedinConfigured, metaConfigured } from "@/lib/social/oauth";
 import { PLATFORM_LABEL, isSocialPlatform } from "@/lib/social/core";
 import { linkedinAccepted } from "@/lib/migration-probe";
+import { readAttempts } from "@/lib/social/attempts";
+import { attemptNotice, type ConnectAttempt } from "@/lib/social/attempts-core";
+import { formatWhen } from "@/lib/social/health-core";
 import { disconnectSocial } from "@/app/publish-actions";
 import { tableReady } from "@/lib/guard";
 import { readHealth } from "@/lib/social/health";
@@ -28,6 +31,8 @@ type Channel = {
   leaving?: string[];
   // A database update this channel needs before it can be connected.
   needsUpdate?: string;
+  // Another way to set it up, shown folded under the main steps.
+  alternative?: { title: string; steps: string[]; variables: string[] };
 };
 
 // Where approved posts go out. Each channel shows whether it is connected, a
@@ -44,6 +49,7 @@ export default async function ChannelsPage({ searchParams }: { searchParams: Fla
   // For each connected channel: whether the service has set an end date for
   // the sign-in (Google in "Testing", LinkedIn always), or has ended it.
   const notices = new Map<string, ConnectionNotice>();
+  let attempts = new Map<string, ConnectAttempt>();
   let linkedinReady = true;
   if (ready) {
     const { data } = await supabase.from("social_connections").select("id, platform, account_name, enabled").eq("brand_id", brand.id);
@@ -54,6 +60,7 @@ export default async function ChannelsPage({ searchParams }: { searchParams: Fla
       const health = await readHealth(admin, rows.map((c) => c.id as string));
       for (const c of rows) if (isSocialPlatform(c.platform)) notices.set(c.platform, connectionNotice(health.get(c.id as string) ?? null, new Date(), brand.timezone, c.platform));
       if (!connected.has("linkedin")) linkedinReady = await linkedinAccepted(admin);
+      attempts = await readAttempts(admin, brand.id);
     }
   }
   const noticeFor = (channel: Channel): { platform: string; notice: ConnectionNotice } | null => {
@@ -103,28 +110,38 @@ export default async function ChannelsPage({ searchParams }: { searchParams: Fla
       key: "instagram",
       title: "Instagram",
       platforms: ["instagram"],
-      posts: "Videos go out as Reels; a carousel goes out as its slide images (up to 10). Connected with Instagram's own login: no Facebook Page and no business portfolio needed.",
+      posts: instagramConfigured()
+        ? "Videos go out as Reels; a carousel goes out as its slide images (up to 10). Connected with Instagram's own login."
+        : "Videos go out as Reels; a carousel goes out as its slide images (up to 10). Instagram is connected through your Facebook Page: link your Instagram account to the Page, then “Connect Facebook + Instagram” on the Facebook card below connects both at once.",
       configured: instagramConfigured(),
       connectLabel: "Connect Instagram",
       setup: {
-        minutes: "about 10 minutes, once (in the same Meta app as Facebook)",
+        minutes: "about 5 minutes, once, after the Facebook steps",
         steps: [
-          "Your Instagram must be a professional account, Creator or Business; both are free (Instagram → Settings → Account type and tools → Switch to professional account). It does not need a Facebook Page.",
-          "developers.facebook.com → My Apps → your app (create one as in the Facebook steps if you have none) → Use cases → “Manage messaging & content on Instagram” → Customise → choose “API setup with Instagram login”. Meta's “Unified Login” setup is meant for businesses serving clients and needs a business portfolio, so it is not used here.",
-          "Permissions: add instagram_business_basic and instagram_business_content_publish.",
+          "Everything is set up in the same Meta app at developers.facebook.com, and you sign in with Facebook: there is no separate Instagram site to log in to.",
+          "Your Instagram must be a professional account, Creator or Business, both free (Instagram → Settings → Account type and tools → Switch to professional account).",
+          "Link it to your Facebook Page: on Facebook open your Page → Settings → Linked accounts → Instagram → Connect account, and sign in to Instagram there.",
+          "In the Meta app: Use cases → “Manage messaging & content on Instagram” → Customise → “API setup with Facebook login” → Permissions: add instagram_basic and instagram_content_publish.",
+          "On this page, in the Facebook card below, press “Connect Facebook + Instagram”. On Facebook's screens, choose your Page and your Instagram account (Facebook asks for each), then Save. Both then show here as connected.",
+        ],
+        variables: [],
+      },
+      alternative: {
+        title: "Only if your Meta app also offers “API setup with Instagram login”: Instagram's own login, with no Facebook Page",
+        steps: [
+          "Use cases → “Manage messaging & content on Instagram” → Customise → “API setup with Instagram login” → add instagram_business_basic and instagram_business_content_publish.",
           `“Set up Instagram business login” → Business login settings → OAuth redirect URIs: ${base}/api/social/instagram/callback → Save.`,
-          "In the same Business login settings, copy the “Instagram app ID” and “Instagram app secret” into Vercel → project → Settings → Environment Variables, then redeploy.",
-          "If Instagram refuses the sign-in because the app is not set up for your account: App roles → Roles → add your Instagram account as an Instagram tester, then accept it in Instagram → Settings → Website permissions → Apps and websites → Tester invites.",
-          "Publish → Go live (the same step as for Facebook), so your posts are visible to everyone.",
+          "In the same settings, copy the “Instagram app ID” and “Instagram app secret” into Vercel → project → Settings → Environment Variables, then redeploy. A “Connect Instagram” button then appears on this card, and the app renews Instagram's access by itself.",
+          "Meta's “Unified Login” setup is meant for businesses serving clients and needs a business portfolio, so it is not used here.",
         ],
         variables: ["INSTAGRAM_APP_ID", "INSTAGRAM_APP_SECRET"],
       },
-      note: "Instagram's access lasts 60 days; the app renews it by itself every few weeks, so there is nothing to remember. Without these two keys, Instagram can still be connected through your Facebook Page (see Facebook below).",
+      note: "Instagram is listed here as connected once it is; its Disconnect button is then on this card.",
     },
     {
       key: "meta",
       title: "Facebook Page",
-      platforms: instagramConfigured() ? ["facebook"] : ["facebook", "instagram"],
+      platforms: ["facebook"],
       posts: instagramConfigured()
         ? "Videos go out as Page videos; a carousel goes out as one post of its slide images."
         : "Videos go out as Page videos; a carousel goes out as one post of its slide images. Until Instagram is connected with its own login (above), this sign-in also connects the Instagram account linked to your Page.",
@@ -240,6 +257,14 @@ export default async function ChannelsPage({ searchParams }: { searchParams: Fla
                 </ul>
               )}
 
+              {(() => {
+                const lastTry = attemptNotice(attempts.get(channel.key), isConnected, new Date(), (iso) => formatWhen(iso, brand.timezone));
+                return lastTry ? (
+                  <p role="alert" className={`rounded-lg border px-3 py-2 text-sm ${lastTry.tone === "failed" ? "border-danger text-danger" : "border-warn"}`}>
+                    {lastTry.text}
+                  </p>
+                ) : null;
+              })()}
               {!isConnected && channel.needsUpdate && (
                 <p role="alert" className="rounded-lg border border-warn px-3 py-2 text-sm">
                   {channel.title} needs a one-time database update first: in Supabase → SQL Editor, paste and run{" "}
@@ -264,10 +289,25 @@ export default async function ChannelsPage({ searchParams }: { searchParams: Fla
                       <li key={step} className="break-words">{step}</li>
                     ))}
                   </ol>
-                  <p className="hint mt-2">
-                    The two values are saved in Vercel under the names {channel.setup.variables.map((v) => <code key={v} className="mx-0.5">{v}</code>)}. After
-                    the redeploy, a “{channel.connectLabel}” button appears here.
-                  </p>
+                  {channel.setup.variables.length > 0 && (
+                    <p className="hint mt-2">
+                      The two values are saved in Vercel under the names {channel.setup.variables.map((v) => <code key={v} className="mx-0.5">{v}</code>)}. After
+                      the redeploy, a “{channel.connectLabel}” button appears here.
+                    </p>
+                  )}
+                  {channel.alternative && (
+                    <details className="mt-3 rounded-lg border border-border px-3 py-2">
+                      <summary className="cursor-pointer text-sm font-medium text-accent">{channel.alternative.title}</summary>
+                      <ol className="mt-2 list-decimal space-y-1.5 pl-5 text-sm">
+                        {channel.alternative.steps.map((step) => (
+                          <li key={step} className="break-words">{step}</li>
+                        ))}
+                      </ol>
+                      <p className="hint mt-2">
+                        The two values are saved in Vercel under the names {channel.alternative.variables.map((v) => <code key={v} className="mx-0.5">{v}</code>)}.
+                      </p>
+                    </details>
+                  )}
                 </details>
               )}
               {channel.note && <p className="hint">{channel.note}</p>}

@@ -1,24 +1,22 @@
 import type { Metadata } from "next";
-import { FileText, Film, Music, StickyNote } from "lucide-react";
-import { addTextAsset, deleteAsset, makeShortFromFootage, updateAssetMeta } from "@/app/library-actions";
+import { addTextAsset } from "@/app/library-actions";
 import { BrainNav } from "@/components/brain-nav";
 import { MediaUploader } from "@/components/media-uploader";
-import { AutoTagAll, AutoTagButton } from "@/components/auto-tag";
+import { MediaLibrary } from "@/components/media-library";
+import { AutoTagAll } from "@/components/auto-tag";
 import { Flash, type FlashParams } from "@/components/flash";
 import { canEdit, getActiveBrand } from "@/lib/brand";
 import { tableReady } from "@/lib/guard";
 import { createClient } from "@/lib/supabase/server";
-import { ASSET_KIND_LABEL, formatBytes, type MediaAsset } from "@/lib/campaigns/types";
+import type { MediaAsset } from "@/lib/campaigns/types";
 import { FOOTAGE_CONTEXT_MAX, FOOTAGE_MODES } from "@/lib/media/footage-narration";
 import { isSystemMade } from "@/lib/media/system-media";
-import { VIDEO_TAG } from "@/lib/media/system-media";
+import { libraryItems, storageKeyOf, storageLabel, type StorageTarget } from "@/lib/media/library-view";
 
 // Describing a file may try several AI models in turn.
 export const maxDuration = 300;
 
 export const metadata: Metadata = { title: "Media library" };
-
-const KIND_ICON = { video: Film, audio: Music, document: FileText, text: StickyNote } as const;
 
 export default async function LibraryPage({ searchParams }: { searchParams: FlashParams }) {
   const flash = await searchParams;
@@ -47,9 +45,22 @@ export default async function LibraryPage({ searchParams }: { searchParams: Flas
   const editable = canEdit(brand.role);
   const isOwner = brand.role === "owner";
 
-  // Signed thumbnails for images (the bucket is private).
-  // Thumbnails load through the authenticated media route, whatever the storage.
-  const thumbs = new Map(assets.filter((a) => a.kind === "image" && a.storage_path).map((a) => [a.storage_path!, `/api/media/${a.id}`]));
+  // Where files are kept, by the names given on the Storage page, and which
+  // slides belong to which post, so a post's slides show as one item.
+  const [{ data: targetRows }, { data: slideRows }] = await Promise.all([
+    supabase.from("storage_targets").select("id, name, provider").eq("brand_id", brand.id),
+    supabase.from("content_items").select("id, title, slide_asset_ids").eq("brand_id", brand.id).neq("slide_asset_ids", "{}").limit(200),
+  ]);
+  const targets = (targetRows ?? []) as StorageTarget[];
+  const owners = ((slideRows ?? []) as { id: string; title: string; slide_asset_ids: string[] | null }[])
+    .filter((row) => Array.isArray(row.slide_asset_ids) && row.slide_asset_ids.length > 0)
+    .map((row) => ({ postId: row.id, title: `Slides: ${row.title}`, order: row.slide_asset_ids as string[] }));
+  const items = libraryItems(
+    assets.map((a) => ({ id: a.id, kind: a.kind, title: a.title, description: a.description, tags: a.tags ?? [], size: a.size_bytes, createdAt: a.created_at, mime: a.mime_type, body: a.body ? a.body.slice(0, 4000) : null, storage_path: a.storage_path, storage_target_id: a.storage_target_id })),
+    owners,
+  );
+  const storageKeys = [...new Set(assets.map((a) => storageKeyOf(a)))];
+  const storages = storageKeys.map((key) => ({ key, label: storageLabel(key, targets) })).sort((a, b) => a.label.localeCompare(b.label));
 
   const byKind = (k: string) => assets.filter((a) => a.kind === k).length;
 
@@ -63,38 +74,40 @@ export default async function LibraryPage({ searchParams }: { searchParams: Flas
       <BrainNav current="/brain/media" />
       <Flash {...flash} />
 
-      {isOwner && (
-        <p className="hint card mb-4">
-          <span className="font-medium text-text">Your own footage can be edited for you.</span> Upload a video you recorded, then open “Make a short
-          from this video” on it. If you are speaking in it, the pauses, false starts and repeats are cut out, the strongest
-          sentences are kept in order, and captions follow your words. If nobody speaks, or you choose “Watch it and narrate”, an
-          AI model looks at the clips, a voiceover is written from what it sees and from what you say about the video, and the
-          voice chosen in Settings reads it. Either way the clips are saved to this library, your watermark and music are added,
-          and the result waits for your approval.
-        </p>
-      )}
-
       {editable && (
-        <div className="mb-6 grid gap-4 lg:grid-cols-2">
-          <MediaUploader />
-          <form action={addTextAsset} className="card space-y-3">
-            <h2 className="font-semibold">Add a note or script</h2>
-            <p className="hint">Rough ideas, scripts, facts or context an agent can use.</p>
-            <div>
-              <label className="label" htmlFor="title">Title</label>
-              <input className="input" id="title" name="title" required minLength={2} maxLength={200} />
+        <details className="card mb-4 p-0" open={assets.length === 0}>
+          <summary className="cursor-pointer px-4 py-3 font-semibold">Add photos, videos, audio or a note</summary>
+          <div className="space-y-4 border-t border-border p-4">
+            {isOwner && (
+              <p className="hint">
+                <span className="font-medium text-text">Your own footage can be edited for you.</span> Upload a video you recorded, then open it
+                below and choose “Make a short from this video”. If you are speaking in it, the pauses, false starts and repeats are cut out
+                and captions follow your words. If nobody speaks, or you choose “Watch it and narrate”, an AI model looks at the clips and a
+                voiceover is written from what it sees and from what you say about the video. The result waits for your approval.
+              </p>
+            )}
+            <div className="grid gap-4 lg:grid-cols-2">
+              <MediaUploader />
+              <form action={addTextAsset} className="space-y-3 rounded-lg border border-border p-4">
+                <h2 className="font-semibold">Add a note or script</h2>
+                <p className="hint">Rough ideas, scripts, facts or context an agent can use.</p>
+                <div>
+                  <label className="label" htmlFor="title">Title</label>
+                  <input className="input" id="title" name="title" required minLength={2} maxLength={200} />
+                </div>
+                <div>
+                  <label className="label" htmlFor="body">Text</label>
+                  <textarea className="input" id="body" name="body" rows={4} required minLength={3} maxLength={20000} />
+                </div>
+                <div>
+                  <label className="label" htmlFor="tags">Tags (optional)</label>
+                  <input className="input" id="tags" name="tags" placeholder="singapore, cost-of-living" maxLength={400} />
+                </div>
+                <button className="btn-secondary">Add note</button>
+              </form>
             </div>
-            <div>
-              <label className="label" htmlFor="body">Text</label>
-              <textarea className="input" id="body" name="body" rows={4} required minLength={3} maxLength={20000} />
-            </div>
-            <div>
-              <label className="label" htmlFor="tags">Tags (optional)</label>
-              <input className="input" id="tags" name="tags" placeholder="singapore, cost-of-living" maxLength={400} />
-            </div>
-            <button className="btn-secondary">Add note</button>
-          </form>
-        </div>
+          </div>
+        </details>
       )}
 
       {assets.length === 0 ? (
@@ -108,85 +121,7 @@ export default async function LibraryPage({ searchParams }: { searchParams: Flas
               .map((a) => ({ id: a.id, kind: a.kind as "image" | "video", title: a.title }))}
           />
         )}
-        <ul className="grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-4">
-          {assets.map((asset) => {
-            const Icon = KIND_ICON[asset.kind as keyof typeof KIND_ICON];
-            const thumb = asset.storage_path ? thumbs.get(asset.storage_path) : undefined;
-            return (
-              <li key={asset.id} className="card overflow-hidden p-0">
-                <div className="flex aspect-video items-center justify-center bg-surface-2">
-                  {thumb ? (
-                    // eslint-disable-next-line @next/next/no-img-element
-                    <img src={thumb} alt={asset.title} className="h-full w-full object-cover" />
-                  ) : asset.kind === "text" ? (
-                    <p className="line-clamp-4 p-3 text-xs text-muted">{asset.body}</p>
-                  ) : (
-                    Icon && <Icon className="h-8 w-8 text-muted" />
-                  )}
-                </div>
-                <div className="p-3">
-                  <p className="truncate text-sm font-medium" title={asset.title}>{asset.title}</p>
-                  <p className="hint mt-0.5 flex items-center gap-1.5">
-                    <span className="badge">{ASSET_KIND_LABEL[asset.kind]}</span>
-                    {asset.size_bytes ? formatBytes(asset.size_bytes) : null}
-                  </p>
-                  {asset.description && <p className="mt-1 line-clamp-3 text-xs">{asset.description}</p>}
-                  {asset.tags.length > 0 && <p className="hint mt-1 line-clamp-2">{asset.tags.map((t) => `#${t}`).join(" ")}</p>}
-                  {editable && (asset.kind === "image" || asset.kind === "video") && <AutoTagButton item={{ id: asset.id, kind: asset.kind }} />}
-                  {isOwner && asset.kind === "video" && !asset.tags.includes(VIDEO_TAG) && (
-                    <details className="mt-2">
-                      <summary className="cursor-pointer text-xs font-medium text-accent">Make a short from this video</summary>
-                      <form action={makeShortFromFootage} className="mt-2 space-y-2">
-                        <input type="hidden" name="id" value={asset.id} />
-                        <label className="label text-xs" htmlFor={`mode-${asset.id}`}>How should it be edited?</label>
-                        <select className="input text-xs" id={`mode-${asset.id}`} name="mode" defaultValue="auto">
-                          {FOOTAGE_MODES.map((m) => (
-                            <option key={m.key} value={m.key} title={m.note}>
-                              {m.label}
-                            </option>
-                          ))}
-                        </select>
-                        <label className="label text-xs" htmlFor={`context-${asset.id}`}>What is this video, and why did you record it? (optional)</label>
-                        <textarea
-                          className="input text-xs"
-                          id={`context-${asset.id}`}
-                          name="context"
-                          rows={3}
-                          maxLength={FOOTAGE_CONTEXT_MAX}
-                          placeholder="For example: my morning routine before work in Singapore; I want to show how I plan the day in ten minutes."
-                        />
-                        <label className="label text-xs" htmlFor={`language-${asset.id}`}>Language of the voiceover and captions</label>
-                        <select className="input text-xs" id={`language-${asset.id}`} name="language" defaultValue="">
-                          <option value="">The brand&apos;s main language</option>
-                          <option value="English">English</option>
-                          <option value="Hindi">Hindi</option>
-                        </select>
-                        <button className="btn-secondary min-h-8 px-2 text-xs">Start editing</button>
-                      </form>
-                    </details>
-                  )}
-                  {editable && (
-                    <details className="mt-2">
-                      <summary className="cursor-pointer text-xs font-medium text-accent">Describe</summary>
-                      <form action={updateAssetMeta} className="mt-2 space-y-2">
-                        <input type="hidden" name="id" value={asset.id} />
-                        <textarea className="input text-xs" name="description" rows={2} maxLength={1000} defaultValue={asset.description ?? ""} placeholder="What is in this? Where, when, who?" />
-                        <input className="input text-xs" name="tags" maxLength={400} defaultValue={asset.tags.join(", ")} placeholder="tags, comma separated" />
-                        <button className="btn-secondary min-h-8 px-2 text-xs">Save description</button>
-                      </form>
-                    </details>
-                  )}
-                  {editable && (
-                    <form action={deleteAsset} className="mt-2">
-                      <input type="hidden" name="id" value={asset.id} />
-                      <button className="text-xs font-medium text-danger">Remove</button>
-                    </form>
-                  )}
-                </div>
-              </li>
-            );
-          })}
-        </ul>
+        <MediaLibrary items={items} storages={storages} editable={editable} isOwner={isOwner} footageModes={FOOTAGE_MODES} footageContextMax={FOOTAGE_CONTEXT_MAX} />
         </>
       )}
     </div>

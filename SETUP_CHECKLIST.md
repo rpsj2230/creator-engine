@@ -236,37 +236,19 @@ than you use the app. You are its admin and it posts only to your own Page and
 Instagram account, so neither applies: on the **Requirements** screen of
 Meta's app creation, press **Next**.
 
-Instagram and Facebook are connected separately, in one Meta app:
-
-**Instagram (about 10 minutes): Instagram's own login.** No Facebook Page is
-needed, and the app renews the 60-day access itself. Meta also offers a
-"Unified Login" setup; it is meant for businesses serving clients and needs a
-business portfolio, so it is not used.
-
-- [ ] Your Instagram must be a professional account, **Creator** or Business,
-      both free (Instagram → Settings → Account type and tools).
-- [ ] https://developers.facebook.com → **My Apps → Create app** (or open
-      yours). *Use cases*: **Manage messaging & content on Instagram** (and
-      **Manage everything on your Page** for Facebook). *Business*: **I don't
-      want to connect a business portfolio yet**. *Requirements*: **Next**.
-- [ ] **Use cases → Manage messaging & content on Instagram → Customise →
-      API setup with Instagram login** → add `instagram_business_basic` and
-      `instagram_business_content_publish`.
-- [ ] **Set up Instagram business login → Business login settings → OAuth
-      redirect URIs:**
-      `https://creator-engine-beta.vercel.app/api/social/instagram/callback`.
-- [ ] Copy the **Instagram app ID** and **Instagram app secret** shown there →
-      Vercel → `INSTAGRAM_APP_ID` and `INSTAGRAM_APP_SECRET` → **Redeploy**.
-- [ ] If Instagram refuses the sign-in because the app is not set up for your
-      account: **App roles → Roles** → add your Instagram account as an
-      **Instagram tester**, then accept it in Instagram → Settings → Website
-      permissions → Apps and websites → Tester invites.
-- [ ] The app → **Channels** → **Connect Instagram**.
+Everything is set up in one Meta app at developers.facebook.com, and you sign
+in with Facebook. Instagram is connected **through your Facebook Page**: one
+button, **Connect Facebook + Instagram**, connects both.
 
 **Facebook Page (about 15 minutes).** Facebook posts to a **Page**, not a
 personal profile. If you have none, create one free (Facebook → Pages →
 Create new Page).
 
+- [ ] https://developers.facebook.com → **My Apps → Create app**.
+      *App details*: a name and your email. *Use cases*: **Manage everything
+      on your Page** and **Manage messaging & content on Instagram**.
+      *Business*: **I don't want to connect a business portfolio yet**.
+      *Requirements*: **Next**. *Overview*: **Go to dashboard**.
 - [ ] **Use cases → Manage everything on your Page → Customise** → add
       `pages_manage_posts` and `pages_read_engagement`. A permission the app
       asks for that is not added here makes Facebook show "Invalid Scopes".
@@ -287,9 +269,33 @@ Create new Page).
 - [ ] The app → **Channels** → **Connect Facebook Page** → choose your Page on
       Facebook's screen.
 
-Without the two Instagram keys, the Facebook sign-in also connects the
-Instagram account linked to your Page (then add `instagram_basic` and
-`instagram_content_publish` under **API setup with Facebook login**).
+**Instagram (about 5 minutes, after the Facebook steps).**
+
+- [ ] Your Instagram must be a professional account, **Creator** or Business,
+      both free (Instagram → Settings → Account type and tools).
+- [ ] Link it to your Facebook Page: Facebook → your Page → **Settings →
+      Linked accounts → Instagram → Connect account**.
+- [ ] **Use cases → Manage messaging & content on Instagram → Customise → API
+      setup with Facebook login → Permissions** → add `instagram_basic` and
+      `instagram_content_publish`.
+- [ ] Channels → **Connect Facebook + Instagram** → on Facebook's screens choose
+      your Page **and** your Instagram account → Save. Both then show as
+      connected, each with its own **Disconnect** button.
+
+*Only if your Meta app also offers "API setup with Instagram login"*:
+Instagram can instead sign in on its own, with no Facebook Page. Add
+`instagram_business_basic` and `instagram_business_content_publish` there; under
+**Set up Instagram business login → Business login settings → OAuth redirect
+URIs** add `https://creator-engine-beta.vercel.app/api/social/instagram/callback`;
+copy the **Instagram app ID** and **Instagram app secret** into Vercel as
+`INSTAGRAM_APP_ID` and `INSTAGRAM_APP_SECRET`; redeploy; Channels → **Connect
+Instagram**. The app then renews Instagram's access by itself. Meta's "Unified
+Login" needs a business portfolio and is not used.
+
+If a connection does not appear on Channels, the Facebook or Instagram card
+says what happened to your last attempt: Facebook's own words if it refused,
+or that Facebook never sent you back (it then shows its reason on its own
+page: "Invalid Scopes", "URL blocked", "Feature unavailable").
 
 What is published: a short video goes out as a Reel on Instagram and a video
 on the Page; a carousel goes out as its slide images (Instagram takes up to 10).

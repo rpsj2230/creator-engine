@@ -6,6 +6,7 @@ import { createClient } from "@/lib/supabase/server";
 import { recordConnected } from "@/lib/social/health";
 import { formatWhen } from "@/lib/social/health-core";
 import { exchangeCode, isOAuthKind } from "@/lib/social/oauth";
+import { recordAttempt } from "@/lib/social/attempts";
 import { PLATFORM_LABEL } from "@/lib/social/core";
 import { adminConfigured, createAdminClient } from "@/lib/supabase/admin";
 
@@ -16,8 +17,20 @@ const NEEDS_MIGRATION = "LinkedIn connections need a one-time database update: r
 // two (Meta: Facebook + Instagram) connections with their tokens in Vault.
 export async function GET(request: NextRequest, { params }: { params: Promise<{ kind: string }> }) {
   const { kind } = await params;
-  const fail = (message: string): never => redirect(`/publish?error=${encodeURIComponent(message)}`);
-  if (!isOAuthKind(kind)) return fail("Unknown connection.");
+  if (!isOAuthKind(kind)) return redirect(`/publish?error=${encodeURIComponent("Unknown connection.")}`);
+  // Every outcome is noted for the Channels page and written to the log.
+  let brandForNote: string | null = null;
+  const fail = async (message: string): Promise<never> => {
+    console.error(`connect ${kind}: ${message}`);
+    if (brandForNote && adminConfigured()) {
+      try {
+        await recordAttempt(createAdminClient(), brandForNote, null, kind, { state: "failed", message });
+      } catch {
+        // Only a note.
+      }
+    }
+    return redirect(`/publish?error=${encodeURIComponent(message)}`);
+  };
 
   const url = request.nextUrl;
   const code = url.searchParams.get("code");
@@ -25,26 +38,35 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
   const jar = await cookies();
   const cookie = jar.get("social_oauth")?.value;
   jar.delete("social_oauth");
-  if (url.searchParams.get("error")) fail("The connection was declined.");
-  if (!code || !state || !cookie) fail("The connection was cancelled or expired.");
+  // The brand is known from the active session, so a refusal can be noted.
+  try {
+    brandForNote = (await getActiveBrand()).id;
+  } catch {
+    brandForNote = null;
+  }
+  if (url.searchParams.get("error")) {
+    const reason = url.searchParams.get("error_description") || url.searchParams.get("error_reason") || url.searchParams.get("error");
+    await fail(`The connection was not completed${reason ? `: ${reason.replace(/\+/g, " ").slice(0, 300)}` : "."}`);
+  }
+  if (!code || !state || !cookie) await fail("The connection was cancelled or expired.");
 
   let saved: { state: string; brandId: string; kind: string };
   try {
     saved = JSON.parse(cookie as string);
   } catch {
-    fail("Invalid connection state.");
+    await fail("Invalid connection state.");
   }
-  if (saved!.state !== state || saved!.kind !== kind) fail("Invalid connection state.");
+  if (saved!.state !== state || saved!.kind !== kind) await fail("Invalid connection state.");
 
   const brand = await getActiveBrand();
-  if (brand.id !== saved!.brandId || brand.role !== "owner") fail("Only the brand owner can connect accounts.");
+  if (brand.id !== saved!.brandId || brand.role !== "owner") await fail("Only the brand owner can connect accounts.");
 
   const redirectUri = new URL(`/api/social/${kind}/callback`, url.origin).toString();
   let seeds;
   try {
     seeds = await exchangeCode(kind, code as string, redirectUri);
   } catch (error) {
-    fail(`Could not connect: ${error instanceof Error ? error.message : "unknown error"}`);
+    await fail(`Could not connect: ${error instanceof Error ? error.message : "unknown error"}`);
   }
 
   const supabase = await createClient();
@@ -67,12 +89,12 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
         .insert({ brand_id: brand.id, platform: seed.platform, account_name: seed.accountName, external_id: seed.externalId, created_by: user.id })
         .select("id")
         .single();
-      if (error?.code === "23514" && seed.platform === "linkedin") fail(NEEDS_MIGRATION);
-      if (error || !data) fail(error?.message ?? "Could not save the connection.");
+      if (error?.code === "23514" && seed.platform === "linkedin") await fail(NEEDS_MIGRATION);
+      if (error || !data) await fail(error?.message ?? "Could not save the connection.");
       connId = data!.id;
     }
     const { error: secretError } = await supabase.rpc("set_social_secret", { p_conn: connId, p_secret: JSON.stringify(seed.tokens) });
-    if (secretError) fail(secretError.message);
+    if (secretError) await fail(secretError.message);
     // When the sign-in was made, and when the service says it will end
     // (Google does for a project in "Testing", LinkedIn always does), so the
     // owner can be told beforehand and a withdrawn sign-in is noticed.
@@ -94,5 +116,12 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
     : kind === "linkedin"
       ? ` LinkedIn ends every sign-in 60 days after it is made; this one ends on ${ends}. You will be reminded the day before; “Connect again” on this page starts a fresh 60 days.`
       : ` Your Google project is in “Testing”, so Google will end this sign-in on ${ends}. You will be reminded the day before; “Connect again” on this page starts a fresh 7 days.`;
+  if (adminConfigured()) {
+    try {
+      await recordAttempt(createAdminClient(), brand.id, user.id, kind, { state: "connected", message: `Connected ${names}.` });
+    } catch {
+      // Only a note.
+    }
+  }
   redirect(`/publish?notice=${encodeURIComponent(`Connected ${names}.${note}`)}`);
 }
