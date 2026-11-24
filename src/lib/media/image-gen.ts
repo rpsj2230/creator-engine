@@ -5,10 +5,34 @@
 
 export const DEFAULT_IMAGE_MODEL = "@cf/black-forest-labs/flux-1-schnell";
 
-// Builds a concise, on-brand prompt from a scene caption.
+// What a caption is about, as a plain phrase for a picture. A caption is
+// written to be read ("Step two: write the exact steps…", "Tell me in the
+// comments"), and an image model handed a sentence like that tends to paint
+// the sentence itself, as garbled lettering. So list markers, calls to action,
+// quotes and punctuation are taken out, leaving the idea.
+export function visualIdea(caption: string): string {
+  return caption
+    .replace(/\s+/g, " ")
+    .replace(/^\s*(step|tip|rule|part|day|lesson|mistake|reason)\s+(\d+|one|two|three|four|five|six|seven|eight|nine|ten)\s*[:.\-–]\s*/i, "")
+    // A call to action is a whole sentence that begins with one of these.
+    .replace(/(^|[.?!।]\s*)(tell me|let me know|comment below|follow (me|us|for)|save this|share this|subscribe|swipe|link in bio|dm me)\b[^.?!।]*[.?!।]?/gi, "$1 ")
+    .replace(/["'“”‘’«»`*_#@]/g, "")
+    .replace(/[.?!।:;,()\[\]{}]+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim()
+    .split(" ")
+    .slice(0, 18)
+    .join(" ");
+}
+
+// Builds the request for one scene's picture. It asks for a photograph of
+// people, places and objects, and describes surfaces as plain rather than
+// saying what must not appear: this kind of model has no way to be told "no",
+// and naming lettering in the request makes lettering more likely.
 export function imagePrompt(caption: string, opts?: { subject?: string }): string {
-  const topic = caption.replace(/\s+/g, " ").trim() || opts?.subject || "modern technology and lifestyle";
-  return `${topic}. Vertical 9:16 social-media visual, cinematic, high detail, clean composition, vibrant, professional lighting, no text, no watermark.`;
+  const idea = visualIdea(caption);
+  const topic = idea.split(" ").length >= 2 ? idea : opts?.subject?.trim() || "modern technology and everyday life";
+  return `Candid documentary photograph, 35mm lens, shallow depth of field, natural light, cinematic colour grade, vertical 9:16 frame. The scene shows people, places or everyday objects that illustrate this idea: ${topic}. Screens are dark or softly glowing, and every wall and surface in the scene is plain and unmarked.`;
 }
 
 export function cloudflareImageUrl(accountId: string, model: string): string {
