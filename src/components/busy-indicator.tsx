@@ -4,79 +4,110 @@ import { Suspense, useEffect, useRef, useState } from "react";
 import { usePathname, useSearchParams } from "next/navigation";
 
 // Shows that something is happening whenever a button that does work is
-// pressed. Every form in the app submits to the server; without this, a press
-// that takes a while looks like nothing happened. The pressed button is dimmed
-// and cannot be pressed twice, and a bar at the top says the work is under way.
-// It clears when the page shows the result.
+// pressed, or a link opens another page. Without it, a press that takes a
+// while looks like nothing happened. The pressed button shows a turning
+// circle and cannot be pressed twice; a bar and a short message at the top
+// say the work is under way, and after a few seconds the message says that
+// it is still going. It clears when the page shows the result.
+type Busy = { at: string; kind: "work" | "page" };
+
 function Indicator() {
   const pathname = usePathname();
   const here = `${pathname}?${useSearchParams().toString()}`;
-  // The address the page was on when work started. The result arrives as a new
-  // address (a notice or an error), so the bar shows only while this matches.
-  const [startedAt, setStartedAt] = useState<string | null>(null);
+  const [busy, setBusy] = useState<Busy | null>(null);
+  const [slow, setSlow] = useState(false);
   const pressed = useRef<HTMLElement | null>(null);
   const timers = useRef<number[]>([]);
+  const observer = useRef<MutationObserver | null>(null);
   const hereRef = useRef(here);
 
   useEffect(() => {
+    // A new address means the answer is in (a notice, an error, or the new page).
     hereRef.current = here;
-    // A new address means the answer is in: give the button back.
+    clear();
+  }, [here]);
+
+  function clear() {
+    timers.current.forEach((t) => window.clearTimeout(t));
+    timers.current = [];
+    observer.current?.disconnect();
+    observer.current = null;
     pressed.current?.removeAttribute("data-busy");
     pressed.current?.removeAttribute("aria-busy");
     pressed.current = null;
-    timers.current.forEach((t) => window.clearTimeout(t));
-    timers.current = [];
-  }, [here]);
+    setBusy(null);
+    setSlow(false);
+  }
+
+  function start(kind: Busy["kind"], button: HTMLElement | null) {
+    clear();
+    if (button) {
+      pressed.current = button;
+      button.setAttribute("data-busy", "");
+      button.setAttribute("aria-busy", "true");
+    }
+    setBusy({ at: hereRef.current, kind });
+    timers.current.push(window.setTimeout(() => setSlow(true), 5000));
+    // Never leave it on for ever.
+    timers.current.push(window.setTimeout(clear, 5 * 60_000));
+  }
 
   useEffect(() => {
-    const finish = () => {
-      timers.current.forEach((t) => window.clearTimeout(t));
-      timers.current = [];
-      pressed.current?.removeAttribute("data-busy");
-      pressed.current?.removeAttribute("aria-busy");
-      pressed.current = null;
-      setStartedAt(null);
-    };
     const onSubmit = (event: Event) => {
       const form = event.target as HTMLFormElement | null;
-      // Search boxes and filters that only change the address are not "work".
+      // Search boxes and filters that only change the address are quick.
       if (!form || form.method?.toLowerCase() === "get" || form.dataset.quiet !== undefined) return;
-      finish();
       const submitter = (event as SubmitEvent).submitter;
-      if (submitter instanceof HTMLElement) {
-        pressed.current = submitter;
-        submitter.setAttribute("data-busy", "");
-        submitter.setAttribute("aria-busy", "true");
-      }
-      setStartedAt(hereRef.current);
-      const began = Date.now();
+      start("work", submitter instanceof HTMLElement ? submitter : null);
       // Some actions update the page in place without changing the address:
       // the first change to the page after a moment means the answer is in.
-      const observer = new MutationObserver(() => {
+      const began = Date.now();
+      const watch = new MutationObserver(() => {
         if (Date.now() - began < 600) return;
-        observer.disconnect();
-        timers.current.push(window.setTimeout(finish, 250));
+        watch.disconnect();
+        timers.current.push(window.setTimeout(clear, 250));
       });
-      observer.observe(document.querySelector("main") ?? document.body, { childList: true, subtree: true, characterData: true });
-      // Never leave it on for ever.
-      timers.current.push(
-        window.setTimeout(() => {
-          observer.disconnect();
-          finish();
-        }, 5 * 60_000),
-      );
+      observer.current = watch;
+      watch.observe(document.querySelector("main") ?? document.body, { childList: true, subtree: true, characterData: true });
+    };
+    const onClick = (event: MouseEvent) => {
+      if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+      const link = (event.target as Element | null)?.closest?.("a");
+      if (!link || link.target === "_blank" || link.hasAttribute("download")) return;
+      const href = link.getAttribute("href") ?? "";
+      if (!href || href.startsWith("#") || href.startsWith("mailto:") || href.startsWith("tel:")) return;
+      let url: URL;
+      try {
+        url = new URL(href, window.location.href);
+      } catch {
+        return;
+      }
+      // Only pages of this app, and not the page already open. Addresses that
+      // are files or sign-ins (/api/...) leave the app or download.
+      if (url.origin !== window.location.origin || url.pathname.startsWith("/api/")) return;
+      if (url.pathname === window.location.pathname && url.search === window.location.search) return;
+      start("page", null);
     };
     document.addEventListener("submit", onSubmit);
-    return () => document.removeEventListener("submit", onSubmit);
+    document.addEventListener("click", onClick);
+    return () => {
+      document.removeEventListener("submit", onSubmit);
+      document.removeEventListener("click", onClick);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  if (startedAt === null || startedAt !== here) return null;
+  if (!busy || busy.at !== here) return null;
+  const message = busy.kind === "page" ? (slow ? "Still opening the page…" : "Opening…") : slow ? "Still working… AI, voice and video steps can take a minute or two." : "Working on it…";
   return (
     <div role="status" aria-live="polite" className="pointer-events-none fixed inset-x-0 top-0 z-50">
       <div className="busy-bar h-1 w-full bg-accent" />
-      <p className="mx-auto mt-2 w-fit rounded-full border border-border bg-surface px-4 py-1.5 text-sm font-medium shadow">
-        Working on it… this can take a moment.
-      </p>
+      {(busy.kind === "work" || slow) && (
+        <p className="mx-auto mt-2 flex w-fit max-w-[calc(100vw-2rem)] items-center gap-2 rounded-full border border-border bg-surface px-4 py-1.5 text-sm font-medium shadow">
+          <span className="ai-spinner shrink-0" aria-hidden="true" />
+          {message}
+        </p>
+      )}
     </div>
   );
 }

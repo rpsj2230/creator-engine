@@ -9,6 +9,8 @@ import { createClient } from "@/lib/supabase/server";
 import { CAMPAIGN_STATUS_LABEL, campaignColor, type Campaign } from "@/lib/campaigns/types";
 
 export const metadata: Metadata = { title: "Campaigns" };
+// "Ask AI for new suggestions" keeps working after the page has answered.
+export const maxDuration = 300;
 
 export default async function CampaignsPage({ searchParams }: { searchParams: FlashParams }) {
   const flash = await searchParams;

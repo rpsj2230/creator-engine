@@ -9,11 +9,16 @@ import { ResearchPanel, type PanelIdea, type PanelItem, type PanelSource } from 
 import { canEdit, getActiveBrand } from "@/lib/brand";
 import { tableReady } from "@/lib/guard";
 import { createClient } from "@/lib/supabase/server";
+import { readAiTask } from "@/lib/ai-task";
+import { isRunning } from "@/lib/ai-task-core";
+import { AiTaskStatus } from "@/components/ai-task-status";
 import { ASSET_KIND_LABEL, CAMPAIGN_STATUS_LABEL, campaignColor, type Campaign, type MediaAsset } from "@/lib/campaigns/types";
 import { STATUS_LABEL, STATUS_TONE } from "@/lib/content/labels";
 import type { Pillar } from "@/lib/types";
 
 export const metadata: Metadata = { title: "Campaign" };
+// "Generate ideas" keeps working after the page has answered.
+export const maxDuration = 300;
 
 type Post = { id: string; title: string; status: string; proposed_date: string | null };
 
@@ -28,6 +33,8 @@ export default async function CampaignPage({ params, searchParams }: { params: P
   if (!campaign) notFound();
   const c = campaign as Campaign;
   const path = `/campaigns/${c.id}`;
+  const ideasTask = await readAiTask(supabase, brand.id, "campaign_ideas", c.id);
+  const ideasWorking = isRunning(ideasTask, new Date());
 
   const [pillarsR, postsR, attachedR, libraryR, sourcesR, ideasR] = await Promise.all([
     supabase.from("content_pillars").select("*").eq("brand_id", brand.id).order("sort_order"),
@@ -93,9 +100,12 @@ export default async function CampaignPage({ params, searchParams }: { params: P
                   <h3 className="font-semibold">Let AI fill this campaign</h3>
                   <p className="hint">Generates ideas from the brief, this campaign&apos;s research and its media.</p>
                 </div>
-                  <button className="btn-secondary">Generate ideas</button>
+                  <button className="btn-secondary" disabled={ideasWorking}>{ideasWorking ? "The AI is working…" : "Generate ideas"}</button>
               </form>
           )}
+          <div className="mb-3">
+            <AiTaskStatus task={ideasTask} />
+          </div>
             {editable && (
               <div className="card mb-3 space-y-3">
                 <form action={planCampaignPosts} className="flex flex-wrap items-end gap-2">

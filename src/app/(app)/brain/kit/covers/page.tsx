@@ -1,6 +1,9 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { keepCovers, saveCovers, saveProfiles, writeProfiles } from "@/app/brand-kit-actions";
+import { readAiTask } from "@/lib/ai-task";
+import { isRunning } from "@/lib/ai-task-core";
+import { AiTaskStatus } from "@/components/ai-task-status";
 import { ProfileText } from "@/components/profile-text";
 import { profilesFromKit, readProfiles } from "@/lib/brand-kit/profile-data";
 import { PROFILE_FIELDS } from "@/lib/brand-kit/profiles";
@@ -41,7 +44,8 @@ export default async function CoversPage({ searchParams }: { searchParams: Promi
   const admin = createAdminClient();
   const db = await createClient();
   const target = { id: brand.id, name: brand.name };
-  const [facts, kept, storedProfiles] = await Promise.all([coverFacts(db, admin, target), readKeptCovers(admin, brand.id), readProfiles(admin, brand.id)]);
+  const [facts, kept, storedProfiles, profileTask] = await Promise.all([coverFacts(db, admin, target), readKeptCovers(admin, brand.id), readProfiles(admin, brand.id), readAiTask(admin, brand.id, "profile_texts")]);
+  const drafting = isRunning(profileTask, new Date());
   // The profile texts: the saved ones, or, until some are saved, a first set
   // assembled from the Brand Kit.
   const profiles = storedProfiles?.texts ?? (await profilesFromKit(db, admin, target));
@@ -226,11 +230,14 @@ export default async function CoversPage({ searchParams }: { searchParams: Promi
             {isOwner && <button className="btn">Save profile texts</button>}
           </fieldset>
         </form>
+        <div className="mt-4">
+          <AiTaskStatus task={profileTask} />
+        </div>
         {isOwner && (
           <div className="mt-4 flex flex-wrap gap-2 border-t border-border pt-4">
             <form action={writeProfiles}>
               <input type="hidden" name="how" value="writer" />
-              <button className="btn-secondary">Have my AI writer draft them</button>
+              <button className="btn-secondary" disabled={drafting}>{drafting ? "Your writer is drafting…" : "Have my AI writer draft them"}</button>
             </form>
             <form action={writeProfiles}>
               <input type="hidden" name="how" value="kit" />

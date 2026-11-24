@@ -294,10 +294,21 @@ export async function writeProfiles(formData: FormData) {
   const admin = createAdminClient();
   const target = { id: brand.id, name: brand.name };
   if (formData.get("how") === "writer") {
-    const draft = await draftProfiles(supabase, admin, target, user.id);
-    await saveProfileTexts(admin, brand.id, { texts: draft.texts, by: draft.by, model: draft.model }, user.id);
-    revalidatePath("/brain/kit", "layout");
-    profilesBack("notice", draft.by === "writer" ? `Your writer drafted the profile texts${draft.model ? ` (${draft.model})` : ""}. Read them before using them. ${draft.note}`.trim() : draft.note);
+    // The writer can take a minute or two: it works in the background and the
+    // page shows its progress and updates itself.
+    const { startAiTask } = await import("@/lib/ai-task");
+    const { started } = await startAiTask(admin, {
+      brandId: brand.id,
+      userId: user.id,
+      kind: "profile_texts",
+      link: "/brain/kit/covers#profiles",
+      work: async () => {
+        const draft = await draftProfiles(admin, admin, target, user.id);
+        await saveProfileTexts(admin, brand.id, { texts: draft.texts, by: draft.by, model: draft.model }, user.id);
+        return { ok: true, message: draft.by === "writer" ? `Your writer drafted the profile texts${draft.model ? ` (${draft.model})` : ""}. Read them before using them. ${draft.note}`.trim() : draft.note || "The profile texts were written from your Brand Kit." };
+      },
+    });
+    profilesBack("notice", started ? "Your writer is drafting the profile texts now; this page updates by itself when they are ready." : "Your writer is already drafting the profile texts; this page updates by itself.");
   }
   await saveProfileTexts(admin, brand.id, { texts: await profilesFromKit(supabase, admin, target), by: "kit" }, user.id);
   revalidatePath("/brain/kit", "layout");

@@ -88,14 +88,26 @@ body {
   }
 }
 
-/* A button whose work is under way: dimmed, and not pressable a second time. */
+/* A button whose work is under way: a turning circle beside its words, and
+   not pressable a second time. */
 [data-busy] {
-  opacity: 0.55;
+  opacity: 0.7;
   cursor: progress;
   pointer-events: none;
 }
 [data-busy]::after {
-  content: " …";
+  content: "";
+  display: inline-block;
+  width: 0.9em;
+  height: 0.9em;
+  margin-left: 0.25em;
+  border: 2px solid currentColor;
+  border-right-color: transparent;
+  border-radius: 9999px;
+  animation: ai-spin 0.8s linear infinite;
+}
+@media (prefers-reduced-motion: reduce) {
+  [data-busy]::after { animation: none; }
 }
 /* The moving bar shown at the top of the page while work is under way. */
 .busy-bar {
@@ -109,4 +121,21 @@ body {
 }
 @media (prefers-reduced-motion: reduce) {
   .busy-bar { animation: none; }
+}
+
+/* A small turning circle beside work the AI is doing in the background. */
+.ai-spinner {
+  display: inline-block;
+  width: 1rem;
+  height: 1rem;
+  border: 2px solid var(--accent);
+  border-right-color: transparent;
+  border-radius: 9999px;
+  animation: ai-spin 0.8s linear infinite;
+}
+@keyframes ai-spin {
+  to { transform: rotate(360deg); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .ai-spinner { animation: none; }
 }

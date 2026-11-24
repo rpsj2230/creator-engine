@@ -2,6 +2,9 @@ import { acceptProposal, rejectProposal, requestProposalsAction } from "@/app/ca
 import { getActiveBrand } from "@/lib/brand";
 import { createClient } from "@/lib/supabase/server";
 import type { Proposal } from "@/lib/campaigns/strategy";
+import { readAiTask } from "@/lib/ai-task";
+import { isRunning } from "@/lib/ai-task-core";
+import { AiTaskStatus } from "./ai-task-status";
 
 // AI campaign suggestions waiting for the owner. Nothing is created until accepted.
 export async function CampaignProposals() {
@@ -16,6 +19,8 @@ export async function CampaignProposals() {
     .limit(10);
   const proposals = (data ?? []) as { id: string; payload: Proposal; created_at: string }[];
   const isOwner = brand.role === "owner";
+  const task = await readAiTask(supabase, brand.id, "campaign_suggestions");
+  const working = isRunning(task, new Date());
 
   return (
     <section className="mb-6 space-y-3">
@@ -23,13 +28,14 @@ export async function CampaignProposals() {
         <h2 className="text-lg font-semibold">AI suggestions ({proposals.length})</h2>
         {isOwner && (
           <form action={requestProposalsAction}>
-            <button className="btn-secondary">Ask AI for new suggestions</button>
+            <button className="btn-secondary" disabled={working}>{working ? "The AI is working…" : "Ask AI for new suggestions"}</button>
           </form>
         )}
       </div>
+      <AiTaskStatus task={task} />
       {proposals.length === 0 ? (
         <p className="hint card">
-          No suggestions waiting. On the 1st of each month the AI reviews trends, what you have already posted, your Brand Brain and
+          No suggestions waiting{working ? " yet" : ""}. On the 1st of each month the AI reviews trends, what you have already posted, your Brand Brain and
           your media, and suggests campaigns here. Press “Ask AI for new suggestions” to get some now; accepting one plans its posts
           and starts writing them.
         </p>

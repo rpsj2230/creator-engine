@@ -7,10 +7,14 @@ import { getActiveBrand } from "@/lib/brand";
 import { PROVIDER_PRESETS } from "@/lib/ai/presets";
 import { adminConfigured } from "@/lib/supabase/admin";
 import { createClient } from "@/lib/supabase/server";
+import { readAiTask } from "@/lib/ai-task";
+import { isRunning } from "@/lib/ai-task-core";
+import { AiTaskStatus } from "@/components/ai-task-status";
 
 export const metadata: Metadata = { title: "AI Gateway" };
 // "Test every model now" asks each model in turn, which can take a minute.
-export const maxDuration = 120;
+// "Test every model now" keeps working after the page has answered.
+export const maxDuration = 300;
 
 type ProviderRow = {
   id: string;
@@ -29,6 +33,8 @@ export default async function AiPage({ searchParams }: { searchParams: FlashPara
   const flash = await searchParams;
   const brand = await getActiveBrand();
   const supabase = await createClient();
+  const modelTest = await readAiTask(supabase, brand.id, "model_test");
+  const modelTestRunning = isRunning(modelTest, new Date());
   const monthStart = new Date();
   monthStart.setUTCDate(1);
   monthStart.setUTCHours(0, 0, 0, 0);
@@ -130,8 +136,11 @@ export default async function AiPage({ searchParams }: { searchParams: FlashPara
             one-word question twice a day, so this knowledge is fresh when real work arrives. If no model at all answers, a post comes
             from your evergreen bank or the ready-made library, so the schedule is never empty.
           </p>
+          <div className="mt-3">
+            <AiTaskStatus task={modelTest} />
+          </div>
           <form action={testAllModels} className="mt-3">
-            <button className="btn-secondary">Test every model now</button>
+            <button className="btn-secondary" disabled={modelTestRunning}>{modelTestRunning ? "Testing the models…" : "Test every model now"}</button>
             <p className="hint mt-2">
               Asks every switched-on model one word and shows which answered and how fast. It takes up to a minute. Paid models are
               included only when the monthly budget below is above $0.

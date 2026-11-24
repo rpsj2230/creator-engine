@@ -9,6 +9,8 @@ import type { Proposal } from "@/lib/campaigns/strategy";
 import { requestIdeas, requestProposals } from "@/lib/campaigns/proposals";
 import { googleNewsFeedUrl } from "@/lib/research/feed";
 import { enqueue } from "@/lib/content/queue";
+import { startAiTask } from "@/lib/ai-task";
+import { adminConfigured, createAdminClient } from "@/lib/supabase/admin";
 
 function go(path: string, kind: "error" | "notice", message: string): never {
   const sep = path.includes("?") ? "&" : "?";
@@ -129,14 +131,26 @@ export async function rejectProposal(formData: FormData) {
   go("/campaigns", "notice", "Suggestion dismissed.");
 }
 
+// The AI's work runs in the background: the button answers at once, the page
+// shows that the AI is working and updates itself, and the bell says when the
+// suggestions are ready. Free models often take one to three minutes.
 export async function requestProposalsAction() {
   const brand = await getActiveBrand();
   if (brand.role !== "owner") go("/campaigns", "error", "Only the brand owner can ask for suggestions.");
   const user = await getUser();
-  const result = await requestProposals(brand.id, user.id);
-  revalidatePath("/campaigns");
-  if (!result.ok) go("/campaigns", "error", result.error);
-  go("/campaigns", "notice", `${result.count} new suggestion${result.count === 1 ? "" : "s"} ready for review.`);
+  const { started } = await startAiTask(await taskClient(), {
+    brandId: brand.id,
+    userId: user.id,
+    kind: "campaign_suggestions",
+    link: "/campaigns",
+    // requestProposals tells the owner itself, as it does for the monthly run.
+    notify: false,
+    work: async () => {
+      const result = await requestProposals(brand.id, user.id);
+      return result.ok ? { ok: true, message: `${result.count} new suggestion${result.count === 1 ? "" : "s"} ready for review below.` } : { ok: false, message: result.error };
+    },
+  });
+  go("/campaigns", "notice", started ? "Asked the AI for new suggestions. It is working on them now; this page updates by itself when they are ready." : "The AI is already preparing suggestions; this page updates by itself when they are ready.");
 }
 
 export async function requestIdeasAction(formData: FormData) {
@@ -145,8 +159,22 @@ export async function requestIdeasAction(formData: FormData) {
   const brand = await getActiveBrand();
   if (brand.role !== "owner") go(path, "error", "Only the brand owner can ask the AI to fill a campaign.");
   const user = await getUser();
-  const result = await requestIdeas(brand.id, user.id, id);
-  revalidatePath(path);
-  if (!result.ok) go(path, "error", result.error);
-  go(path, "notice", `${result.count} ideas generated. Plan posts from them when ready.`);
+  const { started } = await startAiTask(await taskClient(), {
+    brandId: brand.id,
+    userId: user.id,
+    kind: "campaign_ideas",
+    scopeId: id,
+    link: path,
+    work: async () => {
+      const result = await requestIdeas(brand.id, user.id, id);
+      return result.ok ? { ok: true, message: `${result.count} ideas generated for the campaign. Plan posts from them when ready.` } : { ok: false, message: result.error };
+    },
+  });
+  go(path, "notice", started ? "Asked the AI for ideas. It is working on them now; this page updates by itself when they are ready." : "The AI is already preparing ideas for this campaign; this page updates by itself.");
+}
+
+// The service connection when it is set up (the work outlives the request),
+// else the signed-in owner's.
+async function taskClient() {
+  return adminConfigured() ? createAdminClient() : await createClient();
 }

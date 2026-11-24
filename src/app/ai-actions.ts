@@ -5,7 +5,7 @@ import { redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { createClient } from "@/lib/supabase/server";
-import { adminConfigured } from "@/lib/supabase/admin";
+import { adminConfigured, createAdminClient } from "@/lib/supabase/admin";
 import { getActiveBrand, getUser } from "@/lib/brand";
 import { PROVIDER_PRESETS } from "@/lib/ai/presets";
 import { runAgent, syncProviderModels, testModel, tidyModels } from "@/lib/ai/gateway";
@@ -187,14 +187,20 @@ export async function testAllModels() {
   const hasBudget = Number((settings as { ai_monthly_budget_usd?: number | null } | null)?.ai_monthly_budget_usd ?? 0) > 0;
   const { probeModels } = await import("@/lib/ai/probe");
   const { probeSummary } = await import("@/lib/ai/probe-core");
-  let outcome;
-  try {
-    outcome = await probeModels(user.id, { includePaid: hasBudget });
-  } catch (error) {
-    fail("/ai", error instanceof Error ? error.message : "The models could not be tested.");
-  }
-  revalidatePath("/", "layout");
-  done("/ai", probeSummary(outcome.results, outcome.skippedPaid));
+  // Asking every model takes a while: it runs in the background, and the page
+  // shows its progress and updates itself.
+  const { startAiTask } = await import("@/lib/ai-task");
+  const { started } = await startAiTask(createAdminClient(), {
+    brandId: brand.id,
+    userId: user.id,
+    kind: "model_test",
+    link: "/ai",
+    work: async () => {
+      const outcome = await probeModels(user.id, { includePaid: hasBudget });
+      return { ok: true, message: probeSummary(outcome.results, outcome.skippedPaid) };
+    },
+  });
+  done("/ai", started ? "Testing every model now; this page updates by itself when the answers are in." : "The models are already being tested; this page updates by itself.");
 }
 
 // ------------------------------------------------------------------ brand AI settings
