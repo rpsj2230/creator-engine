@@ -1,6 +1,9 @@
 import type { Metadata } from "next";
 import Link from "next/link";
-import { keepCovers, saveCovers } from "@/app/brand-kit-actions";
+import { keepCovers, saveCovers, saveProfiles, writeProfiles } from "@/app/brand-kit-actions";
+import { ProfileText } from "@/components/profile-text";
+import { profilesFromKit, readProfiles } from "@/lib/brand-kit/profile-data";
+import { PROFILE_FIELDS } from "@/lib/brand-kit/profiles";
 import { BrainNav } from "@/components/brain-nav";
 import { Flash, type FlashParams } from "@/components/flash";
 import { getActiveBrand } from "@/lib/brand";
@@ -9,9 +12,10 @@ import { COVER_LIMITS, COVER_STYLES, COVERS, coverStamp, coverStyle, keptCoversC
 import { adminConfigured, createAdminClient } from "@/lib/supabase/admin";
 import { createClient } from "@/lib/supabase/server";
 
-export const metadata: Metadata = { title: "Channel covers" };
-// Keeping the covers in the kit draws and stores about ten pictures.
-export const maxDuration = 120;
+export const metadata: Metadata = { title: "Channel covers and profile texts" };
+// Keeping the covers in the kit draws and stores about ten pictures, and the
+// writer may take a while over the profile texts.
+export const maxDuration = 300;
 
 // The cover images for the brand's channels, a part of the Brand Kit. They are
 // drawn from it: a banner for YouTube, a cover for Facebook, headers for X and
@@ -35,7 +39,13 @@ export default async function CoversPage({ searchParams }: { searchParams: Promi
   }
 
   const admin = createAdminClient();
-  const [facts, kept] = await Promise.all([coverFacts(await createClient(), admin, { id: brand.id, name: brand.name }), readKeptCovers(admin, brand.id)]);
+  const db = await createClient();
+  const target = { id: brand.id, name: brand.name };
+  const [facts, kept, storedProfiles] = await Promise.all([coverFacts(db, admin, target), readKeptCovers(admin, brand.id), readProfiles(admin, brand.id)]);
+  // The profile texts: the saved ones, or, until some are saved, a first set
+  // assembled from the Brand Kit.
+  const profiles = storedProfiles?.texts ?? (await profilesFromKit(db, admin, target));
+  const profileChannels = [...new Set(PROFILE_FIELDS.map((field) => field.channel))];
   // A design can be tried before it is saved: "?style=bold".
   const style = params.style ? coverStyle(params.style) : facts.settings.style;
   // Changes when anything the covers are drawn from changes, so a browser never shows an old picture.
@@ -49,7 +59,7 @@ export default async function CoversPage({ searchParams }: { searchParams: Promi
 
   return (
     <div>
-      <h1 className="mb-4 text-2xl font-bold">Brand Kit: Channel covers</h1>
+      <h1 className="mb-4 text-2xl font-bold">Brand Kit: Channel covers and profile texts</h1>
       <BrainNav current="/brain/kit" />
       <p className="mb-4 text-sm">
         <Link href="/brain/kit" className="font-medium text-accent">
@@ -58,9 +68,13 @@ export default async function CoversPage({ searchParams }: { searchParams: Promi
       </p>
       <Flash {...flash} />
       <p className="hint mb-6">
-        Cover images for every channel of {brand.name}, drawn from your Brand Kit: your logo, your colours, your tagline and your handle.
-        They match one another, and each keeps its words inside the part of the picture every device shows. Choose a design, adjust
-        the words, keep the set in your Brand Kit, then download each image and upload it where it says.
+        Everything a channel asks for when you set up its profile, for {brand.name}: the cover images, drawn from your Brand Kit (your
+        logo, colours, tagline and handle), and{" "}
+        <a href="#profiles" className="font-medium text-accent">
+          the texts
+        </a>{" "}
+        (description, bio, keywords) for YouTube, Instagram, Facebook, X and LinkedIn. Choose a design, adjust the words, keep the set
+        in your Brand Kit, then download each image and copy each text to where it says.
       </p>
 
       <section className={`card mb-6 ${upToDate ? "" : "border-warn"}`}>
@@ -182,6 +196,55 @@ export default async function CoversPage({ searchParams }: { searchParams: Promi
           </li>
         ))}
       </ul>
+
+      <section className="card mt-6 scroll-mt-4" id="profiles">
+        <h2 className="mb-2 text-lg font-semibold">Profile texts</h2>
+        <p className="hint mb-4">
+          The words each channel asks for, written from your Brand Kit so the brand says the same thing everywhere, and each kept within
+          the length its platform is known to accept (the platform&apos;s own counter has the final word). Edit any of them, save, and use
+          Copy to paste each into its channel.{" "}
+          {storedProfiles
+            ? storedProfiles.by === "writer"
+              ? `These were drafted by your AI writer${storedProfiles.model ? ` (${storedProfiles.model})` : ""}; read them before using them.`
+              : storedProfiles.by === "owner"
+                ? "These are as you last saved them."
+                : "These were assembled from your Brand Kit."
+            : "This first set was assembled from your Brand Kit and is not saved yet."}
+        </p>
+        <form action={saveProfiles} className="space-y-6">
+          <fieldset disabled={!isOwner} className="space-y-6">
+            {profileChannels.map((channel) => (
+              <div key={channel}>
+                <h3 className="mb-2 text-sm font-semibold uppercase tracking-wide text-muted">{channel}</h3>
+                <div className="space-y-4">
+                  {PROFILE_FIELDS.filter((field) => field.channel === channel).map((field) => (
+                    <ProfileText key={`${field.key}-${storedProfiles?.at ?? "new"}`} name={field.key} label={field.label} limit={field.limit} rows={field.rows} defaultValue={profiles[field.key]} where={field.where} note={field.note} disabled={!isOwner} />
+                  ))}
+                </div>
+              </div>
+            ))}
+            {isOwner && <button className="btn">Save profile texts</button>}
+          </fieldset>
+        </form>
+        {isOwner && (
+          <div className="mt-4 flex flex-wrap gap-2 border-t border-border pt-4">
+            <form action={writeProfiles}>
+              <input type="hidden" name="how" value="writer" />
+              <button className="btn-secondary">Have my AI writer draft them</button>
+            </form>
+            <form action={writeProfiles}>
+              <input type="hidden" name="how" value="kit" />
+              <button className="btn-secondary">Write them again from my Brand Kit</button>
+            </form>
+          </div>
+        )}
+        <p className="hint mt-2">
+          Both buttons replace the texts above. The writer&apos;s draft is checked before it is kept: a text that is missing, far too long,
+          or claims something your Brand Kit does not say (follower numbers, awards, years of experience) is replaced by the one
+          assembled from your kit. To change what they are written from, edit the tagline, mission, audience and profile links in the
+          Brand Kit, and the line and topics at the top of this page.
+        </p>
+      </section>
     </div>
   );
 }

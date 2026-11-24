@@ -330,6 +330,18 @@ always get enough contrast, and the logo always sits on a dark disc.
 YouTube banner, sets its profile picture only when the owner has not chosen
 one, and replaces the set kept before.
 
+## Profile texts
+
+The covers page also holds the words each channel asks for
+(`src/lib/brand-kit/profiles.ts`): a YouTube description and keywords, an
+Instagram bio, a Facebook bio and description, an X bio, a LinkedIn headline
+and "about", and a one-line bio. `templateProfiles` assembles them from the
+Brand Kit with no AI and fits each to its limit by dropping whole lines,
+sentences, then words. `draftProfiles` asks the brand's writer instead;
+`settleProfiles` keeps a drafted field only if it is present, near its limit
+and makes no claim the kit does not (numbers of followers, awards, years),
+and fills the rest from the assembled set.
+
 ## Proving the fall-over
 
 **AI Gateway → Test every model now** asks every switched-on model one word

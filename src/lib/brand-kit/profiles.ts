@@ -1,0 +1,266 @@
+// The words every channel asks for when a profile is set up: a description
+// for YouTube, a bio for Instagram, an intro for Facebook, a bio for X, a
+// headline and an "about" for LinkedIn, and the keywords YouTube uses to
+// understand a channel. They are written from the Brand Kit, each within the
+// length its platform allows, so the brand says the same thing everywhere.
+// Pure: the fields, their limits, the wording and the checks.
+
+export type ProfileKey =
+  | "youtube_description"
+  | "youtube_keywords"
+  | "instagram_bio"
+  | "facebook_bio"
+  | "facebook_about"
+  | "x_bio"
+  | "linkedin_headline"
+  | "linkedin_about"
+  | "short_bio";
+
+export type ProfileField = {
+  key: ProfileKey;
+  channel: "YouTube" | "Instagram" | "Facebook" | "X (Twitter)" | "LinkedIn" | "Anywhere else";
+  label: string;
+  // The most characters the platform accepts.
+  limit: number;
+  rows: number;
+  where: string;
+  note: string;
+};
+
+export const PROFILE_FIELDS: ProfileField[] = [
+  { key: "youtube_description", channel: "YouTube", label: "Channel description", limit: 1000, rows: 12, where: "YouTube Studio → Customisation → Basic info → Description.", note: "The first two lines show under your channel name, so they carry the promise. The rest is read by people deciding whether to subscribe, and by search." },
+  { key: "youtube_keywords", channel: "YouTube", label: "Channel keywords", limit: 500, rows: 3, where: "YouTube Studio → Settings → Channel → Basic info → Keywords.", note: "Words people search for, separated by commas. They tell YouTube what the channel is about." },
+  { key: "instagram_bio", channel: "Instagram", label: "Bio", limit: 150, rows: 4, where: "Instagram → your profile → Edit profile → Bio. Put your link in the Links field, not here.", note: "Three short lines read best: who it is for, what you post, what to do next." },
+  { key: "facebook_bio", channel: "Facebook", label: "Page bio (intro)", limit: 101, rows: 2, where: "Your Facebook Page → About → Bio (or “Intro” on the Page itself).", note: "One line, shown at the top of the Page." },
+  { key: "facebook_about", channel: "Facebook", label: "Page description", limit: 255, rows: 4, where: "Your Facebook Page → About → Contact and basic info → About / Description.", note: "Two or three sentences on what the Page is for." },
+  { key: "x_bio", channel: "X (Twitter)", label: "Bio", limit: 160, rows: 3, where: "X → Profile → Edit profile → Bio. Your link goes in the Website field.", note: "One or two sentences. Topics as plain words work better than a row of hashtags." },
+  { key: "linkedin_headline", channel: "LinkedIn", label: "Headline (or Page tagline)", limit: 120, rows: 2, where: "LinkedIn → your profile → the pencil beside your name → Headline. For a Page: Edit Page → Tagline.", note: "Shown beside your name on everything you post or comment on." },
+  { key: "linkedin_about", channel: "LinkedIn", label: "About", limit: 2000, rows: 12, where: "LinkedIn → your profile → About → the pencil. For a Page: Edit Page → Description.", note: "The first three lines show before “see more”. Short paragraphs; say who it helps and how." },
+  { key: "short_bio", channel: "Anywhere else", label: "One-line bio", limit: 80, rows: 2, where: "TikTok, Threads, WhatsApp Channels, a podcast directory, an email signature.", note: "The whole brand in one line, for anywhere that gives little room." },
+];
+
+export const profileField = (key: ProfileKey): ProfileField => PROFILE_FIELDS.find((f) => f.key === key) as ProfileField;
+export const isProfileKey = (value: unknown): value is ProfileKey => PROFILE_FIELDS.some((f) => f.key === value);
+
+export type ProfileTexts = Record<ProfileKey, string>;
+export const EMPTY_PROFILES: ProfileTexts = Object.fromEntries(PROFILE_FIELDS.map((f) => [f.key, ""])) as ProfileTexts;
+
+// What the texts are written from.
+export type ProfileFacts = {
+  name: string;
+  tagline: string;
+  mission: string;
+  audience: string;
+  topics: string[];
+  handle: string;
+  hashtags: string[];
+  // Other places the brand can be found: label and address.
+  links: { label: string; url: string }[];
+  contactEmail: string;
+  signOff: string;
+  copyright: string;
+  disclaimer: string;
+  // A short note such as "New videos every week".
+  cadence: string;
+};
+
+// Characters as the platforms count them (an emoji is one, not two).
+export const length = (text: string): number => [...text].length;
+
+const tidy = (text: string): string => text.replace(/\r/g, "").replace(/[ \t]+/g, " ").replace(/ *\n */g, "\n").replace(/\n{3,}/g, "\n\n").trim();
+const sentence = (text: string): string => {
+  const t = text.trim().replace(/\s+/g, " ");
+  return t && !/[.!?।]$/.test(t) ? `${t}.` : t;
+};
+const firstSentence = (text: string): string => sentence((text.trim().match(/^[^.!?।]+[.!?।]?/) ?? [""])[0]);
+
+// Shortens a text to a limit without cutting a word or leaving a dangling
+// joining word: whole lines are dropped first, then whole sentences, then words.
+export function fitTo(text: string, limit: number): string {
+  let out = tidy(text);
+  if (length(out) <= limit) return out;
+  const lines = out.split("\n");
+  while (lines.length > 1 && length(lines.join("\n").trim()) > limit) lines.pop();
+  out = lines.join("\n").trim();
+  if (length(out) <= limit) return out;
+  const sentences = out.match(/[^.!?।]+[.!?।]+(\s|$)|[^.!?।]+$/g) ?? [out];
+  while (sentences.length > 1 && length(sentences.join("").trim()) > limit) sentences.pop();
+  out = sentences.join("").trim();
+  if (length(out) <= limit) return out;
+  const words = out.split(/\s+/);
+  let kept = "";
+  for (const word of words) {
+    if (length(`${kept} ${word}`.trim()) > limit - 1) break;
+    kept = `${kept} ${word}`.trim();
+  }
+  kept = (kept || [...out].slice(0, limit - 1).join("")).replace(/[,;:–-]+$/, "").replace(/\s+(and|or|for|of|the|in|to|with|a|an|&)$/i, "");
+  return /[.!?।]$/.test(kept) ? kept : `${kept}.`;
+}
+
+const list = (items: string[], max: number): string[] => [...new Set(items.map((item) => item.trim()).filter(Boolean))].slice(0, max);
+const join = (items: string[]): string => (items.length <= 1 ? (items[0] ?? "") : `${items.slice(0, -1).join(", ")} and ${items[items.length - 1]}`);
+
+// The texts written straight from the Brand Kit, with no AI: always
+// available, always true to what the kit says, always within the limits.
+export function templateProfiles(facts: ProfileFacts): ProfileTexts {
+  const name = facts.name.trim() || "This channel";
+  const topics = list(facts.topics, 5);
+  const promise = sentence(facts.tagline) || firstSentence(facts.mission) || `${name}.`;
+  const mission = sentence(facts.mission);
+  const who = facts.audience.trim() ? sentence(`For ${facts.audience.trim().replace(/^for\s+/i, "")}`) : "";
+  const cadence = sentence(facts.cadence);
+  const handle = facts.handle.trim();
+  const links = facts.links.filter((l) => l.url.trim()).slice(0, 6);
+  const about = mission && mission !== promise ? mission : "";
+
+  const youtube = [
+    promise,
+    [about, who].filter(Boolean).join(" "),
+    topics.length > 0 ? `On this channel:\n${topics.map((t) => `• ${t}`).join("\n")}` : "",
+    [cadence, "Subscribe so you do not miss the next one."].filter(Boolean).join(" "),
+    links.length > 0 ? `Find ${name} elsewhere:\n${links.map((l) => `${l.label}: ${l.url}`).join("\n")}` : "",
+    facts.contactEmail ? `Business enquiries: ${facts.contactEmail}` : "",
+    [facts.disclaimer.trim(), facts.copyright.trim()].filter(Boolean).join("\n"),
+  ]
+    .filter(Boolean)
+    .join("\n\n");
+
+  const keywords = list([name, ...topics, ...topics.flatMap((t) => t.split(/,| and /i)), ...facts.hashtags.map((h) => h.replace(/^#/, ""))], 30)
+    .map((k) => k.toLowerCase() === name.toLowerCase() ? name : k.trim())
+    .filter((k) => k.length > 1);
+
+  const short = topics.length > 0 ? `${join(topics.slice(0, 3))}.` : "";
+  const next = handle ? `Follow ${handle} for more.` : "Follow for more.";
+
+  const linkedinAbout = [
+    promise,
+    [about, who].filter(Boolean).join(" "),
+    topics.length > 0 ? `What I share:\n${topics.map((t) => `• ${t}`).join("\n")}` : "",
+    cadence,
+    facts.contactEmail ? `To work together: ${facts.contactEmail}` : "",
+  ]
+    .filter(Boolean)
+    .join("\n\n");
+
+  const texts: ProfileTexts = {
+    youtube_description: youtube,
+    youtube_keywords: keywords.join(", "),
+    instagram_bio: [promise, short, next].filter(Boolean).join("\n"),
+    facebook_bio: promise,
+    facebook_about: [promise, about || who, short ? `Topics: ${short}` : ""].filter(Boolean).join(" "),
+    x_bio: [promise, short].filter(Boolean).join(" "),
+    linkedin_headline: [name, promise.replace(/[.!?]$/, "")].filter(Boolean).join(" | "),
+    linkedin_about: linkedinAbout,
+    short_bio: promise,
+  };
+  return fitProfiles(texts);
+}
+
+// Every text brought within its platform's limit.
+export function fitProfiles(texts: ProfileTexts): ProfileTexts {
+  const out = { ...texts };
+  for (const field of PROFILE_FIELDS) {
+    out[field.key] = field.key === "youtube_keywords" ? fitKeywords(texts[field.key] ?? "", field.limit) : fitTo(texts[field.key] ?? "", field.limit);
+  }
+  return out;
+}
+
+// Keywords are a list: whole keywords are dropped from the end, never cut.
+export function fitKeywords(text: string, limit: number): string {
+  const words = list(text.split(/[,\n]/), 60);
+  while (words.length > 0 && length(words.join(", ")) > limit) words.pop();
+  return words.join(", ");
+}
+
+// What is stored. Anything unexpected is dropped, and every text is kept
+// within its limit.
+export function parseProfiles(raw: unknown): ProfileTexts {
+  const r = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
+  const texts = { ...EMPTY_PROFILES };
+  for (const field of PROFILE_FIELDS) if (typeof r[field.key] === "string") texts[field.key] = r[field.key] as string;
+  return fitProfiles(texts);
+}
+
+export const profilesEmpty = (texts: ProfileTexts): boolean => PROFILE_FIELDS.every((f) => !texts[f.key].trim());
+
+// ------------------------------------------------------------------ a writer's draft
+// What the brand's writer is asked, when the owner wants the texts drafted
+// rather than assembled.
+export function profilePrompt(facts: ProfileFacts, brandVoice = ""): string {
+  const fields = PROFILE_FIELDS.map((f) => `- "${f.key}": ${f.channel} ${f.label.toLowerCase()}, at most ${f.limit} characters. ${f.note}`);
+  return [
+    `Write the profile texts for the social channels of ${facts.name}. They are read by people deciding whether to follow, so each must say plainly who the channel is for and what they get.`,
+    "",
+    "What is known about the brand (use only this; do not add anything):",
+    `- Name: ${facts.name}`,
+    facts.tagline ? `- Tagline: ${facts.tagline}` : "",
+    facts.mission ? `- What it is for: ${facts.mission}` : "",
+    facts.audience ? `- Who it speaks to: ${facts.audience}` : "",
+    facts.topics.length ? `- Topics: ${facts.topics.join("; ")}` : "",
+    facts.handle ? `- Handle: ${facts.handle}` : "",
+    facts.cadence ? `- How often it posts: ${facts.cadence}` : "",
+    facts.links.length ? `- Where else it is: ${facts.links.map((l) => `${l.label} ${l.url}`).join("; ")}` : "",
+    facts.contactEmail ? `- Contact: ${facts.contactEmail}` : "",
+    brandVoice ? `\n${brandVoice}` : "",
+    "",
+    "Rules:",
+    "- Never state anything that is not given above: no follower counts, awards, years of experience, employers, results or promises of income.",
+    "- Plain words, active voice, no clichés (“passionate”, “unlock”, “journey”, “game-changer”), no hashtags except where a field asks for keywords, at most one emoji in a field and none in LinkedIn or the keywords.",
+    "- Stay within each field's character limit: shorter is better than cut off.",
+    "- The YouTube description: the promise in the first two lines, then what the channel covers as a short list, then how often it posts and a request to subscribe, then the other places and the contact, each on its own line, if given.",
+    "- The YouTube keywords: 10 to 20 search phrases separated by commas, the brand name first.",
+    "- The Instagram bio: up to three short lines separated by line breaks.",
+    "",
+    "Fields:",
+    ...fields,
+    "",
+    `Reply with only a JSON object with exactly these keys: ${PROFILE_FIELDS.map((f) => `"${f.key}"`).join(", ")}. Each value is a string.`,
+  ]
+    .filter((line, index, all) => line !== "" || all[index - 1] !== "")
+    .join("\n");
+}
+
+// Reads the writer's reply. Anything that is not the object asked for is no draft.
+export function parseProfileReply(text: string): Partial<ProfileTexts> | null {
+  const start = text.indexOf("{");
+  const end = text.lastIndexOf("}");
+  if (start < 0 || end <= start) return null;
+  try {
+    const raw = JSON.parse(text.slice(start, end + 1)) as Record<string, unknown>;
+    const out: Partial<ProfileTexts> = {};
+    for (const field of PROFILE_FIELDS) {
+      const value = raw[field.key];
+      if (typeof value === "string" && value.trim()) out[field.key] = value;
+      else if (Array.isArray(value)) out[field.key] = value.map(String).join(", ");
+    }
+    return Object.keys(out).length > 0 ? out : null;
+  } catch {
+    return null;
+  }
+}
+
+// Claims a profile must not make unless the brand gave them: numbers of
+// followers or clients, awards, guarantees.
+const UNFOUNDED = /\b\d[\d,.]*\s*(k|m|million|thousand|lakh|crore)?\+?\s*(followers|subscribers|clients|students|customers|views)\b|\b(award[- ]winning|best[- ]selling|guaranteed?|#1|number one|world[- ]class)\b|\b\d+\+?\s*years?\b/i;
+
+// Makes a draft safe to use. Each field is kept only if it is present, within
+// reach of its limit and makes no claim the brand did not give; a field that
+// fails is taken from the texts assembled from the Brand Kit.
+export function settleProfiles(draft: Partial<ProfileTexts> | null, template: ProfileTexts, facts: ProfileFacts): { texts: ProfileTexts; fromWriter: number } {
+  const known = `${facts.tagline} ${facts.mission} ${facts.audience} ${facts.cadence}`;
+  const texts = { ...template };
+  let fromWriter = 0;
+  for (const field of PROFILE_FIELDS) {
+    const value = draft?.[field.key];
+    if (typeof value !== "string" || !value.trim()) continue;
+    const claim = UNFOUNDED.exec(value);
+    if (claim && !known.toLowerCase().includes(claim[0].toLowerCase())) continue;
+    // A draft far over its limit was not written for this field.
+    if (length(value) > field.limit * 1.6) continue;
+    const fitted = field.key === "youtube_keywords" ? fitKeywords(value, field.limit) : fitTo(value, field.limit);
+    if (length(fitted) < Math.min(20, field.limit / 4)) continue;
+    texts[field.key] = fitted;
+    fromWriter += 1;
+  }
+  return { texts, fromWriter };
+}

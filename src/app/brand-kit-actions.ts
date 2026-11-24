@@ -234,3 +234,44 @@ export async function keepCovers() {
     }`,
   );
 }
+
+// ------------------------------------------------------------------ profile texts
+const profilesBack = (kind: "notice" | "error", message: string): never => redirect(`/brain/kit/covers?${kind}=${encodeURIComponent(message)}#profiles`);
+
+// Saves the profile texts as the owner edited them.
+export async function saveProfiles(formData: FormData) {
+  const brand = await getActiveBrand();
+  if (brand.role !== "owner") profilesBack("error", "Only the brand owner can change the profile texts.");
+  const { adminConfigured, createAdminClient } = await import("@/lib/supabase/admin");
+  if (!adminConfigured()) profilesBack("error", "The server is missing SUPABASE_SECRET_KEY, so this cannot be saved yet.");
+  const { PROFILE_FIELDS, parseProfiles } = await import("@/lib/brand-kit/profiles");
+  const { saveProfileTexts } = await import("@/lib/brand-kit/profile-data");
+  const user = await getUser();
+  const texts = parseProfiles(Object.fromEntries(PROFILE_FIELDS.map((field) => [field.key, String(formData.get(field.key) ?? "")])));
+  await saveProfileTexts(createAdminClient(), brand.id, { texts, by: "owner" }, user.id);
+  revalidatePath("/brain/kit", "layout");
+  profilesBack("notice", "Profile texts saved.");
+}
+
+// Writes the profile texts again: assembled from the Brand Kit, or drafted by
+// the brand's writer and checked. Either way they replace the saved ones.
+export async function writeProfiles(formData: FormData) {
+  const brand = await getActiveBrand();
+  if (brand.role !== "owner") profilesBack("error", "Only the brand owner can change the profile texts.");
+  const { adminConfigured, createAdminClient } = await import("@/lib/supabase/admin");
+  if (!adminConfigured()) profilesBack("error", "The server is missing SUPABASE_SECRET_KEY, so this cannot be done yet.");
+  const { draftProfiles, profilesFromKit, saveProfileTexts } = await import("@/lib/brand-kit/profile-data");
+  const user = await getUser();
+  const supabase = await createClient();
+  const admin = createAdminClient();
+  const target = { id: brand.id, name: brand.name };
+  if (formData.get("how") === "writer") {
+    const draft = await draftProfiles(supabase, admin, target, user.id);
+    await saveProfileTexts(admin, brand.id, { texts: draft.texts, by: draft.by, model: draft.model }, user.id);
+    revalidatePath("/brain/kit", "layout");
+    profilesBack("notice", draft.by === "writer" ? `Your writer drafted the profile texts${draft.model ? ` (${draft.model})` : ""}. Read them before using them. ${draft.note}`.trim() : draft.note);
+  }
+  await saveProfileTexts(admin, brand.id, { texts: await profilesFromKit(supabase, admin, target), by: "kit" }, user.id);
+  revalidatePath("/brain/kit", "layout");
+  profilesBack("notice", "The profile texts were written again from your Brand Kit.");
+}

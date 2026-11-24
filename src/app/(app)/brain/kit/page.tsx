@@ -76,17 +76,18 @@ export default async function BrandKitPage({ searchParams }: { searchParams: Fla
       <section className="card mb-6">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div className="min-w-0">
-            <h2 className="font-semibold">Channel covers</h2>
+            <h2 className="font-semibold">Channel covers and profile texts</h2>
             <p className="hint mt-1">
-              A banner for YouTube, a cover for Facebook, headers for X and LinkedIn, a profile picture, Instagram highlight covers and
-              the logo for Google, all drawn from this kit so they match.{" "}
+              Everything a channel asks for when you set up its profile: a banner for YouTube, a cover for Facebook, headers for X and
+              LinkedIn, a profile picture, Instagram highlight covers and the logo for Google, all drawn from this kit so they match,
+              and the description, bio and keywords for each channel, written from it.{" "}
               {keptCovers
                 ? `${Object.keys(keptCovers.files).length} are kept in this kit${coversCurrent ? "" : ", but the kit has changed since: keep them again to update them"}.`
                 : "They are not kept in this kit yet."}
             </p>
           </div>
           <Link href="/brain/kit/covers" className={keptCovers && coversCurrent ? "btn-secondary" : "btn"}>
-            {keptCovers ? "Open the covers" : "Make the covers"}
+            {keptCovers ? "Open covers and texts" : "Make covers and texts"}
           </Link>
         </div>
         {coversReady && (

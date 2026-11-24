@@ -351,7 +351,7 @@ system every time it opens and groups the result into six stages.
 Each line is marked *Working*, *Needs attention*, *Not working* or *Optional,
 not set up*, and anything that needs attention says what to do.
 
-### Channel covers
+### Channel covers and profile texts
 
 - [ ] **Brand Brain → Brand Kit → Channel covers**: choose one of three
       designs, adjust the line and topics, **Save**, press **Keep these covers
@@ -367,6 +367,20 @@ library as the kit's own files and makes the YouTube banner the kit's
 "Cover / banner". A profile picture you chose yourself is never replaced. When
 the Brand Kit changes, the page says the kept set is out of date: press
 **Keep them again**.
+
+- [ ] On the same page, under **Profile texts**: read the description, bio
+      and keywords written for YouTube, Instagram, Facebook, X and LinkedIn,
+      edit what you wish, **Save**, then press **Copy** on each and paste it
+      where the page says.
+
+The texts are written from your Brand Kit (tagline, mission, audience,
+topics, handle, links), each within its platform's length. **Have my AI
+writer draft them** gives a livelier version; each text of the draft is
+checked, and one that is missing, far too long, or claims something your kit
+does not say (follower numbers, awards, years of experience) is replaced by
+the kit's own wording. The lengths used are the widely documented ones, on
+the short side; if a platform's own counter says a text is too long, shorten
+it there.
 
 ### When an AI model fails
 

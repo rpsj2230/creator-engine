@@ -185,7 +185,7 @@ const CONTENTS: [string, string][] = [
   ["footage", "Editing your own footage"],
   ["voices", "Voices"],
   ["pictures", "Pictures in videos"],
-  ["covers", "Channel covers"],
+  ["covers", "Channel covers and profile texts"],
   ["models", "When an AI model fails"],
   ["checking", "Checking the system"],
   ["stuck", "If something looks stuck"],
@@ -360,7 +360,7 @@ export default function GuidePage() {
         </p>
       </Section>
 
-      <Section id="covers" title="Channel covers">
+      <Section id="covers" title="Channel covers and profile texts">
         <p className="text-sm">
           <Link href="/brain/kit/covers" className="font-medium text-accent">
             Brand Brain → Brand Kit → Channel covers
@@ -369,6 +369,12 @@ export default function GuidePage() {
           a profile picture, Instagram highlight covers, and the small logo Google&apos;s Branding page asks for. Choose one of three designs,
           adjust the line and the topics, press “Keep these covers in my Brand Kit” so the set is stored with your logo and colours, then
           download each image and upload it where the page says.
+        </p>
+        <p className="text-sm">
+          The same page holds the <B>profile texts</B> each channel asks for: a YouTube channel description and keywords, an Instagram
+          bio, a Facebook bio and description, an X bio, a LinkedIn headline and “about”, and a one-line bio for anywhere else. They are
+          written from your Brand Kit, each within its platform&apos;s length, with a Copy button for pasting. Your AI writer can draft
+          them; a draft that claims anything your kit does not say is replaced by the kit&apos;s own wording.
         </p>
         <p className="hint">
           Each service crops its cover differently on phones, computers and televisions. The words and logo sit inside the part every
