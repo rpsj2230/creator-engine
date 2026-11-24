@@ -1,4 +1,5 @@
 import { EXEMPLARS, type Exemplar } from "./templates";
+import { MORE } from "./library-more";
 
 // A library of complete, ready-to-publish evergreen posts. When no AI model is
 // available, the system can fill a calendar slot from here instead of leaving it
@@ -154,4 +155,4 @@ const EXTRA: Exemplar[] = [
   },
 ];
 
-export const LIBRARY: Exemplar[] = [...EXEMPLARS, ...EXTRA];
+export const LIBRARY: Exemplar[] = [...EXEMPLARS, ...EXTRA, ...MORE];

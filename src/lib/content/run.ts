@@ -165,22 +165,27 @@ export async function produceForItem(contentId: string, ownerId: string): Promis
   }
 
   const status = result.outcome === "eligible" ? "ready_for_approval" : result.outcome === "revise" ? "needs_revision" : "rejected";
-  const { error } = await admin
-    .from("content_items")
-    .update({
-      status,
-      hook: result.draft.hook,
-      script: result.draft.script,
-      caption: result.draft.caption,
-      hashtags: result.draft.hashtags,
-      sources,
-      quality_score: result.score,
-      quality_blocked: result.blocking,
-      quality_summary: result.summary,
-      review_attempts: attemptOffset + result.attempts,
-      rejection_reason: status === "rejected" ? "Did not pass quality review after three attempts." : null,
-    })
-    .eq("id", contentId);
+  const values: Record<string, unknown> = {
+    status,
+    hook: result.draft.hook,
+    script: result.draft.script,
+    caption: result.draft.caption,
+    hashtags: result.draft.hashtags,
+    sources,
+    quality_score: result.score,
+    quality_blocked: result.blocking,
+    quality_summary: result.summary,
+    review_attempts: attemptOffset + result.attempts,
+    rejection_reason: status === "rejected" ? "Did not pass quality review after three attempts." : null,
+    // Recorded so the owner can always tell how a post was produced.
+    written_by: "ai",
+  };
+  let { error } = await admin.from("content_items").update(values).eq("id", contentId);
+  // The written_by column needs migration 0022; save the rest if it is not applied yet.
+  if (error && (error.code === "PGRST204" || /written_by/.test(error.message))) {
+    delete values.written_by;
+    ({ error } = await admin.from("content_items").update(values).eq("id", contentId));
+  }
   if (error) return { ok: false, message: error.message };
 
   if (status === "ready_for_approval") {

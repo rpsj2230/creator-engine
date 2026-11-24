@@ -1,0 +1,20 @@
+name: evergreen-bank
+
+# Tops up each brand's bank of evergreen posts while AI is available, so there
+# is a reserve for days when no model can be reached. Uses the same two
+# repository secrets as the other workers: APP_URL and CRON_SECRET.
+on:
+  schedule:
+    - cron: "17 5 * * 1,4" # Mondays and Thursdays
+  workflow_dispatch:
+
+jobs:
+  top-up:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Top up the evergreen bank
+        run: |
+          curl -fsS -m 290 \
+            -H "Authorization: Bearer ${{ secrets.CRON_SECRET }}" \
+            "${{ secrets.APP_URL }}/api/cron/evergreen"

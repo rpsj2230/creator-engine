@@ -1,6 +1,7 @@
 import type { Draft } from "./produce";
 import { lintDraft } from "./lint";
 import { LIBRARY } from "./library";
+import { pickBanked, type BankedPost } from "./evergreen";
 import { categoryFor, normalizeFormat, type Exemplar } from "./templates";
 
 // What the system does when no AI model is available at all: instead of leaving
@@ -12,7 +13,16 @@ import { categoryFor, normalizeFormat, type Exemplar } from "./templates";
 // still approves it; the originally planned topic returns to the ideas list.
 
 export type ResearchLink = { title: string; url: string; summary?: string | null };
-export type StandIn = { kind: "library" | "roundup"; key: string; title: string; draft: Draft; lintScore: number; note: string };
+export type StandIn = {
+  kind: "library" | "roundup";
+  key: string;
+  title: string;
+  draft: Draft;
+  lintScore: number;
+  note: string;
+  // Set when the post came from the brand's own evergreen bank.
+  bankId?: string;
+};
 
 const norm = (s: string) => s.trim().toLowerCase();
 const isHindi = (language: string) => /hindi|[ऀ-ॿ]/i.test(language);
@@ -80,9 +90,33 @@ export function standIn(opts: {
   usedTitles: string[];
   research: ResearchLink[];
   dateLabel: string;
+  // The brand's own unused evergreen posts (written and reviewed by AI earlier).
+  bank?: BankedPost[];
+  pillarId?: string | null;
 }): StandIn | null {
   const format = normalizeFormat(opts.format);
 
+  // 1. The brand's own bank first: it is in the brand's voice and already reviewed.
+  const banked = pickBanked({ bank: opts.bank ?? [], pillarId: opts.pillarId ?? null, format, language: opts.language, usedTitles: opts.usedTitles });
+  if (banked) {
+    const lint = lintDraft(
+      { hook: banked.hook, script: banked.script, caption: banked.caption, hashtags: banked.hashtags, mediaIds: [] },
+      { format, language: banked.language, hasSources: false },
+    );
+    if (!lint.blocking) {
+      return {
+        kind: "library",
+        key: `bank:${banked.id}`,
+        bankId: banked.id,
+        title: banked.title,
+        draft: lint.fixed,
+        lintScore: lint.score,
+        note: "Taken from your evergreen bank (written and reviewed by AI earlier), because no AI model was available today. Review it, or use Recreate once AI is back.",
+      };
+    }
+  }
+
+  // 2. Then the built-in library.
   const post = pickLibraryPost(opts);
   if (post) {
     const lint = lintDraft(

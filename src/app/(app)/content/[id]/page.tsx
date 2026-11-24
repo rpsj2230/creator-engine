@@ -6,7 +6,7 @@ import { approveContent, cancelPublish, deleteContent, generateContent, generate
 import { tableReady } from "@/lib/guard";
 import { Flash, type FlashParams } from "@/components/flash";
 import { canEdit, getActiveBrand } from "@/lib/brand";
-import { FORMAT_LABEL, PLATFORMS, STATUS_LABEL, STATUS_TONE } from "@/lib/content/labels";
+import { FORMAT_LABEL, PLATFORMS, STATUS_LABEL, STATUS_TONE, WRITTEN_BY_LABEL } from "@/lib/content/labels";
 import { RUBRIC, type RubricKey } from "@/lib/content/quality";
 import { createClient } from "@/lib/supabase/server";
 
@@ -57,6 +57,7 @@ export default async function ContentItemPage({ params, searchParams }: { params
       <div className="mb-4 mt-2 flex flex-wrap items-center justify-between gap-2">
         <h1 className="text-2xl font-bold">{item.title}</h1>
         <span className={`badge ${STATUS_TONE[item.status] ?? ""}`}>{STATUS_LABEL[item.status]}</span>
+        {item.written_by && WRITTEN_BY_LABEL[item.written_by] && <span className="badge">{WRITTEN_BY_LABEL[item.written_by]}</span>}
       </div>
       <Flash {...flash} />
       <p className="hint mb-4">

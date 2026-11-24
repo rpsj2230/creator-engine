@@ -8,3 +8,10 @@ export async function tableReady(supabase: SupabaseClient, table: string): Promi
   const { error } = await supabase.from(table).select("*", { head: true, count: "exact" }).limit(1);
   return !error;
 }
+
+// True once a column exists. Lets a list include a newer column only after its
+// migration has been applied, instead of the whole query failing.
+export async function columnReady(supabase: SupabaseClient, table: string, column: string): Promise<boolean> {
+  const { error } = await supabase.from(table).select(column).limit(1);
+  return !error;
+}

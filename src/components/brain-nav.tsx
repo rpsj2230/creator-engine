@@ -8,6 +8,7 @@ const TABS = [
   { href: "/brain/knowledge", label: "Personal knowledge" },
   { href: "/brain/kit", label: "Brand Kit" },
   { href: "/brain/media", label: "Media library" },
+  { href: "/brain/evergreen", label: "Evergreen bank" },
   { href: "/brain/research", label: "Research" },
   { href: "/storage", label: "Storage" },
   { href: "/brain/history", label: "Change history" },

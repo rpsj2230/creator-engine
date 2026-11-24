@@ -4,8 +4,8 @@ import { ChevronLeft, ChevronRight } from "lucide-react";
 import { approveContent, planMonthAction } from "@/app/content-actions";
 import { Flash } from "@/components/flash";
 import { canEdit, getActiveBrand } from "@/lib/brand";
-import { FORMAT_LABEL, PIPELINE, STATUS_DOT, STATUS_LABEL, STATUS_TONE } from "@/lib/content/labels";
-import { tableReady } from "@/lib/guard";
+import { FORMAT_LABEL, PIPELINE, STATUS_DOT, STATUS_LABEL, STATUS_TONE, WRITTEN_BY_SHORT } from "@/lib/content/labels";
+import { columnReady, tableReady } from "@/lib/guard";
 import { createClient } from "@/lib/supabase/server";
 import { campaignColor, type Campaign } from "@/lib/campaigns/types";
 import type { Pillar } from "@/lib/types";
@@ -23,6 +23,7 @@ type Item = {
   proposed_date: string | null;
   quality_score: number | null;
   quality_blocked: boolean;
+  written_by?: string | null;
 };
 
 const SELECT = "id, title, status, format, pillar_id, campaign_id, proposed_date, quality_score, quality_blocked";
@@ -52,9 +53,11 @@ export default async function ContentPage({
   const supabase = await createClient();
 
   const hasCampaigns = await tableReady(supabase, "campaigns");
+  // "How it was written" arrives with migration 0022; include it only once it exists.
+  const select: string = (await columnReady(supabase, "content_items", "written_by")) ? `${SELECT}, written_by` : SELECT;
   const [monthR, undatedR, pillarsR, campaignsR] = await Promise.all([
-    supabase.from("content_items").select(SELECT).eq("brand_id", brand.id).gte("proposed_date", `${month}-01`).lte("proposed_date", `${month}-${lastDay}`).order("proposed_date"),
-    supabase.from("content_items").select(SELECT).eq("brand_id", brand.id).is("proposed_date", null).order("created_at", { ascending: false }).limit(50),
+    supabase.from("content_items").select(select).eq("brand_id", brand.id).gte("proposed_date", `${month}-01`).lte("proposed_date", `${month}-${lastDay}`).order("proposed_date"),
+    supabase.from("content_items").select(select).eq("brand_id", brand.id).is("proposed_date", null).order("created_at", { ascending: false }).limit(50),
     supabase.from("content_pillars").select("*").eq("brand_id", brand.id).order("sort_order"),
     hasCampaigns
       ? supabase.from("campaigns").select("id, name, color, status, brand_id, brief, objective, pillar_id, starts_on, ends_on, target_count, created_at").eq("brand_id", brand.id).order("created_at")
@@ -68,8 +71,9 @@ export default async function ContentPage({
   const selectedCampaign = params.campaign && campaignById.has(params.campaign) ? params.campaign : null;
   const keep = (i: Item) => !selectedCampaign || i.campaign_id === selectedCampaign;
 
-  let items = (monthR.data ?? []) as Item[];
-  let undated = (undatedR.data ?? []) as Item[];
+  // The column list is built at run time, so the rows are typed here by hand.
+  let items = (monthR.data ?? []) as unknown as Item[];
+  let undated = (undatedR.data ?? []) as unknown as Item[];
   items = items.filter(keep);
   undated = undated.filter(keep);
   const pillars = (pillarsR.data ?? []) as Pillar[];
@@ -104,6 +108,7 @@ export default async function ContentPage({
         </p>
       </div>
       <span className="flex items-center gap-2">
+        {item.written_by && WRITTEN_BY_SHORT[item.written_by] && <span className="badge">{WRITTEN_BY_SHORT[item.written_by]}</span>}
         {item.quality_score !== null && <span className="badge">{item.quality_score}/100</span>}
         {item.quality_blocked && <span className="badge border-danger text-danger">Blocking issue</span>}
         <span className={`badge ${STATUS_TONE[item.status] ?? ""}`}>{STATUS_LABEL[item.status]}</span>

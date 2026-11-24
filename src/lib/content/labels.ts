@@ -44,3 +44,13 @@ export const PIPELINE: { key: string; label: string }[] = [
   { key: "approved", label: "Approved" },
   { key: "published", label: "Published" },
 ];
+
+// How a post's words were produced, shown wherever the post appears so the
+// owner can always tell AI-written posts from ones prepared without AI.
+export const WRITTEN_BY_LABEL: Record<string, string> = {
+  ai: "Written by AI",
+  library: "Evergreen post · no AI",
+  reading_list: "Reading list · no AI",
+  owner: "Written by you",
+};
+export const WRITTEN_BY_SHORT: Record<string, string> = { ai: "AI", library: "Evergreen", reading_list: "Reading list", owner: "You" };

@@ -22,6 +22,9 @@ paste the file contents → **Run**.
 - [ ] `0017_model_priority.sql`
 - [ ] `0018_agent_routes.sql`  ← per-agent model routing
 - [ ] `0019_seed_agent_routes.sql`  ← auto-fills routing for all agents (run after 0018)
+- [ ] `0020_social_publishing.sql`  ← only if you want auto-publishing (Phase 12)
+- [ ] `0021_brand_kit_music.sql`  ← optional background-music track
+- [ ] `0022_evergreen_bank.sql`  ← evergreen bank + the "Written by AI / no AI" label
 
 Notes:
 - The files live in the repo under `supabase/migrations/`. Open each, copy all of
@@ -129,8 +132,10 @@ Where: the app → **Settings** (`/settings`).
 
 ## Phase 8 — GitHub Actions (background workers) 🟥 ⏱️ 10 min
 
-Two workflows are already in the repo: **content-worker** (writes/queues posts)
-and **video-renderer** (assembles MP4s). They need two secrets.
+Workflows already in the repo: **content-worker** (writes/queues posts),
+**video-renderer** (assembles MP4s), **publisher** (auto-publishing) and
+**evergreen-bank** (tops up the evergreen reserve twice a week). They all use the
+same two secrets.
 
 Where: GitHub repo → **Settings → Secrets and variables → Actions → Secrets** tab.
 

@@ -154,6 +154,11 @@ export async function saveContent(formData: FormData) {
   }
   const { error: updateError } = await supabase.from("content_items").update(update).eq("id", id);
   if (updateError) go(path, "error", updateError.message);
+  // Words typed by a person on a post no agent or library has written are
+  // marked as the owner's. Best effort: the column arrives with migration 0022.
+  if (wordsChanged && !current.written_by && (input.script || input.caption)) {
+    await supabase.from("content_items").update({ written_by: "owner" }).eq("id", id).is("written_by", null);
+  }
 
   if (wordsChanged) {
     const { data: last } = await supabase.from("content_versions").select("version").eq("content_id", id).order("version", { ascending: false }).limit(1);
