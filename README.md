@@ -271,6 +271,36 @@ built (`src/lib/media/pictures.ts`):
   `scene_plan`: `own`, `ai` or `none`). The post and the System check say when
   a scene has no picture.
 
+## Public pages, and a Google project in Testing
+
+Three pages are readable without signing in (`src/app/(public)`): the home
+page, the privacy policy at `/policy` (`/privacy` leads there) and the terms
+at `/terms`. A signed-out visitor to `/` is shown the home page by the proxy;
+everything else still requires a session (`src/lib/public-paths.ts`). Google
+reads these pages before an app that connects to YouTube may leave "Testing".
+The policy states what the code does (a test checks that the Google
+permissions it names are exactly the ones the app asks for): change them
+together. The name, operator, contact email and Search Console code come from
+**Settings → Public pages** (`src/lib/public-site.ts`).
+
+While the Google project is in Testing, Google ends each sign-in after 7
+days and says so when it is made (`refresh_token_expires_in`). The app keeps
+that date (`src/lib/social/health.ts`), shows it on the Channels page with a
+**Connect again** button, notifies the owner the day before, and a few times a
+day asks Google for a fresh token so an ended or withdrawn sign-in is noticed
+before a post is due. Disconnecting revokes the token at Google and deletes
+it; a sign-in that stayed ended is removed after three weeks.
+
+## Model routing
+
+Each agent's box lists the owner's own order of models and, below it, every
+other switched-on model, which is tried automatically after that order
+(`src/lib/ai/route-view.ts` mirrors `extendRoute` in the router). A model
+switched on later, from any provider, therefore takes part without being
+added. A quick agent falls back to strong models when no quick one is
+available. Paid models (Claude) are marked, and are skipped while the brand's
+monthly AI budget is zero.
+
 ## Captions
 
 Video captions are a few large, bold words at a time. Each word appears when

@@ -1,6 +1,6 @@
 import { createServerClient } from "@supabase/ssr";
 import { NextResponse, type NextRequest } from "next/server";
-import { isPublicPath } from "@/lib/public-paths";
+import { isPublicPath, PUBLIC_HOME } from "@/lib/public-paths";
 
 
 // Refreshes the Supabase session cookie and sends signed-out visitors to
@@ -32,6 +32,13 @@ export async function proxy(request: NextRequest) {
   const path = request.nextUrl.pathname;
   const isPublic = isPublicPath(path);
 
+  // The app's own address shows the public home page to a signed-out visitor
+  // (it stays at "/"), and the dashboard to someone signed in.
+  if (!user && path === "/") {
+    const url = request.nextUrl.clone();
+    url.pathname = PUBLIC_HOME;
+    return NextResponse.rewrite(url);
+  }
   if (!user && !isPublic) {
     const url = request.nextUrl.clone();
     url.pathname = "/login";

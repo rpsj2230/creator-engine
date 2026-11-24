@@ -121,6 +121,9 @@ export function planRoute(
   // A weaker model is only ever used when the caller has explicitly accepted
   // lower quality; otherwise the task waits for a strong model.
   if (request.tier === "strong" && request.allowDegraded) candidates.push(...pick("fast", true));
+  // A quick task can always be done by a strong model: when every quick model
+  // is unavailable, the strong ones stand in rather than leave it undone.
+  if (request.tier === "fast") candidates.push(...pick("strong", false));
   return { candidates, skipped };
 }
 

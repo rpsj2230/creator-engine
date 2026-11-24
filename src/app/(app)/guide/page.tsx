@@ -388,7 +388,9 @@ export default function GuidePage() {
             ["A post says “Waiting for pictures”", "Nothing to do: the day's free picture allowance is used up and the video is built by itself after midnight UTC (5:30 am in India). The post has a button to build it at once without pictures."],
             ["A finished video has plain backgrounds", "The post says how many scenes have no picture. Press Re-render video; if the allowance is still used up, it waits and is built by itself."],
             ["No new posts are being written", "System check → AI models, then press Test an AI model now. In AI Gateway, press Test on each provider."],
-            ["Google says “Access blocked” when connecting YouTube", "Google Cloud → Google Auth Platform → Audience → Publish app (or add your Google account under Test users), then connect again in Channels."],
+            ["Google says “Access blocked” when connecting YouTube", "Your Google account is not on the Google project's list of test users. Google Cloud → Google Auth Platform → Audience → Test users → Add users, then connect again in Channels."],
+            ["YouTube says its sign-in has ended, or will end soon", "While your Google project is in “Testing”, Google ends the sign-in every 7 days. Channels → Connect again renews it in a few seconds; you are reminded the day before. Channels also lists what Google asks for to leave Testing."],
+            ["A model you switched on is not used by an agent", "AI Gateway → Agent team → the agent's Model routing box lists it under “Tried automatically”. A paid model is skipped while the monthly AI budget is $0: set a budget under Providers and usage."],
             ["A post did not go out at its time", "The post's own page shows the reason. An expired sign-in is fixed in Channels by connecting the account again."],
             ["You are not sure what happened overnight", "The bell lists everything that finished or failed, newest first."],
           ]}

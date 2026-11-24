@@ -3,30 +3,25 @@
 import { useState } from "react";
 import { ArrowDown, ArrowUp, X } from "lucide-react";
 import { saveAgentRoute } from "@/app/ai-actions";
+import { automaticModels, MAX_PINNED, paidNote, type RouteModel } from "@/lib/ai/route-view";
 
-export type RouteModel = {
-  id: string;
-  label: string;
-  family: string;
-  tier: "fast" | "strong";
-  provider: string;
-};
+export type { RouteModel };
 
-// Lets the owner pin an explicit, ordered list of models to one agent: the
-// default to run first, then up to nine fallbacks tried in turn when the model
-// above fails or has used up its free quota. Empty = automatic tier routing.
-export function AgentRouteEditor({ agentKey, models, initial }: { agentKey: string; models: RouteModel[]; initial: string[] }) {
+// Shows the models one agent runs, in order. The owner can put any of them in
+// an order of their own (the first is the default); every other switched-on
+// model is tried by itself after that list, so a model switched on later, from
+// any provider, takes part without being added by hand.
+export function AgentRouteEditor({ agentKey, agentTier, models, initial, budgetUsd }: { agentKey: string; agentTier: "fast" | "strong"; models: RouteModel[]; initial: string[]; budgetUsd: number }) {
   const byId = new Map(models.map((m) => [m.id, m]));
   const [chosen, setChosen] = useState<string[]>(initial.filter((id) => byId.has(id)));
-  const [pick, setPick] = useState("");
 
-  const available = models.filter((m) => !chosen.includes(m.id));
-  const atMax = chosen.length >= 10;
+  const automatic = automaticModels(models, chosen, agentTier);
+  const atMax = chosen.length >= MAX_PINNED;
+  const note = paidNote(models, budgetUsd);
 
-  function add() {
-    if (!pick || chosen.includes(pick) || atMax) return;
-    setChosen([...chosen, pick]);
-    setPick("");
+  function pin(id: string, first = false) {
+    if (chosen.includes(id) || atMax) return;
+    setChosen(first ? [id, ...chosen] : [...chosen, id]);
   }
   function remove(id: string) {
     setChosen(chosen.filter((x) => x !== id));
@@ -41,21 +36,31 @@ export function AgentRouteEditor({ agentKey, models, initial }: { agentKey: stri
 
   const iconBtn =
     "inline-flex h-7 w-7 items-center justify-center rounded-md border border-border bg-surface text-muted transition hover:bg-surface-2 disabled:pointer-events-none disabled:opacity-30";
+  const about = (m: RouteModel) => (
+    <span className="hint ml-2">
+      {m.provider} · {m.family} · {m.tier === "strong" ? "strong" : "fast"}
+      {m.paid && <span className="badge ml-2 border-warn text-warn">paid</span>}
+    </span>
+  );
 
   return (
     <form action={saveAgentRoute} className="mt-4 rounded-lg border border-border bg-bg/40 p-3">
       <input type="hidden" name="key" value={agentKey} />
       <div className="mb-1 flex items-center justify-between">
         <span className="text-sm font-semibold">Model routing</span>
-        <span className="hint">{chosen.length}/10</span>
+        <span className="hint">
+          {chosen.length} in your order · {automatic.length} automatic
+        </span>
       </div>
       <p className="hint mb-3">
-        Choose the exact models this agent runs, in order. The first (★) is the default; if it fails or its free quota is
-        used up, the next is tried, and so on. Leave empty to use automatic tier-based routing.
+        The models this agent runs, in order. The first (★) is the default; if it fails or its free quota is used up, the next is
+        tried, and so on. After your own order, every other model you have switched on is tried automatically, so a model you switch
+        on later, from any provider, joins by itself. Models that answered recently are tried before ones that have been failing.
       </p>
 
+      <p className="mb-1 text-xs font-semibold uppercase tracking-wide text-muted">Your order</p>
       {chosen.length === 0 ? (
-        <p className="hint mb-3 italic">No models pinned — this agent uses automatic routing.</p>
+        <p className="hint mb-3 italic">Nothing in an order of your own: this agent uses the automatic order below.</p>
       ) : (
         <ol className="mb-3 space-y-1.5">
           {chosen.map((id, i) => {
@@ -68,17 +73,15 @@ export function AgentRouteEditor({ agentKey, models, initial }: { agentKey: stri
                 </span>
                 <span className="min-w-0 flex-1 truncate text-sm">
                   <span className="font-medium">{m.label}</span>
-                  <span className="hint ml-2">
-                    {m.provider} · {m.family} · {m.tier === "strong" ? "strong" : "fast"}
-                  </span>
+                  {about(m)}
                 </span>
-                <button type="button" onClick={() => move(i, -1)} disabled={i === 0} className={iconBtn} aria-label="Move up">
+                <button type="button" onClick={() => move(i, -1)} disabled={i === 0} className={iconBtn} aria-label={`Move ${m.label} up`}>
                   <ArrowUp className="h-4 w-4" />
                 </button>
-                <button type="button" onClick={() => move(i, 1)} disabled={i === chosen.length - 1} className={iconBtn} aria-label="Move down">
+                <button type="button" onClick={() => move(i, 1)} disabled={i === chosen.length - 1} className={iconBtn} aria-label={`Move ${m.label} down`}>
                   <ArrowDown className="h-4 w-4" />
                 </button>
-                <button type="button" onClick={() => remove(id)} className={`${iconBtn} hover:text-danger`} aria-label="Remove">
+                <button type="button" onClick={() => remove(id)} className={`${iconBtn} hover:text-danger`} aria-label={`Take ${m.label} out of your order`}>
                   <X className="h-4 w-4" />
                 </button>
               </li>
@@ -87,26 +90,33 @@ export function AgentRouteEditor({ agentKey, models, initial }: { agentKey: stri
         </ol>
       )}
 
+      <p className="mb-1 text-xs font-semibold uppercase tracking-wide text-muted">Tried automatically{chosen.length > 0 ? ", after your order" : ""}</p>
       {models.length === 0 ? (
-        <p className="hint mb-3">No enabled models yet. Add a provider, sync its models, and enable a few first.</p>
-      ) : atMax ? (
-        <p className="hint mb-3">Maximum of 10 models reached. Remove one to add another.</p>
-      ) : available.length > 0 ? (
-        <div className="mb-3 flex flex-wrap items-center gap-2">
-          <label className="sr-only" htmlFor={`add_${agentKey}`}>Add a model</label>
-          <select id={`add_${agentKey}`} className="input h-9 max-w-xs py-1.5" value={pick} onChange={(e) => setPick(e.target.value)}>
-            <option value="">Add a model…</option>
-            {available.map((m) => (
-              <option key={m.id} value={m.id}>
-                {m.label} — {m.provider} ({m.tier === "strong" ? "strong" : "fast"})
-              </option>
-            ))}
-          </select>
-          <button type="button" onClick={add} disabled={!pick} className="btn-secondary min-h-9 px-3 disabled:opacity-40">
-            Add
-          </button>
-        </div>
-      ) : null}
+        <p className="hint mb-3">No models are switched on yet. Add a provider, load its models, and switch a few on first.</p>
+      ) : automatic.length === 0 ? (
+        <p className="hint mb-3 italic">Every switched-on model is already in your order.</p>
+      ) : (
+        <ul className="mb-3 space-y-1.5">
+          {automatic.map(({ model: m, lastResort }) => (
+            <li key={m.id} className="flex flex-wrap items-center gap-2 rounded-md border border-dashed border-border px-2.5 py-1.5">
+              <span className="min-w-0 flex-1 truncate text-sm">
+                <span className="font-medium">{m.label}</span>
+                {about(m)}
+                {lastResort === "weaker" && <span className="hint ml-2">· {chosen.length > 0 ? "last resort (a quicker, weaker model)" : "only for work that may use a weaker model"}</span>}
+                {lastResort === "stronger" && <span className="hint ml-2">· last resort (a strong model, kept for when the quick ones fail)</span>}
+              </span>
+              <button type="button" onClick={() => pin(m.id, true)} disabled={atMax} className="btn-secondary min-h-7 px-2 text-xs disabled:opacity-40">
+                Make it first
+              </button>
+              <button type="button" onClick={() => pin(m.id)} disabled={atMax} className="btn-secondary min-h-7 px-2 text-xs disabled:opacity-40">
+                Add to my order
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+      {note && <p className="hint mb-3">{note}</p>}
+      {atMax && <p className="hint mb-3">Your order holds {MAX_PINNED} models, the most it can. Take one out to add another.</p>}
 
       <button className="btn-secondary">Save routing</button>
     </form>

@@ -45,17 +45,22 @@ export default async function AgentsPage({ searchParams }: { searchParams: Flash
     model_id: string;
     family: string;
     tier: "fast" | "strong";
+    input_cost_per_mtok: number | null;
+    output_cost_per_mtok: number | null;
     ai_providers: { name: string; enabled: boolean } | { name: string; enabled: boolean }[] | null;
   };
   const { data: modelRows } = await supabase
     .from("ai_models")
-    .select("id, model_id, family, tier, ai_providers!inner(name, enabled)")
+    .select("id, model_id, family, tier, input_cost_per_mtok, output_cost_per_mtok, ai_providers!inner(name, enabled)")
     .eq("enabled", true);
+  // Paid models run only while the brand's monthly AI budget has money left.
+  const { data: budgetRow } = await supabase.from("brands").select("ai_monthly_budget_usd").eq("id", brand.id).maybeSingle();
+  const budgetUsd = Number((budgetRow as { ai_monthly_budget_usd?: number | null } | null)?.ai_monthly_budget_usd ?? 0) || 0;
   const routeModels: RouteModel[] = ((modelRows ?? []) as ModelJoin[])
     .map((r) => {
       const prov = Array.isArray(r.ai_providers) ? r.ai_providers[0] : r.ai_providers;
       return prov && prov.enabled
-        ? { id: r.id, label: r.model_id, family: r.family, tier: r.tier, provider: prov.name }
+        ? { id: r.id, label: r.model_id, family: r.family, tier: r.tier, provider: prov.name, paid: Number(r.input_cost_per_mtok) > 0 || Number(r.output_cost_per_mtok) > 0 }
         : null;
     })
     .filter((m): m is RouteModel => m !== null)
@@ -134,7 +139,7 @@ export default async function AgentsPage({ searchParams }: { searchParams: Flash
               )}
               {isOwner &&
                 (routesReady ? (
-                  <AgentRouteEditor agentKey={agent.key} models={routeModels} initial={routesByAgent[agent.key] ?? []} />
+                  <AgentRouteEditor agentKey={agent.key} agentTier={agent.tier} models={routeModels} initial={routesByAgent[agent.key] ?? []} budgetUsd={budgetUsd} />
                 ) : (
                   <p className="hint mt-4 rounded-lg border border-border bg-bg/40 p-3">
                     Per-agent model routing is available once migration <code>0018_agent_routes</code> has been applied.

@@ -8,6 +8,8 @@ import { formatInZone, parseSchedule, upcomingSlots } from "./content/posting-sc
 import { lastBeat, readHeartbeats } from "./heartbeat";
 import { azureConfigured } from "./media/azure-tts";
 import { picturesCheck } from "./media/pictures";
+import { readHealth } from "./social/health";
+import { connectionNotice } from "./social/health-core";
 import { videosWaitingForPictures } from "./media/video-queue";
 import { readVoiceReport } from "./media/voice-report";
 import { ownVoiceCheck, voiceChoiceCheck, voiceEnginesCheck } from "./media/voice-report-core";
@@ -333,15 +335,21 @@ export async function runSystemCheck(admin: SupabaseClient, brand: Brand, opts: 
       : { id: "schedule", stage: "publishing", label: "Posting schedule", state: "attention", detail: `No posting schedule is saved, so the starting times for ${schedule.timezone} are used. Next: ${next}.`, fix: "Settings → Posting schedule → confirm the days and times → Save.", href: "/settings#posting" },
   );
 
-  const { data: connections } = await admin.from("social_connections").select("platform, account_name, enabled").eq("brand_id", brand.id);
-  const connected = ((connections ?? []) as { platform: string; account_name: string | null; enabled: boolean }[]).filter((c) => c.enabled);
+  const { data: connections } = await admin.from("social_connections").select("id, platform, account_name, enabled").eq("brand_id", brand.id);
+  const connected = ((connections ?? []) as { id: string; platform: string; account_name: string | null; enabled: boolean }[]).filter((c) => c.enabled);
   const youtube = connected.find((c) => c.platform === "youtube");
+  // While the Google project is in "Testing", Google ends the sign-in after 7 days.
+  const youtubeNotice = youtube ? connectionNotice((await readHealth(admin, [youtube.id])).get(youtube.id) ?? null, now, brand.timezone) : null;
   const meta = connected.filter((c) => c.platform === "facebook" || c.platform === "instagram");
   add(
-    youtube
-      ? { id: "youtube", stage: "publishing", label: "YouTube", state: "ok", detail: `Connected${youtube.account_name ? ` to ${youtube.account_name}` : ""}. Approved, scheduled videos are uploaded at their time.`, href: "/publish" }
+    youtube && youtubeNotice?.tone === "ended"
+      ? { id: "youtube", stage: "publishing", label: "YouTube", state: "problem", detail: `${youtube.account_name ? `${youtube.account_name}: ` : ""}${youtubeNotice.text}`, fix: "Channels → Connect again. It takes a few seconds; posts that could not go out can then be retried from their pages.", href: "/publish" }
+      : youtube && youtubeNotice?.tone === "soon"
+        ? { id: "youtube", stage: "publishing", label: "YouTube", state: "attention", detail: `Connected${youtube.account_name ? ` to ${youtube.account_name}` : ""}. ${youtubeNotice.text}`, fix: "Channels → Connect again.", href: "/publish" }
+        : youtube
+          ? { id: "youtube", stage: "publishing", label: "YouTube", state: "ok", detail: `Connected${youtube.account_name ? ` to ${youtube.account_name}` : ""}. Approved, scheduled videos are uploaded at their time.${youtubeNotice?.text ? ` ${youtubeNotice.text}` : ""}`, href: "/publish" }
       : googleConfigured()
-        ? { id: "youtube", stage: "publishing", label: "YouTube", state: "attention", detail: "The Google keys are in place but no channel is connected.", fix: "Channels → Connect YouTube. If Google answers “Access blocked: … has not completed the Google verification process”, open Google Cloud → Google Auth Platform → Audience and press “Publish app” (or add your Google account under Test users), then connect again.", href: "/publish" }
+        ? { id: "youtube", stage: "publishing", label: "YouTube", state: "attention", detail: "The Google keys are in place but no channel is connected.", fix: "Channels → Connect YouTube. If Google answers “Access blocked: … has not completed the Google verification process”, add your Google account under Google Cloud → Google Auth Platform → Audience → Test users, then connect again.", href: "/publish" }
         : { id: "youtube", stage: "publishing", label: "YouTube", state: "off", detail: "Auto-publishing to YouTube is not set up. Until it is, download each post's kit from the post's page and upload it yourself.", fix: "Optional: setup checklist, Part B3.", href: "/publish" },
   );
   add(

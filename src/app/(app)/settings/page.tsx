@@ -1,6 +1,8 @@
 import type { Metadata } from "next";
 import { headers } from "next/headers";
-import { saveAppUrl, savePostingSchedule, saveVoiceChoice, updateBrandSettings } from "@/app/settings-actions";
+import { saveAppUrl, savePostingSchedule, savePublicPages, saveVoiceChoice, updateBrandSettings } from "@/app/settings-actions";
+import { publicFacts } from "@/lib/public-site";
+import { publicAppName, publicSiteGaps } from "@/lib/public-site-core";
 import { MusicPreview } from "@/components/music-preview";
 import { parseIdentity } from "@/lib/brand-kit/identity";
 import { azureConfigured } from "@/lib/media/azure-tts";
@@ -40,6 +42,12 @@ export default async function SettingsPage({ searchParams }: { searchParams: Fla
   // Audio the owner uploaded themselves (not voiceovers the system recorded).
   const { data: audioRows } = await supabase.from("media_assets").select("id, title, tags").eq("brand_id", active.id).eq("kind", "audio").order("created_at", { ascending: false }).limit(100);
   const recordings = ((audioRows ?? []) as { id: string; title: string; tags: string[] | null }[]).filter((a) => !/^voiceover-/.test(a.title));
+
+  // What the public pages show, and what Google's review still needs.
+  const facts = await publicFacts();
+  const publicSite = facts.site;
+  const publicName = publicAppName({ ...publicSite, appName: "" }, facts.brandName ?? active.name);
+  const publicGaps = publicSiteGaps(publicSite);
 
   return (
     <div className="max-w-3xl">
@@ -232,6 +240,48 @@ export default async function SettingsPage({ searchParams }: { searchParams: Fla
             ? "Videos and slide images are started the moment they are needed, and usually arrive within a few minutes."
             : "Videos and slide images are made when the worker next runs. To have them start at once, add a GitHub token as GITHUB_DISPATCH_TOKEN in Vercel (the setup checklist has the steps), then redeploy."}
         </p>
+      </section>
+
+      <section className="card mb-6" id="public">
+        <div className="mb-2 flex items-center justify-between gap-2">
+          <h2 className="text-lg font-semibold">Public pages</h2>
+          <span className={`badge ${publicGaps.length === 0 ? "border-accent text-accent" : "border-warn text-warn"}`}>{publicGaps.length === 0 ? "Complete" : "Not complete"}</span>
+        </div>
+        <p className="hint">
+          Three pages can be read without signing in: the{" "}
+          <a href="/welcome" target="_blank" rel="noreferrer" className="font-medium text-accent">home page</a>, the{" "}
+          <a href="/policy" target="_blank" rel="noreferrer" className="font-medium text-accent">privacy policy</a> and the{" "}
+          <a href="/terms" target="_blank" rel="noreferrer" className="font-medium text-accent">terms of use</a>. Google reads them before an app that
+          connects to YouTube may leave “Testing”. Nothing here is needed while your Google project stays in Testing.
+        </p>
+        <form action={savePublicPages} className="mt-3 space-y-3">
+          <fieldset disabled={active.role !== "owner"} className="space-y-3">
+            <div>
+              <label className="label" htmlFor="app_name">Name shown on the public pages</label>
+              <input className="input" id="app_name" name="app_name" maxLength={80} defaultValue={publicSite.appName} placeholder={publicName} />
+              <p className="hint mt-1">Leave empty to use “{publicName}”. Enter exactly the same name as the app name on Google&apos;s Branding page.</p>
+            </div>
+            <div>
+              <label className="label" htmlFor="operator">Who runs this app (a person or business name)</label>
+              <input className="input" id="operator" name="operator" maxLength={80} defaultValue={publicSite.operator} placeholder={active.name} />
+            </div>
+            <div>
+              <label className="label" htmlFor="contact_email">Contact email for privacy questions</label>
+              <input className="input" id="contact_email" name="contact_email" type="email" maxLength={250} defaultValue={publicSite.contactEmail} placeholder="you@example.com" />
+              <p className="hint mt-1">It is shown on the public pages, so use an address you are happy to make public.</p>
+            </div>
+            <div>
+              <label className="label" htmlFor="google_verification">Google Search Console code</label>
+              <input className="input" id="google_verification" name="google_verification" maxLength={300} defaultValue={publicSite.googleVerification} placeholder="<meta name=&quot;google-site-verification&quot; content=&quot;…&quot; />" />
+              <p className="hint mt-1">
+                Proves to Google that this address is yours. In Search Console add a property of the type “URL prefix” for this
+                app&apos;s address, choose the method “HTML tag”, and paste the line it shows here. Save, then press Verify there.
+              </p>
+            </div>
+            {active.role === "owner" && <button className="btn">Save public pages</button>}
+          </fieldset>
+        </form>
+        {publicGaps.length > 0 && <p className="hint mt-2">Still missing for Google&apos;s review: {publicGaps.join("; ")}.</p>}
       </section>
 
       <section className="card">

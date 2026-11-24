@@ -6,6 +6,9 @@ import { createClient } from "@/lib/supabase/server";
 import { googleConfigured, metaConfigured } from "@/lib/social/oauth";
 import { disconnectSocial } from "@/app/publish-actions";
 import { tableReady } from "@/lib/guard";
+import { readHealth } from "@/lib/social/health";
+import { connectionNotice, type ConnectionNotice } from "@/lib/social/health-core";
+import { adminConfigured, createAdminClient } from "@/lib/supabase/admin";
 
 export const metadata: Metadata = { title: "Channels" };
 
@@ -19,6 +22,8 @@ type Channel = {
   // What has to be done once, outside the app, before the Connect button can work.
   setup: { minutes: string; steps: string[]; variables: string[] };
   note?: string;
+  // Optional steps for taking the Google project out of "Testing".
+  leaving?: string[];
 };
 
 // Where approved posts go out. Each channel shows whether it is connected, a
@@ -32,9 +37,16 @@ export default async function ChannelsPage({ searchParams }: { searchParams: Fla
 
   const ready = await tableReady(supabase, "social_connections");
   const connected = new Map<string, string | null>();
+  // For YouTube: whether Google has set an end date for the sign-in, or ended it.
+  let youtubeNotice: ConnectionNotice = { tone: "ok", text: "" };
   if (ready) {
-    const { data } = await supabase.from("social_connections").select("platform, account_name, enabled").eq("brand_id", brand.id);
+    const { data } = await supabase.from("social_connections").select("id, platform, account_name, enabled").eq("brand_id", brand.id);
     for (const c of data ?? []) if (c.enabled) connected.set(c.platform, c.account_name);
+    const youtubeId = (data ?? []).find((c) => c.enabled && c.platform === "youtube")?.id as string | undefined;
+    if (youtubeId && adminConfigured()) {
+      const health = (await readHealth(createAdminClient(), [youtubeId])).get(youtubeId) ?? null;
+      youtubeNotice = connectionNotice(health, new Date(), brand.timezone);
+    }
   }
 
   // The address the outside services must send people back to.
@@ -56,13 +68,21 @@ export default async function ChannelsPage({ searchParams }: { searchParams: Fla
         steps: [
           "Open console.cloud.google.com, create a project, then APIs & Services → Library → enable “YouTube Data API v3”.",
           "APIs & Services → OAuth consent screen (it opens “Google Auth Platform”) → External → fill in the app name and your email.",
-          "On the same screen open Audience and press “Publish app”, so the status reads “In production”. Google's review is not needed for your own channel. (If you would rather stay in “Testing”, add the Google account that owns the channel under Audience → Test users instead; the connection then ends every 7 days and has to be made again.)",
+          "On the same screen open Audience → Test users → Add users, and add the Google account that owns the channel. The project stays in “Testing”, which needs no review by Google.",
           `Credentials → Create credentials → OAuth client ID → Web application → Authorised redirect URI: ${base}/api/social/youtube/callback`,
           "Copy the Client ID and Client secret into Vercel → project → Settings → Environment Variables, then redeploy.",
         ],
         variables: ["GOOGLE_CLIENT_ID", "GOOGLE_CLIENT_SECRET"],
       },
-      note: "If Google says “Access blocked: … has not completed the Google verification process”, the project is still in “Testing” and your Google account is not on its list of test users: in Google Cloud open Google Auth Platform → Audience and press “Publish app” (or add your account under Test users), then press Connect again. On the next screen, “Google hasn’t verified this app”, choose Advanced → Go to the app → Allow. Videos are uploaded as public; check your first upload on YouTube.",
+      note: "If Google says “Access blocked: … has not completed the Google verification process”, your Google account is not on the project's list of test users: add it under Google Auth Platform → Audience → Test users, then press Connect again. On the screen “Google hasn’t verified this app”, choose Continue. While the project is in “Testing”, Google ends the sign-in 7 days after it is made: this page shows the date, you are reminded the day before, and “Connect again” renews it in a few seconds. Videos are uploaded as public; check your first upload on YouTube.",
+      leaving: [
+        "Leaving “Testing” ends the weekly sign-in, but Google first checks the app's name, logo, home page, privacy policy and that the address is yours. The app provides the pages; these steps are yours.",
+        "Settings → Public pages: enter a contact email (it is shown in the privacy policy), and note the name shown there.",
+        "Google Search Console (search.google.com/search-console), signed in with the same Google account that owns the Cloud project → Add property → URL prefix → this app's address → method “HTML tag” → copy the line → paste it in Settings → Public pages → Save → back in Search Console press Verify.",
+        `Google Cloud → Google Auth Platform → Branding: App name exactly as on the public pages; logo: your own brand's square logo, 120 by 120 pixels (the Brand Kit has one); Application home page: ${base}; Privacy policy: ${base}/policy; Terms of service: ${base}/terms; Authorised domain: ${base.replace(/^https?:\/\//, "")}. Save.`,
+        "Wait a day after Search Console verified the address, then in Branding choose “I have fixed the issues” → Proceed. When the branding is accepted, Audience → Publish app.",
+        "If Google does not accept an address ending in vercel.app as yours, the only remedy is a web address of your own, which costs money. Staying in “Testing” with the weekly “Connect again” then remains the free way.",
+      ],
     },
     {
       key: "meta",
@@ -118,6 +138,20 @@ export default async function ChannelsPage({ searchParams }: { searchParams: Fla
                 </span>
               </div>
 
+              {isConnected && channel.key === "youtube" && youtubeNotice.text && (
+                <div className={`rounded-lg border px-3 py-2 text-sm ${youtubeNotice.tone === "ok" ? "border-border" : youtubeNotice.tone === "soon" ? "border-warn" : "border-danger text-danger"}`}>
+                  <p>{youtubeNotice.text}</p>
+                  {isOwner && (
+                    <a href="/api/social/youtube/connect" className={`${youtubeNotice.tone === "ok" ? "btn-secondary" : "btn"} mt-2 inline-flex`}>
+                      Connect again
+                    </a>
+                  )}
+                  <p className="hint mt-2">
+                    To stop these weekly sign-ins, the Google project has to leave “Testing”. Google then reviews the app&apos;s home page,
+                    privacy policy and logo; the steps are in Settings → Public pages and under “Leaving Testing” below.
+                  </p>
+                </div>
+              )}
               {isConnected && (
                 <ul className="space-y-2">
                   {accounts.map((platform) => (
@@ -162,6 +196,18 @@ export default async function ChannelsPage({ searchParams }: { searchParams: Fla
                 </details>
               )}
               {channel.note && <p className="hint">{channel.note}</p>}
+              {channel.leaving && (
+                <details>
+                  <summary className="cursor-pointer text-sm font-medium text-accent">Leaving “Testing” (optional): what Google asks for</summary>
+                  <ol className="mt-2 list-decimal space-y-1.5 pl-5 text-sm">
+                    {channel.leaving.map((step, index) => (
+                      <li key={index} className={index === 0 || index === channel.leaving!.length - 1 ? "list-none -ml-5 text-muted" : ""}>
+                        {step}
+                      </li>
+                    ))}
+                  </ol>
+                </details>
+              )}
             </li>
           );
         })}

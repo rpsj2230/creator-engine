@@ -3,7 +3,10 @@ import { redirect } from "next/navigation";
 import type { NextRequest } from "next/server";
 import { getActiveBrand, getUser } from "@/lib/brand";
 import { createClient } from "@/lib/supabase/server";
+import { recordConnected } from "@/lib/social/health";
+import { formatWhen } from "@/lib/social/health-core";
 import { exchangeCode, type OAuthKind } from "@/lib/social/oauth";
+import { adminConfigured, createAdminClient } from "@/lib/supabase/admin";
 
 // Completes OAuth: exchanges the code, then stores one (YouTube) or two (Meta:
 // Facebook + Instagram) connections with their tokens in Vault.
@@ -42,6 +45,7 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
 
   const supabase = await createClient();
   const user = await getUser();
+  let ends = "";
   for (const seed of seeds!) {
     const { data: existing } = await supabase
       .from("social_connections")
@@ -64,8 +68,19 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
     }
     const { error: secretError } = await supabase.rpc("set_social_secret", { p_conn: connId, p_secret: JSON.stringify(seed.tokens) });
     if (secretError) fail(secretError.message);
+    // When the sign-in was made, and when Google says it will end (it does for
+    // a Google project in "Testing"), so the owner can be told beforehand.
+    if (seed.platform === "youtube" && adminConfigured()) {
+      try {
+        await recordConnected(createAdminClient(), connId, brand.id, seed.tokens.refreshExpiresAt ?? null);
+      } catch {
+        // Only a note for reminders; the connection itself is saved.
+      }
+      if (seed.tokens.refreshExpiresAt) ends = formatWhen(seed.tokens.refreshExpiresAt, brand.timezone);
+    }
   }
 
   const names = seeds!.map((s) => s.platform).join(" + ");
-  redirect(`/publish?notice=${encodeURIComponent(`Connected ${names}.`)}`);
+  const note = ends ? ` Your Google project is in “Testing”, so Google will end this sign-in on ${ends}. You will be reminded the day before; “Connect again” on this page starts a fresh 7 days.` : "";
+  redirect(`/publish?notice=${encodeURIComponent(`Connected ${names}.${note}`)}`);
 }

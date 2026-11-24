@@ -5,7 +5,16 @@
 // evergreen). Every route under them checks the CRON_SECRET itself, so letting
 // them past the guard does not make them open. Leaving one out sends the
 // worker to the login page instead, and its job silently never runs.
-export const PUBLIC_PATHS = ["/login", "/auth", "/api/cron", "/api/render", "/api/health"];
+//
+// "/welcome", "/policy", "/privacy" and "/terms" are the pages anyone may read:
+// what the app is, its privacy policy and its terms. Google's review of an app
+// that connects to YouTube requires them to be public. "/api/public" serves
+// the brand's logo for those pages and nothing else.
+export const PUBLIC_PATHS = ["/login", "/auth", "/api/cron", "/api/render", "/api/health", "/welcome", "/policy", "/privacy", "/terms", "/api/public"];
+
+// The address a signed-out visitor to the app's root is shown: the public
+// home page, in place of the dashboard.
+export const PUBLIC_HOME = "/welcome";
 
 export function isPublicPath(path: string): boolean {
   return PUBLIC_PATHS.some((p) => path === p || path.startsWith(`${p}/`));

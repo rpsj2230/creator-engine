@@ -1,5 +1,6 @@
 "use server";
 
+import { MAX_PINNED } from "@/lib/ai/route-view";
 import { redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
@@ -238,8 +239,9 @@ export async function saveAgentOverride(formData: FormData) {
   done(path, `${base.name} updated for ${brand.name}.`);
 }
 
-// Pins an explicit, ordered list of models to one agent: the default plus up
-// to nine fallbacks, drawn from any provider. Replaces the agent's whole route.
+// Saves the owner's own order of models for one agent: the default first, then
+// fallbacks, drawn from any provider. It replaces the agent's whole order.
+// Every other switched-on model is still tried after it, automatically.
 export async function saveAgentRoute(formData: FormData) {
   const path = "/ai/agents";
   const brand = await getActiveBrand();
@@ -247,7 +249,7 @@ export async function saveAgentRoute(formData: FormData) {
   const agentKey = String(formData.get("key") ?? "").trim();
   if (!agentKey) fail(path, "Missing agent.");
   // getAll preserves the order of the hidden inputs, which is the chosen order.
-  const ids = [...new Set(formData.getAll("model_ids").map((v) => String(v)).filter(Boolean))].slice(0, 10);
+  const ids = [...new Set(formData.getAll("model_ids").map((v) => String(v)).filter(Boolean))].slice(0, MAX_PINNED);
   const supabase = await createClient();
 
   // Keep only models the owner actually has (RLS already limits visibility),

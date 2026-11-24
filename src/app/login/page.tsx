@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import Link from "next/link";
 import { signIn, signUp } from "@/app/actions";
 import { Flash, type FlashParams } from "@/components/flash";
 import { signUpOpen } from "@/lib/first-run";
@@ -38,6 +39,19 @@ export default async function LoginPage({ searchParams }: { searchParams: FlashP
           {firstRun && <button className="btn-secondary" formAction={signUp}>Create owner account</button>}
         </div>
       </form>
+      <p className="hint mt-4">
+        <Link href="/welcome" className="text-accent">
+          About this app
+        </Link>
+        {" · "}
+        <Link href="/policy" className="text-accent">
+          Privacy policy
+        </Link>
+        {" · "}
+        <Link href="/terms" className="text-accent">
+          Terms of use
+        </Link>
+      </p>
     </main>
   );
 }

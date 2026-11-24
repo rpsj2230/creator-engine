@@ -3,6 +3,8 @@ import { createAdminClient } from "@/lib/supabase/admin";
 import { fetchAssetBytes, signedAssetUrl } from "@/lib/storage/fetch";
 import { srtFromScenes } from "@/lib/media/srt";
 import { parseTokens, socialCaption, youtubeSnippet, type SocialPlatform } from "./core";
+import { markEnded } from "./health";
+import { RECONNECT_MESSAGE } from "./health-core";
 import { refreshIfNeeded } from "./oauth";
 import { uploadYouTubeCaption, uploadYouTubeVideo } from "./youtube";
 import { publishFacebookPhotos, publishFacebookVideo, publishInstagramImages, publishInstagramReel } from "./meta";
@@ -47,7 +49,15 @@ async function publishOne(admin: Admin, job: JobRow): Promise<string> {
   let tokens = parseTokens((secret as string) ?? null);
   if (!tokens) throw new Error(`The ${job.platform} connection needs to be reconnected.`);
   // Refresh (YouTube) and persist if it changed.
-  const refreshed = await refreshIfNeeded(job.platform, tokens);
+  let refreshed;
+  try {
+    refreshed = await refreshIfNeeded(job.platform, tokens);
+  } catch (error) {
+    // Google no longer accepts the sign-in: note it, so the owner is told once
+    // and the Channels page and the System check say so.
+    if (error instanceof Error && error.message === RECONNECT_MESSAGE) await markEnded(admin, { id: conn.id as string, brand_id: job.brand_id });
+    throw error;
+  }
   if (refreshed.accessToken !== tokens.accessToken) {
     await admin.rpc("set_social_secret", { p_conn: conn.id, p_secret: JSON.stringify(refreshed) });
     tokens = refreshed;

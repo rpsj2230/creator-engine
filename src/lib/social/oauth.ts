@@ -1,3 +1,4 @@
+import { expiryFromGrant, isReconnectError, RECONNECT_MESSAGE } from "./health-core";
 import "server-only";
 import { tokenExpired, type SocialPlatform, type SocialTokens } from "./core";
 
@@ -85,6 +86,8 @@ export async function exchangeCode(kind: OAuthKind, code: string, redirectUri: s
       accessToken: String(d.access_token),
       refreshToken: d.refresh_token ? String(d.refresh_token) : undefined,
       expiresAt: Math.floor(Date.now() / 1000) + Number(d.expires_in ?? 3600),
+      // Present when the Google project is in "Testing": the sign-in ends then.
+      refreshExpiresAt: expiryFromGrant(d.refresh_token_expires_in, new Date()),
     };
     let accountName: string | null = null;
     let externalId: string | null = null;
@@ -150,23 +153,48 @@ export async function exchangeCode(kind: OAuthKind, code: string, redirectUri: s
 
 // Refreshes a YouTube access token when it is near expiry. Meta long-lived
 // tokens are not refreshed here; the owner reconnects when they lapse.
-export async function refreshIfNeeded(platform: SocialPlatform, tokens: SocialTokens): Promise<SocialTokens> {
-  if (platform !== "youtube" || !tokens.refreshToken || !tokenExpired(tokens)) return tokens;
-  const d = await j(
+// `force` asks Google even when the access token still has time left, which
+// is how a sign-in that was ended or withdrawn is noticed early. A refusal
+// that means "sign in again" is reported in words the owner can act on.
+export async function refreshIfNeeded(platform: SocialPlatform, tokens: SocialTokens, force = false): Promise<SocialTokens> {
+  if (platform !== "youtube" || !tokens.refreshToken || (!force && !tokenExpired(tokens))) return tokens;
+  let d: Record<string, unknown>;
+  try {
+    d = await refreshGrant(tokens.refreshToken);
+  } catch (error) {
+    if (isReconnectError(error instanceof Error ? error.message : "")) throw new Error(RECONNECT_MESSAGE);
+    throw error;
+  }
+  return {
+    accessToken: String(d.access_token),
+    refreshToken: tokens.refreshToken,
+    expiresAt: Math.floor(Date.now() / 1000) + Number(d.expires_in ?? 3600),
+    refreshExpiresAt: tokens.refreshExpiresAt ?? null,
+  };
+}
+
+// Tells Google the app no longer wants its access: called when the owner
+// disconnects, so the tokens stop working at Google too. Best effort.
+export async function revokeGoogleToken(token: string): Promise<boolean> {
+  try {
+    const res = await fetch("https://oauth2.googleapis.com/revoke", { method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded" }, body: new URLSearchParams({ token }), signal: AbortSignal.timeout(8000) });
+    return res.ok;
+  } catch {
+    return false;
+  }
+}
+
+async function refreshGrant(refreshToken: string): Promise<Record<string, unknown>> {
+  return j(
     await fetch("https://oauth2.googleapis.com/token", {
       method: "POST",
       headers: { "Content-Type": "application/x-www-form-urlencoded" },
       body: new URLSearchParams({
         client_id: process.env.GOOGLE_CLIENT_ID ?? "",
         client_secret: process.env.GOOGLE_CLIENT_SECRET ?? "",
-        refresh_token: tokens.refreshToken,
+        refresh_token: refreshToken,
         grant_type: "refresh_token",
       }),
     }),
   );
-  return {
-    accessToken: String(d.access_token),
-    refreshToken: tokens.refreshToken,
-    expiresAt: Math.floor(Date.now() / 1000) + Number(d.expires_in ?? 3600),
-  };
 }

@@ -1,0 +1,42 @@
+import "server-only";
+import type { SupabaseClient } from "@supabase/supabase-js";
+import { adminConfigured, createAdminClient } from "@/lib/supabase/admin";
+import { EMPTY_PUBLIC_SITE, parsePublicSite, publicAppName, operatorName, type PublicSite } from "./public-site-core";
+
+// The values for the public pages are kept as one row of the audit log and
+// replaced when the owner saves them in Settings.
+const ACTION = "system.public_site";
+
+export async function readPublicSite(admin: SupabaseClient): Promise<PublicSite> {
+  const { data } = await admin.from("audit_logs").select("details").eq("action", ACTION).order("id", { ascending: true }).limit(1);
+  return parsePublicSite((data?.[0] as { details?: unknown } | undefined)?.details);
+}
+
+export async function savePublicSite(admin: SupabaseClient, site: PublicSite, userId: string | null): Promise<void> {
+  const { data } = await admin.from("audit_logs").select("id").eq("action", ACTION).order("id", { ascending: true }).limit(1);
+  const row = data?.[0] as { id: number } | undefined;
+  if (row) await admin.from("audit_logs").update({ details: site, actor_id: userId }).eq("id", row.id);
+  else await admin.from("audit_logs").insert({ actor_id: userId, actor_type: userId ? "user" : "system", action: ACTION, entity_type: "app", details: site });
+}
+
+export type PublicFacts = { site: PublicSite; appName: string; operator: string; brandName: string | null; hasLogo: boolean };
+
+// Everything a public page needs. It never throws: with no database the pages
+// still render, with the product's own name.
+export async function publicFacts(): Promise<PublicFacts> {
+  const empty: PublicFacts = { site: EMPTY_PUBLIC_SITE, appName: publicAppName(EMPTY_PUBLIC_SITE, null), operator: operatorName(EMPTY_PUBLIC_SITE, null), brandName: null, hasLogo: false };
+  if (!adminConfigured()) return empty;
+  try {
+    const admin = createAdminClient();
+    const [site, { data: brands }] = await Promise.all([readPublicSite(admin), admin.from("brands").select("id, name").order("created_at").limit(1)]);
+    const brand = brands?.[0] as { id: string; name: string } | undefined;
+    let hasLogo = false;
+    if (brand) {
+      const { data: kit } = await admin.from("brand_kits").select("logo_asset_id").eq("brand_id", brand.id).maybeSingle();
+      hasLogo = Boolean((kit as { logo_asset_id?: string | null } | null)?.logo_asset_id);
+    }
+    return { site, appName: publicAppName(site, brand?.name), operator: operatorName(site, brand?.name), brandName: brand?.name ?? null, hasLogo };
+  } catch {
+    return empty;
+  }
+}

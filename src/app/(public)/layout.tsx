@@ -1,0 +1,41 @@
+import Link from "next/link";
+import { publicFacts } from "@/lib/public-site";
+
+// Pages anyone can read without signing in: what the app is, its privacy
+// policy and its terms. Google's review of an app that connects to YouTube
+// needs all three to be public.
+export default async function PublicLayout({ children }: { children: React.ReactNode }) {
+  const { appName, operator } = await publicFacts();
+  return (
+    <div className="mx-auto flex min-h-screen max-w-3xl flex-col px-4 py-6">
+      <header className="mb-8 flex flex-wrap items-center justify-between gap-3">
+        <Link href="/" className="flex items-center gap-3">
+          {/* The brand's own logo; a plain image, since it comes from the app's own address. */}
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img src="/api/public/logo" alt="" width={40} height={40} className="h-10 w-10 rounded-lg object-contain" />
+          <span className="text-lg font-semibold">{appName}</span>
+        </Link>
+        <Link href="/login" className="btn-secondary">
+          Sign in
+        </Link>
+      </header>
+      <main className="flex-1">{children}</main>
+      <footer className="mt-10 border-t border-border pt-4 text-sm text-muted">
+        <nav aria-label="Legal" className="flex flex-wrap gap-x-4 gap-y-1">
+          <Link href="/" className="text-accent">
+            About
+          </Link>
+          <Link href="/policy" className="text-accent">
+            Privacy policy
+          </Link>
+          <Link href="/terms" className="text-accent">
+            Terms of use
+          </Link>
+        </nav>
+        <p className="mt-2">
+          {appName} is run by {operator}.
+        </p>
+      </footer>
+    </div>
+  );
+}

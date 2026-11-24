@@ -132,3 +132,30 @@ export async function saveVoiceChoice(formData: FormData) {
   const label = (key: string) => BUILT_IN_VOICES.find((v) => v.key === key)?.label ?? key;
   go("notice", `Voice saved: ${label(english)} for English, ${label(hindi)} for Hindi. Every voiceover recorded from now on uses it. To hear it on an existing post, open the post and press Regenerate voiceover.`);
 }
+
+// Saves what the public pages show (the app's name, who runs it, a contact
+// address) and the code that proves to Google the address is the owner's.
+// Google's review of an app that connects to YouTube reads those pages.
+export async function savePublicPages(formData: FormData) {
+  const user = await getUser();
+  const brands = await getBrands();
+  if (!brands.some((b) => b.role === "owner")) go("error", "Only a brand owner can change the public pages.");
+  const { adminConfigured, createAdminClient } = await import("@/lib/supabase/admin");
+  if (!adminConfigured()) go("error", "The server is missing SUPABASE_SECRET_KEY, so this cannot be saved yet.");
+  const { cleanEmail, cleanName, cleanVerification } = await import("@/lib/public-site-core");
+  const { savePublicSite } = await import("@/lib/public-site");
+
+  const emailTyped = String(formData.get("contact_email") ?? "").trim();
+  const codeTyped = String(formData.get("google_verification") ?? "").trim();
+  const contactEmail = cleanEmail(emailTyped);
+  const googleVerification = cleanVerification(codeTyped);
+  if (emailTyped && !contactEmail) go("error", "That contact email does not look like an email address.");
+  if (codeTyped && !googleVerification) go("error", "That does not look like the code from Google Search Console. Paste either the whole line that starts with <meta name=\"google-site-verification\" or only the code inside content=\"…\".");
+
+  await savePublicSite(createAdminClient(), { appName: cleanName(formData.get("app_name")), operator: cleanName(formData.get("operator")), contactEmail, googleVerification }, user.id);
+  revalidatePath("/", "layout");
+  go(
+    "notice",
+    `Saved. The public pages now show it${googleVerification ? ", and the home page carries the Google code: go back to Search Console and press Verify" : ""}. ${contactEmail ? "" : "Add a contact email before asking Google to review the app: the privacy policy must say where questions go."}`.trim(),
+  );
+}

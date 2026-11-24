@@ -48,6 +48,9 @@ export type SocialTokens = {
   accessToken: string;
   refreshToken?: string;
   expiresAt?: number; // epoch seconds
+  // When Google will end the whole sign-in (ISO time). It sets one for a
+  // project that is still in "Testing": 7 days after the sign-in.
+  refreshExpiresAt?: string | null;
 };
 
 export function parseTokens(json: string | null): SocialTokens | null {

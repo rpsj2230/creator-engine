@@ -32,7 +32,8 @@ what is written here.
 | AI images (Cloudflare) | Done; used in the test video. When the free daily allowance runs out, videos now wait for it instead of being built plain (B2) |
 | A Hindi video | Done; a silent sample was narrated in Hindi on the live system, with the feminine wording for your female voice |
 | AI writing | Works on one model; **add a second free provider** (Step 1 below) |
-| YouTube | Keys in place; Google blocked the sign-in: **publish the Google project, then connect** (Step 3 below) |
+| YouTube | Keys in place, and you are a test user: **connect the channel** (Step 3 below). In Testing the sign-in is renewed weekly; the app reminds you |
+| Public home page, privacy policy, terms | Done; needed only if you take the Google project out of Testing (B3) |
 | Facebook and Instagram, Azure voice, extra storage | Optional (Part B) |
 
 ---
@@ -71,25 +72,23 @@ The start-to-end test made real posts that wait for your approval:
 
 Approve, edit or delete them. Nothing is published by the test.
 
-### Step 3 — Connect your YouTube channel (5 min)
+### Step 3 — Connect your YouTube channel (2 min)
 
-Google blocked the sign-in with "Access blocked: … has not completed the
-Google verification process". The keys are right; the Google project is still
-in *Testing* and your Google account is not on its list of test users.
+You have added yourself as a test user, which is all Google needs while the
+project stays in *Testing*.
 
-- [ ] https://console.cloud.google.com → choose the project the keys came
-      from → menu → **APIs & Services → OAuth consent screen** (it opens
-      *Google Auth Platform*) → **Audience**.
-- [ ] Press **Publish app** and confirm, so the status reads *In production*.
-      Google's review is not needed for your own channel. (The other way: stay
-      in *Testing* and add your Gmail address under **Test users → Add
-      users**. That works at once, but Google then ends the connection every
-      7 days.)
 - [ ] In the app: **Channels** → **Connect YouTube** → sign in with the Google
-      account that owns the channel. On the screen *Google hasn't verified
-      this app* choose **Advanced → Go to creator-engine-beta.vercel.app
-      (unsafe) → Allow**. That warning is expected for a project of your own.
+      account that owns the channel. On the screen *Google hasn't verified this
+      app* choose **Continue**.
 - [ ] **System check** → the YouTube line turns to *Working*.
+
+What to expect in *Testing*: Google ends the sign-in 7 days after it is made.
+The Channels page shows the exact date, you get a notification the day before,
+and **Connect again** there renews it in a few seconds. If it lapses, nothing
+is lost: posts wait, and can be retried after you connect again.
+
+To end the weekly sign-in the project has to leave *Testing*, which is
+optional and described in B3.
 
 ---
 
@@ -143,30 +142,56 @@ whether the latest video has a picture on every scene.
       Library** → enable **YouTube Data API v3**.
 - [ ] **APIs & Services → OAuth consent screen** (it opens *Google Auth
       Platform*) → *External* → fill in the app name and your email.
-- [ ] **Google Auth Platform → Audience → Publish app**, so the status reads
-      *In production*. Google's review is not needed for your own channel.
+- [ ] **Google Auth Platform → Audience → Test users → Add users** → the Gmail
+      address that owns the channel. The project stays in *Testing*, which
+      needs no review by Google.
 - [ ] **Credentials → Create credentials → OAuth client ID** → *Web
       application* → **Authorised redirect URI:**
       `https://creator-engine-beta.vercel.app/api/social/youtube/callback` → Create.
 - [ ] **Where it goes:** Vercel → add `GOOGLE_CLIENT_ID` and
       `GOOGLE_CLIENT_SECRET` → **Redeploy**.
-- [ ] The app → **Channels** → **Connect YouTube** → sign in with the Google
-      account that owns the channel. On the screen *Google hasn't verified this
-      app* choose **Advanced → Go to creator-engine-beta.vercel.app (unsafe) →
-      Allow**. The warning appears because the project is yours and has not
-      been through Google's review; it is expected.
+- [ ] The app → **Channels** → **Connect YouTube**.
 
-**If Google says "Access blocked: … has not completed the Google verification
-process" (Error 403: access_denied):** the project is still in *Testing* and
-the Google account you signed in with is not on its list of test users. Fix it
-in Google Cloud → **Google Auth Platform → Audience**, one of two ways:
+**"Access blocked: … has not completed the Google verification process"**
+means the Google account you signed in with is not on the list of test users:
+add it (third step above) and connect again.
 
-| Way | What to press | Effect |
-| --- | --- | --- |
-| Recommended | **Publish app** → confirm | Any Google account can connect after the "unverified app" warning. The connection does not expire |
-| Quicker to undo | **Test users → Add users** → the Gmail address that owns the channel → Save | Works at once, but Google ends a test user's connection after 7 days, so YouTube would have to be connected again every week |
+**Leaving Testing (optional).** In *Testing* Google ends the sign-in every 7
+days. To end that, the project must be *In production*, and before Google
+allows it, it checks four things. The app now provides the first two; the
+other two are yours:
 
-Then go back to **Channels → Connect YouTube**.
+| Google's check | Where it stands |
+| --- | --- |
+| A home page anyone can read, that says what the app does | Done: the app's address shows it to a signed-out visitor |
+| A privacy policy on the same address, with enough detail | Done: `/policy` (and terms at `/terms`). Add your contact email in **Settings → Public pages** |
+| Proof that the address is yours | Yours: Google Search Console, below |
+| A logo that is your brand's own | Yours: upload your brand's square logo on Google's Branding page |
+
+- [ ] **Settings → Public pages**: enter a contact email (it is shown in the
+      privacy policy) and note the name shown there.
+- [ ] https://search.google.com/search-console, signed in with the **same
+      Google account that owns the Cloud project** → **Add property** → *URL
+      prefix* → `https://creator-engine-beta.vercel.app` → method **HTML tag** →
+      copy the line it shows → paste it in **Settings → Public pages → Google
+      Search Console code** → **Save** → back in Search Console press
+      **Verify**.
+- [ ] Google Cloud → **Google Auth Platform → Branding**: *App name* exactly
+      as on the public pages; *logo*: your brand's own square logo, 120 by 120
+      pixels (Brand Brain → Brand Kit has it); *Application home page*
+      `https://creator-engine-beta.vercel.app`; *Privacy policy*
+      `https://creator-engine-beta.vercel.app/policy`; *Terms of service*
+      `https://creator-engine-beta.vercel.app/terms`; *Authorised domain*
+      `creator-engine-beta.vercel.app`. Save.
+- [ ] Wait a day after Search Console verified the address. Then on the
+      Branding page choose **I have fixed the issues → Proceed**. When the
+      branding is accepted: **Audience → Publish app**.
+
+One uncertainty: Google's pages do not say whether an address ending in
+`vercel.app` is accepted as yours. If it is refused, the only remedy is a web
+address of your own, which costs money; staying in *Testing* with the weekly
+**Connect again** remains the free way, and the app is built to make that
+painless.
 
 Videos are uploaded as public. Google's documentation currently says uploads
 from a project it has not reviewed are not held as private; look at your first
