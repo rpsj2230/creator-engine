@@ -685,3 +685,54 @@ export async function bulkPostsAction(formData: FormData) {
   }
   go(back, "error", "Choose Reject or Delete.");
 }
+
+// The owner's answers to a post's questions about their own experience. Each
+// answer is saved to Personal knowledge (verified: the owner said it), so
+// every later post can use it too, and the post is rewritten with them.
+export async function answerOwnerQuestions(formData: FormData) {
+  const id = String(formData.get("id"));
+  const path = `/content/${id}`;
+  const brand = await getActiveBrand();
+  if (brand.role !== "owner") go(path, "error", "Only the brand owner can answer for their own experience.");
+  const user = await getUser();
+  const supabase = await createClient();
+  const { data: post } = await supabase.from("content_items").select("id, status, pillar_id").eq("id", id).eq("brand_id", brand.id).maybeSingle();
+  if (!post) go(path, "error", "Content not found.");
+  if (post.status === "published") go(path, "error", "This post is already published.");
+  const { readOwnerQuestions, saveOwnerQuestions } = await import("@/lib/content/owner-questions");
+  const { answersNote, knowledgeTitle, OWNER_ANSWER_TAG } = await import("@/lib/content/owner-questions-core");
+  const asked = await readOwnerQuestions(supabase, brand.id, id);
+  if (!asked || asked.answered) go(path, "error", "There are no open questions for this post.");
+
+  const pairs: { question: string; answer: string }[] = [];
+  const unanswered: string[] = [];
+  asked.questions.forEach((question, index) => {
+    const answer = String(formData.get(`answer_${index}`) ?? "").trim().slice(0, 2000);
+    if (answer) pairs.push({ question, answer });
+    else unanswered.push(question);
+  });
+  if (pairs.length === 0) go(path, "error", "Answer at least one question (a sentence or two is enough).");
+
+  // Saved as your own, verified experience, for this post and every later one.
+  const { error: saveError } = await supabase.from("personal_knowledge").insert(
+    pairs.map((p) => ({
+      brand_id: brand.id,
+      kind: "experience",
+      title: knowledgeTitle(p.question),
+      body: p.answer,
+      tags: [OWNER_ANSWER_TAG],
+      pillar_id: post.pillar_id ?? null,
+      provenance: "owner_confirmed",
+      verified: true,
+      created_by: user.id,
+    })),
+  );
+  if (saveError) go(path, "error", saveError.message);
+  await saveOwnerQuestions(supabase, { id, brand_id: brand.id }, { ...asked, answered: true }, { type: "user", id: user.id });
+
+  // Rewritten with the answers (and re-voiced when it passes review).
+  await supabase.from("content_items").update({ revision_note: answersNote(pairs, unanswered), render_status: "none" }).eq("id", id).eq("brand_id", brand.id);
+  await enqueue(supabase, brand.id, [id]);
+  revalidatePath("/", "layout");
+  go(path, "notice", `Thanks. ${pairs.length} answer${pairs.length === 1 ? " is" : "s are"} saved to your Personal knowledge for future posts too, and this post is being rewritten with ${pairs.length === 1 ? "it" : "them"}. You are notified when it is ready.`);
+}

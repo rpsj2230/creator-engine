@@ -3,6 +3,7 @@ import Link from "next/link";
 import { ChevronLeft, ChevronRight, Download } from "lucide-react";
 import { approveContent, bulkPostsAction, planMonthAction } from "@/app/content-actions";
 import { BulkPostBar } from "@/components/bulk-post-bar";
+import { postsAwaitingAnswers } from "@/lib/content/owner-questions";
 import { Flash } from "@/components/flash";
 import { canEdit, getActiveBrand } from "@/lib/brand";
 import { FORMAT_LABEL, PIPELINE, STATUS_DOT, STATUS_LABEL, STATUS_TONE, WRITTEN_BY_SHORT } from "@/lib/content/labels";
@@ -112,6 +113,8 @@ export default async function ContentPage({
   });
   undated = undated.filter((item) => !wentOutOn(item.id));
   items = [...items, ...datedByPublishing.filter((item) => item.proposed_date.startsWith(`${month}-`))].sort((a, b) => (a.proposed_date ?? "").localeCompare(b.proposed_date ?? ""));
+  // Posts waiting for the owner's answers about their own experience.
+  const awaitingAnswers = await postsAwaitingAnswers(supabase, brand.id, [...items, ...undated].filter((i) => i.status !== "approved" && i.status !== "published").map((i) => i.id));
   const channelBadge = (id: string) => {
     const jobs = channelsOf.get(id);
     if (!jobs) return null;
@@ -161,7 +164,8 @@ export default async function ContentPage({
       <span className="flex items-center gap-2">
         {item.written_by && WRITTEN_BY_SHORT[item.written_by] && <span className="badge">{WRITTEN_BY_SHORT[item.written_by]}</span>}
         {item.quality_score !== null && <span className="badge">{item.quality_score}/100</span>}
-        {item.quality_blocked && <span className="badge border-danger text-danger">Blocking issue</span>}
+        {item.quality_blocked && !awaitingAnswers.has(item.id) && <span className="badge border-danger text-danger">Blocking issue</span>}
+        {awaitingAnswers.has(item.id) && <Link href={`/content/${item.id}`} className="badge border-warn text-warn">Needs your answers</Link>}
         {channelBadge(item.id)}
         <span className={`badge ${STATUS_TONE[item.status] ?? ""}`}>{STATUS_LABEL[item.status]}</span>
       </span>

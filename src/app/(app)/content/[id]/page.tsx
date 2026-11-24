@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { Download } from "lucide-react";
-import { approveContent, buildWithoutPictures, cancelPublish, deleteContent, generateContent, generateVoiceoverAction, markPublished, recreateWithFeedback, rejectContent, renderSlidesAction, renderVideoAction, reopenContent, saveContent, schedulePublish, setPostMusic, fillFromLibraryAction } from "@/app/content-actions";
+import { answerOwnerQuestions, approveContent, buildWithoutPictures, cancelPublish, deleteContent, generateContent, generateVoiceoverAction, markPublished, recreateWithFeedback, rejectContent, renderSlidesAction, renderVideoAction, reopenContent, saveContent, schedulePublish, setPostMusic, fillFromLibraryAction } from "@/app/content-actions";
 import { hasSlides } from "@/lib/media/slides-queue";
 import { coverOf } from "@/lib/media/system-media";
 import { MUSIC_AUTO, MUSIC_NONE, MUSIC_TRACKS, resolveMusic } from "@/lib/media/music";
@@ -17,6 +17,7 @@ import { isSocialPlatform, normalizePlatform, PLATFORM_LABEL, postLinks, publish
 import { AutoRefresh } from "@/components/auto-refresh";
 import { effectiveChannels } from "@/lib/content/default-channels";
 import { readAutoSchedule, readDefaultChannels } from "@/lib/content/default-channels-server";
+import { readOwnerQuestions } from "@/lib/content/owner-questions";
 import { FOOTAGE_NOTE, WORKER_NOTES } from "@/lib/media/voice-note";
 import { isPictureInfo, isWaitingForPictures, missingPicturesLine, stockCredits } from "@/lib/media/pictures";
 
@@ -45,7 +46,7 @@ export default async function ContentItemPage({ params, searchParams }: { params
     const full = await supabase.from("publish_jobs").select("platform, status, error, scheduled_at, external_post_id, post_url, published_at, updated_at").eq("content_id", id);
     return ((full.error ? (await supabase.from("publish_jobs").select("platform, status, error, scheduled_at, external_post_id, updated_at").eq("content_id", id)).data : full.data) ?? []) as PublishJobView[];
   };
-  const [reviewsR, versionsR, jobR, publishReady, publishJobs, defaultChannels, autoSchedule, coverR, kitR, usedR, footageR] = await Promise.all([
+  const [reviewsR, versionsR, jobR, publishReady, publishJobs, defaultChannels, autoSchedule, ownerQuestions, coverR, kitR, usedR, footageR] = await Promise.all([
     supabase.from("content_reviews").select("*").eq("content_id", id).order("attempt", { ascending: false }).order("id"),
     supabase.from("content_versions").select("id, version, author, note, script, created_at").eq("content_id", id).order("version", { ascending: false }).limit(20),
     supabase.from("generation_jobs").select("status, attempts, next_attempt_at, last_error").eq("content_id", id).maybeSingle(),
@@ -53,6 +54,7 @@ export default async function ContentItemPage({ params, searchParams }: { params
     publishJobsRead(),
     readDefaultChannels(supabase, brand.id),
     readAutoSchedule(supabase, brand.id),
+    readOwnerQuestions(supabase, brand.id, id),
     item.video_asset_id
       ? supabase.from("media_assets").select("id").eq("brand_id", brand.id).contains("tags", [coverOf(id)]).order("created_at", { ascending: false }).limit(1)
       : Promise.resolve({ data: [] as { id: string }[] }),
@@ -225,8 +227,31 @@ export default async function ContentItemPage({ params, searchParams }: { params
           )}
         </div>
       )}
-      {item.rejection_reason && (
+      {item.rejection_reason && !(ownerQuestions && !ownerQuestions.answered) && (
         <p className="mb-4 rounded-lg border border-danger px-4 py-3 text-sm"><span className="font-semibold">Rejected:</span> {item.rejection_reason}</p>
+      )}
+
+      {ownerQuestions && !ownerQuestions.answered && isOwner && !["approved", "published"].includes(item.status) && (
+        <section className="card mb-6 border-accent">
+          <h2 className="font-semibold">Your details are needed ({ownerQuestions.questions.length} short question{ownerQuestions.questions.length === 1 ? "" : "s"})</h2>
+          <p className="hint mt-1">
+            This post is about your own experience, which the AI does not know and never invents, so it could not be finished. Answer in a
+            sentence or two; skip any you prefer not to answer. Your answers are saved to your{" "}
+            <Link href="/brain/knowledge" className="font-medium text-accent">Personal knowledge</Link> and used for future posts too, and this
+            post is rewritten with them straight away.
+          </p>
+          {ownerQuestions.note && <p className="mt-2 rounded-lg border border-border px-3 py-2 text-sm"><span className="font-medium">Please leave out:</span> {ownerQuestions.note}.</p>}
+          <form action={answerOwnerQuestions} className="mt-3 space-y-3">
+            <input type="hidden" name="id" value={id} />
+            {ownerQuestions.questions.map((question, index) => (
+              <div key={index}>
+                <label className="label" htmlFor={`answer_${index}`}>{question}</label>
+                <textarea className="input" id={`answer_${index}`} name={`answer_${index}`} rows={2} maxLength={2000} />
+              </div>
+            ))}
+            <button className="btn">Save my answers and rewrite the post</button>
+          </form>
+        </section>
       )}
 
       {job && (

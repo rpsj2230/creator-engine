@@ -1,0 +1,57 @@
+import { describe, expect, it } from "vitest";
+import { answersNote, draftGaps, knowledgeTitle, needsOwnerDetails, parseAiQuestions, parseOwnerQuestions, questionsFromDraft, questionsFromTopic } from "@/lib/content/owner-questions-core";
+
+// A real failed draft: the writer would not invent the owner's life.
+const DRAFT = `In [city you moved from], I never did this. In Singapore, I do it daily.
+[Owner: please confirm these before recording. Bracketed text is never voiced. 1) The city you moved from. 2) Your commute: the transport mode plus one real step. 3) One weekday food habit and what changed from India. 4) One errand habit. Leave out bills, money and transfers. 5) Any surprise from your first weeks. No address, area, employer or prices, unless a price is your own range.]
+
+In [city you moved from], I never did this. In Singapore, I do it daily: [commute habit].`;
+
+describe("questions for the owner", () => {
+  it("come from the writer's numbered note, with what to leave out kept apart", () => {
+    const { questions, note } = questionsFromDraft(DRAFT);
+    expect(questions).toEqual([
+      "The city you moved from",
+      "Your commute: the transport mode plus one real step",
+      "One weekday food habit and what changed from India",
+      "One errand habit. Leave out bills, money and transfers",
+      "Any surprise from your first weeks",
+    ]);
+    expect(note).toBe("No address, area, employer or prices, unless a price is your own range");
+  });
+
+  it("come from the blanks when there is no note", () => {
+    expect(questionsFromDraft("My rent is [your rent range] and I learned [the lesson you learned]. See [https://example.com].").questions).toEqual(["Your rent range", "The lesson you learned"]);
+    expect(draftGaps("Nothing missing here.").blanks).toEqual([]);
+  });
+
+  it("are asked only when the post failed for want of the owner's details", () => {
+    expect(needsOwnerDetails(DRAFT, [])).toBe(true);
+    expect(needsOwnerDetails("A finished script.", ["The topic promises a personal lesson, but there is no confirmed personal lesson."])).toBe(true);
+    expect(needsOwnerDetails("A finished script.", ["The hook is weak.", "Cite a source for the statistic."])).toBe(false);
+  });
+
+  it("fall back to plain questions about the topic", () => {
+    const qs = questionsFromTopic("Finding a place to rent: what I learned the hard way.");
+    expect(qs).toHaveLength(3);
+    expect(qs[0]).toContain("Finding a place to rent: what I learned the hard way");
+  });
+
+  it("read a model's reply and a stored record safely", () => {
+    expect(parseAiQuestions('Sure: {"questions": ["What was your first rental like?", "x"]}')).toEqual(["What was your first rental like?"]);
+    expect(parseAiQuestions("no json")).toEqual([]);
+    expect(parseOwnerQuestions({ questions: ["A?", ""], note: "", answered: true, source: "ai" })).toEqual({ questions: ["A?"], note: "", answered: true, source: "ai" });
+    expect(parseOwnerQuestions({ questions: [] })).toBeNull();
+  });
+});
+
+describe("answers", () => {
+  it("are filed under a short title, and handed to the writer with what was left unanswered", () => {
+    expect(knowledgeTitle("Your commute: the transport mode plus one real step.")).toBe("Your commute: the transport mode plus one real step");
+    expect(knowledgeTitle("x ".repeat(100)).length).toBeLessThanOrEqual(120);
+    const note = answersNote([{ question: "The city you moved from", answer: "Pune" }], ["Any surprise from your first weeks"]);
+    expect(note).toContain("Q: The city you moved from\nA: Pune");
+    expect(note).toContain("leave these parts out rather than invent anything");
+    expect(note.length).toBeLessThanOrEqual(2000);
+  });
+});

@@ -98,6 +98,26 @@ export async function GET(request: NextRequest) {
     return NextResponse.json({ region: process.env.VERCEL_REGION ?? null, dbReadMs: times, authMs });
   }
 
+  // ?askowner=1: for posts that failed review because they need the owner's
+  // own experience, works out the questions to ask and tells the owner.
+  if (params.get("askowner") === "1") {
+    const { askOwnerForDetails } = await import("@/lib/content/owner-questions");
+    const { runAgent } = await import("@/lib/ai/gateway");
+    const { data: failed } = await admin.from("content_items").select("id, brand_id, title, hook, script").eq("brand_id", brand.id).in("status", ["rejected", "needs_revision"]).limit(40);
+    const results: { title: string; questions: number; source: string | null }[] = [];
+    for (const post of (failed ?? []) as { id: string; brand_id: string; title: string; hook: string | null; script: string | null }[]) {
+      const { data: reviews } = await admin.from("content_reviews").select("attempt, issues").eq("content_id", post.id).order("attempt", { ascending: false }).limit(10);
+      const last = (reviews ?? [])[0]?.attempt;
+      const issues = ((reviews ?? []) as { attempt: number; issues: unknown }[]).filter((r) => r.attempt === last).flatMap((r) => (Array.isArray(r.issues) ? (r.issues as string[]) : []));
+      const asked = await askOwnerForDetails(admin, post, issues, async (input) => {
+        const reply = await runAgent({ brandId: brand.id, ownerId: brand.created_by, agentKey: "scriptwriter", task: "owner_questions", input, maxTokens: 600, budgetMs: 60_000 });
+        return reply.ok ? reply.text : null;
+      });
+      results.push({ title: post.title, questions: asked?.questions.length ?? 0, source: asked?.source ?? null });
+    }
+    return NextResponse.json({ checked: results.length, results });
+  }
+
   // ?posts=1: the latest posts with their state, to pick one to check.
   if (params.get("posts") === "1") {
     const { data: posts } = await admin.from("content_items").select("id, title, format, status, proposed_date, render_status, slides_status, video_asset_id, updated_at").eq("brand_id", brand.id).order("updated_at", { ascending: false }).limit(30);

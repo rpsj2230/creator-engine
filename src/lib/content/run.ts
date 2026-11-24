@@ -11,6 +11,7 @@ import { parseIdentity, voiceBrief } from "@/lib/brand-kit/identity";
 import { narratorGender } from "@/lib/media/builtin-voices";
 import { categoryFor } from "./templates";
 import { voiceAvailable } from "@/lib/media/tts";
+import { askOwnerForDetails } from "./owner-questions";
 
 export type ProductionOutcome = { ok: boolean; message: string; retryable?: boolean };
 
@@ -241,10 +242,34 @@ export async function produceForItem(contentId: string, ownerId: string, opts: {
       }
     }
   }
+  // A post that failed because it needs the owner's own experience asks the
+  // owner short questions instead; the answers become personal knowledge and
+  // the post is rewritten with them.
+  let asked = 0;
+  if (status !== "ready_for_approval") {
+    try {
+      const lastAttempt = Math.max(0, ...result.reviews.map((r) => r.attempt));
+      const issues = result.reviews.filter((r) => r.attempt === lastAttempt).flatMap((r) => r.issues);
+      const questions = await askOwnerForDetails(
+        admin,
+        { id: contentId, brand_id: item.brand_id, title: item.title, hook: result.draft.hook, script: result.draft.script },
+        issues,
+        async (input) => {
+          const reply = await runAgent({ brandId: item.brand_id, ownerId, agentKey: "scriptwriter", task: "owner_questions", input, maxTokens: 600, budgetMs: 60_000 });
+          return reply.ok ? reply.text : null;
+        },
+      );
+      asked = questions?.questions.length ?? 0;
+    } catch (error) {
+      console.error(`owner questions for ${contentId}: ${error instanceof Error ? error.message : "failed"}`);
+    }
+  }
   return {
     ok: true,
     message:
-      status === "ready_for_approval"
+      asked > 0
+        ? `It needs your own experience: answer ${asked} short question${asked === 1 ? "" : "s"} on the post's page and it is rewritten with your answers.`
+        : status === "ready_for_approval"
         ? `Ready for your approval. Score ${result.score}/100 after ${result.attempts} attempt${result.attempts === 1 ? "" : "s"}.`
         : status === "needs_revision"
           ? `Scored ${result.score}/100 after three attempts, below the 85 needed. It needs your edits.`
