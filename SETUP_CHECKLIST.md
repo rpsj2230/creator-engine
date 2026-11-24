@@ -54,7 +54,33 @@ Never set one address to redirect to the other.
 
 ## Part A — What is left for you
 
-### Step 1 — Add one more free AI provider (5 min, important)
+Checked against the live system on 24 November 2026. Already done: YouTube,
+Facebook and Instagram connected and publishing; the test posts reviewed; the
+monthly AI budget set and Claude allowed to receive personal knowledge;
+Backblaze B2 storage; database update 0030.
+
+### Step 0 — Turn on the nightly database backup (5 min, important)
+
+Every night a full copy of the database is saved, encrypted, on the
+repository's `backup` branch (the last 30 nights). See `docs/BACKUP.md`.
+
+- [ ] GitHub → **Settings → Secrets and variables → Actions → New repository
+      secret** → `SUPABASE_DB_URL`: Supabase → **Connect** → **Session
+      pooler** → copy the string, with your database password in it.
+- [ ] Same place → `BACKUP_PASSPHRASE`: 20+ random characters from your
+      password manager. Keep it there: without it no backup can be opened.
+- [ ] GitHub → **Actions → database-backup → Run workflow** once; the System
+      check then shows when the last backup was saved.
+
+### Step 0b — Cap Claude's daily spend (1 min)
+
+- [ ] AI Gateway → **Anthropic (Claude)** → Requests per day **100**,
+      Requests per minute **5** → Save. That keeps a day near $10; after the
+      cap the free models carry on until midnight UTC.
+- [ ] AI Gateway → **NVIDIA NIM** → switch off `google/gemma-3-12b-it` (no
+      longer offered on your account).
+
+### Step 1 — Add one more free AI provider (5 min, recommended)
 
 Only one of the 17 models switched on is answering reliably today: NVIDIA's
 free service is slow, and OpenRouter's free models are often rate-limited. The
