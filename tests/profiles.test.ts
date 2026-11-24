@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { distinctTopics, EMPTY_PROFILES, fitKeywords, fitProfiles, fitTo, hashtagWords, length, parseProfileReply, parseProfiles, PROFILE_FIELDS, profilePrompt, profilesEmpty, settleProfiles, templateProfiles, unfoundedIn, type ProfileFacts } from "@/lib/brand-kit/profiles";
+import { distinctTopics, EMPTY_PROFILES, fitKeywords, fitProfiles, fitTo, hashtagWords, length, parseProfileReply, parseProfiles, PROFILE_FIELDS, profilePrompt, profilesEmpty, settleProfiles, spaceParagraphs, templateProfiles, unfoundedIn, type ProfileFacts } from "@/lib/brand-kit/profiles";
 
 const facts: ProfileFacts = {
   name: "The NRI Techie",
@@ -186,6 +186,20 @@ describe("a writer's draft of the texts", () => {
     const weekly: ProfileFacts = { ...bare, cadence: "New videos every week" };
     expect(unfoundedIn("Follow for weekly practical guides.", about, weekly)).toBe("");
     expect(unfoundedIn("AI tips daily.", about, weekly)).toContain("not the rhythm you gave");
+  });
+
+  it("sets a long text out as paragraphs, keeping a list under its heading", () => {
+    const flat = "AI made practical for everyday work.\nFor working professionals and students.\nOn this channel:\n• AI tools\n• NRI life\nSubscribe for step-by-step tutorials.\nViews are my own.";
+    expect(spaceParagraphs(flat)).toBe("AI made practical for everyday work.\n\nFor working professionals and students.\n\nOn this channel:\n• AI tools\n• NRI life\n\nSubscribe for step-by-step tutorials.\n\nViews are my own.");
+    // A text that already has paragraphs, and a short one, are left as written.
+    const spaced = "One.\n\nTwo:\n• a\n• b";
+    expect(spaceParagraphs(spaced)).toBe(spaced);
+    expect(spaceParagraphs("Line one\nLine two")).toBe("Line one\nLine two");
+    // Only the long fields are laid out: an Instagram bio keeps its three short lines.
+    const bare: ProfileFacts = { ...facts, links: [], contactEmail: "", cadence: "", disclaimer: "" };
+    const settled = settleProfiles({ youtube_description: flat, instagram_bio: "Practical AI for work\nHonest notes on life abroad\nFor curious professionals" }, templateProfiles(bare), bare);
+    expect(settled.texts.youtube_description).toBe(spaceParagraphs(flat));
+    expect(settled.texts.instagram_bio).toBe("Practical AI for work\nHonest notes on life abroad\nFor curious professionals");
   });
 
   it("lets a bio describe its owner only in the brand's own words", () => {

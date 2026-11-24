@@ -371,6 +371,23 @@ export function unfoundedIn(value: string, field: ProfileField, facts: ProfileFa
   return "";
 }
 
+// A long text reads as paragraphs. A writer that used single line breaks
+// throughout gets an empty line between the parts, with a list kept together
+// under its heading. A text that already has paragraphs is left as written.
+const BULLET = /^(?:[•\-–*▪◦✓→]|\d+[.)])\s/;
+export function spaceParagraphs(text: string): string {
+  const lines = text.split("\n").map((line) => line.trim()).filter(Boolean);
+  if (/\n\s*\n/.test(text) || lines.length < 3) return text;
+  return lines
+    .map((line, index) => {
+      if (index === 0) return line;
+      const before = lines[index - 1];
+      const inList = BULLET.test(line) && (before.endsWith(":") || BULLET.test(before));
+      return `${inList ? "\n" : "\n\n"}${line}`;
+    })
+    .join("");
+}
+
 // Makes a draft safe to use. Each field is kept only if it is present, within
 // reach of its limit and says nothing the brand did not give; a field that
 // fails is taken from the texts assembled from the Brand Kit, and the reason
@@ -393,7 +410,9 @@ export function settleProfiles(draft: Partial<ProfileTexts> | null, template: Pr
       refused.push(`${field.channel} ${field.label.toLowerCase()}: it was far too long`);
       continue;
     }
-    let fitted = field.key === "youtube_keywords" ? fitKeywords(value, field.limit) : fitTo(value, field.limit);
+    // The long texts (a channel description, an "about") are set out as paragraphs.
+    const laidOut = field.limit >= 1000 ? spaceParagraphs(value) : value;
+    let fitted = field.key === "youtube_keywords" ? fitKeywords(value, field.limit) : fitTo(laidOut, field.limit);
     if (length(fitted) < Math.min(20, field.limit / 4)) continue;
     const note = facts.disclaimer.trim();
     if (field.key === "youtube_description" && note && !fitted.toLowerCase().includes(note.toLowerCase().slice(0, 30)) && length(`${fitted}\n\n${note}`) <= field.limit) fitted = `${fitted}\n\n${note}`;
