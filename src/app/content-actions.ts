@@ -2,6 +2,7 @@
 
 import { NO_PICTURES_NOTE } from "@/lib/media/pictures";
 import { redirect } from "next/navigation";
+import { after } from "next/server";
 import { formatInZone, parseSchedule, slotFor, zoneLabel, type PostingSchedule } from "@/lib/content/posting-schedule";
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
@@ -321,9 +322,13 @@ export async function fillFromLibraryAction(formData: FormData) {
 }
 
 // Schedules the post to auto-publish to its connected platforms at its date.
+// "Publish now" (when=now) queues the post for this moment and starts the
+// publisher at once, in the background; the post's page shows each channel's
+// progress and updates itself.
 export async function schedulePublish(formData: FormData) {
   const id = String(formData.get("id"));
   const path = `/content/${id}`;
+  const now = formData.get("when") === "now";
   const brand = await getActiveBrand();
   if (brand.role !== "owner") go(path, "error", "Only the brand owner can schedule publishing.");
   const supabase = await createClient();
@@ -363,7 +368,7 @@ export async function schedulePublish(formData: FormData) {
   const schedule = await brandSchedule(supabase, brand.id, brand.timezone);
   let when = new Date().toISOString();
   let whenLabel = "now";
-  if (item.proposed_date) {
+  if (item.proposed_date && !now) {
     const { data: sameDay } = await supabase.from("content_items").select("id").eq("brand_id", brand.id).eq("proposed_date", item.proposed_date).order("created_at", { ascending: true });
     const position = Math.max(0, (sameDay ?? []).findIndex((row) => row.id === id));
     const slot = slotFor(schedule, item.proposed_date, position);
@@ -380,6 +385,18 @@ export async function schedulePublish(formData: FormData) {
   }
   revalidatePath(path);
   const skipped = done.size > 0 ? ` Already published on ${[...done].map((p) => (p in PLATFORM_LABEL ? PLATFORM_LABEL[p as SocialPlatform] : p)).join(", ")}, so not sent again.` : "";
+  if (now) {
+    // The publisher runs for this post right away, after the page has answered.
+    const { processPublishQueue } = await import("@/lib/social/publish");
+    after(async () => {
+      try {
+        await processPublishQueue(owed.length, { contentId: id });
+      } catch (error) {
+        console.error(`publish now ${id}: ${error instanceof Error ? error.message : "failed"}`);
+      }
+    });
+    go(path, "notice", `Publishing now to ${owed.map((p) => PLATFORM_LABEL[p]).join(", ")}. This page shows each channel as it goes out; a video can take a minute or two.${skipped}`);
+  }
   go(path, "notice", `Scheduled to publish on ${owed.map((p) => PLATFORM_LABEL[p]).join(", ")}: ${whenLabel}.${skipped}`);
 }
 

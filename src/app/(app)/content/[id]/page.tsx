@@ -12,7 +12,8 @@ import { canEdit, getActiveBrand } from "@/lib/brand";
 import { FORMAT_LABEL, PLATFORMS, STATUS_LABEL, STATUS_TONE, WRITTEN_BY_LABEL } from "@/lib/content/labels";
 import { RUBRIC, type RubricKey } from "@/lib/content/quality";
 import { createClient } from "@/lib/supabase/server";
-import { isSocialPlatform, PLATFORM_LABEL, postLink, publishedAt, publishSummary, type PublishJobView } from "@/lib/social/core";
+import { isSocialPlatform, PLATFORM_LABEL, postLink, publishedAt, publishingNow, publishSummary, type PublishJobView } from "@/lib/social/core";
+import { AutoRefresh } from "@/components/auto-refresh";
 import { FOOTAGE_NOTE, WORKER_NOTES } from "@/lib/media/voice-note";
 import { isPictureInfo, isWaitingForPictures, missingPicturesLine, stockCredits } from "@/lib/media/pictures";
 
@@ -56,6 +57,9 @@ export default async function ContentItemPage({ params, searchParams }: { params
     publishJobs = ((full.error ? (await supabase.from("publish_jobs").select("platform, status, error, scheduled_at, external_post_id, updated_at").eq("content_id", id)).data : full.data) ?? []) as PublishJobView[];
   }
   const publishedWhere = publishSummary(publishJobs);
+  // A channel is going out right now (or is due and about to): the page
+  // updates itself until it has.
+  const goingOut = publishingNow(publishJobs, new Date());
   // Which music this video gets: the post's own choice, else the Brand Kit's.
   const { data: kitRow } = await supabase.from("brand_kits").select("*").eq("brand_id", brand.id).maybeSingle();
   const musicPerPost = "music_preset" in item; // the column arrives with migration 0024
@@ -127,6 +131,13 @@ export default async function ContentItemPage({ params, searchParams }: { params
                 {isOwner && item.status === "approved" && (
                   <form action={schedulePublish}>
                     <input type="hidden" name="id" value={id} />
+                    <input type="hidden" name="when" value="now" />
+                    <button className="btn min-h-9 px-3" disabled={goingOut}>{goingOut ? "Publishing…" : "Publish now"}</button>
+                  </form>
+                )}
+                {isOwner && item.status === "approved" && (
+                  <form action={schedulePublish}>
+                    <input type="hidden" name="id" value={id} />
                     <button className="btn-secondary min-h-9 px-3">{publishJobs.length ? "Reschedule" : "Schedule to publish"}</button>
                   </form>
                 )}
@@ -143,6 +154,7 @@ export default async function ContentItemPage({ params, searchParams }: { params
               ) : (
                 <>
                   <p className={`mb-2 text-sm font-medium ${publishedWhere.tone === "all" ? "text-accent" : ""}`}>{publishedWhere.text}</p>
+                  {goingOut && <AutoRefresh seconds={8} />}
                   <ul className="space-y-1.5 text-sm">
                     {publishJobs.map((j) => {
                       const when = (iso: string | null | undefined) => (iso ? new Date(iso).toLocaleString("en-IN", { dateStyle: "medium", timeStyle: "short", timeZone: brand.timezone ?? "Asia/Kolkata" }) : "");

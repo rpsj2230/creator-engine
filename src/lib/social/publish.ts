@@ -166,15 +166,16 @@ async function markPostPublished(admin: Admin, contentId: string): Promise<void>
 
 // Drains due publish jobs. Each job is claimed, attempted, and marked
 // published or failed. Called on a schedule by /api/cron/publish.
-export async function processPublishQueue(limit = 3): Promise<{ attempted: number; published: number; failed: number }> {
+export async function processPublishQueue(limit = 3, opts: { contentId?: string } = {}): Promise<{ attempted: number; published: number; failed: number }> {
   const admin = createAdminClient();
-  const { data: due } = await admin
+  let query = admin
     .from("publish_jobs")
     .select("id, brand_id, content_id, platform, attempts")
     .eq("status", "queued")
-    .lte("scheduled_at", new Date().toISOString())
-    .order("scheduled_at", { ascending: true })
-    .limit(limit);
+    .lte("scheduled_at", new Date().toISOString());
+  // "Publish now" runs the publisher for one post only.
+  if (opts.contentId) query = query.eq("content_id", opts.contentId);
+  const { data: due } = await query.order("scheduled_at", { ascending: true }).limit(limit);
   const jobs = (due ?? []) as JobRow[];
 
   let published = 0;

@@ -229,3 +229,14 @@ describe("where a post went", () => {
     expect(publishedAt({ platform: "youtube", status: "queued", updated_at: "2026-11-24T10:00:05Z" })).toBeNull();
   });
 });
+
+describe("publishing now", () => {
+  it("knows when a channel is going out, so the post page follows it", async () => {
+    const { publishingNow } = await import("@/lib/social/core");
+    const now = new Date("2026-11-24T12:00:00Z");
+    expect(publishingNow([{ platform: "youtube", status: "publishing" }], now)).toBe(true);
+    expect(publishingNow([{ platform: "youtube", status: "queued", scheduled_at: "2026-11-24T12:00:30Z" }], now)).toBe(true);
+    expect(publishingNow([{ platform: "youtube", status: "queued", scheduled_at: "2026-11-25T09:00:00Z" }], now)).toBe(false);
+    expect(publishingNow([{ platform: "youtube", status: "published" }], now)).toBe(false);
+  });
+});

@@ -78,6 +78,10 @@ export function publishSummary(jobs: PublishJobView[]): { published: number; tot
   return { published: done.length, total, tone: "some", text: `Published on ${done.length} of ${total} channels: ${names}.` };
 }
 
+// A channel is going out right now, or is due within the minute.
+export const publishingNow = (jobs: PublishJobView[], now: Date): boolean =>
+  jobs.some((j) => j.status === "publishing" || (j.status === "queued" && Boolean(j.scheduled_at) && Date.parse(j.scheduled_at as string) <= now.getTime() + 60_000));
+
 // The moment a post went out: when it was recorded, or the job's last change.
 export const publishedAt = (job: PublishJobView): string | null => (job.status === "published" ? (job.published_at ?? job.updated_at ?? null) : null);
 
