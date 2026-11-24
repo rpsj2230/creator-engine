@@ -478,6 +478,48 @@ export async function addKnowledge(formData: FormData) {
   done(path, "Added to the Personal Knowledge Library.");
 }
 
+// The owner confirms an item drafted from what they told the system (and may
+// correct it first). Only confirmed items are given to the writer.
+const knowledgeEdit = z.object({
+  id: z.string().uuid(),
+  title: z.string().trim().min(3, "Give the item a short title.").max(120).optional(),
+  body: z.string().trim().min(10, "Add a little more detail.").max(5000).optional(),
+});
+
+export async function confirmKnowledge(formData: FormData) {
+  const path = "/brain/knowledge";
+  const parsed = knowledgeEdit.safeParse({ id: formData.get("id"), title: formData.get("title") ?? undefined, body: formData.get("body") ?? undefined });
+  if (!parsed.success) fail(path, parsed.error.issues[0].message);
+  const brand = await getActiveBrand();
+  if (brand.role !== "owner") fail(path, "Only the brand owner can vouch for personal knowledge.");
+  const supabase = await createClient();
+  const { id, ...words } = parsed.data;
+  const { error } = await supabase
+    .from("personal_knowledge")
+    .update({ ...words, verified: true, provenance: "owner_confirmed", updated_at: new Date().toISOString() })
+    .eq("id", id)
+    .eq("brand_id", brand.id);
+  if (error) fail(path, error.message);
+  revalidatePath(path);
+  done(path, "Confirmed. The writer may now use it.");
+}
+
+export async function confirmAllKnowledge() {
+  const path = "/brain/knowledge";
+  const brand = await getActiveBrand();
+  if (brand.role !== "owner") fail(path, "Only the brand owner can vouch for personal knowledge.");
+  const supabase = await createClient();
+  const { data, error } = await supabase
+    .from("personal_knowledge")
+    .update({ verified: true, provenance: "owner_confirmed", updated_at: new Date().toISOString() })
+    .eq("brand_id", brand.id)
+    .eq("verified", false)
+    .select("id");
+  if (error) fail(path, error.message);
+  revalidatePath(path);
+  done(path, `Confirmed ${data?.length ?? 0} item${data?.length === 1 ? "" : "s"}. The writer may now use them.`);
+}
+
 export async function deleteKnowledge(formData: FormData) {
   const path = "/brain/knowledge";
   const brand = await getActiveBrand();

@@ -79,6 +79,13 @@ export async function GET(request: NextRequest) {
 
   // "?probe=1": ask every switched-on model one word and report which
   // answered, exactly as "Test every model now" on the AI Gateway page does.
+  // "?knowledge=seed": add to Personal Knowledge what the owner has already
+  // told the system, as items awaiting the owner's confirmation.
+  if (params.get("knowledge") === "seed") {
+    const { seedKnowledge } = await import("@/lib/knowledge/seed-data");
+    return NextResponse.json({ brand: brand.name, ...(await seedKnowledge(admin, brand)) });
+  }
+
   if (params.get("probe") === "1") {
     const { probeModels } = await import("@/lib/ai/probe");
     const { probeSummary } = await import("@/lib/ai/probe-core");

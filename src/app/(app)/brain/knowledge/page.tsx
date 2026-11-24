@@ -1,7 +1,9 @@
 import type { Metadata } from "next";
-import { addKnowledge, deleteKnowledge } from "@/app/actions";
+import Link from "next/link";
+import { addKnowledge, confirmAllKnowledge, confirmKnowledge, deleteKnowledge } from "@/app/actions";
+import { KNOWLEDGE_PROMPTS } from "@/lib/knowledge/seed";
 import { BrainNav } from "@/components/brain-nav";
-import { Flash, type FlashParams } from "@/components/flash";
+import { Flash } from "@/components/flash";
 import { canEdit, getActiveBrand } from "@/lib/brand";
 import { createClient } from "@/lib/supabase/server";
 
@@ -18,8 +20,12 @@ const KINDS = [
 
 type Item = { id: string; kind: string; title: string; body: string; verified: boolean; created_at: string };
 
-export default async function KnowledgePage({ searchParams }: { searchParams: FlashParams }) {
-  const flash = await searchParams;
+export default async function KnowledgePage({ searchParams }: { searchParams: Promise<Record<string, string | string[] | undefined>> }) {
+  const params = await searchParams;
+  const one = (key: string) => (typeof params[key] === "string" ? (params[key] as string) : undefined);
+  const flash = { error: one("error"), notice: one("notice") };
+  // A prompt chosen below fills in the form.
+  const prompt = KNOWLEDGE_PROMPTS.find((p) => p.title === one("prompt"));
   const brand = await getActiveBrand();
   const supabase = await createClient();
   const { data, error } = await supabase
@@ -30,6 +36,8 @@ export default async function KnowledgePage({ searchParams }: { searchParams: Fl
   if (error) throw new Error(error.message);
   const items = (data ?? []) as Item[];
   const editable = canEdit(brand.role);
+  const isOwner = brand.role === "owner";
+  const waiting = items.filter((item) => !item.verified);
 
   return (
     <div>
@@ -40,13 +48,44 @@ export default async function KnowledgePage({ searchParams }: { searchParams: Fl
         Real experiences, opinions and boundaries that content may draw on. Content is never allowed to present a
         personal experience that is not recorded and verified here.
       </p>
+      {isOwner && waiting.length > 0 && (
+        <div className="card mb-4 flex flex-wrap items-center justify-between gap-3 border-warn">
+          <p className="text-sm">
+            <span className="font-semibold">{waiting.length} item{waiting.length === 1 ? " waits" : "s wait"} for your confirmation.</span> They were
+            drafted from what you already told the system, and each says where from. Correct any that are not quite right, then
+            confirm; until then the writer does not see them.
+          </p>
+          <form action={confirmAllKnowledge}>
+            <button className="btn-secondary">Confirm all {waiting.length}</button>
+          </form>
+        </div>
+      )}
       {editable && (
-        <form action={addKnowledge} className="card mb-6 space-y-3">
+        <details className="card mb-4" open={Boolean(prompt)}>
+          <summary className="cursor-pointer font-semibold">Ideas for what to record: your real experiences, stories and opinions</summary>
+          <p className="hint mt-2">
+            Only you know these, so the system never writes them for you. Choose one and the form below is filled in with its questions;
+            answer in your own words.
+          </p>
+          <ul className="mt-3 flex flex-wrap gap-2">
+            {KNOWLEDGE_PROMPTS.map((p) => (
+              <li key={p.title}>
+                <Link href={`/brain/knowledge?prompt=${encodeURIComponent(p.title)}#add`} className={`badge min-h-8 px-3 text-xs ${prompt?.title === p.title ? "border-accent text-accent" : ""}`}>
+                  {p.title}
+                </Link>
+              </li>
+            ))}
+          </ul>
+        </details>
+      )}
+      {editable && (
+        <form action={addKnowledge} className="card mb-6 scroll-mt-4 space-y-3" id="add" key={prompt?.title ?? "blank"}>
           <h2 className="font-semibold">Add an item</h2>
+          {prompt && <p className="hint">{prompt.prompt}</p>}
           <div className="grid gap-3 sm:grid-cols-[10rem_1fr]">
             <div>
               <label className="label" htmlFor="kind">Type</label>
-              <select className="input" id="kind" name="kind">
+              <select className="input" id="kind" name="kind" defaultValue={prompt?.kind ?? "experience"}>
                 {KINDS.map(([value, label]) => (
                   <option key={value} value={value}>{label}</option>
                 ))}
@@ -54,12 +93,12 @@ export default async function KnowledgePage({ searchParams }: { searchParams: Fl
             </div>
             <div>
               <label className="label" htmlFor="title">Title</label>
-              <input className="input" id="title" name="title" required minLength={3} maxLength={120} />
+              <input className="input" id="title" name="title" required minLength={3} maxLength={120} defaultValue={prompt?.title ?? ""} />
             </div>
           </div>
           <div>
             <label className="label" htmlFor="body">Details</label>
-            <textarea className="input" id="body" name="body" rows={4} required minLength={10} maxLength={5000} />
+            <textarea className="input" id="body" name="body" rows={4} required minLength={10} maxLength={5000} placeholder={prompt?.prompt ?? ""} />
           </div>
           <button className="btn">Add to library</button>
         </form>
@@ -74,15 +113,34 @@ export default async function KnowledgePage({ searchParams }: { searchParams: Fl
                 <h3 className="font-semibold">{item.title}</h3>
                 <span className="flex items-center gap-2">
                   <span className="badge">{KINDS.find(([value]) => value === item.kind)?.[1] ?? item.kind}</span>
-                  <span className="badge">{item.verified ? "Verified by owner" : "Not yet verified"}</span>
+                  <span className={`badge ${item.verified ? "" : "border-warn"}`}>{item.verified ? "Confirmed by you" : "Awaiting your confirmation"}</span>
                 </span>
               </div>
               <p className="whitespace-pre-wrap text-sm">{item.body}</p>
-              {editable && (
-                <form action={deleteKnowledge} className="mt-3">
-                  <input type="hidden" name="id" value={item.id} />
-                  <button className="text-sm font-medium text-danger">Remove</button>
-                </form>
+              <div className="mt-3 flex flex-wrap items-center gap-3">
+                {isOwner && !item.verified && (
+                  <form action={confirmKnowledge}>
+                    <input type="hidden" name="id" value={item.id} />
+                    <button className="btn-secondary min-h-8 px-3 text-sm">Confirm</button>
+                  </form>
+                )}
+                {editable && (
+                  <form action={deleteKnowledge}>
+                    <input type="hidden" name="id" value={item.id} />
+                    <button className="text-sm font-medium text-danger">Remove</button>
+                  </form>
+                )}
+              </div>
+              {isOwner && (
+                <details className="mt-2">
+                  <summary className="cursor-pointer text-sm font-medium text-accent">{item.verified ? "Correct it" : "Correct it, then confirm"}</summary>
+                  <form action={confirmKnowledge} className="mt-2 space-y-2">
+                    <input type="hidden" name="id" value={item.id} />
+                    <input className="input" name="title" defaultValue={item.title} required minLength={3} maxLength={120} aria-label="Title" />
+                    <textarea className="input" name="body" rows={5} defaultValue={item.body} required minLength={10} maxLength={5000} aria-label="Details" />
+                    <button className="btn-secondary min-h-8 px-3 text-sm">Save and confirm</button>
+                  </form>
+                </details>
               )}
             </li>
           ))}
