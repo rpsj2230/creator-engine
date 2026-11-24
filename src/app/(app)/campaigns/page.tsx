@@ -61,12 +61,14 @@ export default async function CampaignsPage({ searchParams }: { searchParams: Fl
       {campaigns.length === 0 ? (
         <p className="hint card">No campaigns yet. Create your first one to start producing posts around a theme.</p>
       ) : (
+        <>
+        <p className="hint mb-2">Each campaign has its own colour (the dot). Its posts carry the same colour on the Posts calendar, so you can tell them apart. Change it in the campaign&apos;s settings.</p>
         <ul className="grid gap-4 sm:grid-cols-2">
           {campaigns.map((c) => (
             <li key={c.id} className="card">
               <Link href={`/campaigns/${c.id}`} className="block">
                 <div className="flex items-center gap-2">
-                  <span className="h-3 w-3 rounded-full" style={{ backgroundColor: campaignColor(c) }} />
+                  <span className="h-3 w-3 shrink-0 rounded-full" style={{ backgroundColor: campaignColor(c) }} title="This campaign's colour: its posts carry it on the Posts calendar" />
                   <h2 className="font-semibold hover:underline">{c.name}</h2>
                   <span className="badge ml-auto">{CAMPAIGN_STATUS_LABEL[c.status]}</span>
                 </div>
@@ -81,6 +83,7 @@ export default async function CampaignsPage({ searchParams }: { searchParams: Fl
             </li>
           ))}
         </ul>
+        </>
       )}
     </div>
   );

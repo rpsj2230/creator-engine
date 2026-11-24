@@ -60,7 +60,30 @@ export function kindFromMime(mime: string): AssetKind {
   return "document";
 }
 
-const PALETTE = ["#3b82f6", "#8b5cf6", "#ec4899", "#f97316", "#14b8a6", "#eab308", "#06b6d4", "#ef4444"];
+// Twelve colours that are easy to tell apart, in the order they are handed out.
+export const CAMPAIGN_PALETTE = ["#3b82f6", "#ef4444", "#22c55e", "#eab308", "#8b5cf6", "#f97316", "#14b8a6", "#ec4899", "#0ea5e9", "#84cc16", "#a855f7", "#64748b"];
+const PALETTE = CAMPAIGN_PALETTE;
+
+// A colour for a new campaign that no running campaign has yet (the least
+// used one when all twelve are taken). It marks the campaign's posts.
+export function distinctColor(used: (string | null | undefined)[]): string {
+  const count = (c: string) => used.filter((u) => (u ?? "").toLowerCase() === c.toLowerCase()).length;
+  return [...CAMPAIGN_PALETTE].sort((a, b) => count(a) - count(b) || CAMPAIGN_PALETTE.indexOf(a) - CAMPAIGN_PALETTE.indexOf(b))[0];
+}
+
+// Distinct colours for a list of campaigns, oldest first; a colour the owner
+// chose is kept, and a repeated one is replaced.
+export function assignDistinctColors(campaigns: { id: string; color: string | null }[]): Map<string, string> {
+  const result = new Map<string, string>();
+  const used: string[] = [];
+  for (const c of campaigns) {
+    const own = c.color && !used.some((u) => u.toLowerCase() === c.color!.toLowerCase()) ? c.color : distinctColor(used);
+    result.set(c.id, own);
+    used.push(own);
+  }
+  return result;
+}
+
 export function campaignColor(campaign: { color: string | null; id: string }): string {
   if (campaign.color) return campaign.color;
   let hash = 0;

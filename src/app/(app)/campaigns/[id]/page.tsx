@@ -91,7 +91,7 @@ export default async function CampaignPage({ params, searchParams }: { params: P
     <div>
       <Link href="/campaigns" className="hint">← Campaigns</Link>
       <div className="mb-4 mt-2 flex flex-wrap items-center gap-2">
-        <span className="h-3.5 w-3.5 rounded-full" style={{ backgroundColor: campaignColor(c) }} />
+        <span className="h-3.5 w-3.5 shrink-0 rounded-full" style={{ backgroundColor: campaignColor(c) }} title="This campaign's colour: its posts carry it on the Posts calendar" />
         <h1 className="text-2xl font-bold">{c.name}</h1>
         <span className="badge">{CAMPAIGN_STATUS_LABEL[c.status]}</span>
         <Link href={`/content?campaign=${c.id}`} className="btn-secondary ml-auto min-h-9">View on calendar</Link>

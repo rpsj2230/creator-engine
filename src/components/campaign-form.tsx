@@ -1,3 +1,4 @@
+import { campaignColor } from "@/lib/campaigns/types";
 import type { Campaign } from "@/lib/campaigns/types";
 import type { Pillar } from "@/lib/types";
 
@@ -5,9 +6,17 @@ import type { Pillar } from "@/lib/types";
 export function CampaignFields({ campaign, pillars }: { campaign?: Campaign; pillars: Pillar[] }) {
   return (
     <>
-      <div>
-        <label className="label" htmlFor="name">Campaign name</label>
-        <input className="input" id="name" name="name" required minLength={2} maxLength={120} defaultValue={campaign?.name ?? ""} placeholder="Singapore cost-of-living series" />
+      <div className="flex flex-wrap items-end gap-3">
+        <div className="min-w-56 flex-1">
+          <label className="label" htmlFor="name">Campaign name</label>
+          <input className="input" id="name" name="name" required minLength={2} maxLength={120} defaultValue={campaign?.name ?? ""} placeholder="Singapore cost-of-living series" />
+        </div>
+        {campaign && (
+          <div>
+            <label className="label" htmlFor="color">Colour</label>
+            <input className="h-10 w-16 cursor-pointer rounded-lg border border-border bg-surface p-1" id="color" name="color" type="color" defaultValue={campaignColor(campaign)} title="Marks this campaign's posts on the Posts calendar" />
+          </div>
+        )}
       </div>
       <div>
         <label className="label" htmlFor="objective">Objective (optional)</label>

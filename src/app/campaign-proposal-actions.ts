@@ -9,6 +9,7 @@ import type { Proposal } from "@/lib/campaigns/strategy";
 import { requestIdeas, requestProposals } from "@/lib/campaigns/proposals";
 import { googleNewsFeedUrl } from "@/lib/research/feed";
 import { enqueue } from "@/lib/content/queue";
+import { distinctColor } from "@/lib/campaigns/types";
 import { startAiTask } from "@/lib/ai-task";
 import { adminConfigured, createAdminClient } from "@/lib/supabase/admin";
 
@@ -39,6 +40,8 @@ export async function acceptProposal(formData: FormData) {
       objective: p.objective || null,
       brief: p.brief || null,
       status: "planning",
+      // Its own colour, different from the brand's other running campaigns.
+      color: distinctColor(((await supabase.from("campaigns").select("color").eq("brand_id", brand.id).not("status", "in", "(done,archived)")).data ?? []).map((c) => (c as { color: string | null }).color)),
       pillar_id: p.pillarId,
       starts_on: p.startDate,
       ends_on: p.endDate,

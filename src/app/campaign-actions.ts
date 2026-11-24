@@ -7,6 +7,7 @@ import { createClient } from "@/lib/supabase/server";
 import { canEdit, getActiveBrand, getUser } from "@/lib/brand";
 import { defaultWindow, spreadDates } from "@/lib/campaigns/schedule";
 import { enqueue } from "@/lib/content/queue";
+import { distinctColor } from "@/lib/campaigns/types";
 
 function go(path: string, kind: "error" | "notice", message: string): never {
   const sep = path.includes("?") ? "&" : "?";
@@ -35,7 +36,14 @@ const campaignInput = z.object({
   examples: z.string().trim().max(3000).optional(),
   avoid_notes: z.string().trim().max(1500).optional(),
   call_to_action: z.string().trim().max(500).optional(),
+  color: z.preprocess((v) => (v === "" || v == null ? undefined : v), z.string().regex(/^#[0-9a-fA-F]{6}$/, "Choose a colour.").optional()),
 });
+
+// A colour no running campaign of the brand has yet.
+async function freshColor(supabase: Awaited<ReturnType<typeof createClient>>, brandId: string): Promise<string> {
+  const { data } = await supabase.from("campaigns").select("color").eq("brand_id", brandId).not("status", "in", "(done,archived)");
+  return distinctColor(((data ?? []) as { color: string | null }[]).map((c) => c.color));
+}
 
 export async function createCampaign(formData: FormData) {
   const parsed = campaignInput.safeParse(Object.fromEntries(formData));
@@ -44,7 +52,7 @@ export async function createCampaign(formData: FormData) {
   const { brand, user, supabase } = await editorContext("/campaigns/new");
   const { data, error } = await supabase
     .from("campaigns")
-    .insert({ brand_id: brand.id, ...parsed.data, brief: parsed.data.brief || null, objective: parsed.data.objective || null, pillar_id: pillar.success ? pillar.data : null, created_by: user.id })
+    .insert({ brand_id: brand.id, ...parsed.data, color: parsed.data.color ?? (await freshColor(supabase, brand.id)), brief: parsed.data.brief || null, objective: parsed.data.objective || null, pillar_id: pillar.success ? pillar.data : null, created_by: user.id })
     .select("id")
     .single();
   if (error || !data) go("/campaigns/new", "error", error?.message ?? "Could not create the campaign.");

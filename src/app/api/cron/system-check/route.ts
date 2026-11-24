@@ -118,6 +118,24 @@ export async function GET(request: NextRequest) {
     return NextResponse.json({ checked: results.length, results });
   }
 
+  // ?campaigncolors=1: gives every campaign its own colour (oldest first; a
+  // colour chosen by the owner is kept unless another campaign has it).
+  if (params.get("campaigncolors") === "1") {
+    const { assignDistinctColors } = await import("@/lib/campaigns/types");
+    const { data: all } = await admin.from("campaigns").select("id, name, color, status").eq("brand_id", brand.id).order("created_at", { ascending: true });
+    const rows = (all ?? []) as { id: string; name: string; color: string | null; status: string }[];
+    const colors = assignDistinctColors(rows);
+    const changed: { name: string; color: string }[] = [];
+    for (const row of rows) {
+      const color = colors.get(row.id)!;
+      if (color !== row.color) {
+        await admin.from("campaigns").update({ color }).eq("id", row.id);
+        changed.push({ name: row.name, color });
+      }
+    }
+    return NextResponse.json({ campaigns: rows.length, changed });
+  }
+
   // ?posts=1: the latest posts with their state, to pick one to check.
   if (params.get("posts") === "1") {
     const { data: posts } = await admin.from("content_items").select("id, title, format, status, proposed_date, render_status, slides_status, video_asset_id, updated_at").eq("brand_id", brand.id).order("updated_at", { ascending: false }).limit(30);
