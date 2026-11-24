@@ -99,7 +99,7 @@ jobs:
           echo "Of those, for the second engine (Pocket TTS): ${k:-0}"
           echo "Posts waiting to be edited from footage: ${f:-0}"
       - name: Set up Python (for the built-in voice and footage editing)
-        if: ${{ (vars.ENABLE_KOKORO != 'false' && steps.voice.outputs.waiting != '0') || steps.voice.outputs.footage != '0' || steps.voice.outputs.pocket != '0' }}
+        if: ${{ steps.voice.outputs.waiting != '0' || steps.voice.outputs.footage != '0' || steps.voice.outputs.pocket != '0' }}
         uses: actions/setup-python@v5
         with:
           python-version: "3.12"
@@ -108,6 +108,7 @@ jobs:
             scripts/requirements-voice.txt
             scripts/requirements-footage.txt
             scripts/requirements-pocket.txt
+            scripts/requirements-piper.txt
       # Speech recognition (Whisper, open-source), for editing the owner's own
       # footage. Installed only when footage is waiting; its model is cached.
       - name: Restore the speech recognition model
@@ -169,19 +170,14 @@ jobs:
         if: ${{ vars.ENABLE_PIPER != 'false' && steps.voice.outputs.waiting != '0' }}
         uses: actions/cache@v4
         with:
-          path: |
-            piper
-            piper-voices
-          key: piper-2023.11.14-2-ryan-pratham-v1
+          path: piper-voices
+          key: piper-voices-ryan-pratham-v1
       - name: Set up the safety-net voice
         if: ${{ vars.ENABLE_PIPER != 'false' && steps.voice.outputs.waiting != '0' }}
         continue-on-error: true
         run: |
           set -e
-          if [ ! -x piper/piper ]; then
-            curl -fsSL --retry 3 -m 300 -o piper.tgz "https://github.com/rhasspy/piper/releases/download/2023.11.14-2/piper_linux_x86_64.tar.gz"
-            tar xzf piper.tgz
-          fi
+          python3 -m pip install --quiet -r scripts/requirements-piper.txt
           mkdir -p piper-voices
           EN_URL="${{ vars.PIPER_EN_MODEL_URL }}"
           EN_URL="${EN_URL:-https://huggingface.co/rhasspy/piper-voices/resolve/main/en/en_US/ryan/medium/en_US-ryan-medium.onnx}"
@@ -189,7 +185,7 @@ jobs:
           HI_URL="${HI_URL:-https://huggingface.co/rhasspy/piper-voices/resolve/main/hi/hi_IN/pratham/medium/hi_IN-pratham-medium.onnx}"
           [ -s piper-voices/en.onnx ] || { curl -fsSL --retry 3 -m 300 -o piper-voices/en.onnx "$EN_URL"; curl -fsSL --retry 3 -m 60 -o piper-voices/en.onnx.json "${EN_URL}.json"; }
           [ -s piper-voices/hi.onnx ] || { curl -fsSL --retry 3 -m 300 -o piper-voices/hi.onnx "$HI_URL"; curl -fsSL --retry 3 -m 60 -o piper-voices/hi.onnx.json "${HI_URL}.json"; }
-          echo "This is a check of the safety-net voice." | (cd piper && ./piper -m ../piper-voices/en.onnx -f /tmp/piper-check.wav) >/dev/null 2>&1
+          echo "This is a check of the safety-net voice." | python3 -m piper -m piper-voices/en.onnx -f /tmp/piper-check.wav
           echo "safety-net voice ready: $(ffprobe -v error -show_entries format=duration -of default=nw=1:nk=1 /tmp/piper-check.wav) s recorded"
       # Run by hand (Actions → video-renderer → Run workflow → tick the box) to
       # prove that every voice engine can record on this worker.
@@ -203,7 +199,9 @@ jobs:
           length() { ffprobe -v error -show_entries format=duration -of default=nw=1:nk=1 "$1" 2>/dev/null || echo 0; }
           echo "$say" | python3 scripts/kokoro_tts.py --model kokoro/kokoro-v1.0.onnx --voices kokoro/voices-v1.0.bin --voice hm_omega --lang en-gb --out /tmp/check-kokoro.wav && echo "CHECK built-in voice (Kokoro): OK, $(length /tmp/check-kokoro.wav) s" || echo "CHECK built-in voice (Kokoro): FAILED"
           echo "$say" | python3 scripts/pocket_voice.py --voice george --out /tmp/check-pocket.wav && echo "CHECK second engine (Pocket TTS): OK, $(length /tmp/check-pocket.wav) s" || echo "CHECK second engine (Pocket TTS): FAILED"
-          echo "$say" | (cd piper && ./piper -m ../piper-voices/en.onnx -f /tmp/check-piper.wav) >/dev/null 2>&1 && echo "CHECK safety-net voice (Piper): OK, $(length /tmp/check-piper.wav) s" || echo "CHECK safety-net voice (Piper): FAILED"
+          echo "$say" | python3 -m piper -m piper-voices/en.onnx -f /tmp/check-piper.wav && echo "CHECK safety-net voice (Piper, English): OK, $(length /tmp/check-piper.wav) s" || echo "CHECK safety-net voice (Piper, English): FAILED"
+          echo "नमस्ते, यह आवाज़ की जाँच है।" | python3 -m piper -m piper-voices/hi.onnx -f /tmp/check-piper-hi.wav && echo "CHECK safety-net voice (Piper, Hindi): OK, $(length /tmp/check-piper-hi.wav) s" || echo "CHECK safety-net voice (Piper, Hindi): FAILED"
+          echo "नमस्ते, यह आवाज़ की जाँच है।" | python3 scripts/kokoro_tts.py --model kokoro/kokoro-v1.0.onnx --voices kokoro/voices-v1.0.bin --voice hm_omega --lang hi --out /tmp/check-kokoro-hi.wav && echo "CHECK built-in voice (Kokoro, Hindi): OK, $(length /tmp/check-kokoro-hi.wav) s" || echo "CHECK built-in voice (Kokoro, Hindi): FAILED"
           if [ -n "$HF_TOKEN" ]; then echo "$say" | python3 scripts/pocket_voice.py --voice /tmp/check-kokoro.wav --out /tmp/check-clone.wav && echo "CHECK copying a voice (needs HF_TOKEN): OK, $(length /tmp/check-clone.wav) s" || echo "CHECK copying a voice (needs HF_TOKEN): FAILED - accept the terms on the kyutai/pocket-tts page with the same account"; else echo "CHECK copying a voice: not set up (no HF_TOKEN secret)"; fi
       - name: Render pending videos
         env:
@@ -217,7 +215,6 @@ jobs:
           POCKET_ENABLED: ${{ steps.voice.outputs.pocket != '0' && '1' || '' }}
           POCKET_HF_HOME: ${{ github.workspace }}/.hf-pocket
           HF_TOKEN: ${{ secrets.HF_TOKEN }}
-          PIPER_BIN: ${{ github.workspace }}/piper/piper
           PIPER_VOICE_EN: ${{ github.workspace }}/piper-voices/en.onnx
           PIPER_VOICE_HI: ${{ github.workspace }}/piper-voices/hi.onnx
           FOOTAGE_ENABLED: ${{ steps.voice.outputs.footage != '0' && '1' || '' }}

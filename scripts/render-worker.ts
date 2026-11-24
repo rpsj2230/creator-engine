@@ -43,16 +43,12 @@ const auth = { Authorization: `Bearer ${SECRET}` };
 // Offline voice engines are optional and off unless the workflow set them up.
 // Kokoro (preferred: better English, Apache-2.0) runs via a small Python script;
 // Piper is the alternative. Either only engages when the online engines failed.
-const PIPER_BIN = process.env.PIPER_BIN ?? "";
 const PIPER_VOICE_EN = process.env.PIPER_VOICE_EN ?? "";
 const PIPER_VOICE_HI = process.env.PIPER_VOICE_HI ?? "";
 function piperReady(): boolean {
-  return (
-    process.env.PIPER_ENABLED === "1" &&
-    Boolean(PIPER_BIN) &&
-    existsSync(PIPER_BIN) &&
-    (existsSync(PIPER_VOICE_EN) || existsSync(PIPER_VOICE_HI))
-  );
+  // Piper runs as a Python package the workflow installs; it is ready when a
+  // voice file is in place.
+  return process.env.PIPER_ENABLED === "1" && (existsSync(PIPER_VOICE_EN) || existsSync(PIPER_VOICE_HI));
 }
 
 const PYTHON_BIN = process.env.PYTHON_BIN || "python3";
@@ -139,12 +135,7 @@ async function synthOffline(job: VoiceJob, outWav: string): Promise<{ engine: st
     hi: existsSync(PIPER_VOICE_HI) ? PIPER_VOICE_HI : null,
   });
   if (!model) throw new Error(`No offline voice model configured for ${job.language}.`);
-  const run = spawnSync(PIPER_BIN, piperArgs(model, outWav), {
-    input: text,
-    cwd: dirname(PIPER_BIN), // so bundled espeak-ng-data is found
-    encoding: "utf8",
-    maxBuffer: 64 * 1024 * 1024,
-  });
+  const run = spawnSync(PYTHON_BIN, ["-m", "piper", ...piperArgs(model, outWav)], { input: text, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
   if (run.status !== 0) throw new Error(`piper exited ${run.status}: ${(run.stderr ?? "").slice(-400)}`);
   return { engine: "piper", sceneSeconds: null };
 }
