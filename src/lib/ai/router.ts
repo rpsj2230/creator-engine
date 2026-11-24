@@ -210,9 +210,14 @@ export function paidTurnNow(queue: Candidate[], leftMs: number, nextTimeoutMs: n
   return leftMs - nextTimeoutMs < PAID_RESERVE_MS ? paidIndex : -1;
 }
 
-export function rankByHealth(candidates: Candidate[], health: Record<string, ModelHealth>): Candidate[] {
+// The owner's own order (`pinned`) comes first, exactly as they set it: a
+// model they put at the top is tried first even if it has not been used yet.
+// Only one of theirs that has just been failing drops back among the rest.
+export function rankByHealth(candidates: Candidate[], health: Record<string, ModelHealth>, pinned: Set<string> = new Set()): Candidate[] {
   const rank = (c: Candidate) => healthRank(health[healthKey(c.provider.id, c.model.model_id)]);
-  return [0, 1, 2, 3].flatMap((r) => candidates.filter((c) => rank(c) === r));
+  const first = candidates.filter((c) => pinned.has(c.model.id) && rank(c) <= 1);
+  const rest = candidates.filter((c) => !first.includes(c));
+  return [...first, ...[0, 1, 2, 3].flatMap((r) => rest.filter((c) => rank(c) === r))];
 }
 
 // A review is best done by a different model family from the one that wrote

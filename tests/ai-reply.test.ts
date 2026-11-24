@@ -110,6 +110,20 @@ describe("remembering what worked and what failed", () => {
     const list = [cand("nv", "a"), cand("or", "x")];
     expect(rankByHealth(list, {})).toEqual(list);
   });
+
+  it("keeps the owner's first choice first even when it has never been used, but not when it has just been failing", () => {
+    // The owner put Claude first; free models that answered lately must not jump ahead of it.
+    const list = [cand("an", "opus"), cand("an", "sonnet"), cand("nv", "good"), cand("or", "good")];
+    const health = modelHealth([call("nv", "good", "ok", { latency_ms: 700 }), call("or", "good", "ok", { latency_ms: 900 })]);
+    const pinned = new Set(["an-opus", "an-sonnet"]);
+    expect(names(rankByHealth(list, health, pinned))).toEqual(["an/opus", "an/sonnet", "nv/good", "or/good"]);
+    // Without the owner's order the proven models still go first.
+    expect(names(rankByHealth(list, health))).toEqual(["nv/good", "or/good", "an/opus", "an/sonnet"]);
+    // A pinned model that has just failed twice drops back behind working ones.
+    const failing = modelHealth([call("an", "opus", "error", { error: "HTTP 500" }), call("an", "opus", "error", { error: "HTTP 500" }), call("nv", "good", "ok", { latency_ms: 700 })]);
+    expect(names(rankByHealth(list, failing, pinned))[0]).toBe("an/sonnet");
+    expect(names(rankByHealth(list, failing, pinned)).indexOf("an/opus")).toBeGreaterThan(names(rankByHealth(list, failing, pinned)).indexOf("nv/good"));
+  });
 });
 
 describe("a reviewer from the writer's own family, as a last resort", () => {

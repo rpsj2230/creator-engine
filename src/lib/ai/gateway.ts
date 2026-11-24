@@ -189,7 +189,7 @@ export async function runAgent(request: AgentRequest): Promise<GatewayResult> {
         allowDegraded: true,
       }).candidates
     : [];
-  let queue = freeFirst(rankByHealth(extendRoute(plan.candidates, beyond), health), new Set(orderedModelIds));
+  let queue = freeFirst(rankByHealth(extendRoute(plan.candidates, beyond), health, new Set(orderedModelIds)), new Set(orderedModelIds));
   // When the caller asked for a different model family (a reviewer must not be
   // the writer's own family) and none of those is answering, the same family
   // is used as a last resort rather than leaving the work undone.
@@ -296,14 +296,20 @@ export async function runAgent(request: AgentRequest): Promise<GatewayResult> {
       if (rateLimited || /timed out/i.test(message) || failedHere[candidate.provider.id] >= 2) queue = deferProvider(queue, candidate.provider.id);
     }
   }
-  // Paid models are never tried without budget. Say so first, so a failure
-  // of the free models is not read as the fallback skipping them.
-  const unpaid = [...new Set(plan.skipped.flatMap((s) => (/no budget remaining/.test(s.reason) && s.model ? [s.model] : [])))];
-  if (unpaid.length > 0) {
-    const budget = Number(brand.ai_monthly_budget_usd) || 0;
-    errors.unshift(
-      `Not tried: ${unpaid.slice(0, 4).join(", ")}${unpaid.length > 4 ? ` and ${unpaid.length - 4} more` : ""} (paid), because ${budget > 0 ? `this month's AI budget of $${budget} is used up` : "the monthly AI budget is $0"}. Set or raise it in AI Gateway → Providers and usage to let them answer`,
-    );
+  // Models in the owner's own order that were left out, and why, come first,
+  // so a failure of the others is not read as the fallback skipping them.
+  const budget = Number(brand.ai_monthly_budget_usd) || 0;
+  const why = (reason: string): string =>
+    /no budget remaining/.test(reason)
+      ? `paid, and ${budget > 0 ? `this month's AI budget of $${budget} is used up` : "the monthly AI budget is $0"}`
+      : /personal knowledge/.test(reason)
+        ? "this agent uses your personal knowledge and the provider is not allowed to receive it (AI Gateway → the provider → tick “May receive my personal knowledge”)"
+        : reason;
+  const notTried = usingRoute ? plan.skipped.filter((s) => s.model) : plan.skipped.filter((s) => s.model && /no budget remaining|personal knowledge/.test(s.reason));
+  const byReason = new Map<string, string[]>();
+  for (const s of notTried) byReason.set(why(s.reason), [...new Set([...(byReason.get(why(s.reason)) ?? []), s.model as string])]);
+  for (const [reason, names] of [...byReason.entries()].reverse()) {
+    errors.unshift(`Not tried: ${names.slice(0, 4).join(", ")}${names.length > 4 ? ` and ${names.length - 4} more` : ""} (${reason})`);
   }
   await notify(admin, request.brandId, "AI provider failures", errors.join(" | ").slice(0, 900), "warning");
   return fail("all_attempts_failed", errors.join(" | "), plan.skipped);

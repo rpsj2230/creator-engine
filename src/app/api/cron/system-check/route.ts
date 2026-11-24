@@ -48,8 +48,8 @@ export async function GET(request: NextRequest) {
   // average size of a call, to size limits and budgets from real use.
   if (params.get("aiusage") === "1") {
     const since = new Date(Date.now() - 30 * 86_400_000).toISOString();
-    const { data: calls } = await admin.from("ai_calls").select("agent_key, model_id, status, input_tokens, output_tokens, cost_usd, created_at").eq("brand_id", brand.id).gte("created_at", since).limit(20000);
-    type Call = { agent_key: string | null; model_id: string | null; status: string; input_tokens: number | null; output_tokens: number | null; cost_usd: number; created_at: string };
+    const { data: calls } = await admin.from("ai_calls").select("agent_key, provider_name, model_id, status, input_tokens, output_tokens, cost_usd, error, created_at").eq("brand_id", brand.id).gte("created_at", since).order("created_at", { ascending: false }).limit(20000);
+    type Call = { agent_key: string | null; provider_name: string | null; model_id: string | null; status: string; input_tokens: number | null; output_tokens: number | null; cost_usd: number; error: string | null; created_at: string };
     const rows = (calls ?? []) as Call[];
     const ok = rows.filter((c) => c.status === "ok");
     const perDay = new Map<string, { all: number; ok: number }>();
@@ -76,6 +76,8 @@ export async function GET(request: NextRequest) {
       spentUsd: rows.reduce((sum, c) => sum + Number(c.cost_usd), 0),
       perDay: Object.fromEntries([...perDay.entries()].sort()),
       perAgent: Object.fromEntries([...perAgent.entries()].map(([k, v]) => [k, { calls: v.calls, avgInput: Math.round(v.input / v.calls), avgOutput: Math.round(v.output / v.calls) }])),
+      recent: rows.slice(0, 25).map((c) => ({ at: c.created_at, agent: c.agent_key, model: `${c.provider_name}/${c.model_id}`, status: c.status, cost: Number(c.cost_usd), error: c.error?.slice(0, 140) ?? null })),
+      providers: ((await admin.from("ai_providers").select("name, enabled, allow_personal_data, requests_per_minute, requests_per_day").eq("owner_id", brand.created_by)).data ?? []),
     });
   }
 
