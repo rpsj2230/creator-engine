@@ -83,6 +83,9 @@ describe("the words on the covers", () => {
     expect(topicLabel("NRI life: money, family and home")).toBe("NRI life");
     expect(topicLabel("Career")).toBe("Career");
     expect(topicLabel("Supercalifragilisticexpialidocious topics").length).toBeLessThanOrEqual(22);
+    // A name that is already short is kept whole, not cut at its comma.
+    expect(topicLabel("AI, agents and automation")).toBe("AI, agents and automation");
+    expect(topicLabel("Money, taxes and remittances for families abroad")).toBe("Money, taxes");
   });
 
   it("keeps what is stored tidy", () => {
@@ -91,7 +94,7 @@ describe("the words on the covers", () => {
     expect(parsed.style).toBe("midnight");
     expect(parsed.line).toBe("A line");
     expect(parsed.topics.length).toBe(3);
-    expect(parsed.topics[1].length).toBe(22);
+    expect(parsed.topics[1].length).toBe(26);
     expect(parsed.note).toBe("5");
   });
 
@@ -100,6 +103,8 @@ describe("the words on the covers", () => {
     expect(topicLines("Life abroad")).toEqual(["Life abroad"]);
     expect(topicLines("Money habits")).toEqual(["Money", "habits"]);
     expect(topicLines("AI")).toEqual(["AI"]);
+    expect(topicLines("AI, agents and automation")).toEqual(["AI, agents", "automation"]);
+    expect(topicLines("NRI life and Singapore")).toEqual(["NRI life", "Singapore"]);
     expect(topicLines("Career growth and interviews abroad").length).toBe(2);
     expect(topicLines("")).toEqual([]);
   });

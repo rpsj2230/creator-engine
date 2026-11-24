@@ -193,7 +193,9 @@ export const EMPTY_COVER_SETTINGS: CoverSettings = { style: "midnight", line: ""
 
 const clean = (value: unknown, max: number): string => String(value ?? "").replace(/[\r\n\t]+/g, " ").replace(/\s+/g, " ").trim().slice(0, max);
 
-export const COVER_LIMITS = { line: 90, topic: 22, note: 40, topics: 3 };
+// A topic the owner types may be a little longer than one cut from a pillar's name.
+export const COVER_LIMITS = { line: 90, topic: 26, note: 40, topics: 3 };
+const LABEL_CUT = 22;
 
 export function parseCoverSettings(raw: unknown): CoverSettings {
   const r = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
@@ -201,18 +203,18 @@ export function parseCoverSettings(raw: unknown): CoverSettings {
   return { style: coverStyle(r.style), line: clean(r.line, COVER_LIMITS.line), topics, note: clean(r.note, COVER_LIMITS.note) };
 }
 
-// A pillar's name as a short label: "AI and automation for busy people" is too
-// long for a chip, so it is cut at a natural break.
+// A pillar's name as a short label. A name that is already short is kept
+// whole; a long one ("AI and automation for busy people") is cut at a natural
+// break, never in the middle of a word or on a joining word.
 export function topicLabel(name: string): string {
   const text = clean(name, 80).replace(/\s*[(:–—|].*$/, "");
   if (text.length <= COVER_LIMITS.topic) return text;
-  const words = text.split(" ");
   let out = "";
-  for (const word of words) {
-    if (`${out} ${word}`.trim().length > COVER_LIMITS.topic) break;
+  for (const word of text.split(" ")) {
+    if (`${out} ${word}`.trim().length > LABEL_CUT) break;
     out = `${out} ${word}`.trim();
   }
-  return (out || text.slice(0, COVER_LIMITS.topic)).replace(/\s+(and|for|of|the|in|to|with|&)$/i, "");
+  return (out || text.slice(0, LABEL_CUT)).replace(/[,;]$/, "").replace(/\s+(and|for|of|the|in|to|with|&)$/i, "").replace(/[,;]$/, "");
 }
 
 export type CoverText = { name: string; line: string; topics: string[]; handle: string; note: string };
@@ -258,16 +260,19 @@ export function fitFont(text: string, wanted: number, room: number, least = 0.5)
 
 // A topic's name set on one or two short lines, for the circle in the middle
 // of a highlight cover: "AI and automation" becomes "AI and" over
-// "automation". A name too long for two lines keeps its first words.
+// "automation". A line never begins or ends on a joining word, and a name too
+// long for two lines keeps its first words.
+const JOINER = /^(and|for|of|the|in|to|with|&)$/i;
 export function topicLines(topic: string, perLine = 11): string[] {
   const words = clean(topic, 60).split(" ").filter(Boolean);
   const lines: string[] = [];
   for (const word of words) {
     const last = lines[lines.length - 1];
     if (last !== undefined && `${last} ${word}`.length <= perLine) lines[lines.length - 1] = `${last} ${word}`;
+    else if (last !== undefined && JOINER.test(word)) continue;
     else if (lines.length < 2) lines.push(word.slice(0, perLine));
     else break;
   }
-  // A line is never left ending on a joining word.
-  return lines.map((line, index) => (index === lines.length - 1 ? line.replace(/\s+(and|for|of|the|in|to|with|&)$/i, "") : line)).filter(Boolean);
+  // Only the last line is tidied: "AI and" over "automation" reads as one phrase.
+  return lines.map((line, index) => (index === lines.length - 1 ? line.replace(/\s+(and|for|of|the|in|to|with|&)$/i, "") : line).replace(/[,;]$/, "")).filter(Boolean);
 }

@@ -29,12 +29,16 @@ export type CoverFacts = { settings: CoverSettings; text: CoverText; colors: { b
 export async function coverFacts(db: SupabaseClient, admin: SupabaseClient, brand: { id: string; name: string }): Promise<CoverFacts> {
   const [{ data: kit }, { data: pillars }, settings] = await Promise.all([
     db.from("brand_kits").select("*").eq("brand_id", brand.id).maybeSingle(),
-    db.from("content_pillars").select("name, target_share, sort_order, parent_id").eq("brand_id", brand.id).is("parent_id", null).order("target_share", { ascending: false }).order("sort_order", { ascending: true }).limit(6),
+    db.from("content_pillars").select("name, target_share, sort_order, parent_id").eq("brand_id", brand.id).order("target_share", { ascending: false }).order("sort_order", { ascending: true }).limit(40),
     readCoverSettings(admin, brand.id),
   ]);
   const k = (kit ?? {}) as { background_color?: string | null; accent_color?: string | null; text_color?: string | null; tagline?: string | null; handle?: string | null; logo_asset_id?: string | null; watermark_asset_id?: string | null; identity?: unknown };
   const identity = parseIdentity(k.identity);
-  const text = coverText(settings, { name: brand.name, tagline: k.tagline, handle: k.handle, mission: identity.mission, pillars: ((pillars ?? []) as { name: string }[]).map((p) => p.name) });
+  // The main pillars first, then their sub-topics, so three topics can be
+  // shown even when the brand has only two main pillars.
+  const rows = (pillars ?? []) as { name: string; parent_id: string | null }[];
+  const ordered = [...rows.filter((p) => !p.parent_id), ...rows.filter((p) => p.parent_id)];
+  const text = coverText(settings, { name: brand.name, tagline: k.tagline, handle: k.handle, mission: identity.mission, pillars: ordered.map((p) => p.name) });
   // The logo always sits on a dark disc, so the version made for dark
   // backgrounds is used; the square mark is preferred when there is one.
   const logoAssetId = identity.logoOnDarkAssetId ?? identity.iconAssetId ?? markFor("#000000", identity, k);

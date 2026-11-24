@@ -136,8 +136,8 @@ function highlight(draw: Draw) {
   const disc = Math.round(spec.safe.w * 0.92);
   const lines = topic ? topicLines(topic) : [];
   const longest = lines.reduce((a, b) => (b.length > a.length ? b : a), "");
-  // One size for every topic, so a row of highlight covers looks like a set.
-  const size = fitFont(longest, Math.round(disc * 0.118), disc * 0.76, 0.5);
+  // As large as the circle allows: Instagram shows a highlight cover very small.
+  const size = fitFont(longest, Math.round(disc * (lines.length > 1 ? 0.19 : 0.23)), disc * 0.78, 0.45);
   return (
     <div style={{ width: spec.width, height: spec.height, display: "flex", position: "relative", alignItems: "center", justifyContent: "center", backgroundImage: `linear-gradient(160deg, ${theme.bg} 0%, ${theme.bg2} 100%)`, fontFamily: FAMILY, overflow: "hidden" }}>
       <div style={{ position: "absolute", left: 0, top: 0, width: spec.width, height: spec.height, display: "flex", backgroundImage: `radial-gradient(circle at 50% 50%, ${theme.glow} 0%, rgba(0, 0, 0, 0) 48%)` }} />
