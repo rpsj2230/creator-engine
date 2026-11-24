@@ -1,15 +1,16 @@
 # Creator Engine — Setup Checklist
 
-Status as of **24 November 2026**. Part A is what is left to do now (about 20
-minutes). Part B is every optional extra, with where to get it and where it
-goes. Part C is a first-run check.
+Status as of **24 November 2026**. The required setup is finished and was
+checked on the live system. Part A is what is left for you. Part B is every
+optional extra, with where to get it and where it goes. Part C is how to check
+the system yourself.
 
 Your app address: **https://creator-engine-beta.vercel.app**
 
 A note on the outside services below (Azure, Google, Meta, Cloudflare,
-Backblaze): the steps are correct in substance, but those companies rename
-their menus often, so a button may be worded slightly differently from what is
-written here.
+Backblaze, Groq): the steps are correct in substance, but those companies
+rename their menus often, so a button may be worded slightly differently from
+what is written here.
 
 ---
 
@@ -18,90 +19,54 @@ written here.
 | Area | Status |
 | --- | --- |
 | App deployed, Vercel settings, worker password | Done |
-| GitHub secrets (`APP_URL`, `CRON_SECRET`) | Done; verified, the workers run successfully |
-| Database migrations `0001`–`0025` | Done |
-| App settings, AI keys, Constitution and pillars, Brand Kit logo and watermark, music | Done (you confirmed) |
-| Database migrations `0026`, `0027`, `0028`, database timer, GitHub token, posting schedule | Done (you confirmed) |
-| Video worker on GitHub | Done; verified: about 40 seconds a run, FFmpeg installed from its cache |
-| Brand Kit identity | **To do**: one button (Step 5) |
-| Describe your media | **To do again** (Step 6): the first attempt met a model that was not available; every model is now tried in turn |
-| Azure voice, AI images, auto-publishing, extra storage | Optional (Part B) |
+| GitHub secrets (`APP_URL`, `CRON_SECRET`) | Done; the workers run successfully |
+| Database migrations `0001`–`0028` | Done; confirmed by the System check |
+| Database timer (every 10 minutes) | Done; seen calling the app |
+| The app starts the video worker itself | Done; seen starting it for every job |
+| Posting schedule (India time) | Done |
+| Brand Kit | Done; all 14 parts complete (filled in and logo versions made on the live system) |
+| Media descriptions | Done; the four Brand Kit files are labelled, and a model that can look at images is working |
+| Voice | Done; the built-in voice records on the worker with no account |
+| A real video and a real set of slides | Done; made on the live system by the start-to-end test |
+| AI images (Cloudflare) | Done; used in the test video |
+| AI writing | Works on one model; **add a second free provider** (Step 1 below) |
+| YouTube | Keys in place; **connect the channel** (Step 3 below) |
+| Facebook and Instagram, Azure voice, extra storage | Optional (Part B) |
 
 ---
 
-## Part A — To do now
+## Part A — What is left for you
 
-### Step 1 — Three migrations (5 min)
+### Step 1 — Add one more free AI provider (5 min, important)
 
-Supabase → **SQL Editor** → **New query** → paste the whole file → **Run**. The
-files are in the repository under `supabase/migrations/`.
+Only one of the 17 models switched on is answering reliably today: NVIDIA's
+free service is slow, and OpenRouter's free models are often rate-limited. The
+system keeps working on that one model, but it has no dependable spare. Two
+free services are fast and need no card:
 
-- [ ] `0026_database_timer.sql` — a dependable timer inside the database.
-- [ ] `0027_posting_schedule.sql` — posting days and times for your audience.
-- [ ] `0028_brand_identity.sql` — the wider Brand Kit.
+- [ ] **Groq:** https://console.groq.com → **API Keys** → **Create API Key** →
+      copy it.
+- [ ] **Google Gemini:** https://aistudio.google.com → **Get API key** →
+      **Create API key** → copy it.
+- [ ] In the app: **AI Gateway** → add the provider (**Groq** or **Google
+      Gemini**) → paste the key → **Sync models**.
+- [ ] **System check** → **Test an AI model now** to confirm one answers.
 
-### Step 2 — Switch the database timer on (2 min)
+### Step 2 — Look at the two test posts (5 min)
 
-GitHub's own timer has been starting the workers only every 4 to 12 hours. The
-database timer from `0026` calls the app every ten minutes instead, but it
-needs your app address and worker password, stored encrypted.
+The start-to-end test made two real posts that wait for your approval:
 
-- [ ] In the Supabase SQL Editor, run the one-line statement from the file
-      **`set-timer-secrets.sql`** that was sent to you in the chat (it is not in
-      the repository, because it contains the password). It replies
-      *"Saved. The timer starts calling the app within ten minutes."*
+- [ ] **Content** → *Give your AI agent one job* (a video with the new
+      word-by-word captions).
+- [ ] **Content** → *Five automations to set up this weekend* (a carousel of
+      seven slide images).
 
-If you ever change the worker password, run that statement again with the new one.
+Approve, edit or delete them. Nothing is published by the test.
 
-### Step 3 — Let the app start the video worker itself (5 min)
+### Step 3 — Connect your YouTube channel (2 min)
 
-With this, a video or a set of slide images is started the moment it is needed,
-and arrives in a few minutes.
-
-- [ ] GitHub → your profile picture → **Settings** → **Developer settings** →
-      **Personal access tokens** → **Fine-grained tokens** → **Generate new token**.
-- [ ] **Token name:** `creator-engine worker`. **Expiration:** the longest offered.
-- [ ] **Repository access:** *Only select repositories* → `creator-engine`.
-- [ ] **Permissions** → **Repository permissions** → **Actions: Read and write**.
-      Leave everything else as it is.
-- [ ] **Generate token** and copy it (it starts with `github_pat_`).
-- [ ] Vercel → project **creator-engine** → **Settings → Environment Variables** →
-      add `GITHUB_DISPATCH_TOKEN` with that value (Production; mark it
-      *Sensitive*) → **Save** → **Deployments** → top deployment → **⋯ → Redeploy**.
-- [ ] Check: the app → **Settings** → *Background work* shows **Starts by itself**.
-
-When the token expires, GitHub emails you; make a new one and update the variable.
-
-### Step 4 — Posting schedule (2 min)
-
-- [ ] The app → **Settings → Posting schedule**: confirm the audience time zone
-      (India), the days to post on, and the times. The starting times suit an
-      India audience (evening first, then lunch, then the morning commute; a
-      later start at weekends). **Save**.
-
-### Step 5 — Complete the Brand Kit (1 min)
-
-- [ ] **Brand Brain → Brand Kit** → **Fill in the rest for me**. It writes your
-      mission, audience, tone, words to avoid, hashtags, sign-off, imagery
-      style, secondary colour and copyright line from your brand's own name,
-      handle, pillars and colours, and makes the logo versions from your own
-      logo. It shows each step as it goes. Nothing you wrote is changed, and
-      you can edit anything afterwards (then press **Save Brand Kit**).
-
-If your logo is on a solid background rather than a transparent one, the logo
-versions cannot be made from it and the page says so; everything else is still
-filled in.
-
-### Step 6 — Describe the media you already uploaded (2 min)
-
-New uploads are described and tagged automatically. For what is already there:
-
-- [ ] **Brand Brain → Media library** → **Describe and tag them all**.
-
-This needs one AI model that can look at images. In **AI Gateway**, make sure at
-least one enabled model has "vision" in its name, or is a Gemini, Llama 3.2
-Vision, Llama 4, Qwen-VL or Pixtral model (OpenRouter, Groq and NVIDIA all
-offer free ones). Without one, tags are taken from the file name instead.
+- [ ] **Publishing** → **Connect YouTube** → sign in with the Google account
+      that owns the channel. The keys are already in place.
 
 ---
 
@@ -205,35 +170,45 @@ Both options below give 10 GB free.*
 provider, endpoint, bucket, region (`auto` for R2), capacity `10`, access key
 ID, secret access key → Save. New files then go to the target with most room.
 
-### B6 — Offline backup voice
+### B6 — The built-in voice
 
-Only used if both Azure and the free online voice fail.
+Nothing to set up. When no online voice is configured, the worker records each
+voiceover with a built-in open-source voice (Kokoro). It is installed only when
+a voiceover is waiting, and its files are cached. English uses an American
+voice and Hindi a Hindi voice; Azure (B1) adds Indian-English voices.
 
-- [ ] GitHub → repository → **Settings → Secrets and variables → Actions →
-      Variables** → `ENABLE_KOKORO` = `true`.
+To change the voice, set the repository variable `KOKORO_VOICE_EN` (for example
+`am_michael` or `bf_emma`) or `KOKORO_VOICE_HI` under GitHub → **Settings →
+Secrets and variables → Actions → Variables**. To switch the built-in voice
+off, set `ENABLE_KOKORO` to `false` (posts then need Azure).
 
 ---
 
-## Part C — First run: prove it works (15 min)
+## Part C — Check the system yourself
 
-- [ ] **A video without AI.** Brand Brain → Evergreen bank → open an English
-      short video → **Use this post now**. Within a few minutes the post page
-      shows a voiceover and then the video. Check the voice plays to the last
-      word, the captions read well, and your watermark is in the corner.
-- [ ] **A carousel.** Evergreen bank → filter by *Carousel* → **Use this post
-      now**. The post page shows one branded image per slide, with your
-      watermark in the corner and, if its background is transparent, large and
-      faint in the centre.
-- [ ] **A Hindi video.** Do the same with a Hindi post and check the Hindi
-      captions show as letters, not empty boxes.
-- [ ] **Music.** Brand Brain → Brand Kit → press **Play** on a track. If one
-      does not play, the reason is written beside it; please send it to me.
-- [ ] **A post with AI.** Evergreen bank → **Write one more now**.
-- [ ] **Approve one**, set a date, and open **Schedule → Download kit**.
+Open **System check** in the app menu (above Settings). It looks at the live
+system every time it opens and groups the result into six stages.
 
-If something does not appear, check the bell in the app, then GitHub → Actions.
-A post that failed shows the reason on its own page. You can always start the
-worker by hand: GitHub → Actions → **video-renderer** → **Run workflow**.
+- [ ] **Check again** re-reads everything: database, timers, worker, models,
+      voice, videos, slides, schedule and publishing. It only reads.
+- [ ] **Test an AI model now** sends one small question to your models, best
+      first, and reports which one answered and how fast.
+- [ ] **Run the start-to-end test** makes one real video post and one real
+      carousel from the ready-made library, through the same workers as any
+      post. Nothing is published. It takes about five minutes; press
+      **Check again** to watch the six steps turn green.
+
+Each line is marked *Working*, *Needs attention*, *Not working* or *Optional,
+not set up*, and anything that needs attention says what to do.
+
+If something looks stuck:
+
+| What you see | Where to look |
+| --- | --- |
+| A post says "Making voiceover…" for more than 15 minutes | System check → Background work, then GitHub → Actions → **video-renderer** |
+| A post says "Last attempt failed" | The reason is on the post; press **Regenerate voiceover** or **Redraw the images** |
+| No new posts are being written | System check → AI models → **Test an AI model now** |
+| A post did not go out at its time | **Publishing** shows the reason; reconnect the account if its sign-in expired |
 
 ---
 
@@ -244,7 +219,7 @@ worker by hand: GitHub → Actions → **video-renderer** → **Run workflow**.
 | Collects research | Daily |
 | Writes and reviews queued posts | At once when queued, and every 10 minutes |
 | Voices each written post | Straight after it is written |
-| Builds videos and slide images | At once when needed (with Step 3), else on the timer |
+| Builds videos and slide images | At once when needed; the database timer also checks every 10 minutes |
 | Publishes approved, scheduled posts | At the post's time in your audience's time zone, checked every 10 minutes |
 | Tops up the evergreen bank | Mondays and Thursdays |
 | Proposes next month's campaigns | The 1st of each month |
@@ -255,12 +230,10 @@ Your part: approve ideas and posts.
 
 ## Not yet proven on your live system
 
-Everything is covered by automated tests and by real renders made during
-development, but these could only be confirmed on your own accounts:
-
-- A complete video and a complete set of slides produced on GitHub's worker
-  with your Brand Kit (the first run in Part C).
-- The database timer and the automatic start (Steps 2 and 3).
-- Describing media with one of your enabled AI models.
-- The built-in music by ear.
-- Azure, Cloudflare images, YouTube and Meta, each of which needs your account.
+- Publishing to YouTube (the channel is not connected yet) and to Facebook
+  and Instagram (not set up).
+- A Hindi video on the live system (tested during development only).
+- A complete AI-written post saved to the evergreen bank: the writing and
+  review steps now run on the live system, but with one slow model answering
+  a full cycle has not yet finished inside the hosting time limit. Step 1
+  above is what makes this dependable.

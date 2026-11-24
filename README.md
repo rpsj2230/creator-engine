@@ -226,6 +226,68 @@ Tokens are stored in Vault (`social_connections`, migration `0020`). A post's pl
 
 Setup order for a new database: `0007` → ... → `0014`.
 
+## System check
+
+**System check** (in the menu) looks at the live system stage by stage and says
+in plain words what works, what needs attention and what to do: database
+updates, the worker password, the app address, storage, the Brand Brain, the
+AI models (which answered lately and how fast), the timers and the worker,
+voice, videos, slide images, the reserve of ready posts, the posting schedule
+and publishing. Six steps show how far a post has travelled: written, voiced,
+video built, slides drawn, approved, published.
+
+- **Test an AI model now** sends one small question to the models, best first.
+- **Run the start-to-end test** makes one real video post and one real
+  carousel from the ready-made library (no AI model needed), through the same
+  workers as any other post, and leaves them awaiting approval.
+
+The same check is available as data at `/api/cron/system-check` with the
+worker password (`?deep=1`, `?selftest=1`, `?post=<id>`, `?rebuild=<id>`,
+`?revoice=<id>`). Background routes note when they were last called and by
+whom, which is how the check knows the timers are firing.
+
+## Captions
+
+Video captions are a few large, bold words at a time. Each word appears when
+it is spoken, and the word being said is in the brand's accent colour. Two
+rules hold for every video (`src/lib/media/captions.ts`):
+
+1. **Readable on any picture.** A thick dark outline and a shadow on the
+   words, and a dark band over the lower part of the frame that is strong
+   enough for white words on a white picture. Every group stays on one line.
+2. **In time with the voice.** The built-in voice records scene by scene, so
+   each scene's length is exact. Inside a scene, every comma and full stop is
+   matched to the pause measured in the recording, and the words between
+   pauses share the time by how long each takes to say.
+
+Scene pictures are requested as a plain description of people, places and
+objects (`src/lib/media/image-gen.ts`). The caption's own words are never sent
+to the picture model, which would paint them into the image.
+
+## The built-in voice
+
+When no online voice answers (Azure is optional), the post is handed to the
+render worker, which records it with Kokoro, an open-source voice: free, with
+no account. The worker asks `/api/render/voice-waiting` first and installs the
+voice only when a voiceover is waiting; its packages and model are cached.
+Microsoft's free read-aloud service, used before, no longer accepts outside
+callers.
+
+## When a model does not answer
+
+- Every request is given generous room: models that think before answering
+  count the thinking against the answer limit.
+- Recent calls decide the order. Models that answered last time go first,
+  then ones not tried lately, and last the ones that just failed or kept the
+  work waiting until the time ran out.
+- A pinned list that names one provider is followed by the other providers'
+  models. A provider that fails twice running in a task, times out once, or
+  says it is over its limit is put behind the others.
+- A reviewer should be a different model family from the writer. When none of
+  those answers, the same family reviews as a last resort and the review says so.
+- The critic, the fact checker and the brand editor are asked at the same time.
+- One task has a time limit across all its attempts.
+
 ## Model routing
 
 By default each agent runs on its tier (strong or fast), picking the highest-priority available model across the owner's providers and falling back on failure. The owner can override this per agent (AI Gateway → Agent team → an agent → **Model routing**): pin an explicit, ordered list of up to ten models drawn from any provider — the first (★) is the default, and the rest are tried in turn when a model fails or has used up its free quota. Routing is a pure, tested function (`planAgentRoute` in `src/lib/ai/router.ts`) that applies the same provider-availability, quota, review-family-exclusion and budget rules as automatic routing. Routes are stored per brand in `agent_routes` (`supabase/migrations/0018`); clearing the list returns the agent to automatic tier routing.
