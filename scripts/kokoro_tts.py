@@ -10,8 +10,15 @@ kokoro-v1.0.onnx + voices-v1.0.bin.
 Usage:
   echo "Hello" | python3 kokoro_tts.py --model k.onnx --voices v.bin \
       --voice af_heart --lang en-us --out out.wav
+
+With --segments, stdin is a JSON list of texts (one per scene). Each is
+recorded on its own and joined with a short pause, and the length of every
+part is printed as JSON on the last line of stdout, so the video's scenes and
+captions can follow the voice exactly:
+  {"durations": [3.21, 5.87, ...]}
 """
 import argparse
+import json
 import sys
 
 
@@ -23,12 +30,26 @@ def main() -> int:
     parser.add_argument("--lang", default="en-us")
     parser.add_argument("--speed", type=float, default=1.0)
     parser.add_argument("--out", required=True)
+    parser.add_argument("--segments", action="store_true")
+    parser.add_argument("--gap", type=float, default=0.28)
     args = parser.parse_args()
 
     text = sys.stdin.read().strip()
     if not text:
         print("kokoro: no text on stdin", file=sys.stderr)
         return 2
+
+    segments = None
+    if args.segments:
+        try:
+            segments = [str(part).strip() for part in json.loads(text)]
+            segments = [part for part in segments if part]
+        except Exception as exc:  # noqa: BLE001
+            print(f"kokoro: the segments are not a JSON list ({exc})", file=sys.stderr)
+            return 2
+        if not segments:
+            print("kokoro: no segments to speak", file=sys.stderr)
+            return 2
 
     try:
         from kokoro_onnx import Kokoro
@@ -39,8 +60,25 @@ def main() -> int:
 
     try:
         kokoro = Kokoro(args.model, args.voices)
-        samples, sample_rate = kokoro.create(text, voice=args.voice, speed=args.speed, lang=args.lang)
-        sf.write(args.out, samples, sample_rate)
+        if segments is None:
+            samples, sample_rate = kokoro.create(text, voice=args.voice, speed=args.speed, lang=args.lang)
+            sf.write(args.out, samples, sample_rate)
+            return 0
+
+        import numpy as np
+
+        parts = []
+        durations = []
+        sample_rate = 24000
+        for index, part in enumerate(segments):
+            samples, sample_rate = kokoro.create(part, voice=args.voice, speed=args.speed, lang=args.lang)
+            samples = np.asarray(samples, dtype=np.float32)
+            last = index == len(segments) - 1
+            pause = np.zeros(0 if last else int(sample_rate * args.gap), dtype=np.float32)
+            parts.extend([samples, pause])
+            durations.append(round((len(samples) + len(pause)) / sample_rate, 3))
+        sf.write(args.out, np.concatenate(parts), sample_rate)
+        print(json.dumps({"durations": durations}))
     except Exception as exc:  # noqa: BLE001
         print(f"kokoro: synthesis failed ({exc})", file=sys.stderr)
         return 1

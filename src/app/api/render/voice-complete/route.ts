@@ -15,6 +15,8 @@ type Body = {
   external_id?: string | null;
   size?: number;
   seconds?: number;
+  // How long each scene came out when the voice was recorded scene by scene.
+  sceneSeconds?: number[] | null;
   error?: string;
 };
 
@@ -64,7 +66,12 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ error: message }, { status: 200 });
   }
 
-  const scenes = planScenes(spokenScript(item.script ?? ""));
+  // When the worker recorded scene by scene, the scenes take their real
+  // lengths, so pictures and captions follow the voice exactly. Otherwise the
+  // estimate stands and is fitted to the recording when the video is built.
+  const planned = planScenes(spokenScript(item.script ?? ""));
+  const real = Array.isArray(body.sceneSeconds) && body.sceneSeconds.length === planned.length && body.sceneSeconds.every((n) => Number(n) > 0) ? body.sceneSeconds.map(Number) : null;
+  const scenes = real ? planned.map((scene, i) => ({ ...scene, seconds: Math.round(real[i] * 100) / 100 })) : planned;
   const seconds = Number(body.seconds) > 0 ? Number(body.seconds) : totalSeconds(scenes);
   await admin
     .from("content_items")

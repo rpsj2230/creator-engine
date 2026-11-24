@@ -25,7 +25,6 @@ export async function POST(request: NextRequest) {
     .update({ render_status: "voicing", render_error: null })
     .eq("id", candidate.id)
     .eq("render_status", candidate.render_status)
-    .is("voiceover_asset_id", null)
     .select("id")
     .maybeSingle();
   if (!claimed) return NextResponse.json({ empty: true });

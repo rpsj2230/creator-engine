@@ -19,18 +19,13 @@ export type VoiceWork = { id: string; brand_id: string; language: string | null;
 //   2. left "failed" by an online voice before the hand-over existed;
 //   3. claimed by a worker that never finished.
 export async function waitingVoiceovers(admin: SupabaseClient, limit = 10): Promise<VoiceWork[]> {
-  const base = () =>
-    admin
-      .from("content_items")
-      .select("id, brand_id, language, script, render_status")
-      .is("voiceover_asset_id", null)
-      .neq("status", "published")
-      .order("updated_at", { ascending: true })
-      .limit(limit);
+  const base = () => admin.from("content_items").select("id, brand_id, language, script, render_status").neq("status", "published").order("updated_at", { ascending: true }).limit(limit);
   const stuckBefore = new Date(Date.now() - STUCK_MINUTES * 60_000).toISOString();
   const [queued, legacy, stuck] = await Promise.all([
+    // Handed over by the app. This includes a post that already has a voice
+    // and is being recorded again, so an existing voiceover does not exclude it.
     base().eq("render_status", "voicing").eq("render_error", WORKER_VOICE_NOTE),
-    base().eq("render_status", "failed").ilike("render_error", "Voice generation failed%"),
+    base().eq("render_status", "failed").is("voiceover_asset_id", null).ilike("render_error", "Voice generation failed%"),
     base().eq("render_status", "voicing").is("render_error", null).lt("updated_at", stuckBefore),
   ]);
   const seen = new Set<string>();

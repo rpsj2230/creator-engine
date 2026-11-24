@@ -6,6 +6,7 @@
 // the loudness-normalized voiceover is muxed in over an optional music bed, and a
 // soft fade opens and closes the video. Pure and tested: the worker supplies local
 // file paths and runs the args, but the graph is built and checked here.
+import { CAPTION_SCRIM } from "./captions";
 import type { RenderSpec } from "./render-spec";
 import type { WatermarkPosition } from "@/lib/brand-kit/overlay";
 
@@ -24,6 +25,12 @@ export type RenderFiles = {
   // A font with Hindi (Devanagari) letters, used for any caption that has
   // them. The usual caption font has none, and would draw empty boxes.
   fontPathDevanagari?: string;
+  // A subtitle file with the animated captions for the whole video. When
+  // given, it replaces the per-scene caption files, and a dark band is laid
+  // behind the words so they read on any picture.
+  captionsAssPath?: string | null;
+  // The folder holding the caption fonts, so they need not be installed.
+  captionFontsDir?: string | null;
   outPath: string;
 };
 
@@ -113,7 +120,7 @@ export function buildFfmpegArgs(spec: RenderSpec, files: RenderFiles): string[] 
     filters.push(`[${idx}:v]${chain.join(",")}[${pre}]`);
 
     const label = `v${i}`;
-    const caption = files.captionFiles[i];
+    const caption = files.captionsAssPath ? null : files.captionFiles[i];
     if (caption) {
       const fontSize = Math.round(W * 0.058);
       const border = Math.max(2, Math.round(W * 0.004));
@@ -149,6 +156,20 @@ export function buildFfmpegArgs(spec: RenderSpec, files: RenderFiles): string[] 
   } else {
     filters.push(`${sceneLabels.map((l) => `[${l}]`).join("")}concat=n=${n}:v=1:a=0[vcat]`);
     assembled = "vcat";
+  }
+
+  // Animated captions: first a dark band over the lower part of the frame,
+  // clear at its top edge and at full strength behind the words, then the
+  // words themselves. Both go on before the fades, so they fade with the picture.
+  if (files.captionsAssPath) {
+    const scrimH = Math.round((H * CAPTION_SCRIM.height) / 2) * 2;
+    const rows = 64;
+    const ramp = Math.max(1, Math.round(rows * CAPTION_SCRIM.rampShare));
+    const alpha = Math.round(255 * CAPTION_SCRIM.strength);
+    filters.push(`color=c=black:s=16x${rows}:r=${fps}:d=${totalD.toFixed(3)},format=rgba,geq=r='0':g='0':b='0':a='${alpha}*min(1,Y/${ramp})',scale=${W}:${scrimH}:flags=bilinear[scrim]`);
+    filters.push(`[${assembled}][scrim]overlay=0:${H - scrimH}:format=auto:eof_action=repeat[vscrim]`);
+    filters.push(`[vscrim]ass=${files.captionsAssPath}${files.captionFontsDir ? `:fontsdir=${files.captionFontsDir}` : ""}[vcap]`);
+    assembled = "vcap";
   }
 
   // A soft open/close fade (does not change the total duration).

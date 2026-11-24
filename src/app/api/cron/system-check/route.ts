@@ -1,5 +1,6 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { cronAuthorized } from "@/lib/cron-auth";
+import { queueWorkerVoice } from "@/lib/media/voice-queue";
 import { startSelfTest, type SelfTest } from "@/lib/self-test";
 import { adminConfigured, createAdminClient } from "@/lib/supabase/admin";
 import { runSystemCheck } from "@/lib/system-check";
@@ -55,6 +56,16 @@ export async function GET(request: NextRequest) {
       .maybeSingle();
     if (!queued) return NextResponse.json({ error: "That post has no voiceover to build from, or is being worked on now." }, { status: 409 });
     return NextResponse.json({ rebuilding: rebuildId, worker: await startRenderWorker() });
+  }
+
+  // "?revoice=<id>": record one post's voice again with the worker's built-in
+  // voice (the video is rebuilt from it straight after).
+  const revoiceId = params.get("revoice");
+  if (revoiceId && /^[0-9a-f-]{36}$/i.test(revoiceId)) {
+    const { data: post } = await admin.from("content_items").select("id, script").eq("id", revoiceId).eq("brand_id", brand.id).neq("status", "published").maybeSingle();
+    if (!post || !post.script) return NextResponse.json({ error: "That post has no script to record, or is already published." }, { status: 409 });
+    await queueWorkerVoice(admin, revoiceId);
+    return NextResponse.json({ revoicing: revoiceId });
   }
 
   let selfTest: SelfTest | null = null;

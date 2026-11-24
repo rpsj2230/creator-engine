@@ -16,6 +16,22 @@ export function kokoroLangCode(language: string): string {
 }
 
 // Arguments for scripts/kokoro_tts.py; the text itself is passed on stdin.
-export function kokoroArgs(opts: { script: string; model: string; voices: string; voice: string; lang: string; out: string }): string[] {
-  return [opts.script, "--model", opts.model, "--voices", opts.voices, "--voice", opts.voice, "--lang", opts.lang, "--out", opts.out];
+// With `segments`, the text on stdin is a JSON list (one entry per scene) and
+// the script reports how long each part came out.
+export function kokoroArgs(opts: { script: string; model: string; voices: string; voice: string; lang: string; out: string; segments?: boolean }): string[] {
+  return [opts.script, "--model", opts.model, "--voices", opts.voices, "--voice", opts.voice, "--lang", opts.lang, "--out", opts.out, ...(opts.segments ? ["--segments"] : [])];
+}
+
+// The scene lengths the script printed on its last line, or null if it did
+// not (an older script, or a line that is not what was expected).
+export function parseSceneSeconds(stdout: string, expected: number): number[] | null {
+  const line = stdout.trim().split(/\r?\n/).pop() ?? "";
+  try {
+    const durations = (JSON.parse(line) as { durations?: unknown }).durations;
+    if (!Array.isArray(durations) || durations.length !== expected) return null;
+    const seconds = durations.map(Number);
+    return seconds.every((n) => Number.isFinite(n) && n > 0) ? seconds : null;
+  } catch {
+    return null;
+  }
 }

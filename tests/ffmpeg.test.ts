@@ -218,9 +218,16 @@ describe("fitting scenes to the recorded voice", () => {
 
   it("keeps each scene's share of the time, so captions stay with their words", () => {
     const fitted = fitScenesToAudio(plan, 18);
-    expect(fitted[1].seconds / fitted[0].seconds).toBeCloseTo(3, 1);
-    expect(fitted[2].seconds / fitted[0].seconds).toBeCloseTo(2, 1);
+    expect(fitted[0].seconds).toBeCloseTo(3, 2);
+    expect(fitted[1].seconds).toBeCloseTo(9, 2);
     expect(fitted.map((s) => s.caption)).toEqual(["a", "b", "c"]);
+  });
+
+  it("adds the closing pause to the last scene only, so earlier scenes are not pushed out of step", () => {
+    const fitted = fitScenesToAudio(plan, 12);
+    expect(fitted[0].seconds).toBe(2);
+    expect(fitted[1].seconds).toBe(6);
+    expect(fitted[2].seconds).toBeCloseTo(4 + VOICE_TAIL_SECONDS, 2);
   });
 
   it("never makes a scene shorter than a second", () => {

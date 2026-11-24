@@ -7,6 +7,10 @@ import type { WatermarkPosition } from "@/lib/brand-kit/overlay";
 
 export type RenderJobScene = {
   caption: string;
+  // Everything said in this scene, for captions that follow the voice. The
+  // caption above is a shortened form. Optional so a worker and server on
+  // different versions agree.
+  narration?: string;
   seconds: number;
   mediaAssetId: string | null;
   mediaKind: "image" | "video" | null;

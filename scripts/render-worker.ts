@@ -15,13 +15,14 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { buildFfmpegArgs, type RenderFiles } from "../src/lib/media/ffmpeg";
 import { piperArgs, piperModelFor, piperText, wavToMp3Args } from "../src/lib/media/piper";
-import { kokoroArgs, kokoroLangCode, kokoroVoiceFor } from "../src/lib/media/kokoro";
+import { kokoroArgs, kokoroLangCode, kokoroVoiceFor, parseSceneSeconds } from "../src/lib/media/kokoro";
 import { generateImage, imagePrompt } from "../src/lib/media/image-gen";
 import { withImageStyle } from "../src/lib/brand-kit/identity";
 import type { RenderJob, SlidesJob, VoiceJob } from "../src/lib/media/render-job";
 import { canGhost, parseBbox, placeBlock, SLIDE_FRAME, SLIDE_SCALES, slideAlphaArgs, slideAss, slideMeasureArgs, slideRenderArgs } from "../src/lib/media/slides";
 import type { RenderSpec } from "../src/lib/media/render-spec";
-import { fitScenesToAudio } from "../src/lib/media/scenes";
+import { buildCaptions, parseSilences, type Silence } from "../src/lib/media/captions";
+import { fitScenesToAudio, planScenes, VOICE_TAIL_SECONDS } from "../src/lib/media/scenes";
 
 const APP_URL = (process.env.APP_URL ?? "").replace(/\/$/, "");
 const SECRET = process.env.CRON_SECRET ?? "";
@@ -30,6 +31,10 @@ const FONT_BOLD = process.env.RENDER_FONT_BOLD ?? "/usr/share/fonts/truetype/dej
 // Hindi captions need a font with Devanagari letters; used only if it is installed.
 const FONT_HINDI_PATH = process.env.RENDER_FONT_HINDI ?? join(dirname(fileURLToPath(import.meta.url)), "..", "assets", "fonts", "NotoSansDevanagari-Bold.ttf");
 const FONT_HINDI = existsSync(FONT_HINDI_PATH) ? FONT_HINDI_PATH : undefined;
+// The caption fonts ship with the repository, so nothing has to be installed.
+const FONTS_DIR = join(dirname(fileURLToPath(import.meta.url)), "..", "assets", "fonts");
+const CAPTION_FONT = "Inter";
+const CAPTION_FONT_HINDI = "Noto Sans Devanagari";
 const MAX_JOBS = Number(process.env.RENDER_MAX_JOBS ?? "3") || 3;
 const auth = { Authorization: `Bearer ${SECRET}` };
 
@@ -63,17 +68,21 @@ function offlineReady(): boolean {
 
 // Synthesizes the voiceover to a wav with whichever offline engine is set up
 // (Kokoro preferred), and returns which engine ran. Throws on failure.
-function synthOffline(job: VoiceJob, outWav: string): string {
+function synthOffline(job: VoiceJob, outWav: string): { engine: string; sceneSeconds: number[] | null } {
   const text = piperText(job.script); // generic markup stripper, fine for both
   if (kokoroReady()) {
     const voice = kokoroVoiceFor(job.language, { en: KOKORO_VOICE_EN, hi: KOKORO_VOICE_HI });
+    // Each scene is recorded on its own, so its exact length is known and the
+    // pictures and captions can follow the voice. The scenes are planned here
+    // exactly as the app plans them from the same words.
+    const scenes = planScenes(job.script);
     const run = spawnSync(
       PYTHON_BIN,
-      kokoroArgs({ script: KOKORO_SCRIPT, model: KOKORO_MODEL, voices: KOKORO_VOICES, voice, lang: kokoroLangCode(job.language), out: outWav }),
-      { input: text, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 },
+      kokoroArgs({ script: KOKORO_SCRIPT, model: KOKORO_MODEL, voices: KOKORO_VOICES, voice, lang: kokoroLangCode(job.language), out: outWav, segments: true }),
+      { input: JSON.stringify(scenes.map((scene) => piperText(scene.narration))), encoding: "utf8", maxBuffer: 64 * 1024 * 1024 },
     );
     if (run.status !== 0) throw new Error(`kokoro exited ${run.status}: ${(run.stderr ?? "").slice(-400)}`);
-    return "kokoro";
+    return { engine: "kokoro", sceneSeconds: parseSceneSeconds(run.stdout ?? "", scenes.length) };
   }
   const model = piperModelFor(job.language, {
     en: existsSync(PIPER_VOICE_EN) ? PIPER_VOICE_EN : null,
@@ -87,12 +96,18 @@ function synthOffline(job: VoiceJob, outWav: string): string {
     maxBuffer: 64 * 1024 * 1024,
   });
   if (run.status !== 0) throw new Error(`piper exited ${run.status}: ${(run.stderr ?? "").slice(-400)}`);
-  return "piper";
+  return { engine: "piper", sceneSeconds: null };
 }
 function probeSeconds(path: string): number {
   const r = spawnSync("ffprobe", ["-v", "error", "-show_entries", "format=duration", "-of", "default=nw=1:nk=1", path], { encoding: "utf8" });
   const n = Number((r.stdout ?? "").trim());
   return Number.isFinite(n) && n > 0 ? n : 0;
+}
+
+// The pauses in a recording, so captions can be placed between them.
+function voiceSilences(path: string): Silence[] {
+  const run = spawnSync("ffmpeg", ["-hide_banner", "-i", path, "-af", "silencedetect=noise=-38dB:d=0.18", "-f", "null", "-"], { encoding: "utf8", maxBuffer: 16 * 1024 * 1024 });
+  return run.status === 0 ? parseSilences(run.stderr ?? "") : [];
 }
 
 // AI image generation (Cloudflare Workers AI) for scenes with no owner media.
@@ -171,7 +186,7 @@ async function runVoiceJob(job: VoiceJob): Promise<void> {
   try {
     const wav = join(dir, "voice.wav");
     const mp3 = join(dir, "voice.mp3");
-    const engine = synthOffline(job, wav);
+    const { engine, sceneSeconds } = synthOffline(job, wav);
 
     const enc = spawnSync("ffmpeg", wavToMp3Args(wav, mp3), { encoding: "utf8" });
     if (enc.status !== 0) throw new Error(`mp3 encode failed: ${(enc.stderr ?? "").slice(-300)}`);
@@ -187,6 +202,7 @@ async function runVoiceJob(job: VoiceJob): Promise<void> {
       storage_target_id: job.output.storage_target_id,
       size: statSync(mp3).size,
       seconds: probeSeconds(mp3),
+      sceneSeconds,
     });
     console.log(`voiced ${job.contentId} (built-in voice: ${engine})`);
   } catch (error) {
@@ -295,8 +311,26 @@ async function renderJob(job: RenderJob): Promise<void> {
       })),
     };
 
+    // Captions that keep time with the voice: a few words at a time, each
+    // appearing as it is spoken, large and outlined on a dark band.
+    const captionsAssPath = join(dir, "captions.ass");
+    writeFileSync(
+      captionsAssPath,
+      buildCaptions({
+        width: job.frame.width,
+        height: job.frame.height,
+        scenes: scenes.map((s) => ({ text: s.narration?.trim() || s.caption.replace(/\s+/g, " "), seconds: s.seconds })),
+        tail: voiceSeconds > 0 ? VOICE_TAIL_SECONDS : 0,
+        silences: voiceSilences(audioPath),
+        textColor: job.colors.text,
+        accentColor: job.colors.accent,
+        font: CAPTION_FONT,
+        hindiFont: CAPTION_FONT_HINDI,
+      }),
+    );
+
     const outPath = join(dir, "out.mp4");
-    const files: RenderFiles = { scenePaths, captionFiles, audioPath, watermarkPath, musicPath, fontPath: FONT, fontPathBold: FONT_BOLD, fontPathDevanagari: FONT_HINDI, outPath };
+    const files: RenderFiles = { scenePaths, captionFiles, audioPath, watermarkPath, musicPath, fontPath: FONT, fontPathBold: FONT_BOLD, fontPathDevanagari: FONT_HINDI, captionsAssPath, captionFontsDir: existsSync(FONTS_DIR) ? FONTS_DIR : null, outPath };
     const args = buildFfmpegArgs(spec, files);
 
     const run = spawnSync("ffmpeg", args, { encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });

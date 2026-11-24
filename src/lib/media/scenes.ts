@@ -98,12 +98,14 @@ export const VOICE_TAIL_SECONDS = 0.8;
 // as long as the recorded voice. The plan is only an estimate from word
 // counts: a voice that reads faster or slower would otherwise leave the
 // captions drifting away from the words, and the video running on in silence
-// (or cutting the narration short). Each scene keeps its share of the time.
+// (or cutting the narration short). Each scene keeps its share of the time;
+// the short pause after the last word is added to the last scene alone, so it
+// does not push the earlier scenes out of step.
 export function fitScenesToAudio<T extends { seconds: number }>(scenes: T[], audioSeconds: number, tail: number = VOICE_TAIL_SECONDS): T[] {
   const planned = scenes.reduce((sum, s) => sum + Math.max(1, s.seconds), 0);
   if (scenes.length === 0 || !(audioSeconds > 0) || !(planned > 0)) return scenes;
-  const factor = (audioSeconds + tail) / planned;
-  return scenes.map((s) => ({ ...s, seconds: Math.max(1, Math.round(Math.max(1, s.seconds) * factor * 100) / 100) }));
+  const factor = audioSeconds / planned;
+  return scenes.map((s, i) => ({ ...s, seconds: Math.round((Math.max(1, Math.max(1, s.seconds) * factor) + (i === scenes.length - 1 ? tail : 0)) * 100) / 100 }));
 }
 
 export function totalSeconds(scenes: Scene[]): number {

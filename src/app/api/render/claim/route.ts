@@ -10,7 +10,7 @@ import { categoryFor } from "@/lib/content/templates";
 
 export const maxDuration = 60;
 
-type ScenePlanRow = { caption?: string; seconds?: number };
+type ScenePlanRow = { caption?: string; narration?: string; seconds?: number };
 
 // The render worker calls this to claim the next post that has a voiceover but
 // no assembled video. It atomically marks the post "rendering" and returns a
@@ -125,6 +125,7 @@ export async function POST(request: NextRequest) {
       const asset = media.length > 0 ? media[i % media.length] : null;
       return {
         caption: typeof s.caption === "string" ? s.caption : "",
+        narration: typeof s.narration === "string" ? s.narration : undefined,
         seconds: Number(s.seconds) > 0 ? Number(s.seconds) : 3,
         mediaAssetId: asset?.id ?? null,
         mediaKind: asset?.kind ?? null,
