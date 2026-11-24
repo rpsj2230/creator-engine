@@ -79,6 +79,12 @@ export async function GET(request: NextRequest) {
     });
   }
 
+  // ?posts=1: the latest posts with their state, to pick one to check.
+  if (params.get("posts") === "1") {
+    const { data: posts } = await admin.from("content_items").select("id, title, format, status, proposed_date, render_status, slides_status, video_asset_id, updated_at").eq("brand_id", brand.id).order("updated_at", { ascending: false }).limit(30);
+    return NextResponse.json({ posts });
+  }
+
   // ?datepublished=1: gives every post that went out without a date the day
   // it first went out (the publisher also does this on each run).
   if (params.get("datepublished") === "1") {
