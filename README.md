@@ -281,6 +281,48 @@ English: the "Indian" options are its Hindi speakers reading English with
 British pronunciation. If the chosen voice cannot be recorded, the engine's
 standard voice is used, then Piper when it is installed.
 
+## Editing the owner's footage
+
+**Media library → Make a short from this video** creates a post, attaches the
+footage to it (`content_assets.role = 'footage'`) and hands it to the worker
+(`src/lib/media/footage-queue.ts`). The worker (`runFootageJob`):
+
+1. Listens to the recording with faster-whisper (`scripts/transcribe.py`),
+   which gives every word and its time. It is installed only when footage is
+   waiting; its model is cached.
+2. If someone is talking: groups the words into sentences and marks what is
+   plainly not meant to be kept: talk about the recording, a sentence
+   abandoned before "let me start again", a sentence broken off, a sentence
+   then said again (`src/lib/media/footage.ts`). `/api/render/footage-plan`
+   asks the brand's writer which sentences to keep; the answer is checked
+   (real sentences, spoken order, within the longest a short may be) and falls
+   back to the rules when no model answers. The kept pieces are cut with a
+   little room around the words, joined (every other piece slightly closer,
+   sound faded at each join), captioned from the real word times, and
+   finished with the watermark and music.
+3. If there is no speech: finds the changes of shot, saves the steady middle
+   of each as a clip, and joins them into a montage. The clips are added to
+   the library and described from a frame, so posts can use them.
+
+`/api/render/footage-complete` records the video and puts the post in front
+of the owner for approval, with what was kept as its script and a summary of
+what was removed.
+
+## Voice engines
+
+Three engines run on the worker, each installed only when needed. The worker
+asks `/api/render/voice-waiting` what the waiting work needs.
+
+- **Kokoro** (`scripts/kokoro_tts.py`): the default, English and Hindi.
+- **Pocket TTS** (`scripts/pocket_voice.py`): nine more English voices, and
+  the owner's own voice copied from a recording (needs the `HF_TOKEN` secret;
+  see the setup checklist).
+- **Piper** (`python -m piper`): a safety net when Kokoro cannot record.
+
+Order for a post: the chosen voice, then Kokoro's standard voice, then Piper.
+Run the workflow by hand with *check_voices* ticked to install every engine
+and see whether each can record.
+
 ## Menu
 
 - **Posts** (`/content`): every post on one calendar, and approval. The old

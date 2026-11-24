@@ -170,26 +170,55 @@ Both options below give 10 GB free.*
 provider, endpoint, bucket, region (`auto` for R2), capacity `10`, access key
 ID, secret access key → Save. New files then go to the target with most room.
 
-### B6 — The built-in voice
+### B6 — Voices
 
-Nothing to set up. When no online voice is configured, the worker records each
-voiceover with a built-in open-source engine (Kokoro). It is installed only
-when a voiceover is waiting, and its files are cached.
+Nothing to set up for a voice to work. Three free engines run on the worker,
+each installed only when it is needed, and all three were checked on the live
+worker:
+
+| Engine | Used for | Account needed |
+| --- | --- | --- |
+| Built-in (Kokoro) | English and Hindi; the default | No |
+| Second engine (Pocket TTS) | Nine more English voices; your own voice | No for its voices; yes for your own voice (below) |
+| Safety net (Piper) | Records only if the built-in voice cannot | No |
 
 - [ ] **Settings → Voice**: press Play on the samples, choose one voice for
       English and one for Hindi, **Save voice**. The default is the Indian male
       voice. To hear a new choice on an existing post, open the post and press
       **Regenerate voiceover**.
 
-The engine has no voice trained on Indian English. The "Indian" voices are its
-Hindi speakers reading English, and the blends mix one of them with a British
-voice. Azure (B1) is the route to a voice trained on Indian English. Other
-free engines were looked at and not added: Piper has no Indian-English voice;
-MeloTTS has one, but its only packaged version is unverified and tied to an old,
-heavy software stack; Pocket TTS needs an account to download its model.
+No free engine found has a voice trained on Indian English. The built-in
+"Indian" voices are Hindi speakers reading English. The way to get your own
+accent is your own voice:
 
-To switch the built-in voice off entirely, set the repository variable
-`ENABLE_KOKORO` to `false` (posts then need Azure).
+### B7 — Your own voice (optional, about 10 minutes)
+
+The second engine can copy a voice from a short recording. Its makers share
+the model that does this only after their terms are accepted, which needs a
+free Hugging Face account. Use only your own voice, or one you have clear
+permission to use.
+
+- [ ] Record 20 to 30 seconds of yourself speaking naturally in a quiet room
+      (a phone voice recorder is fine). Upload the file in **Brand Brain →
+      Media library**.
+- [ ] Create a free account at https://huggingface.co. While signed in, open
+      https://huggingface.co/kyutai/pocket-tts and press the button that
+      accepts its terms.
+- [ ] On Hugging Face: your picture → **Settings → Access Tokens → Create new
+      token** → type **Read** → copy the token (it starts with `hf_`).
+- [ ] On GitHub: the `creator-engine` repository → **Settings → Secrets and
+      variables → Actions → New repository secret** → name `HF_TOKEN`, value
+      the token → **Add secret**.
+- [ ] In the app: **Settings → Voice** → choose **My own voice** → pick your
+      recording → tick the box → **Save voice**.
+- [ ] Check it: GitHub → **Actions → video-renderer → Run workflow** → tick
+      *Install every voice engine and check that each one can record* → **Run**.
+      Open the run; the step *Check the voice engines* ends with a line
+      `CHECK copying a voice (needs HF_TOKEN): OK`.
+
+Until all the steps are done, posts are recorded with the built-in voice, so
+nothing stops working. This part could not be tested without your token.
+Hindi posts keep their Hindi voice: the second engine speaks English only.
 
 ---
 
@@ -209,6 +238,26 @@ system every time it opens and groups the result into six stages.
 
 Each line is marked *Working*, *Needs attention*, *Not working* or *Optional,
 not set up*, and anything that needs attention says what to do.
+
+### Editing your own footage
+
+- [ ] **Brand Brain → Media library** → upload a video you recorded → press
+      **Make a short from this video** on it. A post is created and the worker
+      edits the footage; a notification tells you when it is ready.
+
+If you are speaking in it, the worker listens to the recording, drops talk
+about the recording itself, false starts and sentences you said again, asks
+the brand's writer which sentences make the strongest short (or chooses by
+rule when no model answers), cuts and joins them in the order you said them,
+and puts captions on your words. If there is no speech, it is cut into its
+separate shots: the clips join the library, and a short montage with music is
+made. Both were run on the live system with the two sample recordings the
+start-to-end test uses.
+
+Two limits to know. Supabase's free plan normally accepts files up to 50 MB,
+which is about 20 to 30 seconds of phone video at full quality; for longer
+footage connect a storage target under **Storage** (Part B5). And the test
+recordings were small: a long, large file has not been tried yet.
 
 If something looks stuck:
 
