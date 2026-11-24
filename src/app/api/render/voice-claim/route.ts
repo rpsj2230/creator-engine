@@ -2,37 +2,29 @@ import { NextResponse, type NextRequest } from "next/server";
 import { spokenScript } from "@/lib/media/scenes";
 import { cronAuthorized } from "@/lib/cron-auth";
 import { adminConfigured, createAdminClient } from "@/lib/supabase/admin";
+import { waitingVoiceovers } from "@/lib/media/voice-queue";
 import { prepareGeneratedUpload } from "@/lib/storage";
 import type { VoiceJob } from "@/lib/media/render-job";
 
 export const maxDuration = 60;
 
-// Claims a post that needs an offline voiceover: one whose online voice attempt
-// (Azure, then the free Edge engine) failed, leaving it with no voiceover. The
-// Piper worker calls this, synthesizes the audio, and reports to voice-complete.
-// Only reached when the worker runs with Piper enabled.
+// Claims a post waiting for the worker's built-in voice: one the app handed
+// over because no online voice answered. The worker records the audio and
+// reports to voice-complete.
 export async function POST(request: NextRequest) {
   if (!cronAuthorized(request)) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   if (!adminConfigured()) return NextResponse.json({ error: "SUPABASE_SECRET_KEY is not set" }, { status: 503 });
   const admin = createAdminClient();
 
-  const { data: candidate } = await admin
-    .from("content_items")
-    .select("id, brand_id, language, script, status")
-    .eq("render_status", "failed")
-    .is("voiceover_asset_id", null)
-    .neq("status", "published")
-    .order("updated_at", { ascending: true })
-    .limit(1)
-    .maybeSingle();
+  const [candidate] = await waitingVoiceovers(admin, 1);
   if (!candidate) return NextResponse.json({ empty: true });
 
-  // Claim it only if still failed and unvoiced, so two workers never collide.
+  // Claim it only if nothing changed since, so two workers never collide.
   const { data: claimed } = await admin
     .from("content_items")
     .update({ render_status: "voicing", render_error: null })
     .eq("id", candidate.id)
-    .eq("render_status", "failed")
+    .eq("render_status", candidate.render_status)
     .is("voiceover_asset_id", null)
     .select("id")
     .maybeSingle();

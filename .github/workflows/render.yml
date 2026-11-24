@@ -71,8 +71,8 @@ jobs:
           cp assets/fonts/*.otf assets/fonts/*.ttf "$HOME/.fonts/"
           fc-cache -f >/dev/null 2>&1 || true
           fc-list | grep -c -i -E "Inter|Devanagari"
-      # Optional offline voice (Piper), used only when the online engines (Azure,
-      # Edge) fail. Enable by setting repository variable ENABLE_PIPER=true. The
+      # An alternative offline voice (Piper), off unless the repository variable
+      # ENABLE_PIPER=true is set. The built-in voice below is used otherwise. The
       # English voice downloads by default; set PIPER_HI_MODEL_URL for Hindi.
       - name: Set up Piper (offline voice)
         if: ${{ vars.ENABLE_PIPER == 'true' }}
@@ -89,26 +89,46 @@ jobs:
             curl -fsSL -o piper-voices/hi.onnx "${{ vars.PIPER_HI_MODEL_URL }}"
             curl -fsSL -o piper-voices/hi.onnx.json "${{ vars.PIPER_HI_MODEL_URL }}.json"
           fi
-      # Optional offline voice (Kokoro) — preferred over Piper, better English,
-      # Apache-2.0. Enable by setting repository variable ENABLE_KOKORO=true.
-      - name: Set up Python (for Kokoro)
-        if: ${{ vars.ENABLE_KOKORO == 'true' }}
+      # The built-in voice (Kokoro, open-source). It records a voiceover when no
+      # online voice answered. It is installed only when a voiceover is waiting,
+      # and its files are cached, so most runs skip these steps entirely.
+      # Switch it off with the repository variable ENABLE_KOKORO=false.
+      - name: Is a voiceover waiting?
+        id: voice
+        env:
+          APP_URL: ${{ secrets.APP_URL }}
+          CRON_SECRET: ${{ secrets.CRON_SECRET }}
+        run: |
+          n=$(curl -fsS -m 30 -A "creator-engine-github" -H "Authorization: Bearer $CRON_SECRET" "$APP_URL/api/render/voice-waiting" | python3 -c "import sys, json; print(int(json.load(sys.stdin).get('waiting', 0)))" 2>/dev/null || echo 0)
+          echo "waiting=${n:-0}" >> "$GITHUB_OUTPUT"
+          echo "Voiceovers waiting for the built-in voice: ${n:-0}"
+      - name: Set up Python (for the built-in voice)
+        if: ${{ vars.ENABLE_KOKORO != 'false' && steps.voice.outputs.waiting != '0' }}
         uses: actions/setup-python@v5
         with:
-          python-version: "3.11"
-      - name: Set up Kokoro (offline voice)
-        if: ${{ vars.ENABLE_KOKORO == 'true' }}
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: scripts/requirements-voice.txt
+      - name: Restore the voice model
+        if: ${{ vars.ENABLE_KOKORO != 'false' && steps.voice.outputs.waiting != '0' }}
+        id: voice-model
+        uses: actions/cache@v4
+        with:
+          path: kokoro
+          key: kokoro-model-v1.0
+      - name: Set up the built-in voice
+        if: ${{ vars.ENABLE_KOKORO != 'false' && steps.voice.outputs.waiting != '0' }}
         run: |
           set -e
-          sudo apt-get update && sudo apt-get install -y espeak-ng
-          python3 -m pip install --quiet kokoro-onnx soundfile
+          python3 -m pip install --quiet -r scripts/requirements-voice.txt
           mkdir -p kokoro
           MODEL_URL="${{ vars.KOKORO_MODEL_URL }}"
           MODEL_URL="${MODEL_URL:-https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.0/kokoro-v1.0.onnx}"
           VOICES_URL="${{ vars.KOKORO_VOICES_URL }}"
           VOICES_URL="${VOICES_URL:-https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.0/voices-v1.0.bin}"
-          curl -fsSL -o kokoro/kokoro-v1.0.onnx "$MODEL_URL"
-          curl -fsSL -o kokoro/voices-v1.0.bin "$VOICES_URL"
+          [ -s kokoro/kokoro-v1.0.onnx ] || curl -fsSL --retry 3 -m 600 -o kokoro/kokoro-v1.0.onnx "$MODEL_URL"
+          [ -s kokoro/voices-v1.0.bin ] || curl -fsSL --retry 3 -m 300 -o kokoro/voices-v1.0.bin "$VOICES_URL"
+          ls -la kokoro
       - name: Render pending videos
         env:
           APP_URL: ${{ secrets.APP_URL }}
@@ -121,7 +141,7 @@ jobs:
           PIPER_BIN: ${{ github.workspace }}/piper/piper
           PIPER_VOICE_EN: ${{ github.workspace }}/piper-voices/en.onnx
           PIPER_VOICE_HI: ${{ github.workspace }}/piper-voices/hi.onnx
-          KOKORO_ENABLED: ${{ vars.ENABLE_KOKORO == 'true' && '1' || '' }}
+          KOKORO_ENABLED: ${{ vars.ENABLE_KOKORO != 'false' && '1' || '' }}
           KOKORO_MODEL: ${{ github.workspace }}/kokoro/kokoro-v1.0.onnx
           KOKORO_VOICES: ${{ github.workspace }}/kokoro/voices-v1.0.bin
           KOKORO_VOICE_EN: ${{ vars.KOKORO_VOICE_EN || 'af_heart' }}

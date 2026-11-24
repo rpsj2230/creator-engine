@@ -291,6 +291,7 @@ export async function generateVoiceoverAction(formData: FormData) {
   const { generateVoiceover } = await import("@/lib/media/voiceover");
   const result = await generateVoiceover(id, user.id);
   revalidatePath(path);
+  if (result.ok && result.queued) go(path, "notice", "The voiceover is being recorded by the worker with the built-in voice. It arrives within a few minutes, and the video follows by itself. You can leave this page.");
   go(path, result.ok ? "notice" : "error", result.ok ? `Voiceover ready (about ${Math.round(result.seconds)} seconds).` : result.error);
 }
 

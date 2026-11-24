@@ -6,8 +6,8 @@ import { identityChecklist, parseIdentity } from "./brand-kit/identity";
 import { formatInZone, parseSchedule, upcomingSlots } from "./content/posting-schedule";
 import { lastBeat, readHeartbeats } from "./heartbeat";
 import { azureConfigured } from "./media/azure-tts";
+import { waitingVoiceovers } from "./media/voice-queue";
 import { isSystemMade } from "./media/system-media";
-import { edgeEnabled } from "./media/tts";
 import { googleConfigured, metaConfigured } from "./social/oauth";
 import { ago, aiHistoryCheck, databaseCheck, MIGRATION_PROBES, timerCheck, type Check, type Proof, type SystemReport } from "./system-check-core";
 import { renderWorkerStatus } from "./worker-dispatch";
@@ -208,13 +208,11 @@ export async function runSystemCheck(admin: SupabaseClient, brand: Brand, opts: 
   );
 
   // ---------------------------------------------------------------- 5. production
-  const azure = azureConfigured();
+  const voicesWaiting = (await waitingVoiceovers(admin, 20)).length;
   add(
-    azure
-      ? { id: "voice", stage: "production", label: "Voice", state: "ok", detail: `Azure voice is set up${edgeEnabled() ? ", with the free online voice as a spare" : ""}.` }
-      : edgeEnabled()
-        ? { id: "voice", stage: "production", label: "Voice", state: "ok", detail: "The free online voice is in use. Azure's voice (also free, better quality) is optional." }
-        : { id: "voice", stage: "production", label: "Voice", state: "problem", detail: "No voice engine is available, so no post can be narrated.", fix: "Set AZURE_SPEECH_KEY and AZURE_SPEECH_REGION in Vercel, or leave the free voice switched on." },
+    azureConfigured()
+      ? { id: "voice", stage: "production", label: "Voice", state: "ok", detail: `Azure voice is set up. If it is ever unreachable or over its free limit, the worker's built-in voice records the post instead.${voicesWaiting > 0 ? ` ${plural(voicesWaiting, "voiceover")} waiting for the worker now.` : ""}` }
+      : { id: "voice", stage: "production", label: "Voice", state: "ok", detail: `The built-in voice is in use: free, open-source, recorded by the worker, with no account needed. Azure's voice (also free, with Indian-English and Hindi voices) is optional.${voicesWaiting > 0 ? ` ${plural(voicesWaiting, "voiceover")} waiting for the worker now.` : ""}` },
   );
 
   const slidesReady = !missing.includes("0025_slide_images.sql");

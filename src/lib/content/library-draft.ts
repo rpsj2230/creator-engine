@@ -86,8 +86,8 @@ export async function createLibraryPost(client: SupabaseClient, opts: { brandId:
     });
     if (post.format === "short_video") {
       try {
-        const [{ generateVoiceover }, { voiceAvailable }] = await Promise.all([import("@/lib/media/voiceover"), import("@/lib/media/tts")]);
-        if (voiceAvailable()) await generateVoiceover(contentId, userId);
+        const { generateVoiceover } = await import("@/lib/media/voiceover");
+        await generateVoiceover(contentId, userId);
       } catch {
         // A voice failure does not undo the post; it can be voiced from its page.
       }

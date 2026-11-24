@@ -164,7 +164,7 @@ async function voiceClaim(): Promise<{ voiceJob?: VoiceJob; empty?: boolean; err
   return (await res.json()) as { voiceJob?: VoiceJob; empty?: boolean; error?: string };
 }
 
-// Synthesizes a post's voiceover offline with Piper and uploads the mp3.
+// Records a post's voiceover with the built-in voice and uploads the mp3.
 async function runVoiceJob(job: VoiceJob): Promise<void> {
   const dir = mkdtempSync(join(tmpdir(), "voice-"));
   try {
@@ -187,7 +187,7 @@ async function runVoiceJob(job: VoiceJob): Promise<void> {
       size: statSync(mp3).size,
       seconds: probeSeconds(mp3),
     });
-    console.log(`voiced ${job.contentId} (offline: ${engine})`);
+    console.log(`voiced ${job.contentId} (built-in voice: ${engine})`);
   } catch (error) {
     const message = error instanceof Error ? error.message : "offline voice failed";
     console.error(`voice ${job.contentId} failed: ${message}`);
@@ -422,7 +422,8 @@ async function main(): Promise<void> {
       voiced++;
     }
   } else if (process.env.KOKORO_ENABLED === "1" || process.env.PIPER_ENABLED === "1") {
-    console.error("An offline voice engine is enabled but its model or binary is missing; skipping offline voice.");
+    // Normal when no voiceover was waiting: the voice is only installed when needed.
+    console.log("The built-in voice was not installed in this run (no voiceover was waiting when it started).");
   }
 
   for (let i = 0; i < MAX_JOBS; i++) {
@@ -462,7 +463,7 @@ async function main(): Promise<void> {
     await runSlidesJob(result.slidesJob);
     slideSets++;
   }
-  console.log(`worker finished: ${voiced} voiced (offline), ${rendered} rendered, ${slideSets} slide set(s) drawn.`);
+  console.log(`worker finished: ${voiced} voiced, ${rendered} rendered, ${slideSets} slide set(s) drawn.`);
 }
 
 main().catch((error) => die(error instanceof Error ? error.message : String(error)));

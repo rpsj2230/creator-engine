@@ -1,6 +1,7 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { cronAuthorized } from "@/lib/cron-auth";
 import { adminConfigured, createAdminClient } from "@/lib/supabase/admin";
+import { WORKER_VOICE_FAILED } from "@/lib/media/voice-note";
 import { registerGeneratedAsset } from "@/lib/storage";
 import { planScenes, totalSeconds, spokenScript } from "@/lib/media/scenes";
 
@@ -17,7 +18,7 @@ type Body = {
   error?: string;
 };
 
-// The Piper worker reports the outcome of an offline voiceover here. On success
+// The worker reports the outcome of a voiceover it recorded here. On success
 // it registers the mp3, stores the scene plan, and marks the post "voiced" so
 // the render worker can assemble the video; on failure it records the reason.
 export async function POST(request: NextRequest) {
@@ -39,7 +40,7 @@ export async function POST(request: NextRequest) {
   if (!body.ok) {
     await admin
       .from("content_items")
-      .update({ render_status: "failed", render_error: (body.error ?? "Offline voice failed").slice(0, 500) })
+      .update({ render_status: "failed", render_error: `${WORKER_VOICE_FAILED}: ${body.error ?? "no reason was given"}`.slice(0, 500) })
       .eq("id", body.contentId);
     return NextResponse.json({ ok: true });
   }
@@ -73,7 +74,7 @@ export async function POST(request: NextRequest) {
     brand_id: item.brand_id,
     type: "voice",
     title: "Voiceover ready to review",
-    body: `About ${Math.round(seconds)} seconds, offline voice (Piper). It will now be assembled into a video.`,
+    body: `About ${Math.round(seconds)} seconds, recorded with the built-in voice. It will now be assembled into a video.`,
     link: `/content/${body.contentId}`,
   });
   return NextResponse.json({ ok: true, assetId });

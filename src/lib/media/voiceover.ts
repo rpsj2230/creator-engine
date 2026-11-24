@@ -3,14 +3,15 @@ import { createAdminClient } from "@/lib/supabase/admin";
 import { uploadGenerated } from "@/lib/storage";
 import { planScenes, spokenScript, totalSeconds } from "./scenes";
 import { buildSsml, voiceFor } from "./ssml";
-import { engineLabel, synthesizeSpeech, voiceAvailable, type TtsEngine } from "./tts";
+import { engineLabel, onlineVoiceAvailable, synthesizeSpeech, type TtsEngine } from "./tts";
+import { queueWorkerVoice } from "./voice-queue";
 
-export type VoiceOutcome = { ok: true; seconds: number } | { ok: false; error: string };
+// `queued` means no online voice answered, so the worker is recording it.
+export type VoiceOutcome = { ok: true; seconds: number; queued?: boolean } | { ok: false; error: string };
 
 // Narrates a post's script and stores the audio. Also saves the scene plan the
 // video will use. Leaves approval and publishing untouched.
 export async function generateVoiceover(contentId: string, ownerId: string): Promise<VoiceOutcome> {
-  if (!voiceAvailable()) return { ok: false, error: "No voice engine is available: set AZURE_SPEECH_KEY and AZURE_SPEECH_REGION, or leave the free fallback enabled." };
   const admin = createAdminClient();
   const { data: item } = await admin
     .from("content_items")
@@ -29,6 +30,12 @@ export async function generateVoiceover(contentId: string, ownerId: string): Pro
     voice_rate: Number(kitRow?.voice_rate ?? 1),
   };
 
+  // With no online voice set up, the worker's built-in voice records it.
+  if (!onlineVoiceAvailable()) {
+    await queueWorkerVoice(admin, contentId);
+    return { ok: true, seconds: 0, queued: true };
+  }
+
   await admin.from("content_items").update({ render_status: "voicing", render_error: null }).eq("id", contentId);
   const { locale, voice } = voiceFor(item.language, kit);
   // What is read aloud (a carousel's slide separators are not words).
@@ -41,10 +48,11 @@ export async function generateVoiceover(contentId: string, ownerId: string): Pro
     const result = await synthesizeSpeech(ssml);
     audio = result.audio;
     engine = result.engine;
-  } catch (error) {
-    const message = error instanceof Error ? error.message : "Voice generation failed.";
-    await admin.from("content_items").update({ render_status: "failed", render_error: message.slice(0, 500) }).eq("id", contentId);
-    return { ok: false, error: message };
+  } catch {
+    // No online voice answered (not set up, over its limit, or unreachable):
+    // the worker records it instead, so the post is never left without a voice.
+    await queueWorkerVoice(admin, contentId);
+    return { ok: true, seconds: 0, queued: true };
   }
 
   const scenes = planScenes(spoken);

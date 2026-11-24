@@ -14,10 +14,16 @@ export function edgeEnabled(): boolean {
   return process.env.DISABLE_FREE_TTS !== "1";
 }
 
-// True when at least one engine can run. Edge needs no setup, so voice is
-// available unless the fallback is explicitly disabled and Azure is unset.
-export function voiceAvailable(): boolean {
+// True when an online engine can be tried from the app itself.
+export function onlineVoiceAvailable(): boolean {
   return azureConfigured() || edgeEnabled();
+}
+
+// A voice is always available: when no online engine answers, the render
+// worker records the voiceover with the built-in open-source voice, which
+// needs no account and no setup.
+export function voiceAvailable(): boolean {
+  return true;
 }
 
 // The order engines are tried, given what is configured. Pure and tested.
