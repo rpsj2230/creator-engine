@@ -543,3 +543,17 @@ Every seeded example and library post is required by a test to pass the linter w
 
 - **Evergreen bank** (`/brain/evergreen`, migration `0022`): while AI is working, the system keeps writing timeless posts for each approved pillar, puts them through the normal write → automatic checks → independent review loop, and saves only those that pass (`src/lib/content/evergreen.ts`, `evergreen-run.ts`). It holds a reserve of 4 short videos and 1 carousel per pillar in the brand's primary language, topped up twice a week by `.github/workflows/evergreen.yml` → `/api/cron/evergreen` (at most two posts per brand per run), or on demand with **Write one more now**. A stand-in is taken from this bank first — it is in the brand's own voice — and only then from the built-in library.
 - **Written-by label** (`content_items.written_by`, migration `0022`): every post records and shows how its words were produced — *Written by AI*, *Evergreen post · no AI*, *Reading list · no AI*, or *Written by you* — on the post page and in the content list.
+
+## The app's addresses
+
+The app answers at a main address (the owner's own domain,
+`app_settings.app_url`) and a backup (the Vercel address: `APP_BASE_URL`, or
+the one saved in Settings). Nothing in the code names either. Pages and every
+sign-in take the address from the request, so both work side by side once
+both return addresses are registered with each outside service;
+`outsideSettings` (`src/lib/app-addresses.ts`) lists them all and Settings
+shows them with live checks. Machines use the backup first: the workers'
+`APP_URL` secret and the database timer keep the Vercel address, and the app's
+calls to itself (`kickApp`) try the backup, then the main address. No domain
+redirects to the other, so the Vercel address keeps working if the own
+domain's DNS fails.

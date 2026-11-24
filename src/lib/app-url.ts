@@ -22,9 +22,9 @@ export function normalizeAppUrl(input: string): string {
 
 // Confirms this app really answers at the address before it is saved, so a
 // typo or a domain that is not connected yet cannot break jobs and links.
-export async function appAnswersAt(origin: string): Promise<{ ok: true } | { ok: false; reason: string }> {
+export async function appAnswersAt(origin: string, waitMs = 10_000): Promise<{ ok: true } | { ok: false; reason: string }> {
   try {
-    const response = await fetch(`${origin}/api/health`, { signal: AbortSignal.timeout(10_000), cache: "no-store", redirect: "manual" });
+    const response = await fetch(`${origin}/api/health`, { signal: AbortSignal.timeout(waitMs), cache: "no-store", redirect: "manual" });
     if (response.status >= 300 && response.status < 400) return { ok: false, reason: "The address redirects somewhere else. Enter the final address." };
     if (!response.ok) return { ok: false, reason: `The address answered with HTTP ${response.status}.` };
     const body = (await response.json().catch(() => null)) as { app?: string } | null;
@@ -34,3 +34,8 @@ export async function appAnswersAt(origin: string): Promise<{ ok: true } | { ok:
     return { ok: false, reason: "Nothing answered at that address. Check that the domain is added in Vercel and shows Valid Configuration." };
   }
 }
+
+// ------------------------------------------------------------------ the two addresses
+// The backup address is kept in the audit log, like other small settings
+// that need no table of their own.
+export const BACKUP_ACTION = "system.app_backup_url";

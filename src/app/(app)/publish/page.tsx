@@ -6,10 +6,12 @@ import { createClient } from "@/lib/supabase/server";
 import { googleConfigured, instagramConfigured, KIND_SITE, linkedinConfigured, metaConfigured } from "@/lib/social/oauth";
 import { PLATFORM_LABEL, isSocialPlatform } from "@/lib/social/core";
 import { linkedinAccepted } from "@/lib/migration-probe";
+import { atBoth } from "@/lib/app-addresses";
+import { readAppAddresses } from "@/lib/app-addresses-server";
 import { readAttempts } from "@/lib/social/attempts";
 import { attemptNotice, type ConnectAttempt } from "@/lib/social/attempts-core";
 import { formatWhen } from "@/lib/social/health-core";
-import { disconnectSocial } from "@/app/publish-actions";
+import { disconnectSocial, findInstagramAction, testConnectionAction } from "@/app/publish-actions";
 import { tableReady } from "@/lib/guard";
 import { readHealth } from "@/lib/social/health";
 import { connectionNotice, type ConnectionNotice } from "@/lib/social/health-core";
@@ -76,6 +78,10 @@ export default async function ChannelsPage({ searchParams }: { searchParams: Fla
   const h = await headers();
   const host = h.get("x-forwarded-host") ?? h.get("host") ?? "";
   const base = (settings?.app_url as string | null) ?? (host ? `https://${host}` : "");
+  // Return addresses go in for both the main and the backup address, so
+  // connecting works on either.
+  const addresses = adminConfigured() ? await readAppAddresses(createAdminClient()) : { main: base || null, backup: null };
+  const both = (path: string) => atBoth(addresses.main || addresses.backup ? addresses : { main: base, backup: null }, path, base);
 
   const channels: Channel[] = [
     {
@@ -91,7 +97,7 @@ export default async function ChannelsPage({ searchParams }: { searchParams: Fla
           "Open console.cloud.google.com, create a project, then APIs & Services → Library → enable “YouTube Data API v3”.",
           "APIs & Services → OAuth consent screen (it opens “Google Auth Platform”) → External → fill in the app name and your email.",
           "On the same screen open Audience → Test users → Add users, and add the Google account that owns the channel. The project stays in “Testing”, which needs no review by Google.",
-          `Credentials → Create credentials → OAuth client ID → Web application → Authorised redirect URI: ${base}/api/social/youtube/callback`,
+          `Credentials → Create credentials → OAuth client ID → Web application → Authorised redirect URI: ${both("/api/social/youtube/callback")}`,
           "Copy the Client ID and Client secret into Vercel → project → Settings → Environment Variables, then redeploy.",
         ],
         variables: ["GOOGLE_CLIENT_ID", "GOOGLE_CLIENT_SECRET"],
@@ -103,7 +109,7 @@ export default async function ChannelsPage({ searchParams }: { searchParams: Fla
         "Google Search Console (search.google.com/search-console), signed in with the same Google account that owns the Cloud project → Add property → URL prefix → this app's address → method “HTML tag” → copy the line → paste it in Settings → Public pages → Save → back in Search Console press Verify.",
         `Google Cloud → Google Auth Platform → Branding: App name exactly as on the public pages; logo: your own brand's square logo, 120 by 120 pixels (the Brand Kit has one); Application home page: ${base}; Privacy policy: ${base}/policy; Terms of service: ${base}/terms; Authorised domain: ${base.replace(/^https?:\/\//, "")}. Save.`,
         "Wait a day after Search Console verified the address, then in Branding choose “I have fixed the issues” → Proceed. When the branding is accepted, Audience → Publish app.",
-        "If Google does not accept an address ending in vercel.app as yours, the only remedy is a web address of your own, which costs money. Staying in “Testing” with the weekly “Connect again” then remains the free way.",
+        "If Google does not accept the address as yours, prove it with your own domain in Search Console (Settings → This app's web address lists both addresses). Staying in “Testing” with the weekly “Connect again” then remains the free way.",
       ],
     },
     {
@@ -130,7 +136,7 @@ export default async function ChannelsPage({ searchParams }: { searchParams: Fla
         title: "Only if your Meta app also offers “API setup with Instagram login”: Instagram's own login, with no Facebook Page",
         steps: [
           "Use cases → “Manage messaging & content on Instagram” → Customise → “API setup with Instagram login” → add instagram_business_basic and instagram_business_content_publish.",
-          `“Set up Instagram business login” → Business login settings → OAuth redirect URIs: ${base}/api/social/instagram/callback → Save.`,
+          `“Set up Instagram business login” → Business login settings → OAuth redirect URIs: ${both("/api/social/instagram/callback")} → Save.`,
           "In the same settings, copy the “Instagram app ID” and “Instagram app secret” into Vercel → project → Settings → Environment Variables, then redeploy. A “Connect Instagram” button then appears on this card, and the app renews Instagram's access by itself.",
           "Meta's “Unified Login” setup is meant for businesses serving clients and needs a business portfolio, so it is not used here.",
         ],
@@ -144,7 +150,7 @@ export default async function ChannelsPage({ searchParams }: { searchParams: Fla
       platforms: ["facebook"],
       posts: instagramConfigured()
         ? "Videos go out as Page videos; a carousel goes out as one post of its slide images."
-        : "Videos go out as Page videos; a carousel goes out as one post of its slide images. Until Instagram is connected with its own login (above), this sign-in also connects the Instagram account linked to your Page.",
+        : "Videos go out as Page videos; a carousel goes out as one post of its slide images. This sign-in also connects the Instagram account linked to your Page, when you tick it on Facebook's screens.",
       configured: metaConfigured(),
       connectLabel: instagramConfigured() ? "Connect Facebook Page" : "Connect Facebook + Instagram",
       setup: {
@@ -154,7 +160,7 @@ export default async function ChannelsPage({ searchParams }: { searchParams: Fla
           "Facebook can post to a Page, not to a personal profile. If you have no Page, create one free (Facebook → Pages → Create new Page).",
           "developers.facebook.com → My Apps → Create app. App details: a name and your email. Use cases: choose “Manage everything on your Page” (and “Manage messaging & content on Instagram” for Instagram). Business: “I don't want to connect a business portfolio yet”. Requirements: press Next (that screen lists what other people's use would need). Overview → Go to dashboard.",
           "Use cases → “Manage everything on your Page” → Customise → add the permissions pages_manage_posts and pages_read_engagement (pages_show_list and business_management are already there). Each permission the app asks for must be added here, or Facebook shows “Invalid Scopes”.",
-          `Facebook Login for Business → Settings → Valid OAuth Redirect URIs: ${base}/api/social/meta/callback → Save.`,
+          `Facebook Login for Business → Settings → Valid OAuth Redirect URIs: ${both("/api/social/meta/callback")} → Save.`,
           `App settings → Basic: App icon (Brand Kit → Channel covers → “App icon for Meta”, 1024 × 1024); Privacy Policy URL ${base}/policy; Terms of Service URL ${base}/terms; User data deletion → Data deletion instructions URL ${base}/data-deletion; a category; your contact email. Save.`,
           "On the same page copy the App ID and App secret into Vercel → project → Settings → Environment Variables, then redeploy.",
           "Publish → Go live. While the app is in Development mode, Meta shows the posts it makes only to you and other people with a role on the app; after Go live, everyone sees them. Meta's own guide says an app used only by people with a role on it needs no review.",
@@ -176,7 +182,7 @@ export default async function ChannelsPage({ searchParams }: { searchParams: Fla
           "You do not need a business. LinkedIn's “Share on LinkedIn” permission, which posts on your own profile, is open to every developer without review.",
           "Open linkedin.com/developers → Create app. Give it a name, your logo (Brand Kit → Channel covers → Profile picture) and the privacy policy address " + base + "/policy. If the form asks for a LinkedIn Page, choose yours, or create a free Page from the link the form gives.",
           "In the app → Products: request “Share on LinkedIn” and “Sign In with LinkedIn using OpenID Connect”. Both are self-serve.",
-          `Auth → OAuth 2.0 settings → Authorized redirect URLs for your app → add ${base}/api/social/linkedin/callback → Update.`,
+          `Auth → OAuth 2.0 settings → Authorized redirect URLs for your app → add ${both("/api/social/linkedin/callback")} → Update.`,
           "Auth → copy the Client ID and the Primary Client Secret into Vercel → project → Settings → Environment Variables, then redeploy.",
         ],
         variables: ["LINKEDIN_CLIENT_ID", "LINKEDIN_CLIENT_SECRET"],
@@ -247,10 +253,18 @@ export default async function ChannelsPage({ searchParams }: { searchParams: Fla
                         {connected.get(platform) ? `: ${connected.get(platform)}` : ""}
                       </span>
                       {isOwner && (
-                        <form action={disconnectSocial}>
-                          <input type="hidden" name="platform" value={platform} />
-                          <button className="text-sm font-medium text-danger">Disconnect</button>
-                        </form>
+                        <span className="flex items-center gap-3">
+                          <form action={testConnectionAction}>
+                            <input type="hidden" name="platform" value={platform} />
+                            <button className="btn-secondary min-h-8 px-3 text-xs" title="Asks the service whether this account works and may publish. Nothing is posted.">
+                              Test
+                            </button>
+                          </form>
+                          <form action={disconnectSocial}>
+                            <input type="hidden" name="platform" value={platform} />
+                            <button className="text-sm font-medium text-danger">Disconnect</button>
+                          </form>
+                        </span>
                       )}
                     </li>
                   ))}
@@ -265,10 +279,37 @@ export default async function ChannelsPage({ searchParams }: { searchParams: Fla
                   </p>
                 ) : null;
               })()}
+              {!isConnected && channel.key === "instagram" && connected.has("facebook") && !instagramConfigured() && (
+                <div className="rounded-lg border border-warn px-3 py-2 text-sm">
+                  <p>
+                    Your Facebook Page is connected, but no Instagram account came with it. Either your Instagram account is not linked to
+                    the Page yet, or it was not ticked on Facebook&apos;s “choose Instagram accounts” screen.
+                  </p>
+                  {isOwner && (
+                    <form action={findInstagramAction} className="mt-2">
+                      <button className="btn min-h-9 px-3">Find my Instagram account</button>
+                    </form>
+                  )}
+                  <p className="hint mt-2">
+                    It looks again through your Page, with no new sign-in. If it finds nothing: link Instagram to the Page (Facebook → your
+                    Page → Settings → Linked accounts → Instagram), then press “Connect again” on the Facebook card and tick your Instagram
+                    account.
+                  </p>
+                </div>
+              )}
               {!isConnected && channel.needsUpdate && (
                 <p role="alert" className="rounded-lg border border-warn px-3 py-2 text-sm">
                   {channel.title} needs a one-time database update first: in Supabase → SQL Editor, paste and run{" "}
                   <code>supabase/migrations/{channel.needsUpdate}</code>. The button below then works.
+                </p>
+              )}
+              {isConnected && channel.key === "meta" && !noticeFor(channel) && isOwner && (
+                <p className="hint">
+                  To add or change the Instagram account or Page:{" "}
+                  <a href="/api/social/meta/connect" className="font-medium text-accent">
+                    Connect again
+                  </a>
+                  .
                 </p>
               )}
               {!isConnected && channel.configured && ready && isOwner && (

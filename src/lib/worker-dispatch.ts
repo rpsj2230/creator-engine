@@ -1,4 +1,7 @@
 import "server-only";
+import { machineOrder } from "./app-addresses";
+import { readAppAddresses } from "./app-addresses-server";
+import { adminConfigured, createAdminClient } from "./supabase/admin";
 import { APP_AGENT } from "./system-check-core";
 import { activeRunsRequest, appBase, dispatchProblem, dispatchRequest, dispatchTarget, latestRunRequest, RENDER_WORKFLOW } from "./worker-dispatch-core";
 
@@ -56,16 +59,33 @@ export async function startVoiceCheck(): Promise<StartResult> {
 // Calls one of the app's own cron routes so queued work starts at once. Only
 // the request has to be sent; the route carries on by itself, so this waits
 // briefly and moves on.
+//
+// The backup address is tried first (it keeps working when the owner's own
+// domain does not), then the others. A call that is still running when we
+// stop waiting counts as made; one that cannot connect at all moves on to the
+// next address.
 export async function kickApp(path: "/api/cron/worker" | "/api/cron/publish" | `/api/cron/evergreen${string}`): Promise<boolean> {
-  const base = appBase(process.env);
   const secret = process.env.CRON_SECRET;
-  if (!base || !secret) return false;
-  try {
-    await quick(`${base}${path}`, { headers: { Authorization: `Bearer ${secret}`, "User-Agent": APP_AGENT } }, 1500);
-  } catch {
-    // A timeout here is expected: the route keeps working after we stop waiting.
+  if (!secret) return false;
+  let bases = [appBase(process.env)].filter((b): b is string => Boolean(b));
+  if (adminConfigured()) {
+    try {
+      bases = machineOrder(await readAppAddresses(createAdminClient()), bases);
+    } catch {
+      // The addresses from the environment are used.
+    }
   }
-  return true;
+  for (const base of bases) {
+    try {
+      await quick(`${base}${path}`, { headers: { Authorization: `Bearer ${secret}`, "User-Agent": APP_AGENT } }, 1500);
+      return true;
+    } catch (error) {
+      // Still working when we stopped waiting: the route carries on by itself.
+      if (error instanceof Error && (error.name === "TimeoutError" || error.name === "AbortError")) return true;
+      // Could not connect here: the next address is tried.
+    }
+  }
+  return false;
 }
 
 export type WorkerStatus =

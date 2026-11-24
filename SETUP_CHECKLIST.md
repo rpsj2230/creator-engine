@@ -5,12 +5,26 @@ checked on the live system. Part A is what is left for you. Part B is every
 optional extra, with where to get it and where it goes. Part C is how to check
 the system yourself.
 
-Your app address: **https://creator-engine-beta.vercel.app**
+Your app address: **https://social.rupash.indevs.in**
 
 A note on the outside services below (Azure, Google, Meta, Cloudflare,
 Backblaze, Groq): the steps are correct in substance, but those companies
 rename their menus often, so a button may be worded slightly differently from
 what is written here.
+
+
+## The app's two addresses
+
+- **Main:** https://social.rupash.indevs.in, for you and your audience.
+- **Backup:** https://creator-engine-beta.vercel.app, which always works. The
+  workers and the database timer use it, so they keep running even if the
+  main domain is down. If the main address ever fails to open, use this one.
+
+Wherever a step below asks for a **return address** (Google, Meta, LinkedIn,
+Supabase), add it for **both** addresses, so signing in works on either.
+**Settings → This app's web address** lists every such value for both
+addresses, each with a Copy button, and shows whether each address answers.
+Never set one address to redirect to the other.
 
 ---
 
@@ -178,7 +192,7 @@ used, and the worker's log lists what each library answered.
       needs no review by Google.
 - [ ] **Credentials → Create credentials → OAuth client ID** → *Web
       application* → **Authorised redirect URI:**
-      `https://creator-engine-beta.vercel.app/api/social/youtube/callback` → Create.
+      `https://social.rupash.indevs.in/api/social/youtube/callback` → Create.
 - [ ] **Where it goes:** Vercel → add `GOOGLE_CLIENT_ID` and
       `GOOGLE_CLIENT_SECRET` → **Redeploy**.
 - [ ] The app → **Channels** → **Connect YouTube**.
@@ -203,17 +217,17 @@ other two are yours:
       privacy policy) and note the name shown there.
 - [ ] https://search.google.com/search-console, signed in with the **same
       Google account that owns the Cloud project** → **Add property** → *URL
-      prefix* → `https://creator-engine-beta.vercel.app` → method **HTML tag** →
+      prefix* → `https://social.rupash.indevs.in` → method **HTML tag** →
       copy the line it shows → paste it in **Settings → Public pages → Google
       Search Console code** → **Save** → back in Search Console press
       **Verify**.
 - [ ] Google Cloud → **Google Auth Platform → Branding**: *App name* exactly
       as on the public pages; *logo*: your brand's own square logo, 120 by 120
       pixels (Brand Brain → Brand Kit has it); *Application home page*
-      `https://creator-engine-beta.vercel.app`; *Privacy policy*
-      `https://creator-engine-beta.vercel.app/policy`; *Terms of service*
-      `https://creator-engine-beta.vercel.app/terms`; *Authorised domain*
-      `creator-engine-beta.vercel.app`. Save.
+      `https://social.rupash.indevs.in`; *Privacy policy*
+      `https://social.rupash.indevs.in/policy`; *Terms of service*
+      `https://social.rupash.indevs.in/terms`; *Authorised domain*
+      `social.rupash.indevs.in`. Save.
 - [ ] Wait a day after Search Console verified the address. Then on the
       Branding page choose **I have fixed the issues → Proceed**. When the
       branding is accepted: **Audience → Publish app**.
@@ -253,12 +267,12 @@ Create new Page).
       `pages_manage_posts` and `pages_read_engagement`. A permission the app
       asks for that is not added here makes Facebook show "Invalid Scopes".
 - [ ] **Facebook Login for Business → Settings → Valid OAuth Redirect URIs:**
-      `https://creator-engine-beta.vercel.app/api/social/meta/callback`.
+      `https://social.rupash.indevs.in/api/social/meta/callback`.
 - [ ] **App settings → Basic**: App icon (Brand Kit → Channel covers →
       *App icon for Meta*, 1024 × 1024); Privacy Policy URL
-      `https://creator-engine-beta.vercel.app/policy`; Terms of Service URL
-      `https://creator-engine-beta.vercel.app/terms`; User data deletion →
-      instructions URL `https://creator-engine-beta.vercel.app/data-deletion`;
+      `https://social.rupash.indevs.in/policy`; Terms of Service URL
+      `https://social.rupash.indevs.in/terms`; User data deletion →
+      instructions URL `https://social.rupash.indevs.in/data-deletion`;
       a category; your contact email. Copy the **App ID** and **App secret**.
 - [ ] **Where it goes:** Vercel → add `META_APP_ID` and `META_APP_SECRET` →
       **Redeploy**.
@@ -286,7 +300,7 @@ Create new Page).
 Instagram can instead sign in on its own, with no Facebook Page. Add
 `instagram_business_basic` and `instagram_business_content_publish` there; under
 **Set up Instagram business login → Business login settings → OAuth redirect
-URIs** add `https://creator-engine-beta.vercel.app/api/social/instagram/callback`;
+URIs** add `https://social.rupash.indevs.in/api/social/instagram/callback`;
 copy the **Instagram app ID** and **Instagram app secret** into Vercel as
 `INSTAGRAM_APP_ID` and `INSTAGRAM_APP_SECRET`; redeploy; Channels → **Connect
 Instagram**. The app then renews Instagram's access by itself. Meta's "Unified
@@ -412,12 +426,12 @@ review, with a business email address.
       address of the live post on every channel.)
 - [ ] https://www.linkedin.com/developers → **Create app**: a name, your logo
       (Brand Kit → Channel covers → Profile picture), the privacy policy
-      address `https://creator-engine-beta.vercel.app/policy`. If the form asks
+      address `https://social.rupash.indevs.in/policy`. If the form asks
       for a LinkedIn Page, choose yours, or create a free one from its link.
 - [ ] The app → **Products** → request **Share on LinkedIn** and **Sign In with
       LinkedIn using OpenID Connect**.
 - [ ] **Auth → Authorized redirect URLs for your app** → add
-      `https://creator-engine-beta.vercel.app/api/social/linkedin/callback`.
+      `https://social.rupash.indevs.in/api/social/linkedin/callback`.
 - [ ] **Auth** → copy the **Client ID** and **Primary Client Secret** →
       Vercel → add `LINKEDIN_CLIENT_ID` and `LINKEDIN_CLIENT_SECRET` →
       **Redeploy**.

@@ -1,7 +1,8 @@
 name: content-worker
 
 # Runs the app's generation queue every fifteen minutes. Set two repository
-# secrets: APP_URL (for example https://creator-engine-beta.vercel.app) and
+# secrets: APP_URL (the backup address, for example https://your-project.vercel.app,
+# which keeps working if a custom domain is down) and
 # CRON_SECRET (the same value as in Vercel).
 on:
   schedule:

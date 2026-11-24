@@ -36,6 +36,28 @@ export async function saveAppUrl(formData: FormData) {
   go("notice", `Saved. The app's address is now ${origin}.`);
 }
 
+// The backup address: the Vercel one, which keeps working if the main
+// domain is down. Saved only once the app answers there.
+export async function saveBackupUrl(formData: FormData) {
+  const user = await getUser();
+  const brands = await getBrands();
+  if (!brands.some((b) => b.role === "owner")) go("error", "Only a brand owner can change the app's address.");
+  let origin: string;
+  try {
+    origin = normalizeAppUrl(String(formData.get("backup_url") ?? ""));
+  } catch (error) {
+    go("error", error instanceof Error ? error.message : "Enter a valid address.");
+  }
+  const check = await appAnswersAt(origin);
+  if (!check.ok) go("error", `Not saved. ${check.reason}`);
+  const { adminConfigured, createAdminClient } = await import("@/lib/supabase/admin");
+  if (!adminConfigured()) go("error", "The server is missing SUPABASE_SECRET_KEY, so this cannot be saved yet.");
+  const { saveBackupAddress } = await import("@/lib/app-addresses-server");
+  await saveBackupAddress(createAdminClient(), origin, user.id);
+  revalidatePath("/settings");
+  go("notice", `Saved. The backup address is now ${origin}.`);
+}
+
 const LANGUAGES = ["English", "Hindi", "Hinglish"] as const;
 
 // Lets the owner edit the active brand's basics, including its primary language.

@@ -1,6 +1,11 @@
 import type { Metadata } from "next";
 import { headers } from "next/headers";
-import { saveAppUrl, savePostingSchedule, savePublicPages, saveVoiceChoice, updateBrandSettings } from "@/app/settings-actions";
+import { saveAppUrl, saveBackupUrl, savePostingSchedule, savePublicPages, saveVoiceChoice, updateBrandSettings } from "@/app/settings-actions";
+import { outsideSettings } from "@/lib/app-addresses";
+import { readAppAddresses } from "@/lib/app-addresses-server";
+import { appAnswersAt } from "@/lib/app-url";
+import { adminConfigured, createAdminClient } from "@/lib/supabase/admin";
+import { CopyValue } from "@/components/copy-value";
 import { publicFacts } from "@/lib/public-site";
 import { publicAppName, publicSiteGaps } from "@/lib/public-site-core";
 import { MusicPreview } from "@/components/music-preview";
@@ -27,6 +32,13 @@ export default async function SettingsPage({ searchParams }: { searchParams: Fla
   const host = h.get("x-forwarded-host") ?? h.get("host") ?? "";
   const here = host ? `https://${host}` : "";
   const saved = data?.app_url ?? null;
+  // The backup address, and whether each address answers right now.
+  const addresses = adminConfigured() ? await readAppAddresses(createAdminClient()) : { main: saved, backup: process.env.APP_BASE_URL?.trim() || null };
+  const [mainCheck, backupCheck] = await Promise.all([
+    addresses.main ? appAnswersAt(addresses.main, 4000) : Promise.resolve(null),
+    addresses.backup ? appAnswersAt(addresses.backup, 4000) : Promise.resolve(null),
+  ]);
+  const outside = outsideSettings(addresses);
   // The posting schedule (the column arrives with migration 0027).
   const { data: scheduleRow, error: scheduleError } = await supabase.from("brands").select("posting_schedule").eq("id", active.id).maybeSingle();
   const schedule = parseSchedule((scheduleRow as { posting_schedule?: unknown } | null)?.posting_schedule ?? null, active.timezone);
@@ -284,62 +296,84 @@ export default async function SettingsPage({ searchParams }: { searchParams: Fla
         {publicGaps.length > 0 && <p className="hint mt-2">Still missing for Google&apos;s review: {publicGaps.join("; ")}.</p>}
       </section>
 
-      <section className="card">
+      <section className="card" id="address">
         <div className="mb-2 flex items-center justify-between gap-2">
           <h2 className="text-lg font-semibold">This app&apos;s web address</h2>
           <span className="badge">{saved ? "Set" : "Not set"}</span>
         </div>
         <p className="hint">
-          One place for the address. Anything that needs a full link outside your browser uses it: scheduled jobs, links
-          in emails, and sign-in callbacks for connected platforms. Pages and sign-in follow whichever address you open
-          the app on, so they need nothing.
+          The app answers at two addresses. The <span className="font-medium text-text">main address</span> is the one you and your
+          audience use (your own domain). The <span className="font-medium text-text">backup address</span> is the Vercel one: it keeps
+          working if your own domain is ever down, and the background workers use it. Pages and sign-in follow whichever address you
+          open the app on; signing in to YouTube, Facebook, Instagram or LinkedIn works on both once both return addresses are
+          registered with that service (the list below).
         </p>
         {error ? (
           <p role="alert" className="mt-3 rounded-lg border border-warn px-4 py-3 text-sm">
             This setting needs a database update that has not been applied yet (migration 0006). Nothing else is affected.
           </p>
         ) : (
-          <>
-            <p className="mt-2 text-sm">
-              Now: <span className="font-semibold">{saved ?? "not set"}</span>
-              {saved && here && saved !== here && <span className="text-warn"> · you are on {here}</span>}
-            </p>
-            <form action={saveAppUrl} className="mt-4 space-y-3">
-              <div>
-                <label className="label" htmlFor="app_url">New address</label>
-                <input className="input" id="app_url" name="app_url" defaultValue={saved ?? here} placeholder="https://app.example.com" required disabled={!isOwner} />
-                <p className="hint mt-1">Saved only once the app answers there, so a mistake cannot break jobs or links.</p>
-              </div>
+          <div className="mt-4 grid gap-4 lg:grid-cols-2">
+            <form action={saveAppUrl} className="space-y-2 rounded-lg border border-border p-3">
+              <p className="text-sm font-semibold">Main address</p>
+              <p className="text-sm">
+                Now: <span className="font-semibold">{addresses.main ?? "not set"}</span>{" "}
+                {mainCheck && <span className={mainCheck.ok ? "text-accent" : "text-danger"}>{mainCheck.ok ? "· answers" : `· not answering: ${mainCheck.reason}`}</span>}
+              </p>
+              <label className="label" htmlFor="app_url">New main address</label>
+              <input className="input" id="app_url" name="app_url" defaultValue={saved ?? here} placeholder="https://social.example.com" required disabled={!isOwner} />
               {isOwner ? (
                 <div className="flex flex-wrap gap-2">
                   <UseCurrentAddress inputId="app_url" />
-                  <button className="btn">Save the address</button>
+                  <button className="btn">Save the main address</button>
                 </div>
               ) : (
                 <p className="hint">Only a brand owner can change this.</p>
               )}
             </form>
-          </>
+            <form action={saveBackupUrl} className="space-y-2 rounded-lg border border-border p-3">
+              <p className="text-sm font-semibold">Backup address (always works; the workers use it)</p>
+              <p className="text-sm">
+                Now: <span className="font-semibold">{addresses.backup ?? "not set"}</span>{" "}
+                {backupCheck && <span className={backupCheck.ok ? "text-accent" : "text-danger"}>{backupCheck.ok ? "· answers" : `· not answering: ${backupCheck.reason}`}</span>}
+              </p>
+              <label className="label" htmlFor="backup_url">New backup address</label>
+              <input className="input" id="backup_url" name="backup_url" defaultValue={addresses.backup ?? (here.endsWith(".vercel.app") ? here : "")} placeholder="https://your-project.vercel.app" required disabled={!isOwner} />
+              {isOwner ? (
+                <div className="flex flex-wrap gap-2">
+                  <UseCurrentAddress inputId="backup_url" />
+                  <button className="btn-secondary">Save the backup address</button>
+                </div>
+              ) : (
+                <p className="hint">Only a brand owner can change this.</p>
+              )}
+            </form>
+          </div>
         )}
+        <p className="hint mt-2">Each address is saved only once the app answers there, so a mistake cannot break jobs or links.</p>
+
         <details className="mt-6" open>
-          <summary className="cursor-pointer font-semibold">Moving to a new domain: the steps outside the app</summary>
-          <ol className="mt-3 list-decimal space-y-2 pl-5 text-sm">
-            <li>
-              <span className="font-semibold">Vercel</span> → Project → Settings → Domains: add the new domain and wait for
-              <em> Valid Configuration</em>. If Vercel hosts the DNS, the records are created for you; otherwise add the
-              record Vercel shows where you bought the domain. Set the old domain to redirect to the new one for a few
-              weeks.
-            </li>
-            <li>
-              <span className="font-semibold">Supabase</span> → Authentication → URL Configuration: set the Site URL to
-              the new address and add <code>{`${here || "https://your-domain"}/**`}</code> to the Redirect URLs, so
-              confirmation and password-reset emails work there.
-            </li>
-            <li>
-              <span className="font-semibold">Here:</span> open the app at the new address, press &quot;Use the address I am
-              on&quot;, then Save. Nothing in GitHub or in the code needs to change.
-            </li>
-          </ol>
+          <summary className="cursor-pointer font-semibold">Where these addresses are entered outside the app</summary>
+          <p className="hint mt-2">
+            Enter each value exactly as shown. Where two values are listed, add both: then signing in works on either address. Do not
+            set one address to redirect to the other.
+          </p>
+          <ul className="mt-3 space-y-3">
+            {outside.map((item) => (
+              <li key={`${item.where}-${item.what}`} className="rounded-lg border border-border px-3 py-2">
+                <p className="text-sm font-semibold">{item.where}</p>
+                <p className="hint">{item.what}</p>
+                <ul className="mt-1 space-y-1">
+                  {item.values.map((value) => (
+                    <li key={value}>
+                      <CopyValue value={value} />
+                    </li>
+                  ))}
+                </ul>
+                {item.note && <p className="hint mt-1 text-xs">{item.note}</p>}
+              </li>
+            ))}
+          </ul>
         </details>
       </section>
     </div>
