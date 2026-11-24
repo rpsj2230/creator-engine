@@ -6,7 +6,7 @@ import { Flash } from "@/components/flash";
 import { canEdit, getActiveBrand } from "@/lib/brand";
 import { FORMAT_LABEL, PIPELINE, STATUS_DOT, STATUS_LABEL, STATUS_TONE, WRITTEN_BY_SHORT } from "@/lib/content/labels";
 import { isSocialPlatform, PLATFORM_LABEL, postLinks, publishedAt, publishSummary, type PublishJobView } from "@/lib/social/core";
-import { monthInZone, parseSchedule } from "@/lib/content/posting-schedule";
+import { dateInZone, monthInZone, parseSchedule } from "@/lib/content/posting-schedule";
 import { columnReady, tableReady } from "@/lib/guard";
 import { createClient } from "@/lib/supabase/server";
 import { campaignColor, type Campaign } from "@/lib/campaigns/types";
@@ -88,9 +88,23 @@ export default async function ContentPage({
   const channelsOf = new Map<string, PublishJobView[]>();
   const listedIds = [...items, ...undated].filter((i) => i.status === "approved" || i.status === "published").map((i) => i.id);
   if (listedIds.length > 0 && (await tableReady(supabase, "publish_jobs"))) {
-    const { data: jobRows } = await supabase.from("publish_jobs").select("content_id, platform, status").in("content_id", listedIds);
+    const full = await supabase.from("publish_jobs").select("content_id, platform, status, published_at, updated_at").in("content_id", listedIds);
+    const jobRows = full.error ? (await supabase.from("publish_jobs").select("content_id, platform, status, updated_at").in("content_id", listedIds)).data : full.data;
     for (const job of (jobRows ?? []) as (PublishJobView & { content_id: string })[]) channelsOf.set(job.content_id, [...(channelsOf.get(job.content_id) ?? []), job]);
   }
+  // A post that went out without a date is shown on the day it first went
+  // out, in that month, rather than under "Without a date".
+  const zone = (await brandSchedule(supabase, brand.id, brand.timezone)).timezone;
+  const wentOutOn = (id: string): string | null => {
+    const first = (channelsOf.get(id) ?? []).map(publishedAt).filter((t): t is string => Boolean(t)).sort()[0];
+    return first ? dateInZone(new Date(first), zone) : null;
+  };
+  const datedByPublishing = undated.flatMap((item) => {
+    const day = wentOutOn(item.id);
+    return day ? [{ ...item, proposed_date: day }] : [];
+  });
+  undated = undated.filter((item) => !wentOutOn(item.id));
+  items = [...items, ...datedByPublishing.filter((item) => item.proposed_date.startsWith(`${month}-`))].sort((a, b) => (a.proposed_date ?? "").localeCompare(b.proposed_date ?? ""));
   const channelBadge = (id: string) => {
     const jobs = channelsOf.get(id);
     if (!jobs) return null;
@@ -153,7 +167,6 @@ export default async function ContentPage({
   type PublishedRow = { item: Item; at: string | null; jobs: PublishJobView[] };
   let publishedRows: PublishedRow[] = [];
   if (view === "published") {
-    const zone = (await brandSchedule(supabase, brand.id, brand.timezone)).timezone;
     const { start, end } = monthInZone(month, zone);
     const jobsInMonth = (await tableReady(supabase, "publish_jobs"))
       ? await supabase.from("publish_jobs").select("content_id, platform, status, published_at, updated_at, post_url, external_post_id").eq("brand_id", brand.id).eq("status", "published").gte("published_at", start.toISOString()).lt("published_at", end.toISOString())
