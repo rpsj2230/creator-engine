@@ -49,6 +49,8 @@ export function planMonth(input: {
   month: number; // 1 to 12
   count: number;
   firstDay?: number;
+  // Weekdays posts may go on (0 = Sunday … 6 = Saturday). All days when not given.
+  postingDays?: number[];
 }): MonthPlan {
   const leaves = leafPillars(input.pillars);
   const slots = allocateSlots(leaves, input.count);
@@ -84,12 +86,19 @@ export function planMonth(input: {
 
   const daysInMonth = new Date(Date.UTC(input.year, input.month, 0)).getUTCDate();
   const first = Math.min(Math.max(input.firstDay ?? 1, 1), daysInMonth);
-  const span = daysInMonth - first + 1;
+  // The days of the month a post may go on: only the brand's posting days. If
+  // none of the remaining days qualifies, every remaining day is used rather
+  // than planning nothing.
+  const wanted = input.postingDays && input.postingDays.length > 0 ? new Set(input.postingDays) : null;
+  const remaining = Array.from({ length: daysInMonth - first + 1 }, (_, i) => first + i);
+  const allowed = wanted ? remaining.filter((day) => wanted.has(new Date(Date.UTC(input.year, input.month - 1, day)).getUTCDay())) : remaining;
+  const days = allowed.length > 0 ? allowed : remaining;
+  const span = days.length;
   const items = ordered.map((entry, index) => ({
     pillarId: entry.pillar.id,
     ideaId: entry.idea.id,
     title: entry.idea.title,
-    date: isoDate(input.year, input.month, first + Math.min(span - 1, Math.floor((index * span) / Math.max(ordered.length, 1)))),
+    date: isoDate(input.year, input.month, days[Math.min(span - 1, Math.floor((index * span) / Math.max(ordered.length, 1)))]),
   }));
 
   return {

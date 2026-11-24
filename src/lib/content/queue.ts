@@ -33,6 +33,9 @@ export async function enqueue(supabase: SupabaseClient, brandId: string, content
     })),
     { onConflict: "content_id" },
   );
+  // Start on it now rather than at the next timer tick.
+  const { kickApp } = await import("@/lib/worker-dispatch");
+  await kickApp("/api/cron/worker");
 }
 
 // Works through due jobs. Quota or provider trouble re-queues the job; a content

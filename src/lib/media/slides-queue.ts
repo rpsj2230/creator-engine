@@ -17,6 +17,10 @@ export async function queueSlides(client: SupabaseClient, contentId: string, for
       .from("content_items")
       .update(hasSlides(format) ? { slides_status: "pending", slides_error: null } : { slides_status: "none", slides_error: null })
       .eq("id", contentId);
+    if (hasSlides(format)) {
+      const { startRenderWorker } = await import("@/lib/worker-dispatch");
+      await startRenderWorker();
+    }
   } catch {
     // Never let slide queueing stop the post from being saved.
   }

@@ -5,7 +5,8 @@ import { srtFromScenes } from "@/lib/media/srt";
 import { parseTokens, socialCaption, youtubeSnippet, type SocialPlatform } from "./core";
 import { refreshIfNeeded } from "./oauth";
 import { uploadYouTubeCaption, uploadYouTubeVideo } from "./youtube";
-import { publishFacebookVideo, publishInstagramReel } from "./meta";
+import { publishFacebookPhotos, publishFacebookVideo, publishInstagramImages, publishInstagramReel } from "./meta";
+import { hasSlides } from "@/lib/media/slides-queue";
 
 type Admin = ReturnType<typeof createAdminClient>;
 
@@ -15,12 +16,23 @@ type JobRow = { id: string; brand_id: string; content_id: string; platform: Soci
 async function publishOne(admin: Admin, job: JobRow): Promise<string> {
   const { data: item } = await admin
     .from("content_items")
-    .select("id, title, caption, hashtags, status, video_asset_id, scene_plan, language")
+    .select("id, title, caption, hashtags, status, format, video_asset_id, scene_plan, language")
     .eq("id", job.content_id)
     .maybeSingle();
   if (!item) throw new Error("Post not found.");
   if (item.status !== "approved" && item.status !== "published") throw new Error("Only approved posts are published.");
-  if (!item.video_asset_id) throw new Error("No assembled video to publish yet.");
+  // A carousel or image post goes to Instagram and Facebook as its slide
+  // images; everything else, and YouTube always, as the video. (The slide
+  // column arrives with migration 0025; before it there are simply none.)
+  let slideIds: string[] = [];
+  if (hasSlides(item.format) && (job.platform === "instagram" || job.platform === "facebook")) {
+    const { data: slideRow } = await admin.from("content_items").select("slide_asset_ids").eq("id", job.content_id).maybeSingle();
+    slideIds = Array.isArray(slideRow?.slide_asset_ids) ? (slideRow.slide_asset_ids as string[]) : [];
+  }
+  const asSlides = slideIds.length > 0;
+  if (!asSlides && !item.video_asset_id) {
+    throw new Error(hasSlides(item.format) && job.platform !== "youtube" ? "The slide images are not ready yet. Create them on the post page, then publish." : "No assembled video to publish yet.");
+  }
 
   const { data: conn } = await admin
     .from("social_connections")
@@ -60,6 +72,20 @@ async function publishOne(admin: Admin, job: JobRow): Promise<string> {
       console.error(`youtube caption upload: ${error instanceof Error ? error.message : "failed"}`);
     }
     return videoId;
+  }
+
+  if (!conn.external_id) throw new Error(`The ${job.platform} connection is missing its account id; reconnect it.`);
+
+  if (asSlides) {
+    const urls: string[] = [];
+    for (const assetId of slideIds) {
+      const link = await signedAssetUrl(admin, assetId);
+      if (!link) throw new Error("This platform needs the images on Supabase or S3-compatible storage (a public URL); Drive/Box are not supported here.");
+      urls.push(link);
+    }
+    return job.platform === "facebook"
+      ? publishFacebookPhotos({ pageId: conn.external_id, pageToken: tokens.accessToken, imageUrls: urls, caption })
+      : publishInstagramImages({ igUserId: conn.external_id, token: tokens.accessToken, imageUrls: urls, caption });
   }
 
   // Facebook / Instagram pull the file from a public URL.

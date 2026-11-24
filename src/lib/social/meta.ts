@@ -55,3 +55,68 @@ export async function publishInstagramReel(opts: {
   if (!pub.ok || !pj.id) throw new Error(`Instagram publish failed: ${pj.error?.message ?? `HTTP ${pub.status}`}`);
   return pj.id;
 }
+
+// ------------------------------------------------------------------ images
+// Instagram accepts at most this many images in one carousel through its API.
+export const INSTAGRAM_CAROUSEL_MAX = 10;
+
+type GraphReply = { id?: string; post_id?: string; error?: { message?: string } };
+
+async function graphPost(path: string, body: Record<string, unknown>, what: string): Promise<GraphReply & { id: string }> {
+  const res = await fetch(`${GRAPH}/${path}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+  const data = (await res.json()) as GraphReply;
+  if (!res.ok || !data.id) throw new Error(`${what} failed: ${data.error?.message ?? `HTTP ${res.status}`}`);
+  return data as GraphReply & { id: string };
+}
+
+// Waits until Instagram has finished preparing a container.
+async function waitForContainer(containerId: string, token: string, opts: { pollMs?: number; timeoutMs?: number }): Promise<void> {
+  const interval = opts.pollMs ?? 3000;
+  const deadline = Date.now() + (opts.timeoutMs ?? 90_000);
+  for (;;) {
+    const st = await fetch(`${GRAPH}/${containerId}?fields=status_code&access_token=${encodeURIComponent(token)}`);
+    const sj = (await st.json()) as { status_code?: string };
+    if (sj.status_code === "FINISHED") return;
+    if (sj.status_code === "ERROR" || sj.status_code === "EXPIRED") throw new Error(`Instagram processing ${sj.status_code}`);
+    if (Date.now() > deadline) throw new Error("Instagram processing timed out; it may still finish — check Instagram before retrying.");
+    await new Promise((r) => setTimeout(r, interval));
+  }
+}
+
+// Publishes one image, or several as a carousel, to Instagram from public
+// (signed) URLs. Returns the media id.
+export async function publishInstagramImages(opts: { igUserId: string; token: string; imageUrls: string[]; caption: string; pollMs?: number; timeoutMs?: number }): Promise<string> {
+  const urls = opts.imageUrls;
+  if (urls.length === 0) throw new Error("There are no images to publish.");
+  if (urls.length > INSTAGRAM_CAROUSEL_MAX) throw new Error(`Instagram accepts at most ${INSTAGRAM_CAROUSEL_MAX} images in a carousel; this post has ${urls.length}. Shorten it, or post it by hand from the kit.`);
+
+  let containerId: string;
+  if (urls.length === 1) {
+    containerId = (await graphPost(`${opts.igUserId}/media`, { image_url: urls[0], caption: opts.caption, access_token: opts.token }, "Instagram image")).id;
+  } else {
+    const children: string[] = [];
+    for (const [index, url] of urls.entries()) {
+      children.push((await graphPost(`${opts.igUserId}/media`, { image_url: url, is_carousel_item: true, access_token: opts.token }, `Instagram slide ${index + 1}`)).id);
+    }
+    containerId = (await graphPost(`${opts.igUserId}/media`, { media_type: "CAROUSEL", children: children.join(","), caption: opts.caption, access_token: opts.token }, "Instagram carousel")).id;
+  }
+  await waitForContainer(containerId, opts.token, opts);
+  return (await graphPost(`${opts.igUserId}/media_publish`, { creation_id: containerId, access_token: opts.token }, "Instagram publish")).id;
+}
+
+// Publishes one photo, or several as a single multi-photo post, to a Facebook
+// Page from public (signed) URLs. Returns the post id.
+export async function publishFacebookPhotos(opts: { pageId: string; pageToken: string; imageUrls: string[]; caption: string }): Promise<string> {
+  const urls = opts.imageUrls;
+  if (urls.length === 0) throw new Error("There are no images to publish.");
+  if (urls.length === 1) {
+    const one = await graphPost(`${opts.pageId}/photos`, { url: urls[0], caption: opts.caption, access_token: opts.pageToken }, "Facebook photo");
+    return one.post_id ?? one.id;
+  }
+  // Each photo is uploaded unpublished, then one post attaches them all in order.
+  const photoIds: string[] = [];
+  for (const [index, url] of urls.entries()) {
+    photoIds.push((await graphPost(`${opts.pageId}/photos`, { url, published: false, access_token: opts.pageToken }, `Facebook photo ${index + 1}`)).id);
+  }
+  return (await graphPost(`${opts.pageId}/feed`, { message: opts.caption, attached_media: photoIds.map((id) => ({ media_fbid: id })), access_token: opts.pageToken }, "Facebook post")).id;
+}

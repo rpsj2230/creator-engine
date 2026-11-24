@@ -1,6 +1,7 @@
 "use server";
 
 import { redirect } from "next/navigation";
+import { formatInZone, parseSchedule, slotFor, zoneLabel, type PostingSchedule } from "@/lib/content/posting-schedule";
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { createClient } from "@/lib/supabase/server";
@@ -10,6 +11,13 @@ import { planMonth, type PlannerIdea } from "@/lib/content/planner";
 import { enqueue } from "@/lib/content/queue";
 import { normalizePlatform, type SocialPlatform } from "@/lib/social/core";
 import type { Pillar } from "@/lib/types";
+
+// The brand's posting schedule. The column arrives with migration 0027; before
+// it (or when nothing is saved) the defaults for the brand's time zone apply.
+async function brandSchedule(supabase: Awaited<ReturnType<typeof createClient>>, brandId: string, timezone: string): Promise<PostingSchedule> {
+  const { data } = await supabase.from("brands").select("posting_schedule").eq("id", brandId).maybeSingle();
+  return parseSchedule((data as { posting_schedule?: unknown } | null)?.posting_schedule ?? null, timezone);
+}
 
 function go(path: string, kind: "error" | "notice", message: string): never {
   const separator = path.includes("?") ? "&" : "?";
@@ -59,6 +67,7 @@ export async function planMonthAction(formData: FormData) {
     month: monthNumber,
     count,
     firstDay: isCurrent ? now.getUTCDate() + 1 : 1,
+    postingDays: (await brandSchedule(supabase, brand.id, brand.timezone)).days,
   });
   if (plan.allocation.length === 0) go(path, "error", "Approve the Brand Constitution and content pillars before planning a month.");
   if (plan.items.length === 0) go(path, "error", "No ideas are available for the approved pillars. Add or shortlist ideas in Research first.");
@@ -312,13 +321,16 @@ export async function schedulePublish(formData: FormData) {
   const supabase = await createClient();
   const { data: item } = await supabase
     .from("content_items")
-    .select("status, platforms, proposed_date, video_asset_id")
+    .select("status, platforms, proposed_date, video_asset_id, format")
     .eq("id", id)
     .eq("brand_id", brand.id)
     .maybeSingle();
   if (!item) go(path, "error", "Content not found.");
   if (item.status !== "approved") go(path, "error", "Approve the post before scheduling it to publish.");
-  if (!item.video_asset_id) go(path, "error", "Create the video before scheduling it to publish.");
+  // A carousel or image post publishes its slide images; anything else its video.
+  const { data: slideRow } = await supabase.from("content_items").select("slide_asset_ids").eq("id", id).maybeSingle();
+  const hasSlideImages = Array.isArray(slideRow?.slide_asset_ids) && slideRow.slide_asset_ids.length > 0;
+  if (!item.video_asset_id && !hasSlideImages) go(path, "error", "Create the video (or the slide images) before scheduling it to publish.");
 
   const { data: conns } = await supabase.from("social_connections").select("platform").eq("brand_id", brand.id).eq("enabled", true);
   const connected = new Set((conns ?? []).map((c) => c.platform as string));
@@ -331,12 +343,26 @@ export async function schedulePublish(formData: FormData) {
   ];
   if (wanted.length === 0) go(path, "error", "No matching connected account. Connect YouTube/Facebook/Instagram in Publishing and set the post's platforms.");
 
-  const when = item.proposed_date ? new Date(`${item.proposed_date}T09:00:00Z`).toISOString() : new Date().toISOString();
+  // The moment is taken from the brand's posting schedule: the audience's own
+  // time zone and the best free slot on that day. A date already past, or no
+  // date, publishes now.
+  const schedule = await brandSchedule(supabase, brand.id, brand.timezone);
+  let when = new Date().toISOString();
+  let whenLabel = "now";
+  if (item.proposed_date) {
+    const { data: sameDay } = await supabase.from("content_items").select("id").eq("brand_id", brand.id).eq("proposed_date", item.proposed_date).order("created_at", { ascending: true });
+    const position = Math.max(0, (sameDay ?? []).findIndex((row) => row.id === id));
+    const slot = slotFor(schedule, item.proposed_date, position);
+    if (slot.at.getTime() > Date.now()) {
+      when = slot.at.toISOString();
+      whenLabel = `${formatInZone(slot.at, schedule.timezone)} (${zoneLabel(schedule.timezone, slot.at)})`;
+    }
+  }
   const rows = wanted.map((platform) => ({ brand_id: brand.id, content_id: id, platform, scheduled_at: when, status: "queued", error: null, external_post_id: null }));
   const { error } = await supabase.from("publish_jobs").upsert(rows, { onConflict: "content_id,platform" });
   if (error) go(path, "error", error.message);
   revalidatePath(path);
-  go(path, "notice", `Scheduled to publish on ${wanted.join(", ")}${item.proposed_date ? ` (${item.proposed_date})` : " now"}.`);
+  go(path, "notice", `Scheduled to publish on ${wanted.join(", ")}: ${whenLabel}.`);
 }
 
 // Cancels any queued or failed publish jobs for the post.
@@ -400,7 +426,9 @@ export async function renderVideoAction(formData: FormData) {
     .eq("brand_id", brand.id);
   if (error) go(path, "error", error.message);
   revalidatePath(path);
-  go(path, "notice", "Queued for video assembly. The renderer runs a few times an hour; you will be notified when the video is ready.");
+  const { startRenderWorker } = await import("@/lib/worker-dispatch");
+  const start = await startRenderWorker();
+  go(path, "notice", start.started ? "Assembling the video now. It appears here in a few minutes and you are notified when it is ready." : "Queued for video assembly. You will be notified when the video is ready.");
 }
 
 // "Recreate with feedback": stores the owner's note and re-queues writing.
@@ -456,5 +484,7 @@ export async function renderSlidesAction(formData: FormData) {
   const { error } = await supabase.from("content_items").update({ slides_status: "pending", slides_error: null }).eq("id", id).eq("brand_id", brand.id);
   if (error) go(path, "error", error.code === "PGRST204" || /slides_/.test(error.message) ? "To create slide images, run migration 0025_slide_images.sql in Supabase first." : error.message);
   revalidatePath(path);
-  go(path, "notice", "Slide images queued. They are drawn on the video worker's next run and you are notified when they are ready.");
+  const { startRenderWorker } = await import("@/lib/worker-dispatch");
+  const start = await startRenderWorker();
+  go(path, "notice", start.started ? "Drawing the slide images now. They appear here in a few minutes and you are notified when they are ready." : "Slide images queued. They are drawn on the video worker's next run and you are notified when they are ready.");
 }

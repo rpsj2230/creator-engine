@@ -1,6 +1,8 @@
 import type { Metadata } from "next";
 import { headers } from "next/headers";
-import { saveAppUrl, updateBrandSettings } from "@/app/settings-actions";
+import { saveAppUrl, savePostingSchedule, updateBrandSettings } from "@/app/settings-actions";
+import { COMMON_ZONES, DAY_NAMES, formatInZone, parseSchedule, upcomingSlots, zoneLabel } from "@/lib/content/posting-schedule";
+import { renderDispatchConfigured } from "@/lib/worker-dispatch";
 import { Flash, type FlashParams } from "@/components/flash";
 import { UseCurrentAddress } from "@/components/use-current-address";
 import { getActiveBrand, getBrands } from "@/lib/brand";
@@ -19,6 +21,12 @@ export default async function SettingsPage({ searchParams }: { searchParams: Fla
   const host = h.get("x-forwarded-host") ?? h.get("host") ?? "";
   const here = host ? `https://${host}` : "";
   const saved = data?.app_url ?? null;
+  // The posting schedule (the column arrives with migration 0027).
+  const { data: scheduleRow, error: scheduleError } = await supabase.from("brands").select("posting_schedule").eq("id", active.id).maybeSingle();
+  const schedule = parseSchedule((scheduleRow as { posting_schedule?: unknown } | null)?.posting_schedule ?? null, active.timezone);
+  const knownZone = COMMON_ZONES.some((z) => z.zone === schedule.timezone);
+  const nextSlots = upcomingSlots(schedule);
+  const autoStart = renderDispatchConfigured();
 
   return (
     <div className="max-w-3xl">
@@ -61,6 +69,82 @@ export default async function SettingsPage({ searchParams }: { searchParams: Fla
           </fieldset>
         </form>
       </section>
+      <section className="card mb-6" id="posting">
+        <h2 className="text-lg font-semibold">Posting schedule</h2>
+        <p className="hint mt-1">
+          When your posts go out. Times are in your audience&apos;s time zone, not yours. A post scheduled to publish takes the
+          first free time on its day, and a planned month only uses the days you tick.
+        </p>
+        {scheduleError ? (
+          <p role="alert" className="mt-3 rounded-lg border border-warn px-4 py-3 text-sm">
+            To change these, run migration <code>0027_posting_schedule.sql</code> in Supabase. Until then the times below are used.
+          </p>
+        ) : null}
+        <form action={savePostingSchedule} className="mt-3 space-y-4">
+          <fieldset disabled={active.role !== "owner" || Boolean(scheduleError)} className="space-y-4">
+            <div className="grid gap-3 sm:grid-cols-2">
+              <div>
+                <label className="label" htmlFor="ps_zone">Audience time zone</label>
+                <select className="input" id="ps_zone" name="timezone" defaultValue={knownZone ? schedule.timezone : ""}>
+                  {!knownZone && <option value="">Other (typed on the right)</option>}
+                  {COMMON_ZONES.map((z) => (
+                    <option key={z.zone} value={z.zone}>{z.label}</option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="label" htmlFor="ps_zone_other">Or another zone (optional)</label>
+                <input className="input" id="ps_zone_other" name="timezone_other" defaultValue={knownZone ? "" : schedule.timezone} placeholder="e.g. Asia/Karachi" maxLength={64} />
+              </div>
+            </div>
+            <div>
+              <p className="label">Days to post on</p>
+              <div className="flex flex-wrap gap-x-4 gap-y-1">
+                {[1, 2, 3, 4, 5, 6, 0].map((d) => (
+                  <label key={d} className="flex items-center gap-1.5 text-sm">
+                    <input type="checkbox" name="days" value={d} defaultChecked={schedule.days.includes(d)} /> {DAY_NAMES[d]}
+                  </label>
+                ))}
+              </div>
+            </div>
+            <div className="grid gap-3 sm:grid-cols-2">
+              <div>
+                <label className="label" htmlFor="ps_weekday">Weekday times (best first)</label>
+                <input className="input" id="ps_weekday" name="weekday_times" defaultValue={schedule.weekdayTimes.join(", ")} placeholder="20:00, 13:00, 08:30" />
+              </div>
+              <div>
+                <label className="label" htmlFor="ps_weekend">Weekend times (best first)</label>
+                <input className="input" id="ps_weekend" name="weekend_times" defaultValue={schedule.weekendTimes.join(", ")} placeholder="11:00, 20:00" />
+              </div>
+            </div>
+            {active.role === "owner" && !scheduleError && <button className="btn">Save posting schedule</button>}
+          </fieldset>
+        </form>
+        {nextSlots.length > 0 && (
+          <p className="mt-3 text-sm">
+            Next posting times: <span className="font-medium">{nextSlots.map((at) => formatInZone(at, schedule.timezone)).join(" · ")}</span>{" "}
+            <span className="text-muted">({zoneLabel(schedule.timezone)})</span>
+          </p>
+        )}
+        <p className="hint mt-2">
+          The starting times suit an audience in India: the evening when most people are on their phones, the lunch break, and
+          the morning commute, with a later start at weekends. They are sensible starting points rather than measurements of
+          your audience, so change them as your own results come in. Type times as 20:00 or 8 pm, separated by commas.
+        </p>
+      </section>
+
+      <section className="card mb-6">
+        <div className="mb-2 flex items-center justify-between gap-2">
+          <h2 className="text-lg font-semibold">Background work</h2>
+          <span className={`badge ${autoStart ? "border-accent text-accent" : "border-warn text-warn"}`}>{autoStart ? "Starts by itself" : "Waits for a timer"}</span>
+        </div>
+        <p className="hint">
+          {autoStart
+            ? "Videos and slide images are started the moment they are needed, and usually arrive within a few minutes."
+            : "Videos and slide images are made when the worker next runs. To have them start at once, add a GitHub token as GITHUB_DISPATCH_TOKEN in Vercel (the setup checklist has the steps), then redeploy."}
+        </p>
+      </section>
+
       <section className="card">
         <div className="mb-2 flex items-center justify-between gap-2">
           <h2 className="text-lg font-semibold">This app&apos;s web address</h2>

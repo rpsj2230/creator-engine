@@ -62,6 +62,11 @@ export async function generateVoiceover(contentId: string, ownerId: string): Pro
     .from("content_items")
     .update({ voiceover_asset_id: assetId, voice_seconds: seconds, scene_plan: scenes, render_status: "voiced", render_error: null })
     .eq("id", contentId);
+  // The video can be assembled now, so the render worker is started at once.
+  {
+    const { startRenderWorker } = await import("@/lib/worker-dispatch");
+    await startRenderWorker();
+  }
   await admin.from("notifications").insert({
     brand_id: item.brand_id,
     type: "voice",

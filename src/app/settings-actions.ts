@@ -78,3 +78,24 @@ export async function updateBrandSettings(formData: FormData) {
   revalidatePath("/", "layout");
   go("notice", `Saved. ${brand.name === name ? "" : "Renamed. "}Primary language is now ${primary}.`);
 }
+
+// Saves when posts go out: the audience's time zone, the posting days and the
+// times of day. Used when a post is scheduled to publish and when a month is planned.
+export async function savePostingSchedule(formData: FormData) {
+  const brand = await getActiveBrand();
+  if (brand.role !== "owner") go("error", "Only the brand owner can change the posting schedule.");
+  const { isValidTimeZone, parseTimes } = await import("@/lib/content/posting-schedule");
+  const typed = String(formData.get("timezone_other") ?? "").trim();
+  const timezone = typed || String(formData.get("timezone") ?? "").trim();
+  if (!isValidTimeZone(timezone)) go("error", "That time zone is not recognised. Use a name such as Asia/Kolkata.");
+  const days = [...new Set(formData.getAll("days").map((d) => Number(d)).filter((d) => Number.isInteger(d) && d >= 0 && d <= 6))].sort((a, b) => a - b);
+  if (days.length === 0) go("error", "Choose at least one day to post on.");
+  const weekdayTimes = parseTimes(String(formData.get("weekday_times") ?? ""));
+  const weekendTimes = parseTimes(String(formData.get("weekend_times") ?? ""));
+  if (weekdayTimes.length === 0 || weekendTimes.length === 0) go("error", "Give at least one time for weekdays and one for weekends, for example 20:00 or 8 pm.");
+  const supabase = await createClient();
+  const { error } = await supabase.from("brands").update({ posting_schedule: { timezone, days, weekdayTimes, weekendTimes } }).eq("id", brand.id);
+  if (error) go("error", error.code === "PGRST204" || /posting_schedule/.test(error.message) ? "To save a posting schedule, run migration 0027_posting_schedule.sql in Supabase first." : error.message);
+  revalidatePath("/settings");
+  go("notice", "Posting schedule saved. It applies to posts you schedule from now on, and to the next month you plan.");
+}

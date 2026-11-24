@@ -5,6 +5,7 @@ import { saveBrandKit } from "@/app/brand-kit-actions";
 import { BRAND_FONTS, type BrandKit } from "@/lib/brand-kit/kit";
 import { watermarkCssPercent } from "@/lib/brand-kit/overlay";
 import { MUSIC_AUTO, MUSIC_NONE, MUSIC_TRACKS, musicUrl } from "@/lib/media/music";
+import { MusicPreview } from "@/components/music-preview";
 
 type ImageOption = { id: string; title: string };
 
@@ -106,13 +107,14 @@ export function BrandKitEditor({
                         </p>
                         <p className="hint">{t.description}</p>
                       </div>
-                      <audio controls preload="none" src={musicUrl(t.key)} className="h-9 w-full max-w-64" aria-label={`Preview ${t.title}`} />
+                      <MusicPreview src={musicUrl(t.key)} title={t.title} seconds={t.seconds} />
                     </div>
                   </li>
                 ))}
               </ul>
               <p className="hint mt-2">
-                Previews play at full volume; in a video the track is much quieter, under the voice. To use your own music
+                Previews play at full volume; in a video the track is much quieter, under the voice. If a track does not
+                play, the reason is shown beside it. To use your own music
                 instead, upload an audio file to the media library and it will appear in the list above.
               </p>
             </div>
