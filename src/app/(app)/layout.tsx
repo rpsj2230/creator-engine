@@ -7,6 +7,7 @@ import { createClient } from "@/lib/supabase/server";
 import { SidebarNav } from "@/components/shell/nav";
 import { MobileNav } from "@/components/shell/mobile-nav";
 import { BusyIndicator } from "@/components/busy-indicator";
+import { needsMeCount } from "@/lib/needs-me";
 
 export default async function AppLayout({ children }: { children: React.ReactNode }) {
   const [user, brands, cookieStore] = await Promise.all([getUser(), getBrands(), cookies()]);
@@ -15,14 +16,16 @@ export default async function AppLayout({ children }: { children: React.ReactNod
 
   // Unread notifications (a small count of the unread ones only).
   let unread = 0;
+  let needsMe = 0;
   if (active) {
     const supabase = await createClient();
-    const { count } = await supabase
-      .from("notifications")
-      .select("id", { count: "exact", head: true })
-      .eq("brand_id", active.id)
-      .is("read_at", null);
+    // The unread notifications and what waits for the owner, read together.
+    const [{ count }, needs] = await Promise.all([
+      supabase.from("notifications").select("id", { count: "exact", head: true }).eq("brand_id", active.id).is("read_at", null),
+      needsMeCount(supabase, active).catch(() => 0),
+    ]);
     unread = count ?? 0;
+    needsMe = needs;
   }
 
   const brandSwitcher =
@@ -68,7 +71,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
           Creator Engine
         </Link>
         <div className="flex-1 overflow-y-auto p-3">
-          <SidebarNav unread={unread} />
+          <SidebarNav unread={unread} needsMe={needsMe} />
         </div>
         <div className="border-t border-border p-3">
           <Link href="/brands/new" className="btn-secondary w-full justify-start min-h-9 px-3">
@@ -80,7 +83,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
 
       <div className="flex min-w-0 flex-1 flex-col">
         <header className="sticky top-0 z-20 flex h-14 items-center gap-3 border-b border-border bg-surface/85 px-4 backdrop-blur">
-          <MobileNav unread={unread} />
+          <MobileNav unread={unread} needsMe={needsMe} />
           {brandSwitcher}
           <div className="ml-auto flex items-center gap-2">
             <Link href="/notifications" className="btn-secondary relative min-h-9 px-2.5" aria-label={`Notifications${unread > 0 ? `, ${unread} unread` : ""}`}>

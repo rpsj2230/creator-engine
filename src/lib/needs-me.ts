@@ -1,0 +1,111 @@
+import "server-only";
+import { cache } from "react";
+import type { SupabaseClient } from "@supabase/supabase-js";
+import { OWNER_QUESTIONS_ACTION, parseOwnerQuestions, type OwnerQuestions } from "@/lib/content/owner-questions-core";
+import { isSocialPlatform, PLATFORM_LABEL } from "@/lib/social/core";
+import { connectionNotice } from "@/lib/social/health-core";
+import { adminConfigured, createAdminClient } from "@/lib/supabase/admin";
+
+// Everything that waits for the owner, in one list: posts to approve, posts
+// that need their answers or edits, campaign suggestions, channels that
+// failed or must be connected again, personal facts to confirm and a Brand
+// Constitution to approve. Each is read from the live state, so it leaves
+// the list by itself once it has been dealt with.
+
+export type NeedGroup = "answer" | "approve" | "edit" | "channel" | "suggestion" | "knowledge" | "constitution";
+export type NeedPost = { id: string; title: string; date: string | null; format: string; score: number | null };
+export type NeedsMe = {
+  approve: NeedPost[];
+  answer: (NeedPost & { questions: OwnerQuestions })[];
+  edit: (NeedPost & { summary: string | null })[];
+  suggestions: { id: string; name: string; objective: string; start: string | null; end: string | null; posts: number }[];
+  channels: { key: string; title: string; detail: string; href: string }[];
+  knowledgeToConfirm: number;
+  constitution: { version: number } | null;
+  total: number;
+};
+
+type PostRow = { id: string; title: string; proposed_date: string | null; format: string; quality_score: number | null; status: string; quality_summary?: string | null };
+const post = (r: PostRow): NeedPost => ({ id: r.id, title: r.title, date: r.proposed_date, format: r.format, score: r.quality_score });
+
+export const readNeedsMe = cache(async (db: SupabaseClient, brand: { id: string; role: string; timezone?: string | null }): Promise<NeedsMe> => {
+  const owner = brand.role === "owner";
+  const [approveR, editR, questionsR, proposalsR, failedR, knowledgeR, docsR, connsR] = await Promise.all([
+    db.from("content_items").select("id, title, proposed_date, format, quality_score, status").eq("brand_id", brand.id).eq("status", "ready_for_approval").order("proposed_date", { ascending: true, nullsFirst: false }).limit(200),
+    db.from("content_items").select("id, title, proposed_date, format, quality_score, status, quality_summary").eq("brand_id", brand.id).eq("status", "needs_revision").order("proposed_date", { ascending: true, nullsFirst: false }).limit(200),
+    db.from("audit_logs").select("entity_id, details").eq("brand_id", brand.id).eq("action", OWNER_QUESTIONS_ACTION).order("id", { ascending: false }).limit(500),
+    db.from("campaign_proposals").select("id, payload").eq("brand_id", brand.id).eq("status", "proposed").order("created_at", { ascending: false }).limit(20),
+    db.from("publish_jobs").select("content_id, platform, error, updated_at").eq("brand_id", brand.id).eq("status", "failed").order("updated_at", { ascending: false }).limit(50),
+    db.from("personal_knowledge").select("id", { count: "exact", head: true }).eq("brand_id", brand.id).eq("verified", false),
+    db.from("brand_documents").select("version, status").eq("brand_id", brand.id).eq("kind", "constitution").in("status", ["draft", "proposed"]).limit(1),
+    db.from("social_connections").select("id, platform, enabled").eq("brand_id", brand.id).eq("enabled", true),
+  ]);
+
+  // Posts waiting for the owner's answers: the latest questions of each post, not yet answered.
+  const latest = new Map<string, OwnerQuestions | null>();
+  for (const row of (questionsR.data ?? []) as { entity_id: string; details: unknown }[]) if (!latest.has(row.entity_id)) latest.set(row.entity_id, parseOwnerQuestions(row.details));
+  const openIds = [...latest.entries()].filter(([, q]) => q && !q.answered).map(([id]) => id);
+  const { data: openPosts } = openIds.length
+    ? await db.from("content_items").select("id, title, proposed_date, format, quality_score, status").eq("brand_id", brand.id).in("id", openIds).not("status", "in", "(approved,published,in_review)")
+    : { data: [] };
+  const answer = ((openPosts ?? []) as PostRow[]).map((r) => ({ ...post(r), questions: latest.get(r.id)! }));
+  const answering = new Set(answer.map((a) => a.id));
+
+  // Channels that failed for a post, and connections that ended or end soon.
+  const failed = (failedR.data ?? []) as { content_id: string; platform: string; error: string | null }[];
+  const failedIds = [...new Set(failed.map((f) => f.content_id))];
+  const { data: failedPosts } = failedIds.length ? await db.from("content_items").select("id, title").in("id", failedIds) : { data: [] };
+  const titleOf = new Map(((failedPosts ?? []) as { id: string; title: string }[]).map((p) => [p.id, p.title]));
+  const channels: NeedsMe["channels"] = [];
+  for (const id of failedIds) {
+    const jobs = failed.filter((f) => f.content_id === id);
+    const names = jobs.map((j) => (isSocialPlatform(j.platform) ? PLATFORM_LABEL[j.platform] : j.platform)).join(", ");
+    channels.push({ key: `failed:${id}`, title: `Not published on ${names}: ${titleOf.get(id) ?? "a post"}`, detail: (jobs[0].error ?? "The channel refused it.").slice(0, 220), href: `/content/${id}` });
+  }
+  const conns = (connsR.data ?? []) as { id: string; platform: string }[];
+  if (conns.length > 0 && adminConfigured()) {
+    const { readHealth } = await import("@/lib/social/health");
+    const health = await readHealth(createAdminClient(), conns.map((c) => c.id));
+    for (const c of conns) {
+      if (!isSocialPlatform(c.platform)) continue;
+      const notice = connectionNotice(health.get(c.id) ?? null, new Date(), brand.timezone ?? null, c.platform);
+      if (notice.tone === "ended" || notice.tone === "soon") channels.push({ key: `conn:${c.id}`, title: `${PLATFORM_LABEL[c.platform]}: ${notice.tone === "ended" ? "connect again" : "connect again soon"}`, detail: notice.text, href: "/publish" });
+    }
+  }
+
+  const proposals = ((proposalsR.data ?? []) as { id: string; payload: { name?: string; objective?: string; startDate?: string; endDate?: string; targetCount?: number } }[]).map((p) => ({
+    id: p.id,
+    name: p.payload.name ?? "Campaign suggestion",
+    objective: p.payload.objective ?? "",
+    start: p.payload.startDate ?? null,
+    end: p.payload.endDate ?? null,
+    posts: p.payload.targetCount ?? 0,
+  }));
+
+  const result: NeedsMe = {
+    approve: owner ? ((approveR.data ?? []) as PostRow[]).map(post) : [],
+    answer: owner ? answer : [],
+    edit: ((editR.data ?? []) as PostRow[]).filter((r) => !answering.has(r.id)).map((r) => ({ ...post(r), summary: r.quality_summary ?? null })),
+    suggestions: owner ? proposals : [],
+    channels: owner ? channels : [],
+    knowledgeToConfirm: owner ? (knowledgeR.count ?? 0) : 0,
+    constitution: owner && (docsR.data ?? [])[0] ? { version: Number((docsR.data ?? [])[0].version) } : null,
+    total: 0,
+  };
+  result.total = result.approve.length + result.answer.length + result.edit.length + result.suggestions.length + result.channels.length + (result.knowledgeToConfirm > 0 ? 1 : 0) + (result.constitution ? 1 : 0);
+  return result;
+});
+
+// How many things wait for the owner, for the badge in the menu. Remembered
+// for half a minute per brand, so moving between pages does not repeat the
+// reads; the Needs me page itself always reads afresh.
+const COUNT_TTL_MS = 30_000;
+const counted = new Map<string, { at: number; total: number }>();
+export async function needsMeCount(db: SupabaseClient, brand: { id: string; role: string; timezone?: string | null }): Promise<number> {
+  const key = `${brand.id}:${brand.role}`;
+  const hit = counted.get(key);
+  if (hit && Date.now() - hit.at < COUNT_TTL_MS) return hit.total;
+  const { total } = await readNeedsMe(db, brand);
+  counted.set(key, { at: Date.now(), total });
+  return total;
+}

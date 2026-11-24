@@ -691,7 +691,9 @@ export async function bulkPostsAction(formData: FormData) {
 // every later post can use it too, and the post is rewritten with them.
 export async function answerOwnerQuestions(formData: FormData) {
   const id = String(formData.get("id"));
-  const path = `/content/${id}`;
+  // From the Needs me page the owner goes back there; otherwise to the post.
+  const back = formData.get("back") === "/needs-me" ? "/needs-me" : null;
+  const path = back ?? `/content/${id}`;
   const brand = await getActiveBrand();
   if (brand.role !== "owner") go(path, "error", "Only the brand owner can answer for their own experience.");
   const user = await getUser();

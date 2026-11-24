@@ -136,6 +136,22 @@ export async function GET(request: NextRequest) {
     return NextResponse.json({ campaigns: rows.length, changed });
   }
 
+  // ?needsme=1: what the owner's "Needs me" page lists, in numbers.
+  if (params.get("needsme") === "1") {
+    const { readNeedsMe } = await import("@/lib/needs-me");
+    const needs = await readNeedsMe(admin, { id: brand.id, role: "owner", timezone: brand.timezone });
+    return NextResponse.json({
+      total: needs.total,
+      answer: needs.answer.map((p) => `${p.title} (${p.questions.questions.length} questions)`),
+      approve: needs.approve.length,
+      edit: needs.edit.length,
+      suggestions: needs.suggestions.length,
+      channels: needs.channels.map((c) => c.title),
+      knowledgeToConfirm: needs.knowledgeToConfirm,
+      constitution: needs.constitution,
+    });
+  }
+
   // ?posts=1: the latest posts with their state, to pick one to check.
   if (params.get("posts") === "1") {
     const { data: posts } = await admin.from("content_items").select("id, title, format, status, proposed_date, render_status, slides_status, video_asset_id, updated_at").eq("brand_id", brand.id).order("updated_at", { ascending: false }).limit(30);

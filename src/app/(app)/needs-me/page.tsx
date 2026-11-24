@@ -1,0 +1,175 @@
+import type { Metadata } from "next";
+import Link from "next/link";
+import type { ReactNode } from "react";
+import { answerOwnerQuestions, approveContent, bulkPostsAction } from "@/app/content-actions";
+import { acceptProposal, rejectProposal } from "@/app/campaign-proposal-actions";
+import { BulkPostBar } from "@/components/bulk-post-bar";
+import { Flash, type FlashParams } from "@/components/flash";
+import { getActiveBrand } from "@/lib/brand";
+import { FORMAT_LABEL } from "@/lib/content/labels";
+import { readNeedsMe, type NeedPost } from "@/lib/needs-me";
+import { createClient } from "@/lib/supabase/server";
+
+export const metadata: Metadata = { title: "Needs me" };
+// Accepting a suggestion plans and starts writing its posts after the page answers.
+export const maxDuration = 300;
+
+const day = (d: string | null) => (d ? new Date(`${d}T00:00:00Z`).toLocaleDateString("en-IN", { weekday: "short", day: "numeric", month: "short", timeZone: "UTC" }) : "no date yet");
+
+function Group({ title, count, hint, children }: { title: string; count: number; hint: string; children: ReactNode }) {
+  if (count === 0) return null;
+  return (
+    <section className="mb-8">
+      <h2 className="text-lg font-semibold">
+        {title} <span className="badge ml-1 border-warn text-warn">{count}</span>
+      </h2>
+      <p className="hint mb-3">{hint}</p>
+      {children}
+    </section>
+  );
+}
+
+function PostLine({ post, children }: { post: NeedPost; children?: ReactNode }) {
+  return (
+    <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-3 gap-y-1">
+      <Link href={`/content/${post.id}`} className="min-w-0 font-medium hover:underline">
+        {post.title}
+      </Link>
+      <span className="hint">
+        {day(post.date)} · {FORMAT_LABEL[post.format] ?? post.format}
+        {post.score !== null ? ` · ${post.score}/100` : ""}
+      </span>
+      {children}
+    </div>
+  );
+}
+
+// Only what is waiting for you. Each item leaves this page as soon as it is
+// dealt with: answered, approved, accepted, dismissed or fixed.
+export default async function NeedsMePage({ searchParams }: { searchParams: FlashParams }) {
+  const flash = await searchParams;
+  const brand = await getActiveBrand();
+  const supabase = await createClient();
+  const needs = await readNeedsMe(supabase, brand);
+
+  return (
+    <div>
+      <h1 className="mb-1 text-2xl font-bold">Needs me</h1>
+      <p className="hint mb-4">Only what is waiting for you. Each item leaves this page once it is done.</p>
+      <Flash {...flash} />
+
+      {needs.total === 0 && <p className="card text-sm">Nothing needs you right now. New items appear here by themselves, and the menu shows how many are waiting.</p>}
+
+      <Group title="Answer questions" count={needs.answer.length} hint="These posts are about your own life, which the AI does not know and never invents. Answer in a sentence or two; each answer is saved to your Personal knowledge for future posts, and the post is rewritten with it.">
+        <ul className="space-y-3">
+          {needs.answer.map((post) => (
+            <li key={post.id} className="card">
+              <PostLine post={post} />
+              <details className="mt-2">
+                <summary className="cursor-pointer text-sm font-semibold text-accent">Answer {post.questions.questions.length} short question{post.questions.questions.length === 1 ? "" : "s"}</summary>
+                {post.questions.note && <p className="mt-2 rounded-lg border border-border px-3 py-2 text-sm"><span className="font-medium">Please leave out:</span> {post.questions.note}.</p>}
+                <form action={answerOwnerQuestions} className="mt-3 space-y-3">
+                  <input type="hidden" name="id" value={post.id} />
+                  <input type="hidden" name="back" value="/needs-me" />
+                  {post.questions.questions.map((question, index) => (
+                    <div key={index}>
+                      <label className="label" htmlFor={`a_${post.id}_${index}`}>{question}</label>
+                      <textarea className="input" id={`a_${post.id}_${index}`} name={`answer_${index}`} rows={2} maxLength={2000} />
+                    </div>
+                  ))}
+                  <button className="btn">Save my answers and rewrite the post</button>
+                </form>
+              </details>
+            </li>
+          ))}
+        </ul>
+      </Group>
+
+      <Group title="Approve posts" count={needs.approve.length} hint="Written, reviewed and, for videos, built. Open one to watch it; approving schedules it at its posting time.">
+        <form action={approveContent}>
+          <input type="hidden" name="back" value="/needs-me" />
+          <BulkPostBar action={bulkPostsAction} canReject />
+          <ul className="mb-3 space-y-2">
+            {needs.approve.map((post) => (
+              <li key={post.id} className="card flex flex-wrap items-center gap-3">
+                <input type="checkbox" name="ids" value={post.id} aria-label={`Select ${post.title}`} />
+                <PostLine post={post} />
+                <Link href={`/content/${post.id}`} className="btn-secondary min-h-9 px-3">Review</Link>
+              </li>
+            ))}
+          </ul>
+          <button className="btn">Approve selected</button>
+        </form>
+      </Group>
+
+      <Group title="Fix and approve" count={needs.edit.length} hint="Scored 70–84 after three rounds: close, but below the 85 needed. Open one, make the small change the review asks for, save, then approve.">
+        <ul className="space-y-2">
+          {needs.edit.map((post) => (
+            <li key={post.id} className="card">
+              <div className="flex flex-wrap items-center gap-3">
+                <PostLine post={post} />
+                <Link href={`/content/${post.id}`} className="btn-secondary min-h-9 px-3">Open</Link>
+              </div>
+              {post.summary && <p className="hint mt-1 line-clamp-2">{post.summary}</p>}
+            </li>
+          ))}
+        </ul>
+      </Group>
+
+      <Group title="Campaign suggestions" count={needs.suggestions.length} hint="Accepting one creates the campaign, plans its posts on dates and starts writing them.">
+        <ul className="space-y-2">
+          {needs.suggestions.map((s) => (
+            <li key={s.id} className="card">
+              <p className="font-medium">{s.name}</p>
+              {s.objective && <p className="hint mt-1 line-clamp-2">{s.objective}</p>}
+              <p className="hint mt-1">
+                {s.posts ? `${s.posts} posts` : ""}
+                {s.start ? ` · ${s.start} to ${s.end ?? "?"}` : ""}
+              </p>
+              <div className="mt-2 flex flex-wrap gap-2">
+                <form action={acceptProposal}>
+                  <input type="hidden" name="id" value={s.id} />
+                  <button className="btn min-h-9 px-3">Accept and create campaign</button>
+                </form>
+                <form action={rejectProposal}>
+                  <input type="hidden" name="id" value={s.id} />
+                  <input type="hidden" name="back" value="/needs-me" />
+                  <button className="btn-secondary min-h-9 px-3 text-danger">Dismiss</button>
+                </form>
+                <Link href="/campaigns" className="btn-secondary min-h-9 px-3">See the full brief</Link>
+              </div>
+            </li>
+          ))}
+        </ul>
+      </Group>
+
+      <Group title="Channels" count={needs.channels.length} hint="A post that a channel refused, or a connection that has ended or ends soon.">
+        <ul className="space-y-2">
+          {needs.channels.map((c) => (
+            <li key={c.key} className="card flex flex-wrap items-center gap-3">
+              <div className="min-w-0 flex-1">
+                <p className="font-medium">{c.title}</p>
+                <p className="hint mt-1">{c.detail}</p>
+              </div>
+              <Link href={c.href} className="btn-secondary min-h-9 px-3">Fix it</Link>
+            </li>
+          ))}
+        </ul>
+      </Group>
+
+      <Group title="Personal facts to confirm" count={needs.knowledgeToConfirm > 0 ? 1 : 0} hint="Facts about you that were suggested but not yet confirmed. Only confirmed facts are ever used in posts.">
+        <div className="card flex flex-wrap items-center gap-3">
+          <p className="min-w-0 flex-1 text-sm">{needs.knowledgeToConfirm} fact{needs.knowledgeToConfirm === 1 ? "" : "s"} waiting for you to confirm, edit or delete.</p>
+          <Link href="/brain/knowledge" className="btn-secondary min-h-9 px-3">Review them</Link>
+        </div>
+      </Group>
+
+      <Group title="Brand Constitution" count={needs.constitution ? 1 : 0} hint="A new version of the rules every post is written by.">
+        <div className="card flex flex-wrap items-center gap-3">
+          <p className="min-w-0 flex-1 text-sm">Version {needs.constitution?.version} is waiting for your approval.</p>
+          <Link href="/brain" className="btn-secondary min-h-9 px-3">Review it</Link>
+        </div>
+      </Group>
+    </div>
+  );
+}

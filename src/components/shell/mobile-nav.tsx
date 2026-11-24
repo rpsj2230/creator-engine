@@ -4,7 +4,7 @@ import { useState } from "react";
 import { Menu, X } from "lucide-react";
 import { SidebarNav } from "./nav";
 
-export function MobileNav({ unread }: { unread: number }) {
+export function MobileNav({ unread, needsMe = 0 }: { unread: number; needsMe?: number }) {
   const [open, setOpen] = useState(false);
   return (
     <>
@@ -30,7 +30,7 @@ export function MobileNav({ unread }: { unread: number }) {
                 <X className="h-5 w-5" />
               </button>
             </div>
-            <SidebarNav unread={unread} onNavigate={() => setOpen(false)} />
+            <SidebarNav unread={unread} needsMe={needsMe} onNavigate={() => setOpen(false)} />
           </div>
         </div>
       )}

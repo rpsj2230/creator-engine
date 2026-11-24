@@ -10,6 +10,7 @@ import {
   BrainCircuit,
   CalendarDays,
   Compass,
+  Inbox,
   LayoutDashboard,
   Megaphone,
   Send,
@@ -19,6 +20,7 @@ import {
 import { cn } from "@/lib/utils";
 
 const ITEMS: { href: string; label: string; icon: LucideIcon }[] = [
+  { href: "/needs-me", label: "Needs me", icon: Inbox },
   { href: "/", label: "Dashboard", icon: LayoutDashboard },
   { href: "/discovery", label: "Brand Discovery", icon: Compass },
   { href: "/brain", label: "Brand Brain", icon: BrainCircuit },
@@ -36,7 +38,7 @@ function isActive(pathname: string, href: string) {
   return href === "/" ? pathname === "/" : pathname === href || pathname.startsWith(`${href}/`);
 }
 
-export function SidebarNav({ unread, onNavigate }: { unread: number; onNavigate?: () => void }) {
+export function SidebarNav({ unread, needsMe = 0, onNavigate }: { unread: number; needsMe?: number; onNavigate?: () => void }) {
   const pathname = usePathname();
   return (
     <nav className="flex flex-col gap-1" aria-label="Main">
@@ -54,6 +56,9 @@ export function SidebarNav({ unread, onNavigate }: { unread: number; onNavigate?
             <span className="flex-1">{label}</span>
             {href === "/notifications" && unread > 0 && (
               <span className="rounded-full bg-accent px-1.5 py-0.5 text-xs font-semibold text-accent-text">{unread}</span>
+            )}
+            {href === "/needs-me" && needsMe > 0 && (
+              <span className="rounded-full bg-warn px-1.5 py-0.5 text-xs font-semibold text-bg" title={`${needsMe} waiting for you`}>{needsMe}</span>
             )}
           </Link>
         );

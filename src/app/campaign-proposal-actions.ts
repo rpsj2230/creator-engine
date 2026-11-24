@@ -120,8 +120,9 @@ export async function acceptProposal(formData: FormData) {
 
 export async function rejectProposal(formData: FormData) {
   const id = String(formData.get("id"));
+  const back = formData.get("back") === "/needs-me" ? "/needs-me" : "/campaigns";
   const brand = await getActiveBrand();
-  if (brand.role !== "owner") go("/campaigns", "error", "Only the brand owner can reject suggestions.");
+  if (brand.role !== "owner") go(back, "error", "Only the brand owner can reject suggestions.");
   const user = await getUser();
   const supabase = await createClient();
   const { error } = await supabase
@@ -129,9 +130,10 @@ export async function rejectProposal(formData: FormData) {
     .update({ status: "rejected", decided_by: user.id, decided_at: new Date().toISOString() })
     .eq("id", id)
     .eq("brand_id", brand.id);
-  if (error) go("/campaigns", "error", error.message);
+  if (error) go(back, "error", error.message);
   revalidatePath("/campaigns");
-  go("/campaigns", "notice", "Suggestion dismissed.");
+  revalidatePath("/needs-me");
+  go(back, "notice", "Suggestion dismissed.");
 }
 
 // The AI's work runs in the background: the button answers at once, the page
