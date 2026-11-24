@@ -12,6 +12,9 @@ import { canEdit, getActiveBrand, getUser } from "@/lib/brand";
 import { planMonth, type PlannerIdea } from "@/lib/content/planner";
 import { enqueue } from "@/lib/content/queue";
 import { normalizePlatform, PLATFORM_LABEL, type SocialPlatform } from "@/lib/social/core";
+import { channelsThatTake, effectiveChannels } from "@/lib/content/default-channels";
+import { hasSlides } from "@/lib/media/slides-queue";
+import { readDefaultChannels } from "@/lib/content/default-channels-server";
 import type { Pillar } from "@/lib/types";
 
 // The brand's posting schedule. The column arrives with migration 0027; before
@@ -347,14 +350,21 @@ export async function schedulePublish(formData: FormData) {
 
   const { data: conns } = await supabase.from("social_connections").select("platform").eq("brand_id", brand.id).eq("enabled", true);
   const connected = new Set((conns ?? []).map((c) => c.platform as string));
-  const wanted = [
-    ...new Set(
-      ((item.platforms ?? []) as string[])
-        .map((p) => normalizePlatform(p))
-        .filter((p): p is SocialPlatform => p !== null && connected.has(p)),
-    ),
+  // A post with no channels ticked goes to the brand's default channels.
+  const chosen = effectiveChannels((item.platforms ?? []) as string[], await readDefaultChannels(supabase, brand.id));
+  const named = [...new Set(chosen.map((p) => normalizePlatform(p)).filter((p): p is SocialPlatform => p !== null))];
+  const notConnected = named.filter((p) => !connected.has(p));
+  // Each channel takes only what it can: a post of slide images cannot go to
+  // YouTube without a video, Instagram takes at most ten images.
+  const slideCount = hasSlideImages ? (slideRow!.slide_asset_ids as string[]).length : 0;
+  const fit = channelsThatTake(named.filter((p) => connected.has(p)), { hasVideo: Boolean(item.video_asset_id), slideCount, asSlides: hasSlideImages && hasSlides(item.format) });
+  const wanted = fit.ok;
+  const leftOut = [
+    ...fit.skipped.map((s) => `${PLATFORM_LABEL[s.platform]}: ${s.reason}`),
+    ...notConnected.map((p) => `${PLATFORM_LABEL[p]}: not connected`),
   ];
-  if (wanted.length === 0) go(path, "error", "No matching connected account. Connect YouTube, Facebook, Instagram or LinkedIn in Channels and tick the post's platforms.");
+  const leftOutNote = leftOut.length ? ` Not sent to ${leftOut.join("; ")}.` : "";
+  if (wanted.length === 0) go(path, "error", `No channel can take this post.${leftOutNote || " Connect YouTube, Facebook, Instagram or LinkedIn in Channels."}`);
   // A channel that has already published the post is never sent it twice:
   // rescheduling after one channel failed retries only the ones still owed.
   const { data: already } = await supabase.from("publish_jobs").select("platform").eq("content_id", id).eq("status", "published");
@@ -395,9 +405,9 @@ export async function schedulePublish(formData: FormData) {
         console.error(`publish now ${id}: ${error instanceof Error ? error.message : "failed"}`);
       }
     });
-    go(path, "notice", `Publishing now to ${owed.map((p) => PLATFORM_LABEL[p]).join(", ")}. This page shows each channel as it goes out; a video can take a minute or two.${skipped}`);
+    go(path, "notice", `Publishing now to ${owed.map((p) => PLATFORM_LABEL[p]).join(", ")}. This page shows each channel as it goes out; a video can take a minute or two.${skipped}${leftOutNote}`);
   }
-  go(path, "notice", `Scheduled to publish on ${owed.map((p) => PLATFORM_LABEL[p]).join(", ")}: ${whenLabel}.${skipped}`);
+  go(path, "notice", `Scheduled to publish on ${owed.map((p) => PLATFORM_LABEL[p]).join(", ")}: ${whenLabel}.${skipped}${leftOutNote}`);
 }
 
 // Cancels any queued or failed publish jobs for the post.

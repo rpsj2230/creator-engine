@@ -1,6 +1,9 @@
 import type { Metadata } from "next";
 import { headers } from "next/headers";
-import { saveAppUrl, saveBackupUrl, savePostingSchedule, savePublicPages, saveVoiceChoice, updateBrandSettings } from "@/app/settings-actions";
+import { saveAppUrl, saveBackupUrl, saveDefaultChannels, savePostingSchedule, savePublicPages, saveVoiceChoice, updateBrandSettings } from "@/app/settings-actions";
+import { CHANNEL_FORMATS, PUBLISHABLE_LABELS } from "@/lib/content/default-channels";
+import { readDefaultChannels } from "@/lib/content/default-channels-server";
+import { normalizePlatform } from "@/lib/social/core";
 import { outsideSettings } from "@/lib/app-addresses";
 import { readAppAddresses } from "@/lib/app-addresses-server";
 import { appAnswersAt } from "@/lib/app-url";
@@ -32,6 +35,7 @@ export default async function SettingsPage({ searchParams }: { searchParams: Fla
   const host = h.get("x-forwarded-host") ?? h.get("host") ?? "";
   const here = host ? `https://${host}` : "";
   const saved = data?.app_url ?? null;
+  const defaultChannels = await readDefaultChannels(supabase, active.id);
   // The backup address, and whether each address answers right now.
   const addresses = adminConfigured() ? await readAppAddresses(createAdminClient()) : { main: saved, backup: process.env.APP_BASE_URL?.trim() || null };
   const [mainCheck, backupCheck] = await Promise.all([
@@ -102,6 +106,33 @@ export default async function SettingsPage({ searchParams }: { searchParams: Fla
           </fieldset>
         </form>
       </section>
+      <section className="card mb-6" id="channels">
+        <h2 className="text-lg font-semibold">Channels for every post</h2>
+        <p className="hint mt-1">
+          Every post goes to these channels unless you tick other ones on the post itself. Each channel takes only what it can:
+        </p>
+        <ul className="hint mt-2 list-disc space-y-0.5 pl-5">
+          {PUBLISHABLE_LABELS.map((label) => {
+            const key = normalizePlatform(label);
+            return key ? (
+              <li key={label}>
+                <span className="font-medium text-text">{label}</span>: {CHANNEL_FORMATS[key].says}.
+              </li>
+            ) : null;
+          })}
+        </ul>
+        <form action={saveDefaultChannels} className="mt-3 space-y-3">
+          <div className="flex flex-wrap gap-4">
+            {PUBLISHABLE_LABELS.map((label) => (
+              <label key={label} className="flex items-center gap-2 text-sm">
+                <input type="checkbox" name="channels" value={label} defaultChecked={defaultChannels.includes(label)} disabled={active.role !== "owner"} /> {label}
+              </label>
+            ))}
+          </div>
+          {active.role === "owner" && <button className="btn-secondary">Save the default channels</button>}
+        </form>
+      </section>
+
       <section className="card mb-6" id="posting">
         <h2 className="text-lg font-semibold">Posting schedule</h2>
         <p className="hint mt-1">

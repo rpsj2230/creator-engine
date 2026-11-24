@@ -14,6 +14,8 @@ import { RUBRIC, type RubricKey } from "@/lib/content/quality";
 import { createClient } from "@/lib/supabase/server";
 import { isSocialPlatform, PLATFORM_LABEL, postLink, publishedAt, publishingNow, publishSummary, type PublishJobView } from "@/lib/social/core";
 import { AutoRefresh } from "@/components/auto-refresh";
+import { effectiveChannels } from "@/lib/content/default-channels";
+import { readDefaultChannels } from "@/lib/content/default-channels-server";
 import { FOOTAGE_NOTE, WORKER_NOTES } from "@/lib/media/voice-note";
 import { isPictureInfo, isWaitingForPictures, missingPicturesLine, stockCredits } from "@/lib/media/pictures";
 
@@ -57,6 +59,8 @@ export default async function ContentItemPage({ params, searchParams }: { params
     publishJobs = ((full.error ? (await supabase.from("publish_jobs").select("platform, status, error, scheduled_at, external_post_id, updated_at").eq("content_id", id)).data : full.data) ?? []) as PublishJobView[];
   }
   const publishedWhere = publishSummary(publishJobs);
+  // A post with no channels of its own shows the brand's defaults ticked.
+  const shownChannels = effectiveChannels((item.platforms ?? []) as string[], await readDefaultChannels(supabase, brand.id));
   // A channel is going out right now (or is due and about to): the page
   // updates itself until it has.
   const goingOut = publishingNow(publishJobs, new Date());
@@ -249,10 +253,11 @@ export default async function ContentItemPage({ params, searchParams }: { params
           </div>
           <fieldset>
             <legend className="label">Platforms</legend>
+            {(item.platforms ?? []).length === 0 && <p className="hint mb-1 text-xs">Ticked from your default channels (Settings → Channels for every post). Untick any this post should skip, then Save.</p>}
             <div className="flex flex-wrap gap-4">
               {PLATFORMS.map((platform) => (
                 <label key={platform} className="flex items-center gap-2 text-sm">
-                  <input type="checkbox" name="platforms" value={platform} defaultChecked={(item.platforms ?? []).includes(platform)} /> {platform}
+                  <input type="checkbox" name="platforms" value={platform} defaultChecked={shownChannels.includes(platform)} /> {platform}
                 </label>
               ))}
             </div>
@@ -446,6 +451,13 @@ export default async function ContentItemPage({ params, searchParams }: { params
             </div>
           )}
 
+          {hasSlides(item.format) && (
+            <p className="mb-3 rounded-lg border border-border px-3 py-2 text-sm">
+              This is a carousel: Instagram, Facebook and LinkedIn get its slide images as one post. A voiceover and a video are optional
+              extras: if you make them (Generate voiceover, then Create the video), the video goes to YouTube, which takes videos only. The
+              carousel itself is posted either way.
+            </p>
+          )}
           {item.voiceover_asset_id ? (
             <div className="mb-3">
               <audio controls preload="none" className="w-full" src={`/api/media/${item.voiceover_asset_id}`} />

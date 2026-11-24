@@ -58,6 +58,20 @@ export async function saveBackupUrl(formData: FormData) {
   go("notice", `Saved. The backup address is now ${origin}.`);
 }
 
+// The channels every post goes to unless other ones are ticked on the post.
+export async function saveDefaultChannels(formData: FormData) {
+  const user = await getUser();
+  const brand = await getActiveBrand();
+  if (brand.role !== "owner") go("error", "Only the brand owner can change the default channels.");
+  const { PUBLISHABLE_LABELS, DEFAULT_CHANNELS_ACTION } = await import("@/lib/content/default-channels");
+  const channels = formData.getAll("channels").map(String).filter((c) => PUBLISHABLE_LABELS.includes(c));
+  const supabase = await createClient();
+  const { error } = await supabase.from("audit_logs").insert({ brand_id: brand.id, actor_id: user.id, actor_type: "user", action: DEFAULT_CHANNELS_ACTION, entity_type: "brand", entity_id: brand.id, details: { channels } });
+  if (error) go("error", error.message);
+  revalidatePath("/settings");
+  go("notice", channels.length ? `Saved. Every post now goes to ${channels.join(", ")} unless you tick other channels on the post.` : "Saved. Posts now go only to the channels ticked on each post.");
+}
+
 const LANGUAGES = ["English", "Hindi", "Hinglish"] as const;
 
 // Lets the owner edit the active brand's basics, including its primary language.
