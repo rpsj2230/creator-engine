@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { emptyReplyReason, isLimitRefusal, MAX_OUTPUT_TOKENS, MIN_OUTPUT_TOKENS, outputLimit, readReply, stripThinking } from "@/lib/ai/reply-core";
-import { deferProvider, extendRoute, failingStreaks, healthKey, healthyFirst, type Candidate } from "@/lib/ai/router";
+import { deferProvider, extendRoute, healthKey, healthRank, modelHealth, rankByHealth, type Candidate } from "@/lib/ai/router";
 import type { Model, Provider } from "@/lib/ai/types";
 
 describe("room for the answer", () => {
@@ -67,22 +67,47 @@ describe("falling over to another provider", () => {
   });
 });
 
-describe("remembering what failed", () => {
-  const call = (providerId: string, model: string, status: string) => ({ provider_id: providerId, model_id: model, status });
+describe("remembering what worked and what failed", () => {
+  const call = (providerId: string, model: string, status: string, extra: { latency_ms?: number; error?: string } = {}) => ({ provider_id: providerId, model_id: model, status, ...extra });
 
-  it("counts each model's most recent run of failures, newest first", () => {
-    const streaks = failingStreaks([call("nv", "a", "error"), call("nv", "a", "error"), call("nv", "a", "ok"), call("nv", "a", "error"), call("nv", "b", "ok"), call("nv", "b", "error"), call("or", "x", "rate_limited")]);
-    expect(streaks[healthKey("nv", "a")]).toBe(2);
-    expect(streaks[healthKey("nv", "b")]).toBeUndefined();
-    expect(streaks[healthKey("or", "x")]).toBe(1);
+  it("reads each model's latest result, its run of failures and its usual speed, newest first", () => {
+    const health = modelHealth([
+      call("nv", "a", "error", { error: "Request timed out" }),
+      call("nv", "a", "error", { error: "HTTP 500" }),
+      call("nv", "a", "ok", { latency_ms: 900 }),
+      call("nv", "b", "ok", { latency_ms: 3000 }),
+      call("nv", "b", "error"),
+      call("nv", "b", "ok", { latency_ms: 1000 }),
+      call("nv", "b", "ok", { latency_ms: 2000 }),
+      call("or", "x", "rate_limited"),
+    ]);
+    expect(health[healthKey("nv", "a")]).toMatchObject({ lastOk: false, streak: 2, timedOut: true, okMs: 900 });
+    expect(health[healthKey("nv", "b")]).toMatchObject({ lastOk: true, streak: 0, timedOut: false, okMs: 2000 });
+    expect(health[healthKey("or", "x")]).toMatchObject({ lastOk: false, streak: 1, timedOut: false });
   });
-  it("tries working models before one that has just failed twice running, and still keeps it in the list", () => {
-    const list = [cand("nv", "a"), cand("nv", "b"), cand("or", "x")];
-    const ordered = healthyFirst(list, { [healthKey("nv", "a")]: 2, [healthKey("or", "x")]: 1 });
-    expect(names(ordered)).toEqual(["nv/b", "or/x", "nv/a"]);
+
+  it("ranks a model that just answered ahead of an untried one, and both ahead of failing ones", () => {
+    expect(healthRank({ lastOk: true, streak: 0, timedOut: false, okMs: 800 })).toBe(0);
+    expect(healthRank(undefined)).toBe(1);
+    expect(healthRank({ lastOk: false, streak: 1, timedOut: false, okMs: null })).toBe(2);
+    // One wait that ran out is as bad as failing twice: it cost a whole minute.
+    expect(healthRank({ lastOk: false, streak: 1, timedOut: true, okMs: null })).toBe(3);
+    expect(healthRank({ lastOk: false, streak: 2, timedOut: false, okMs: null })).toBe(3);
   });
-  it("changes nothing when nothing has failed", () => {
+
+  it("tries proven models first and keeps failing ones as a last resort, in their usual order within each group", () => {
+    const list = [cand("nv", "slow"), cand("nv", "new"), cand("nv", "good"), cand("or", "flaky"), cand("or", "good")];
+    const health = modelHealth([
+      call("nv", "slow", "error", { error: "Request timed out" }),
+      call("nv", "good", "ok", { latency_ms: 700 }),
+      call("or", "flaky", "error", { error: "HTTP 502" }),
+      call("or", "good", "ok", { latency_ms: 1200 }),
+    ]);
+    expect(names(rankByHealth(list, health))).toEqual(["nv/good", "or/good", "nv/new", "or/flaky", "nv/slow"]);
+  });
+
+  it("changes nothing when nothing is known", () => {
     const list = [cand("nv", "a"), cand("or", "x")];
-    expect(healthyFirst(list, {})).toEqual(list);
+    expect(rankByHealth(list, {})).toEqual(list);
   });
 });

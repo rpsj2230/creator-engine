@@ -5,7 +5,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { ContextIncompleteError, loadBrandContext } from "./context";
 import { chat, listModels, ProviderError } from "./openai-compatible";
-import { deferProvider, estimateCostUsd, extendRoute, failingStreaks, guessFamily, guessTier, healthyFirst, isFreeChatModel, isStrongFreeModel, planAgentRoute, planRoute, type Skipped } from "./router";
+import { deferProvider, estimateCostUsd, extendRoute, guessFamily, guessTier, healthKey, healthRank, isFreeChatModel, isStrongFreeModel, modelHealth, planAgentRoute, planRoute, rankByHealth, type RecentCall, type Skipped } from "./router";
 import type { Agent, ChatMessage, Model, Provider, ProviderUsage } from "./types";
 
 export type GatewayResult =
@@ -46,8 +46,11 @@ const HEALTH_WINDOW_MS = 3 * 3_600_000;
 // long for any one of them. Free models can be slow, but a task that waits a
 // minute each on ten of them outlives the job that asked for it.
 const MAX_ATTEMPTS = 10;
-const TASK_BUDGET_MS = 130_000;
-const PER_ATTEMPT_MS = 60_000;
+const TASK_BUDGET_MS = 150_000;
+// A model that answered last time is given longer than one that has not
+// proved itself lately, so an unresponsive model costs little.
+const PROVEN_ATTEMPT_MS = 80_000;
+const UNPROVEN_ATTEMPT_MS = 45_000;
 
 async function loadRouting(admin: SupabaseClient, ownerId: string) {
   const [providers, models, calls, recent] = await Promise.all([
@@ -66,7 +69,7 @@ async function loadRouting(admin: SupabaseClient, ownerId: string) {
     // that have just failed several times running.
     admin
       .from("ai_calls")
-      .select("provider_id, model_id, status")
+      .select("provider_id, model_id, status, latency_ms, error")
       .eq("owner_id", ownerId)
       .in("status", ["ok", "error", "rate_limited"])
       .gte("created_at", new Date(Date.now() - HEALTH_WINDOW_MS).toISOString())
@@ -88,7 +91,7 @@ async function loadRouting(admin: SupabaseClient, ownerId: string) {
     providers: ((providers.data ?? []) as ProviderRow[]).map((p) => ({ ...p, has_key: p.secret_id !== null })),
     models: (models.data ?? []) as Model[],
     usage,
-    streaks: failingStreaks((recent.data ?? []) as { provider_id: string | null; model_id: string | null; status: string }[]),
+    health: modelHealth((recent.data ?? []) as RecentCall[]),
   };
 }
 
@@ -142,7 +145,7 @@ export async function runAgent(request: AgentRequest): Promise<GatewayResult> {
     throw error;
   }
 
-  const { providers, models, usage, streaks } = await loadRouting(admin, request.ownerId);
+  const { providers, models, usage, health } = await loadRouting(admin, request.ownerId);
   const remaining = Number(brand.ai_monthly_budget_usd) - (await monthSpend(admin, request.brandId));
   // A brand can pin an explicit, ordered list of models to an agent (a default
   // plus up to nine fallbacks, across any provider). When set, that list wins
@@ -180,7 +183,7 @@ export async function runAgent(request: AgentRequest): Promise<GatewayResult> {
         allowDegraded: true,
       }).candidates
     : [];
-  let queue = healthyFirst(extendRoute(plan.candidates, beyond), streaks);
+  let queue = rankByHealth(extendRoute(plan.candidates, beyond), health);
   if (queue.length === 0) {
     const detail = usingRoute
       ? `None of the models pinned to ${agent.name} are available right now.`
@@ -206,7 +209,8 @@ export async function runAgent(request: AgentRequest): Promise<GatewayResult> {
     }
     const candidate = queue[0];
     queue = queue.slice(1);
-    const timeoutMs = Math.max(10_000, Math.min(PER_ATTEMPT_MS, left));
+    const proven = healthRank(health[healthKey(candidate.provider.id, candidate.model.model_id)]) === 0;
+    const timeoutMs = Math.max(10_000, Math.min(proven ? PROVEN_ATTEMPT_MS : UNPROVEN_ATTEMPT_MS, left));
     const started = Date.now();
     const base = {
       owner_id: request.ownerId,
@@ -263,7 +267,9 @@ export async function runAgent(request: AgentRequest): Promise<GatewayResult> {
         .update({ last_status: rateLimited ? "rate_limited" : "error", last_error: message.slice(0, 500), last_checked_at: new Date().toISOString() })
         .eq("id", candidate.provider.id);
       failedHere[candidate.provider.id] = (failedHere[candidate.provider.id] ?? 0) + 1;
-      if (rateLimited || failedHere[candidate.provider.id] >= 2) queue = deferProvider(queue, candidate.provider.id);
+      // A wait that ran out, or a provider saying it is over its limit, is
+      // reason enough to try another provider next; other failures need two.
+      if (rateLimited || /timed out/i.test(message) || failedHere[candidate.provider.id] >= 2) queue = deferProvider(queue, candidate.provider.id);
     }
   }
   await notify(admin, request.brandId, "AI provider failures", errors.join(" | ").slice(0, 900), "warning");

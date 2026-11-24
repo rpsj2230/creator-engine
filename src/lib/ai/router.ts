@@ -136,26 +136,59 @@ export function extendRoute(pinned: Candidate[], rest: Candidate[]): Candidate[]
 
 export const healthKey = (providerId: string | null | undefined, modelId: string | null | undefined): string => `${providerId ?? ""}:${modelId ?? ""}`;
 
-// How many times in a row each model has failed most recently. `calls` are
-// newest first; a success ends that model's run.
-export function failingStreaks(calls: { provider_id: string | null; model_id: string | null; status: string }[]): Record<string, number> {
-  const streak: Record<string, number> = {};
+export type RecentCall = { provider_id: string | null; model_id: string | null; status: string; latency_ms?: number | null; error?: string | null };
+export type ModelHealth = {
+  // The newest call succeeded.
+  lastOk: boolean;
+  // How many times in a row it has failed most recently.
+  streak: number;
+  // One of those failures was a wait that ran out, the most expensive kind.
+  timedOut: boolean;
+  // Typical time to answer when it does, in milliseconds.
+  okMs: number | null;
+};
+
+const isTimeout = (error: string | null | undefined) => /timed out|timeout/i.test(error ?? "");
+
+// What recent calls say about each model. `calls` are newest first.
+export function modelHealth(calls: RecentCall[]): Record<string, ModelHealth> {
+  const health: Record<string, ModelHealth> = {};
   const settled = new Set<string>();
+  const okTimes: Record<string, number[]> = {};
   for (const call of calls) {
     const key = healthKey(call.provider_id, call.model_id);
-    if (settled.has(key)) continue;
-    if (call.status === "ok") settled.add(key);
-    else if (call.status === "error" || call.status === "rate_limited") streak[key] = (streak[key] ?? 0) + 1;
+    const entry = (health[key] ??= { lastOk: call.status === "ok", streak: 0, timedOut: false, okMs: null });
+    if (call.status === "ok") {
+      settled.add(key);
+      if (typeof call.latency_ms === "number" && call.latency_ms > 0) (okTimes[key] ??= []).push(call.latency_ms);
+    } else if (!settled.has(key) && (call.status === "error" || call.status === "rate_limited")) {
+      entry.streak += 1;
+      if (isTimeout(call.error)) entry.timedOut = true;
+    }
   }
-  return streak;
+  for (const [key, times] of Object.entries(okTimes)) {
+    const sorted = [...times].sort((a, b) => a - b);
+    health[key].okMs = sorted[Math.floor(sorted.length / 2)];
+  }
+  return health;
 }
 
-// What was learnt from recent work is used: a model that has just failed
-// several times in a row is tried after the ones that have not, instead of
-// first again. It is still tried, so it comes back by itself once it works.
-export function healthyFirst(candidates: Candidate[], streaks: Record<string, number>, threshold = 2): Candidate[] {
-  const failing = (c: Candidate) => (streaks[healthKey(c.provider.id, c.model.model_id)] ?? 0) >= threshold;
-  return [...candidates.filter((c) => !failing(c)), ...candidates.filter(failing)];
+// 0: answered last time. 1: not tried lately. 2: failed once, quickly.
+// 3: failed repeatedly, or kept the work waiting until the time ran out.
+export function healthRank(health: ModelHealth | undefined): 0 | 1 | 2 | 3 {
+  if (!health) return 1;
+  if (health.lastOk) return 0;
+  if (health.streak === 0) return 1;
+  return health.timedOut || health.streak >= 2 ? 3 : 2;
+}
+
+// What was learnt from recent work is used: models that have just answered
+// are tried first, in their usual order, then ones not tried lately, and last
+// the ones that have just failed. A failing model is still tried when nothing
+// better is left, so it comes back by itself once it works again.
+export function rankByHealth(candidates: Candidate[], health: Record<string, ModelHealth>): Candidate[] {
+  const rank = (c: Candidate) => healthRank(health[healthKey(c.provider.id, c.model.model_id)]);
+  return [0, 1, 2, 3].flatMap((r) => candidates.filter((c) => rank(c) === r));
 }
 
 // Within one task: once a provider has failed twice running (or said it is

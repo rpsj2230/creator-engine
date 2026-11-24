@@ -1,6 +1,7 @@
 import "server-only";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { testModel } from "./ai/gateway";
+import { healthKey, modelHealth, type RecentCall } from "./ai/router";
 import { visionModels } from "./ai/vision";
 import { identityChecklist, parseIdentity } from "./brand-kit/identity";
 import { formatInZone, parseSchedule, upcomingSlots } from "./content/posting-schedule";
@@ -137,6 +138,38 @@ export async function runSystemCheck(admin: SupabaseClient, brand: Brand, opts: 
     admin.from("ai_calls").select("created_at").eq("owner_id", brand.created_by).eq("status", "ok").order("created_at", { ascending: false }).limit(1),
   ]);
   add({ id: "ai_history", stage: "ai", label: "Recent AI calls", ...aiHistoryCheck(okCalls, failedCalls, (lastOk?.[0]?.created_at as string | undefined) ?? null, modelRows.length > 0, now), href: "/ai" });
+
+  // Which models have actually answered lately, so the owner can see what the
+  // fall-over has learnt (the same knowledge decides which model is tried first).
+  if (modelRows.length > 0) {
+    const dayAgo = new Date(now.getTime() - 86_400_000).toISOString();
+    const { data: recent } = await admin
+      .from("ai_calls")
+      .select("provider_id, model_id, status, latency_ms, error")
+      .eq("owner_id", brand.created_by)
+      .in("status", ["ok", "error", "rate_limited"])
+      .gte("created_at", dayAgo)
+      .order("created_at", { ascending: false })
+      .limit(600);
+    const health = modelHealth((recent ?? []) as RecentCall[]);
+    const label = (m: { provider_id: string; model_id: string }) => m.model_id.split("/").pop() ?? m.model_id;
+    const state = (m: { provider_id: string; model_id: string }) => health[healthKey(m.provider_id, m.model_id)];
+    const answering = modelRows.filter((m) => state(m)?.lastOk);
+    const failing = modelRows.filter((m) => state(m) && !state(m).lastOk && state(m).streak > 0);
+    const untried = modelRows.length - answering.length - failing.length;
+    const seconds = (ms: number | null) => (ms ? ` (${(ms / 1000).toFixed(ms < 10_000 ? 1 : 0)} s)` : "");
+    const detail =
+      `In the last 24 hours: ${answering.length} answered${answering.length > 0 ? `: ${answering.slice(0, 6).map((m) => `${label(m)}${seconds(state(m).okMs)}`).join(", ")}` : ""}. ` +
+      `${failing.length} did not${failing.length > 0 ? `: ${failing.slice(0, 6).map((m) => `${label(m)}${state(m).timedOut ? " (too slow)" : ""}`).join(", ")}` : ""}. ${untried} not tried. ` +
+      "Models that answered are tried first; ones that did not are kept as a last resort and come back by themselves when they work.";
+    add(
+      answering.length === 0 && failing.length > 0
+        ? { id: "ai_health", stage: "ai", label: "Which models answer", state: "problem", detail, fix: "None of your models has answered lately. Add a second free provider that is fast and dependable (Groq or Google AI Studio: free, no card) in AI Gateway, then press “Test an AI model now”.", href: "/ai" }
+        : answering.length < 2 && failing.length > 0
+          ? { id: "ai_health", stage: "ai", label: "Which models answer", state: "attention", detail, fix: "Only one model is answering. Add another fast free provider (Groq or Google AI Studio: free, no card) in AI Gateway so there is a dependable spare.", href: "/ai" }
+          : { id: "ai_health", stage: "ai", label: "Which models answer", state: answering.length > 0 ? "ok" : "off", detail, href: "/ai" },
+    );
+  }
 
   if (opts.deep && modelRows.length > 0) {
     // Strong models first, then the rest, in provider order; stop at the first answer.
