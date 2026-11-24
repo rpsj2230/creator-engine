@@ -190,6 +190,7 @@ const CONTENTS: [string, string][] = [
   ["checking", "Checking the system"],
   ["stuck", "If something looks stuck"],
   ["where", "Where each part runs"],
+  ["sources", "Where voices, pictures and music come from"],
 ];
 
 export default function GuidePage() {
@@ -459,6 +460,32 @@ export default function GuidePage() {
             [<B key="w">AI providers</B>, "The models you switched on in AI Gateway. Free providers cost nothing; Anthropic (Claude) is paid for by use and stays off unless you switch a model on.", "Free models, unless you choose a paid one"],
           ]}
         />
+      </Section>
+
+      <Section id="sources" title="Where voices, pictures, music and words come from">
+        <p className="text-sm">Everything the app puts into a post comes from one of these, each free to use as the app uses it.</p>
+        <Table
+          head={["Part", "Source", "Terms"]}
+          rows={[
+            ["Voices (English, Hindi)", "Kokoro text-to-speech (hexgrad/Kokoro-82M), run on the worker", "Apache 2.0"],
+            ["Hindi and Hinglish voice “Inaya”", "Indus Pocket TTS (Indus Labs), based on Kyutai's Pocket TTS", "CC BY 4.0"],
+            ["Your own voice (optional)", "Kyutai Pocket TTS, copying your recording", "Kyutai's terms on Hugging Face; your own voice only"],
+            ["Safety-net voice", "Piper voices (rhasspy/piper-voices: “ryan” English, “pratham” Hindi)", "Each voice's model card on Hugging Face"],
+            ["Captions from your footage", "faster-whisper with OpenAI's Whisper “base” model", "MIT"],
+            ["AI pictures", "Cloudflare Workers AI, FLUX.1 [schnell] by Black Forest Labs", "Apache 2.0; free daily allowance"],
+            ["Stock photos", "Pexels and Pixabay (with your free keys), Openverse (StockSnap, public domain), Wikimedia Commons (CC0 collections)", "Pexels and Pixabay licences: free use, no credit required; public domain and CC0: no conditions"],
+            ["Music", "Six original instrumental tracks made for this app (scripts/make-music.ts)", "Original; no licence needed"],
+            ["Fonts on slides and captions", "Inter and Noto Sans Devanagari", "SIL Open Font License 1.1"],
+            ["Logo, covers, icons", "Drawn from your own Brand Kit logo and colours", "Yours"],
+            ["Writing, reviews, picture descriptions", "The AI providers you connect in AI Gateway (now NVIDIA NIM and OpenRouter's free models)", "Each provider's terms"],
+            ["Research", "Google News feeds (India and Singapore editions) and the feeds you add", "Headlines and links only, with their sources"],
+            ["Your photos and clips", "Your Media library", "Yours"],
+          ]}
+        />
+        <p className="hint">
+          Stock photographers are listed on each post&apos;s page. Pexels asks apps to link to it when its photos are shown; the post page
+          names Pexels with each of its photos.
+        </p>
       </Section>
     </div>
   );

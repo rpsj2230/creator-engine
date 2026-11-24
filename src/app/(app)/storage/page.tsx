@@ -128,7 +128,9 @@ export default async function StoragePage({ searchParams }: { searchParams: Flas
           <div>
             <h2 className="font-semibold">Box</h2>
             <p className="hint mt-1">
-              Uses your own Box account, with 10 GB free on the personal plan. The app only works inside its own folder.
+              Uses your own Box account, with 10 GB free on the personal plan and no card. The app only works inside its own folder.
+              Videos kept here go to YouTube and LinkedIn; Facebook and Instagram fetch videos by link, so they need the built-in
+              storage or Backblaze B2.
             </p>
           </div>
           <a href="/api/box/connect" className="btn">Connect Box</a>
@@ -140,7 +142,9 @@ export default async function StoragePage({ searchParams }: { searchParams: Flas
           <div>
             <h2 className="font-semibold">Google Drive</h2>
             <p className="hint mt-1">
-              Uses your own Google account, with 15 GB free (shared with Gmail and Google Photos). The app only sees the folder it creates.
+              Uses your own Google account, with 15 GB free (shared with Gmail and Google Photos) and no card. The app only sees the
+              folder it creates. Videos kept here go to YouTube and LinkedIn; Facebook and Instagram fetch videos by link, so they
+              need the built-in storage or Backblaze B2.
             </p>
           </div>
           <a href="/api/google/connect" className="btn">Connect Google Drive</a>
@@ -160,19 +164,19 @@ export default async function StoragePage({ searchParams }: { searchParams: Flas
           <form action={addStorageTarget} className="grid gap-3 sm:grid-cols-2">
             <div>
               <label className="label" htmlFor="name">Name</label>
-              <input className="input" id="name" name="name" required minLength={2} maxLength={80} placeholder="R2 main" />
+              <input className="input" id="name" name="name" required minLength={2} maxLength={80} placeholder="Backblaze main" />
             </div>
             <div>
               <label className="label" htmlFor="provider">Provider</label>
-              <select className="input" id="provider" name="provider" defaultValue="cloudflare_r2">
-                <option value="cloudflare_r2">Cloudflare R2</option>
-                <option value="backblaze_b2">Backblaze B2</option>
+              <select className="input" id="provider" name="provider" defaultValue="backblaze_b2">
+                <option value="backblaze_b2">Backblaze B2 (10 GB free, no card needed)</option>
+                <option value="cloudflare_r2">Cloudflare R2 (10 GB free, asks for a card)</option>
                 <option value="s3_compatible">Other S3-compatible</option>
               </select>
             </div>
             <div className="sm:col-span-2">
               <label className="label" htmlFor="endpoint">Endpoint</label>
-              <input className="input font-mono" id="endpoint" name="endpoint" required placeholder="https://<account-id>.r2.cloudflarestorage.com" />
+              <input className="input font-mono" id="endpoint" name="endpoint" required placeholder="https://s3.us-west-004.backblazeb2.com (Backblaze) or https://<account-id>.r2.cloudflarestorage.com (R2)" />
             </div>
             <div>
               <label className="label" htmlFor="bucket">Bucket</label>
@@ -180,12 +184,12 @@ export default async function StoragePage({ searchParams }: { searchParams: Flas
             </div>
             <div>
               <label className="label" htmlFor="region">Region</label>
-              <input className="input" id="region" name="region" defaultValue="auto" placeholder="auto (R2) or e.g. us-west-004 (B2)" />
+              <input className="input" id="region" name="region" defaultValue="" placeholder="e.g. us-west-004 (Backblaze) or auto (R2)" />
             </div>
             <div>
               <label className="label" htmlFor="capacity_gb">Capacity (GB)</label>
               <input className="input" id="capacity_gb" name="capacity_gb" type="number" min={1} step="1" defaultValue={10} required />
-              <p className="hint mt-1">Free tiers are 10 GB for R2 and B2.</p>
+              <p className="hint mt-1">Backblaze B2 gives 10 GB free with no card. Cloudflare R2 also gives 10 GB free but asks for a card first.</p>
             </div>
             <div>
               <label className="label" htmlFor="priority">Priority (lower first)</label>
