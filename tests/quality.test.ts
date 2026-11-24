@@ -91,6 +91,31 @@ describe("produceContent review loop", () => {
     expect(calls.filter((c) => c.agentKey === "scriptwriter")[1].input).toContain("Hook is weak");
   });
 
+  it("stops revising when there is no time for another round, and keeps the reviewed draft", async () => {
+    const calls: Parameters<RunAgent>[0][] = [];
+    const weakHook = critic(scores({ hook: 5 }), {}, ["Hook is weak"]);
+    // The time allowed has already run out: a second round must not be started.
+    const result = await produceContent(
+      brief,
+      script({ scriptwriter: [draft("v1"), draft("v2")], critic: [weakHook, critic()], fact_checker: [clean.fact_checker, clean.fact_checker], brand_editor: [clean.brand_editor, clean.brand_editor] }, calls),
+      { lint: false, candidates: 1, deadline: Date.now() - 1 },
+    );
+    expect(result.ok && result.attempts).toBe(1);
+    expect(result.ok && result.draft.script).toBe("v1");
+    expect(result.ok && result.outcome).toBe("revise");
+    expect(calls.filter((c) => c.agentKey === "scriptwriter")).toHaveLength(1);
+  });
+
+  it("still revises when there is plenty of time", async () => {
+    const result = await produceContent(
+      brief,
+      script({ scriptwriter: [draft("v1"), draft("v2")], critic: [critic(scores({ hook: 5 }), {}, ["Hook is weak"]), critic()], fact_checker: [clean.fact_checker, clean.fact_checker], brand_editor: [clean.brand_editor, clean.brand_editor] }),
+      { lint: false, candidates: 1, deadline: Date.now() + 600_000 },
+    );
+    expect(result.ok && result.attempts).toBe(2);
+    expect(result.ok && result.outcome).toBe("eligible");
+  });
+
   it("stops after three attempts and rejects content that stays under 70", async () => {
     const low = critic(scores({ originality: 5, audience_value: 5, hook: 5 }));
     const result = await produce(brief, script({ scriptwriter: [draft(), draft(), draft()], critic: [low, low, low], fact_checker: Array(3).fill(clean.fact_checker), brand_editor: Array(3).fill(clean.brand_editor) }));

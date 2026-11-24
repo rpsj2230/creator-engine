@@ -11,6 +11,7 @@ export async function GET(request: NextRequest) {
   if (!cronAuthorized(request)) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   if (!adminConfigured()) return NextResponse.json({ error: "SUPABASE_SECRET_KEY is not set" }, { status: 503 });
   await recordHeartbeat(createAdminClient(), "worker", request);
-  const results = await processQueue(2);
+  // The job is cut off at 300 seconds; work under way must be saved before then.
+  const results = await processQueue(2, Date.now() + 255_000);
   return NextResponse.json({ ran_at: new Date().toISOString(), results });
 }

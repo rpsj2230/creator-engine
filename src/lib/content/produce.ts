@@ -92,6 +92,11 @@ export type ProduceOptions = {
   // Writer candidates on the first attempt; a second is only requested when
   // the first has lint issues, so a clean first draft costs nothing extra.
   candidates?: number;
+  // When the work must be finished (milliseconds since 1970). A hosted job is
+  // cut off without warning when its time is up, and everything it had done
+  // would be lost. With this, a revision is only started if there is time to
+  // finish it; otherwise the best reviewed draft so far is returned.
+  deadline?: number;
 };
 
 const rubricText = (Object.keys(RUBRIC) as (keyof typeof RUBRIC)[]).map((k) => `"${k}" (0-${RUBRIC[k].max}, ${RUBRIC[k].label})`).join(", ");
@@ -237,6 +242,7 @@ export async function produceContent(brief: Brief, run: RunAgent, options: Produ
   let feedback = "";
 
   for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt += 1) {
+    const attemptStarted = Date.now();
     const input =
       `${briefText(brief)}\n\n` +
       (attempt === 1 && brief.revisionNote ? `The owner asked for this to be redone. Their feedback:\n${brief.revisionNote}\n\n` : "") +
@@ -347,9 +353,12 @@ export async function produceContent(brief: Brief, run: RunAgent, options: Produ
     if (outcome === "eligible") {
       return { ok: true, outcome, draft, drafts, score: critic.score, blocking, attempts: attempt, reviews, summary: summaryFor(current, attempt) };
     }
-    if (attempt === MAX_ATTEMPTS) {
-      // Out of attempts: return the best reviewed draft — unblocked first, then
-      // the highest score, then the most recent.
+    // Another round takes about as long as this one did. If that would run
+    // past the time allowed, stop here with what has been reviewed.
+    const outOfTime = options.deadline !== undefined && Date.now() + (Date.now() - attemptStarted) * 1.1 > options.deadline;
+    if (attempt === MAX_ATTEMPTS || outOfTime) {
+      // Out of attempts or time: return the best reviewed draft — unblocked
+      // first, then the highest score, then the most recent.
       const best = [...evaluated].sort((a, b) => Number(a.blocking) - Number(b.blocking) || b.score - a.score || b.attempt - a.attempt)[0];
       return {
         ok: true,

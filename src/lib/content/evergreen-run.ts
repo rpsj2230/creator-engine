@@ -15,7 +15,9 @@ export type TopUpResult = { written: string[]; stopped: string | null };
 // normal write → automatic checks → independent review loop, and saves it only
 // if it passes. It stops quietly as soon as AI is unavailable, and tries again
 // on the next run. `max` caps the posts written per run to protect free quota.
-export async function topUpEvergreen(brandId: string, ownerId: string, opts: { max?: number; deadline?: number } = {}): Promise<TopUpResult> {
+// `deadline` is when no new post may be started; `hardStop` is when the job
+// itself will be cut off, so a post under way stops revising in time to be saved.
+export async function topUpEvergreen(brandId: string, ownerId: string, opts: { max?: number; deadline?: number; hardStop?: number } = {}): Promise<TopUpResult> {
   const admin = createAdminClient();
   if (!(await tableReady(admin, "evergreen_posts"))) return { written: [], stopped: "Run migration 0022 to enable the evergreen bank." };
 
@@ -71,6 +73,7 @@ export async function topUpEvergreen(brandId: string, ownerId: string, opts: { m
     const result = await produceContent(
       evergreenBrief({ title: topic, pillarName: slot.pillar.name, format: slot.format, language, styleExamples: examples.length > 0 ? examples : undefined, playbook, brandVoice: voiceBrief(identity) || undefined, avoidWords: identity.avoidWords }),
       run,
+      { deadline: opts.hardStop },
     );
     if (!result.ok) {
       if (isRetryable(result.detail)) {

@@ -16,7 +16,7 @@ export type ProductionOutcome = { ok: boolean; message: string; retryable?: bool
 // Runs the write-review-revise loop for one content item and stores every
 // draft and review. Agents can never approve: the best outcome is "ready
 // for the owner's approval".
-export async function produceForItem(contentId: string, ownerId: string): Promise<ProductionOutcome> {
+export async function produceForItem(contentId: string, ownerId: string, opts: { deadline?: number } = {}): Promise<ProductionOutcome> {
   const admin = createAdminClient();
   const { data: item } = await admin
     .from("content_items")
@@ -143,7 +143,7 @@ export async function produceForItem(contentId: string, ownerId: string): Promis
   const { data: lastReview } = await admin.from("content_reviews").select("attempt").eq("content_id", contentId).order("attempt", { ascending: false }).limit(1);
   const attemptOffset = lastReview?.[0]?.attempt ?? 0;
 
-  const result = await produceContent(brief, (request) => runAgent({ brandId: item.brand_id, ownerId, ...request }));
+  const result = await produceContent(brief, (request) => runAgent({ brandId: item.brand_id, ownerId, ...request }), { deadline: opts.deadline });
 
   if (result.drafts.length > 0) {
     await admin.from("content_versions").insert(

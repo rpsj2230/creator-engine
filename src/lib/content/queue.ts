@@ -40,7 +40,12 @@ export async function enqueue(supabase: SupabaseClient, brandId: string, content
 
 // Works through due jobs. Quota or provider trouble re-queues the job; a content
 // problem fails it and tells the owner why.
-export async function processQueue(limit = 2) {
+// `hardStop` is when the calling job will be cut off: a post is only started
+// when there is time to write and review it, and one under way stops revising
+// in time to be saved.
+const NEEDS_MS = 110_000;
+
+export async function processQueue(limit = 2, hardStop?: number) {
   const admin = createAdminClient();
   const now = new Date();
 
@@ -82,9 +87,12 @@ export async function processQueue(limit = 2) {
       continue;
     }
 
+    // Not enough time left for another post: it is taken up on the next run.
+    if (hardStop !== undefined && hardStop - Date.now() < NEEDS_MS) break;
+
     const attempts = job.attempts + 1;
     await admin.from("generation_jobs").update({ status: "running", attempts, updated_at: new Date().toISOString() }).eq("id", job.id);
-    const outcome = await produceForItem(job.content_id, brand.created_by);
+    const outcome = await produceForItem(job.content_id, brand.created_by, { deadline: hardStop });
 
     if (outcome.ok) {
       await admin.from("generation_jobs").update({ status: "done", last_error: null, updated_at: new Date().toISOString() }).eq("id", job.id);
