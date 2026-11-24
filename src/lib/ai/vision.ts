@@ -4,7 +4,7 @@ import { chat } from "./openai-compatible";
 import { anthropicChat } from "./anthropic";
 import { isAnthropic } from "./anthropic-core";
 import type { ChatMessage } from "./types";
-import { isPermanentFailure, orderCandidates, parseVisionReply, visionPrompt, type MediaDescription } from "./vision-core";
+import { isPermanentFailure, isVisionModel, orderCandidates, parseVisionReply, visionPrompt, type MediaDescription } from "./vision-core";
 
 type ModelRow = { model_id: string; tier: string; enabled: boolean; priority?: number | null; ai_providers: { id: string; name: string; base_url: string; enabled?: boolean | null } };
 
@@ -16,7 +16,10 @@ export type VisionOutcome =
 
 // The most models tried for one image, and the time allowed for each.
 const MAX_ATTEMPTS = 10;
-const PER_MODEL_MS = 25_000;
+const PER_MODEL_MS = 40_000;
+// Some models that can see also "think" first, and the thinking counts towards
+// the limit: a small limit is used up before any answer is written.
+const VISION_MAX_TOKENS = 1500;
 
 // Asks the owner's enabled models that can see to describe an image. Every one
 // is tried in turn — across all providers — until one answers, so a model that
@@ -67,7 +70,7 @@ export async function describeImage(opts: { ownerId: string; brandId: string; da
       const ask: ChatMessage[] = [{ role: "user", content: [{ type: "text", text: prompt }, { type: "image_url", image_url: { url: opts.dataUrl } }] }];
       const result = isAnthropic(model.ai_providers.base_url)
         ? await anthropicChat(secret, model.model_id, ask, { timeoutMs: PER_MODEL_MS })
-        : await chat(model.ai_providers.base_url, secret, model.model_id, ask, { temperature: 0.2, maxTokens: 400, timeoutMs: PER_MODEL_MS });
+        : await chat(model.ai_providers.base_url, secret, model.model_id, ask, { temperature: 0.2, maxTokens: VISION_MAX_TOKENS, timeoutMs: PER_MODEL_MS });
       const parsed = parseVisionReply(result.text);
       if (parsed) return { ok: true, model: model.model_id, failed, ...parsed };
       notes.push(`${model.model_id}: no usable description`);
@@ -78,4 +81,13 @@ export async function describeImage(opts: { ownerId: string; brandId: string; da
     }
   }
   return { ok: false, failed, tried: candidates.length, reason: `Tried ${candidates.length} model${candidates.length === 1 ? "" : "s"} that can look at images and none answered (${notes.slice(0, 3).join("; ")}${notes.length > 3 ? "; …" : ""}).` };
+}
+
+// The owner's models by whether they can look at images and are switched on.
+export async function visionModels(ownerId: string): Promise<{ on: string[]; off: string[] }> {
+  const admin = createAdminClient();
+  const { data } = await admin.from("ai_models").select("model_id, enabled, ai_providers!inner(owner_id, name)").eq("ai_providers.owner_id", ownerId);
+  const rows = ((data ?? []) as unknown as { model_id: string; enabled: boolean; ai_providers: { name: string } }[]).filter((m) => isVisionModel(m.model_id));
+  const label = (m: { model_id: string; ai_providers: { name: string } }) => `${m.ai_providers.name}: ${m.model_id}`;
+  return { on: rows.filter((m) => m.enabled).map(label).sort(), off: rows.filter((m) => !m.enabled).map(label).sort() };
 }

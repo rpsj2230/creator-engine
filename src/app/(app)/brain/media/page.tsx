@@ -89,7 +89,7 @@ export default async function LibraryPage({ searchParams }: { searchParams: Flas
         {editable && (
           <AutoTagAll
             items={assets
-              .filter((a) => (a.kind === "image" || a.kind === "video") && !a.description?.trim() && !a.tags.includes("generated-slide"))
+              .filter((a) => (a.kind === "image" || a.kind === "video") && !a.description?.trim() && !a.tags.includes("generated-slide") && !a.tags.includes("brand-kit"))
               .map((a) => ({ id: a.id, kind: a.kind as "image" | "video", title: a.title }))}
           />
         )}
