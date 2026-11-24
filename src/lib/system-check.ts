@@ -248,6 +248,20 @@ export async function runSystemCheck(admin: SupabaseClient, brand: Brand, opts: 
       : { id: "voice", stage: "production", label: "Voice", state: "ok", detail: `The built-in voice is in use: free, open-source, recorded by the worker, with no account needed. Azure's voice (also free, with Indian-English and Hindi voices) is optional.${voicesWaiting > 0 ? ` ${plural(voicesWaiting, "voiceover")} waiting for the worker now.` : ""}` },
   );
 
+  // The reserve that keeps the schedule full when no model answers.
+  if (!missing.includes("0022_evergreen_bank.sql")) {
+    const [banked, { data: newest }] = await Promise.all([
+      count(admin.from("evergreen_posts").select("id", { head: true, count: "exact" }).eq("brand_id", brand.id).is("used_content_id", null)),
+      admin.from("evergreen_posts").select("title, source, created_at").eq("brand_id", brand.id).order("created_at", { ascending: false }).limit(1),
+    ]);
+    const latest = newest?.[0] as { title: string; source: string; created_at: string } | undefined;
+    add(
+      banked > 0
+        ? { id: "reserve", stage: "production", label: "Reserve of ready posts", state: "ok", detail: `${plural(banked, "reviewed post")} in your evergreen bank${latest ? `; the newest, “${latest.title}”, was ${latest.source === "ai" ? "written by AI" : "added by you"} ${ago(latest.created_at, now)}` : ""}. The ready-made library stands behind it.`, href: "/brain/evergreen" }
+        : { id: "reserve", stage: "production", label: "Reserve of ready posts", state: "ok", detail: "Your evergreen bank is empty for now; it is topped up on Mondays and Thursdays when an AI model answers. Until then the ready-made library covers any gap.", href: "/brain/evergreen" },
+    );
+  }
+
   const slidesReady = !missing.includes("0025_slide_images.sql");
   const [total, voiced, videosReady, videosWaiting, { data: videoFailures }, slideSets, slidesWaiting, { data: slideFailures }, approved, published] = await Promise.all([
     count(items()),
