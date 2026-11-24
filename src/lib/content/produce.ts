@@ -281,47 +281,53 @@ export async function produceContent(brief: Brief, run: RunAgent, options: Produ
     // Reviewers run on a different model family from the writer.
     const independent = { excludeFamilies: chosen.family === "unknown" ? [] : [chosen.family], maxTokens: 1200 };
 
-    const criticAsk = await askReviewer<CriticReview>(
-      run,
-      {
-        agentKey: "critic",
-        task: "critique",
-        ...independent,
-        input: `${material}\n\nScore each dimension honestly. Reply with only a JSON object: {"scores": {${rubricText}}, "issues": string[], "critical": {"factual_error": boolean, "fabricated_experience": boolean, "copyright_risk": boolean, "policy_violation": boolean}}.`,
-      },
-      "critic",
-      parseCriticReview,
-    );
+    // The three reviewers do not depend on one another, so they are asked at
+    // the same time: a review takes as long as the slowest of them, not the
+    // sum. With a slow model this is the difference between a post that is
+    // finished and one that runs out of time.
+    const [criticAsk, factAsk, brandAsk] = await Promise.all([
+      askReviewer<CriticReview>(
+        run,
+        {
+          agentKey: "critic",
+          task: "critique",
+          ...independent,
+          input: `${material}\n\nScore each dimension honestly. Reply with only a JSON object: {"scores": {${rubricText}}, "issues": string[], "critical": {"factual_error": boolean, "fabricated_experience": boolean, "copyright_risk": boolean, "policy_violation": boolean}}.`,
+        },
+        "critic",
+        parseCriticReview,
+      ),
+      askReviewer(
+        run,
+        {
+          agentKey: "fact_checker",
+          task: "fact_check",
+          ...independent,
+          input: `${material}\n\nList every important factual claim and check it against the sources above only. Reply with only a JSON object: {"claims": [{"claim": string, "status": "supported" | "unsupported" | "outdated", "source": string}]}.`,
+        },
+        "fact checker",
+        parseFactCheck,
+      ),
+      askReviewer(
+        run,
+        {
+          agentKey: "brand_editor",
+          task: "brand_check",
+          maxTokens: 800,
+          input: `${material}\n\nReply with only a JSON object: {"deviations": [{"issue": string, "blocking": boolean}]}. Use an empty list if the content fits the brand.`,
+        },
+        "brand editor",
+        parseBrandCheck,
+      ),
+    ]);
     if (!criticAsk.ok) return { ok: false, stage: "critic", detail: criticAsk.detail, drafts, reviews };
     const critic = criticAsk.value;
     reviews.push({ attempt, reviewer: "critic", model: criticAsk.model, score: critic.score, breakdown: critic.breakdown, issues: [...critic.issues, ...critic.critical.map((c) => `Critical: ${c.replace(/_/g, " ")}`)], blocking: critic.critical.length > 0 });
 
-    const factAsk = await askReviewer(
-      run,
-      {
-        agentKey: "fact_checker",
-        task: "fact_check",
-        ...independent,
-        input: `${material}\n\nList every important factual claim and check it against the sources above only. Reply with only a JSON object: {"claims": [{"claim": string, "status": "supported" | "unsupported" | "outdated", "source": string}]}.`,
-      },
-      "fact checker",
-      parseFactCheck,
-    );
     if (!factAsk.ok) return { ok: false, stage: "fact_checker", detail: factAsk.detail, drafts, reviews };
     const facts = factAsk.value;
     reviews.push({ attempt, reviewer: "fact_checker", model: factAsk.model, score: null, breakdown: {}, issues: facts.unsupported, blocking: facts.blocking });
 
-    const brandAsk = await askReviewer(
-      run,
-      {
-        agentKey: "brand_editor",
-        task: "brand_check",
-        maxTokens: 800,
-        input: `${material}\n\nReply with only a JSON object: {"deviations": [{"issue": string, "blocking": boolean}]}. Use an empty list if the content fits the brand.`,
-      },
-      "brand editor",
-      parseBrandCheck,
-    );
     if (!brandAsk.ok) return { ok: false, stage: "brand_editor", detail: brandAsk.detail, drafts, reviews };
     const brand = brandAsk.value;
     reviews.push({ attempt, reviewer: "brand_editor", model: brandAsk.model, score: null, breakdown: {}, issues: brand.deviations, blocking: brand.blocking });
