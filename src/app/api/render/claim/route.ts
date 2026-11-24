@@ -7,6 +7,8 @@ import type { RenderJob } from "@/lib/media/render-job";
 import { resolveMusic } from "@/lib/media/music";
 import { parseIdentity } from "@/lib/brand-kit/identity";
 import { categoryFor } from "@/lib/content/templates";
+import { pictureMode, picturesWaits } from "@/lib/media/pictures";
+import { waitingVideos } from "@/lib/media/video-queue";
 
 export const maxDuration = 60;
 
@@ -21,14 +23,8 @@ export async function POST(request: NextRequest) {
   if (!adminConfigured()) return NextResponse.json({ error: "SUPABASE_SECRET_KEY is not set" }, { status: 503 });
   const admin = createAdminClient();
 
-  const { data: candidate } = await admin
-    .from("content_items")
-    .select("id, brand_id, pillar_id, title, hook, script, voiceover_asset_id, scene_plan")
-    .eq("render_status", "voiced")
-    .not("voiceover_asset_id", "is", null)
-    .order("updated_at", { ascending: true })
-    .limit(1)
-    .maybeSingle();
+  // A post waiting for the free picture allowance is not offered until it has renewed.
+  const [candidate] = await waitingVideos(admin, 1);
   if (!candidate) return NextResponse.json({ empty: true });
 
   // Claim it only if it is still "voiced", so two workers never take the same post.
@@ -121,6 +117,8 @@ export async function POST(request: NextRequest) {
             margin: Number(kit.watermark_margin),
           }
         : null,
+    pictures: pictureMode(candidate.render_error),
+    picturesWaited: picturesWaits(candidate.render_error),
     scenes: scenePlan.map((s, i) => {
       const asset = media.length > 0 ? media[i % media.length] : null;
       return {

@@ -251,6 +251,26 @@ worker password (`?deep=1`, `?selftest=1`, `?post=<id>`, `?rebuild=<id>`,
 `?revoice=<id>`, `?refootage=<id>&mode=&context=`). Background routes note when they were last called and by
 whom, which is how the check knows the timers are firing.
 
+## When the free picture allowance runs out
+
+Scenes without the owner's media get an AI picture from Cloudflare Workers
+AI's free daily allowance. When it is used up every request is refused until
+midnight UTC. A video built then would have plain backgrounds, so it is not
+built (`src/lib/media/pictures.ts`):
+
+- The worker stops at the first refusal that means "no more today"
+  (`isPictureLimit`) and reports `waitForPictures`. `/api/render/complete`
+  puts the post back as `voiced` with a note, and tells the owner once.
+- `waitingVideos` (`src/lib/media/video-queue.ts`) leaves such a post out of
+  the queue until the allowance has renewed, so neither the worker nor the
+  timer picks it up before then. After three renewals without pictures the
+  video is built anyway, so a problem with the picture account never holds
+  videos back for good.
+- The owner can press **Build it now without pictures** on the post.
+- Every finished video records what each scene shows (`picture` in
+  `scene_plan`: `own`, `ai` or `none`). The post and the System check say when
+  a scene has no picture.
+
 ## Captions
 
 Video captions are a few large, bold words at a time. Each word appears when

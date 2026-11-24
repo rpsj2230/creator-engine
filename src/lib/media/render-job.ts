@@ -57,6 +57,12 @@ export type RenderJob = {
   imageStyle?: string | null;
   watermark: { assetId: string; position: WatermarkPosition; opacity: number; scale: number; margin: number } | null;
   scenes: RenderJobScene[];
+  // What to do when the free allowance for AI pictures is used up: wait for
+  // it to renew, build anyway, or not ask for pictures at all. Optional so a
+  // worker and server on different versions agree (absent: build anyway).
+  pictures?: "wait" | "optional" | "skip";
+  // How many renewals this video has already waited for.
+  picturesWaited?: number;
   output: RenderOutputTarget;
 };
 

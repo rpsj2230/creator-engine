@@ -104,22 +104,51 @@ card, skip this: the free voice already works.*
 - [ ] **Where it goes:** GitHub → repository → **Settings → Secrets and variables
       → Actions → Secrets** → add `CF_ACCOUNT_ID` and `CF_API_TOKEN`.
 
+The free allowance is 10,000 units a day, enough for roughly a dozen videos,
+and renews at midnight UTC (5:30 am in India). When it is used up, a video is
+not built with plain backgrounds: it waits, says so on the post and in a
+notification, and is built by itself after the renewal. If you want it at
+once, the post has a **Build it now without pictures** button. Your own photos
+and clips need no allowance, so attaching some to a post avoids the wait.
+**System check → Pictures in videos** shows any video that is waiting, or
+whether the latest video has a picture on every scene.
+
 ### B3 — Auto-publishing to YouTube
 
-*Free. Until Google has reviewed your project, videos uploaded this way are
-set to private on YouTube; you make them public by hand, or apply for the
-review.*
+*Free.*
 
 - [ ] https://console.cloud.google.com → create a project → **APIs & Services →
       Library** → enable **YouTube Data API v3**.
-- [ ] **APIs & Services → OAuth consent screen** → *External* → fill in the app
-      name and your email → add yourself under **Test users**.
+- [ ] **APIs & Services → OAuth consent screen** (it opens *Google Auth
+      Platform*) → *External* → fill in the app name and your email.
+- [ ] **Google Auth Platform → Audience → Publish app**, so the status reads
+      *In production*. Google's review is not needed for your own channel.
 - [ ] **Credentials → Create credentials → OAuth client ID** → *Web
       application* → **Authorised redirect URI:**
       `https://creator-engine-beta.vercel.app/api/social/youtube/callback` → Create.
 - [ ] **Where it goes:** Vercel → add `GOOGLE_CLIENT_ID` and
       `GOOGLE_CLIENT_SECRET` → **Redeploy**.
-- [ ] The app → **Channels** → **Connect YouTube**.
+- [ ] The app → **Channels** → **Connect YouTube** → sign in with the Google
+      account that owns the channel. On the screen *Google hasn't verified this
+      app* choose **Advanced → Go to creator-engine-beta.vercel.app (unsafe) →
+      Allow**. The warning appears because the project is yours and has not
+      been through Google's review; it is expected.
+
+**If Google says "Access blocked: … has not completed the Google verification
+process" (Error 403: access_denied):** the project is still in *Testing* and
+the Google account you signed in with is not on its list of test users. Fix it
+in Google Cloud → **Google Auth Platform → Audience**, one of two ways:
+
+| Way | What to press | Effect |
+| --- | --- | --- |
+| Recommended | **Publish app** → confirm | Any Google account can connect after the "unverified app" warning. The connection does not expire |
+| Quicker to undo | **Test users → Add users** → the Gmail address that owns the channel → Save | Works at once, but Google ends a test user's connection after 7 days, so YouTube would have to be connected again every week |
+
+Then go back to **Channels → Connect YouTube**.
+
+Videos are uploaded as public. Google's documentation currently says uploads
+from a project it has not reviewed are not held as private; look at your first
+upload on YouTube to confirm.
 
 ### B4 — Auto-publishing to Facebook and Instagram
 

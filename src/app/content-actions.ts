@@ -1,5 +1,6 @@
 "use server";
 
+import { NO_PICTURES_NOTE } from "@/lib/media/pictures";
 import { redirect } from "next/navigation";
 import { formatInZone, parseSchedule, slotFor, zoneLabel, type PostingSchedule } from "@/lib/content/posting-schedule";
 import { revalidatePath } from "next/cache";
@@ -410,6 +411,27 @@ export async function markPublished(formData: FormData) {
 
 // Queues the post for video assembly by the render worker. The post must have a
 // voiceover; setting render_status back to "voiced" makes the worker pick it up.
+// The owner does not want to wait for the free picture allowance to renew:
+// build the video now, with the brand's plain background behind the captions.
+export async function buildWithoutPictures(formData: FormData) {
+  const id = String(formData.get("id"));
+  const path = `/content/${id}`;
+  const brand = await getActiveBrand();
+  if (brand.role !== "owner") go(path, "error", "Only the brand owner can create the video.");
+  const supabase = await createClient();
+  const { data: item } = await supabase.from("content_items").select("id, voiceover_asset_id, status, render_status").eq("id", id).eq("brand_id", brand.id).maybeSingle();
+  if (!item) go(path, "error", "Content not found.");
+  if (item.status === "published") go(path, "error", "Published content is not re-rendered.");
+  if (!item.voiceover_asset_id) go(path, "error", "Generate the voiceover first, then create the video.");
+  if (item.render_status === "rendering") go(path, "error", "A video is already being rendered for this post.");
+  const { error } = await supabase.from("content_items").update({ render_status: "voiced", render_error: NO_PICTURES_NOTE }).eq("id", id).eq("brand_id", brand.id);
+  if (error) go(path, "error", error.message);
+  const { startRenderWorker } = await import("@/lib/worker-dispatch");
+  await startRenderWorker();
+  revalidatePath(path);
+  go(path, "notice", "The video is being built now with plain backgrounds. It appears here in a few minutes.");
+}
+
 export async function renderVideoAction(formData: FormData) {
   const id = String(formData.get("id"));
   const path = `/content/${id}`;

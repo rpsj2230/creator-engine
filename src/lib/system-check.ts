@@ -7,6 +7,8 @@ import { identityChecklist, parseIdentity } from "./brand-kit/identity";
 import { formatInZone, parseSchedule, upcomingSlots } from "./content/posting-schedule";
 import { lastBeat, readHeartbeats } from "./heartbeat";
 import { azureConfigured } from "./media/azure-tts";
+import { picturesCheck } from "./media/pictures";
+import { videosWaitingForPictures } from "./media/video-queue";
 import { readVoiceReport } from "./media/voice-report";
 import { ownVoiceCheck, voiceChoiceCheck, voiceEnginesCheck } from "./media/voice-report-core";
 import { waitingVoiceovers } from "./media/voice-queue";
@@ -299,6 +301,15 @@ export async function runSystemCheck(admin: SupabaseClient, brand: Brand, opts: 
           ? { id: "videos", stage: "production", label: "Videos", state: "attention", detail: `${plural(videosWaiting, "video")} being made now; none has finished yet. A video usually arrives within a few minutes of its voiceover.`, fix: "Press “Check again” in a few minutes.", href: "/content" }
           : { id: "videos", stage: "production", label: "Videos", state: "attention", detail: "No video has been made on this system yet, so this part is unproven.", fix: "Press “Run the start-to-end test” at the top of this page.", href: "/system-check" },
   );
+  // Pictures: videos waiting for the free allowance, or scenes built without one.
+  {
+    const [waitingForPictures, { data: recentVideos }] = await Promise.all([
+      videosWaitingForPictures(admin, brand.id),
+      admin.from("content_items").select("id, title, scene_plan").eq("brand_id", brand.id).eq("render_status", "ready").not("video_asset_id", "is", null).order("updated_at", { ascending: false }).limit(6),
+    ]);
+    const recent = ((recentVideos ?? []) as { id: string; title: string; scene_plan: unknown }[]).map((video) => ({ id: video.id, title: video.title, pictures: Array.isArray(video.scene_plan) ? (video.scene_plan as { picture?: unknown }[]).map((scene) => scene?.picture) : [] }));
+    add({ stage: "production", ...picturesCheck({ waiting: waitingForPictures, recent }) });
+  }
   add(
     !slidesReady
       ? { id: "slides", stage: "production", label: "Slide images", state: "problem", detail: "Slide images need a database update.", fix: "Run migration 0025_slide_images.sql in Supabase." }

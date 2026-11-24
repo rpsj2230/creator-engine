@@ -1,6 +1,7 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { cronAuthorized } from "@/lib/cron-auth";
 import { adminConfigured, createAdminClient } from "@/lib/supabase/admin";
+import { isScenePicture, missingPicturesLine, picturesNote } from "@/lib/media/pictures";
 import { VIDEO_TAG } from "@/lib/media/system-media";
 import { registerGeneratedAsset } from "@/lib/storage";
 
@@ -14,6 +15,14 @@ type CompleteBody = {
   external_id?: string | null;
   size?: number;
   error?: string;
+  // The free allowance for AI pictures is used up and the video was not built:
+  // it waits for the allowance to renew. `waited` is how often it has before.
+  waitForPictures?: boolean;
+  waited?: number;
+  // What each scene of the finished video shows: the owner's own media, an AI
+  // picture, or nothing (the brand's plain background).
+  scenePictures?: unknown[];
+  picturesProblem?: string;
 };
 
 // The worker reports the outcome of a render here. On success it registers the
@@ -32,8 +41,26 @@ export async function POST(request: NextRequest) {
   if (!body.contentId) return NextResponse.json({ error: "Missing contentId" }, { status: 400 });
 
   const admin = createAdminClient();
-  const { data: item } = await admin.from("content_items").select("id, brand_id, title").eq("id", body.contentId).maybeSingle();
+  const { data: item } = await admin.from("content_items").select("id, brand_id, title, scene_plan").eq("id", body.contentId).maybeSingle();
   if (!item) return NextResponse.json({ error: "Content not found" }, { status: 404 });
+
+  if (!body.ok && body.waitForPictures) {
+    // Not a failure: the post goes back in the queue and is tried again once
+    // the allowance has renewed. The owner is told once, with the way to have
+    // the video at once.
+    const waits = Math.max(0, Math.floor(Number(body.waited) || 0)) + 1;
+    await admin.from("content_items").update({ render_status: "voiced", render_error: picturesNote(waits) }).eq("id", body.contentId);
+    if (waits === 1) {
+      await admin.from("notifications").insert({
+        brand_id: item.brand_id,
+        type: "video",
+        title: "A video is waiting for pictures",
+        body: `“${String(item.title).slice(0, 120)}”: today's free allowance for AI pictures is used up, so the video was not built with plain backgrounds. It is built by itself once the allowance renews (midnight UTC, 5:30 am in India). To have it now without pictures, open the post and press “Build it now without pictures”.`,
+        link: `/content/${body.contentId}`,
+      });
+    }
+    return NextResponse.json({ ok: true, waiting: true, waits });
+  }
 
   if (!body.ok) {
     await admin
@@ -66,15 +93,21 @@ export async function POST(request: NextRequest) {
   // another post or asked for a description.
   await admin.from("media_assets").update({ tags: [VIDEO_TAG], description: `The finished video for “${String(item.title).slice(0, 150)}”.` }).eq("id", assetId);
 
-  await admin
-    .from("content_items")
-    .update({ video_asset_id: assetId, render_status: "ready", render_error: null })
-    .eq("id", body.contentId);
+  // What each scene shows is kept with the scene plan, so the post can say
+  // when a scene has no picture, and why.
+  const plan = Array.isArray(item.scene_plan) ? (item.scene_plan as Record<string, unknown>[]) : [];
+  const pictures = Array.isArray(body.scenePictures) ? body.scenePictures : [];
+  const values: Record<string, unknown> = { video_asset_id: assetId, render_status: "ready", render_error: null };
+  if (plan.length > 0 && pictures.length === plan.length && pictures.every(isScenePicture)) values.scene_plan = plan.map((scene, index) => ({ ...scene, picture: pictures[index] }));
+  await admin.from("content_items").update(values).eq("id", body.contentId);
+  const missing = missingPicturesLine(pictures);
   await admin.from("notifications").insert({
     brand_id: item.brand_id,
     type: "video",
-    title: "Video ready to review",
-    body: `"${item.title}" is assembled with captions, watermark and voiceover. Review and approve.`,
+    title: missing ? "Video ready, but some scenes have no picture" : "Video ready to review",
+    body: missing
+      ? `"${item.title}" is assembled with captions, watermark and voiceover. ${missing}${body.picturesProblem ? ` Reason: ${String(body.picturesProblem).replace(/\s+/g, " ").slice(0, 160)}` : ""} Open the post and press “Re-render video” to try again.`
+      : `"${item.title}" is assembled with captions, watermark and voiceover. Review and approve.`,
     link: `/content/${body.contentId}`,
   });
   return NextResponse.json({ ok: true, assetId });

@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { Download } from "lucide-react";
-import { approveContent, cancelPublish, deleteContent, generateContent, generateVoiceoverAction, markPublished, recreateWithFeedback, rejectContent, renderSlidesAction, renderVideoAction, reopenContent, saveContent, schedulePublish, setPostMusic, fillFromLibraryAction } from "@/app/content-actions";
+import { approveContent, buildWithoutPictures, cancelPublish, deleteContent, generateContent, generateVoiceoverAction, markPublished, recreateWithFeedback, rejectContent, renderSlidesAction, renderVideoAction, reopenContent, saveContent, schedulePublish, setPostMusic, fillFromLibraryAction } from "@/app/content-actions";
 import { hasSlides } from "@/lib/media/slides-queue";
 import { MUSIC_AUTO, MUSIC_NONE, MUSIC_TRACKS, resolveMusic } from "@/lib/media/music";
 import { categoryFor } from "@/lib/content/templates";
@@ -13,6 +13,7 @@ import { FORMAT_LABEL, PLATFORMS, STATUS_LABEL, STATUS_TONE, WRITTEN_BY_LABEL } 
 import { RUBRIC, type RubricKey } from "@/lib/content/quality";
 import { createClient } from "@/lib/supabase/server";
 import { FOOTAGE_NOTE, WORKER_NOTES } from "@/lib/media/voice-note";
+import { isPictureInfo, isPicturesNote, missingPicturesLine } from "@/lib/media/pictures";
 
 export const metadata: Metadata = { title: "Content" };
 // AI production runs several model calls in one request.
@@ -70,6 +71,8 @@ export default async function ContentItemPage({ params, searchParams }: { params
   const { data: footageRows } = await supabase.from("content_assets").select("asset_id").eq("content_id", id).eq("role", "footage").limit(1);
   const fromFootage = (footageRows ?? []).length > 0;
   const footageWaiting = item.render_status === "voicing" && item.render_error === FOOTAGE_NOTE;
+  // Scenes of the finished video that show no picture (only for videos built from a script).
+  const missingPictures = !fromFootage && Array.isArray(item.scene_plan) ? missingPicturesLine((item.scene_plan as { picture?: unknown }[]).map((scene) => scene.picture)) : "";
   const narrated = fromFootage && Array.isArray(item.scene_plan) && (item.scene_plan as { clip?: unknown }[]).some((scene) => Number.isInteger(scene.clip));
   const usedMedia = (usedRows ?? [])
     .map((r) => (Array.isArray(r.media_assets) ? r.media_assets[0] : r.media_assets) as { id: string; kind: string; title: string } | null)
@@ -352,21 +355,33 @@ export default async function ContentItemPage({ params, searchParams }: { params
             {item.render_status && item.render_status !== "none" && (
               <span className="badge">
                 {item.render_status === "voicing" && "Making voiceover…"}
-                {item.render_status === "voiced" && "Voiceover ready"}
+                {item.render_status === "voiced" && (isPicturesNote(item.render_error) ? "Waiting for pictures" : "Voiceover ready")}
                 {item.render_status === "rendering" && "Rendering video…"}
                 {item.render_status === "ready" && "Video ready"}
                 {item.render_status === "failed" && "Last attempt failed"}
               </span>
             )}
           </div>
+          {isOwner && item.status !== "published" && isPicturesNote(item.render_error) && (
+            <form action={buildWithoutPictures} className="mb-3 rounded-lg border border-warn px-3 py-2">
+              <input type="hidden" name="id" value={id} />
+              <p className="text-sm">{item.render_error}</p>
+              <p className="hint mt-1">
+                Nothing is needed from you: the video is built with pictures after the allowance renews. Your own photos and clips are
+                never affected by this limit, so attaching some to a post (Media library) also avoids the wait.
+              </p>
+              <button className="btn-secondary mt-2">Build it now without pictures</button>
+            </form>
+          )}
           {item.render_error &&
-            (WORKER_NOTES.includes(item.render_error) ? (
+            !isPicturesNote(item.render_error) &&
+            (WORKER_NOTES.includes(item.render_error) || isPictureInfo(item.render_error) ? (
               <p className="hint mb-3">{item.render_error}</p>
             ) : (
               <p className="mb-3 rounded-lg border border-danger px-3 py-2 text-sm text-danger">{item.render_error}</p>
             ))}
 
-          {item.render_status === "ready" && item.video_asset_id && (
+          {(item.render_status === "ready" || isPicturesNote(item.render_error)) && item.video_asset_id && (
             <div className="mb-3">
               <video
                 controls
@@ -375,7 +390,18 @@ export default async function ContentItemPage({ params, searchParams }: { params
                 className="mx-auto max-h-[70vh] w-auto rounded-lg border border-border bg-black"
                 src={`/api/media/${item.video_asset_id}`}
               />
-              <p className="hint mt-1">Final 9:16 video with captions, watermark and voiceover. Approve the post to use it.</p>
+              <p className="hint mt-1">
+                {isPicturesNote(item.render_error)
+                  ? "This is the earlier version of the video. The new one, with pictures, replaces it once it is built."
+                  : "Final 9:16 video with captions, watermark and voiceover. Approve the post to use it."}
+              </p>
+              {missingPictures && (
+                <p className="mt-2 rounded-lg border border-warn px-3 py-2 text-sm">
+                  {missingPictures} This happens when the free daily allowance for AI pictures was used up, or the picture service did not
+                  answer, while the video was being built. Press “Re-render video” below to build it again: if the allowance is still used
+                  up, the video waits and is built by itself after it renews (midnight UTC, 5:30 am in India).
+                </p>
+              )}
             </div>
           )}
 

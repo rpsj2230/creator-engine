@@ -18,6 +18,7 @@ import { piperArgs, piperModelFor, piperText, wavToMp3Args } from "../src/lib/me
 import { kokoroArgs, kokoroLangCode, kokoroVoiceFor, parseSceneSeconds } from "../src/lib/media/kokoro";
 import { isVoiceSpec, OWN_VOICE_SPEC, STANDARD_VOICE, voiceEngine, voiceLanguage } from "../src/lib/media/builtin-voices";
 import { generateImage, imagePrompt } from "../src/lib/media/image-gen";
+import { isPictureLimit, type ScenePicture } from "../src/lib/media/pictures";
 import { withImageStyle } from "../src/lib/brand-kit/identity";
 import type { FootageJob, RenderJob, SlidesJob, VoiceJob } from "../src/lib/media/render-job";
 import { canGhost, parseBbox, placeBlock, SLIDE_FRAME, SLIDE_SCALES, slideAlphaArgs, slideAss, slideMeasureArgs, slideRenderArgs } from "../src/lib/media/slides";
@@ -180,7 +181,9 @@ async function makeSceneImage(dir: string, index: number, caption: string, image
   let bytes: Uint8Array;
   try {
     bytes = await ask(imagePrompt(caption, { index }));
-  } catch {
+  } catch (error) {
+    // "No more today" will be the answer to every request: asking again only wastes one.
+    if (isPictureLimit(error instanceof Error ? error.message : "")) throw error;
     // The picture service sometimes refuses a harmless request. Ask once more
     // for a plain general scene before falling back to a branded background.
     bytes = await ask(imagePrompt("", { index: index + 1 }));
@@ -280,6 +283,9 @@ async function runVoiceJob(job: VoiceJob): Promise<void> {
   }
 }
 
+// Videos not built in this run because the free picture allowance was used up.
+let videosWaitingForPictures = 0;
+
 async function renderJob(job: RenderJob): Promise<void> {
   const dir = mkdtempSync(join(tmpdir(), "render-"));
   try {
@@ -298,6 +304,13 @@ async function renderJob(job: RenderJob): Promise<void> {
     const scenePaths: (string | null)[] = [];
     const sceneKinds: ("image" | "video" | null)[] = [];
     const captionFiles: (string | null)[] = [];
+    // What each scene shows, for the post: the owner's media, an AI picture, or nothing.
+    const scenePictures: ScenePicture[] = [];
+    // A job from an older server says nothing about pictures: build anyway, as before.
+    const pictureRule = job.pictures ?? "optional";
+    // Set when the picture service says its free allowance for today is used up.
+    let picturesUsedUp = "";
+    let picturesProblem = "";
     for (let i = 0; i < scenes.length; i++) {
       const scene = scenes[i];
       if (scene.mediaAssetId && scene.mediaKind) {
@@ -306,19 +319,37 @@ async function renderJob(job: RenderJob): Promise<void> {
         await downloadAsset(scene.mediaAssetId, p);
         scenePaths.push(p);
         sceneKinds.push(scene.mediaKind);
-      } else if (imageGenReady()) {
+        scenePictures.push("own");
+      } else if (imageGenReady() && pictureRule !== "skip" && !picturesUsedUp) {
         // No media: generate a relevant image instead of a plain card.
         try {
           scenePaths.push(await makeSceneImage(dir, i, scene.caption, job.imageStyle ?? ""));
           sceneKinds.push("image");
+          scenePictures.push("ai");
         } catch (error) {
-          console.error(`image gen scene ${i}: ${error instanceof Error ? error.message : "failed"}`);
+          const message = error instanceof Error ? error.message : "failed";
+          console.error(`image gen scene ${i}: ${message}`);
+          if (isPictureLimit(message)) picturesUsedUp = message;
+          picturesProblem = message;
           scenePaths.push(null);
           sceneKinds.push(null);
+          scenePictures.push("none");
+        }
+        // With today's allowance gone the video would have plain backgrounds.
+        // Unless it has waited long enough already, it waits for the renewal.
+        if (picturesUsedUp && pictureRule === "wait") {
+          console.log(`render ${job.contentId}: the free picture allowance is used up; the video waits for it to renew`);
+          await complete({ contentId: job.contentId, ok: false, waitForPictures: true, waited: job.picturesWaited ?? 0, error: picturesUsedUp });
+          videosWaitingForPictures++;
+          return;
         }
       } else {
         scenePaths.push(null);
         sceneKinds.push(null);
+        scenePictures.push("none");
+        if (pictureRule === "skip") picturesProblem = "built without pictures, as you asked";
+        else if (picturesUsedUp) picturesProblem = picturesUsedUp;
+        else if (!imageGenReady()) picturesProblem = "AI pictures are not set up on the worker (the CF_ACCOUNT_ID and CF_API_TOKEN secrets)";
       }
       if (scene.caption.trim()) {
         const c = join(dir, `caption${i}.txt`);
@@ -415,14 +446,17 @@ async function renderJob(job: RenderJob): Promise<void> {
     const put = await fetch(job.output.url, { method: job.output.method, headers: job.output.headers, body: bytes });
     if (!put.ok) throw new Error(`upload failed: HTTP ${put.status} ${(await put.text()).slice(0, 200)}`);
 
+    const without = scenePictures.filter((p) => p === "none").length;
     await complete({
       contentId: job.contentId,
       ok: true,
       storage_path: job.output.storage_path,
       storage_target_id: job.output.storage_target_id,
       size: statSync(outPath).size,
+      scenePictures,
+      picturesProblem: without > 0 ? picturesProblem.slice(0, 300) : "",
     });
-    console.log(`rendered ${job.contentId} (${statSync(outPath).size} bytes)`);
+    console.log(`rendered ${job.contentId} (${statSync(outPath).size} bytes; ${scenePictures.filter((p) => p === "ai").length} AI pictures, ${scenePictures.filter((p) => p === "own").length} of your own, ${without} scenes without a picture)`);
   } catch (error) {
     const message = error instanceof Error ? error.message : "render failed";
     console.error(`render ${job.contentId} failed: ${message}`);
@@ -942,7 +976,7 @@ async function main(): Promise<void> {
     await runSlidesJob(result.slidesJob);
     slideSets++;
   }
-  console.log(`worker finished: ${voiced} voiced, ${rendered} rendered, ${edited} footage edit(s), ${slideSets} slide set(s) drawn.`);
+  console.log(`worker finished: ${voiced} voiced, ${rendered - videosWaitingForPictures} rendered, ${edited} footage edit(s), ${slideSets} slide set(s) drawn.${videosWaitingForPictures > 0 ? ` ${videosWaitingForPictures} video(s) waiting for the picture allowance to renew.` : ""}`);
 }
 
 main().catch((error) => die(error instanceof Error ? error.message : String(error)));

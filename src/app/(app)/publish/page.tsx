@@ -55,13 +55,14 @@ export default async function ChannelsPage({ searchParams }: { searchParams: Fla
         minutes: "about 10 minutes, once",
         steps: [
           "Open console.cloud.google.com, create a project, then APIs & Services → Library → enable “YouTube Data API v3”.",
-          "APIs & Services → OAuth consent screen → External → fill in the app name and your email → add yourself under Test users.",
+          "APIs & Services → OAuth consent screen (it opens “Google Auth Platform”) → External → fill in the app name and your email.",
+          "On the same screen open Audience and press “Publish app”, so the status reads “In production”. Google's review is not needed for your own channel. (If you would rather stay in “Testing”, add the Google account that owns the channel under Audience → Test users instead; the connection then ends every 7 days and has to be made again.)",
           `Credentials → Create credentials → OAuth client ID → Web application → Authorised redirect URI: ${base}/api/social/youtube/callback`,
           "Copy the Client ID and Client secret into Vercel → project → Settings → Environment Variables, then redeploy.",
         ],
         variables: ["GOOGLE_CLIENT_ID", "GOOGLE_CLIENT_SECRET"],
       },
-      note: "Until Google has reviewed your project, videos uploaded this way are set to private on YouTube; you make them public there, or apply for the review.",
+      note: "If Google says “Access blocked: … has not completed the Google verification process”, the project is still in “Testing” and your Google account is not on its list of test users: in Google Cloud open Google Auth Platform → Audience and press “Publish app” (or add your account under Test users), then press Connect again. On the next screen, “Google hasn’t verified this app”, choose Advanced → Go to the app → Allow. Videos are uploaded as public; check your first upload on YouTube.",
     },
     {
       key: "meta",

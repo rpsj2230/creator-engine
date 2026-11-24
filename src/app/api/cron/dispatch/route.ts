@@ -2,6 +2,8 @@ import { NextResponse, type NextRequest } from "next/server";
 import { cronAuthorized } from "@/lib/cron-auth";
 import { recordHeartbeat } from "@/lib/heartbeat";
 import { waitingFootage } from "@/lib/media/footage-queue";
+import { isPicturesNote } from "@/lib/media/pictures";
+import { waitingVideos } from "@/lib/media/video-queue";
 import { waitingVoiceovers } from "@/lib/media/voice-queue";
 import { adminConfigured, createAdminClient } from "@/lib/supabase/admin";
 import { startRenderWorker } from "@/lib/worker-dispatch";
@@ -22,14 +24,18 @@ export async function GET(request: NextRequest) {
   // Only fresh work is chased. Something that has waited a whole day has a
   // problem a restart will not fix, and must not start a run every few minutes.
   const since = new Date(Date.now() - 24 * 3_600_000).toISOString();
-  const [videos, slides] = await Promise.all([
-    admin.from("content_items").select("id", { head: true, count: "exact" }).eq("render_status", "voiced").not("voiceover_asset_id", "is", null).gte("updated_at", since),
+  const [videoRows, slides] = await Promise.all([
+    // Videos that can be built now. One waiting for the free picture allowance
+    // is not counted until it has renewed, so it does not start a run every
+    // few minutes all day; once renewed it is counted however long it waited.
+    waitingVideos(admin, 60),
     // Before migration 0025 this errors and simply counts as nothing waiting.
     admin.from("content_items").select("id", { head: true, count: "exact" }).eq("slides_status", "pending").gte("updated_at", since),
   ]);
+  const videos = videoRows.filter((row) => row.updated_at >= since || isPicturesNote(row.render_error)).length;
   const voices = (await waitingVoiceovers(admin, 20)).length;
   const footage = (await waitingFootage(admin, 20)).length;
-  const waiting = { voices, footage, videos: videos.count ?? 0, slides: slides.count ?? 0 };
+  const waiting = { voices, footage, videos, slides: slides.count ?? 0 };
   if (waiting.voices + waiting.footage + waiting.videos + waiting.slides === 0) return NextResponse.json({ waiting, started: false });
   const result = await startRenderWorker();
   return NextResponse.json({ waiting, ...result });
