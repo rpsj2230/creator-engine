@@ -86,6 +86,20 @@ export async function GET(request: NextRequest) {
     return NextResponse.json({ brand: brand.name, ...(await seedKnowledge(admin, brand)) });
   }
 
+  // "?stock=add&count=25": add free stock photographs about the brand's
+  // topics to the Media library (a batch per call).
+  if (params.get("stock") === "add") {
+    const { addStockPhotos } = await import("@/lib/media/stock-library");
+    const count = Math.max(1, Math.min(40, Number(params.get("count")) || 25));
+    return NextResponse.json({ brand: brand.name, ...(await addStockPhotos(admin, brand.id, { count })) });
+  }
+
+  // "?aitasks=1": the latest AI work started from a button, and how it ended.
+  if (params.get("aitasks") === "1") {
+    const { data } = await admin.from("audit_logs").select("details, created_at").eq("brand_id", brand.id).eq("action", "ai.task").order("id", { ascending: false }).limit(8);
+    return NextResponse.json({ brand: brand.name, tasks: data ?? [] });
+  }
+
   if (params.get("probe") === "1") {
     const { probeModels } = await import("@/lib/ai/probe");
     const { probeSummary } = await import("@/lib/ai/probe-core");

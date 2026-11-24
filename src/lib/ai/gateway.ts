@@ -5,7 +5,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { ContextIncompleteError, loadBrandContext } from "./context";
 import { chat, listModels, ProviderError } from "./openai-compatible";
-import { deferProvider, estimateCostUsd, extendRoute, guessFamily, guessTier, healthKey, healthRank, isFreeChatModel, isStrongFreeModel, modelHealth, planAgentRoute, planRoute, rankByHealth, withSameFamily, type RecentCall, type Skipped } from "./router";
+import { deferProvider, estimateCostUsd, extendRoute, freeFirst, guessFamily, guessTier, healthKey, healthRank, isFreeChatModel, isPaid, isStrongFreeModel, modelHealth, paidTurnNow, planAgentRoute, planRoute, rankByHealth, withSameFamily, type RecentCall, type Skipped } from "./router";
 import type { Agent, ChatMessage, Model, Provider, ProviderUsage } from "./types";
 
 export type GatewayResult =
@@ -38,6 +38,9 @@ export type AgentRequest = {
   excludeFamilies?: string[];
   allowDegraded?: boolean;
   maxTokens?: number;
+  // The whole task's time. Work that runs in the background (suggestions,
+  // ideas, profile texts) may take longer than work the owner waits on.
+  budgetMs?: number;
 };
 
 type ProviderRow = Omit<Provider, "has_key"> & { secret_id: string | null };
@@ -186,7 +189,7 @@ export async function runAgent(request: AgentRequest): Promise<GatewayResult> {
         allowDegraded: true,
       }).candidates
     : [];
-  let queue = rankByHealth(extendRoute(plan.candidates, beyond), health);
+  let queue = freeFirst(rankByHealth(extendRoute(plan.candidates, beyond), health), new Set(orderedModelIds));
   // When the caller asked for a different model family (a reviewer must not be
   // the writer's own family) and none of those is answering, the same family
   // is used as a last resort rather than leaving the work undone.
@@ -197,7 +200,7 @@ export async function runAgent(request: AgentRequest): Promise<GatewayResult> {
       remainingBudgetUsd: remaining,
       allowDegraded: true,
     }).candidates;
-    queue = withSameFamily(queue, anyFamily, health);
+    queue = freeFirst(withSameFamily(queue, anyFamily, health), new Set(orderedModelIds));
   }
   if (queue.length === 0) {
     const detail = usingRoute
@@ -212,7 +215,7 @@ export async function runAgent(request: AgentRequest): Promise<GatewayResult> {
     { role: "user", content: request.input },
   ];
   const errors: string[] = [];
-  const deadline = Date.now() + TASK_BUDGET_MS;
+  const deadline = Date.now() + Math.min(Math.max(request.budgetMs ?? TASK_BUDGET_MS, 30_000), 270_000);
   const failedHere: Record<string, number> = {};
   // Each model is tried in turn. What fails is recorded and the next is tried;
   // a provider that keeps failing is put behind the others.
@@ -222,10 +225,15 @@ export async function runAgent(request: AgentRequest): Promise<GatewayResult> {
       errors.push("stopped: the time allowed for one task ran out");
       break;
     }
+    // When another free attempt would leave too little time for a paid
+    // model (the owner has a budget), the paid model goes now.
+    const nextProven = healthRank(health[healthKey(queue[0].provider.id, queue[0].model.model_id)]) === 0;
+    const paidNow = paidTurnNow(queue, left, nextProven ? PROVEN_ATTEMPT_MS : UNPROVEN_ATTEMPT_MS);
+    if (paidNow > 0) queue = [queue[paidNow], ...queue.slice(0, paidNow), ...queue.slice(paidNow + 1)];
     const candidate = queue[0];
     queue = queue.slice(1);
     const proven = healthRank(health[healthKey(candidate.provider.id, candidate.model.model_id)]) === 0;
-    const timeoutMs = Math.max(10_000, Math.min(proven ? PROVEN_ATTEMPT_MS : UNPROVEN_ATTEMPT_MS, left));
+    const timeoutMs = Math.max(10_000, Math.min(proven || isPaid(candidate) ? PROVEN_ATTEMPT_MS : UNPROVEN_ATTEMPT_MS, left));
     const started = Date.now();
     const base = {
       owner_id: request.ownerId,

@@ -114,6 +114,8 @@ export async function requestProposals(brandId: string, ownerId: string): Promis
     ownerId,
     agentKey: "campaign_strategist",
     task: "propose_campaigns",
+    // Runs in the background, so it may take longer than work the owner waits on.
+    budgetMs: 240_000,
     input: buildStrategyPrompt(ctx, "propose"),
     maxTokens: 3000,
   });
@@ -142,6 +144,8 @@ export async function requestIdeas(brandId: string, ownerId: string, campaignId:
     ownerId,
     agentKey: "campaign_strategist",
     task: "generate_ideas",
+    // Runs in the background, so it may take longer than work the owner waits on.
+    budgetMs: 240_000,
     input: buildStrategyPrompt(ctx, "ideas"),
     maxTokens: 2000,
   });

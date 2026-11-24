@@ -147,3 +147,30 @@ describe("helpers", () => {
     expect(guessFamily("mystery")).toBe("unknown");
   });
 });
+
+describe("paid models as a safety net", () => {
+  const free = model({ id: "free1", provider_id: "a", model_id: "free-1", input_cost_per_mtok: 0, output_cost_per_mtok: 0 } as never);
+  const free2 = model({ id: "free2", provider_id: "a", model_id: "free-2", input_cost_per_mtok: 0, output_cost_per_mtok: 0 } as never);
+  const paid = model({ id: "paid1", provider_id: "b", model_id: "claude-sonnet", input_cost_per_mtok: 3, output_cost_per_mtok: 15 } as never);
+  const provider = { id: "a", name: "A" } as never;
+  const c = (m: unknown) => ({ provider, model: m, degraded: false }) as never;
+
+  it("tries the free models first, unless the owner put the paid one in their own order", async () => {
+    const { freeFirst } = await import("@/lib/ai/router");
+    const queue = [c(paid), c(free), c(free2)];
+    expect(freeFirst(queue).map((x: { model: { id: string } }) => x.model.id)).toEqual(["free1", "free2", "paid1"]);
+    expect(freeFirst(queue, new Set(["paid1"])).map((x: { model: { id: string } }) => x.model.id)).toEqual(["paid1", "free1", "free2"]);
+  });
+
+  it("gives the paid model its turn before the task's time runs out", async () => {
+    const { paidTurnNow, PAID_RESERVE_MS } = await import("@/lib/ai/router");
+    const queue = [c(free), c(free2), c(paid)];
+    // Plenty of time: another free model first.
+    expect(paidTurnNow(queue, 200_000, 45_000)).toBe(-1);
+    // Another free attempt would eat into the time kept for the paid model: the paid one now.
+    expect(paidTurnNow(queue, PAID_RESERVE_MS + 30_000, 45_000)).toBe(2);
+    // No paid model, or the paid one is already next: nothing to move.
+    expect(paidTurnNow([c(free), c(free2)], 10_000, 45_000)).toBe(-1);
+    expect(paidTurnNow([c(paid), c(free)], 10_000, 45_000)).toBe(-1);
+  });
+});

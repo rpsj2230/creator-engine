@@ -191,6 +191,25 @@ export function healthRank(health: ModelHealth | undefined): 0 | 1 | 2 | 3 {
 // are tried first, in their usual order, then ones not tried lately, and last
 // the ones that have just failed. A failing model is still tried when nothing
 // better is left, so it comes back by itself once it works again.
+// Paid models are a safety net: free ones are tried first (unless the owner
+// put a paid one in their own order, which is respected), and a paid one is
+// given its turn before the task's time runs out (paidTurnNow).
+export const isPaid = (c: Candidate): boolean => !isFree(c.model);
+export function freeFirst(candidates: Candidate[], pinned: Set<string> = new Set()): Candidate[] {
+  const keep = (c: Candidate) => !isPaid(c) || pinned.has(c.model.id);
+  return [...candidates.filter(keep), ...candidates.filter((c) => !keep(c))];
+}
+// The time kept back so a paid model can still answer when the free ones are
+// slow or failing.
+export const PAID_RESERVE_MS = 70_000;
+// Whether the next attempt should be the first paid model in the queue,
+// because another free attempt would eat into the time kept for it.
+export function paidTurnNow(queue: Candidate[], leftMs: number, nextTimeoutMs: number): number {
+  const paidIndex = queue.findIndex(isPaid);
+  if (paidIndex <= 0) return -1;
+  return leftMs - nextTimeoutMs < PAID_RESERVE_MS ? paidIndex : -1;
+}
+
 export function rankByHealth(candidates: Candidate[], health: Record<string, ModelHealth>): Candidate[] {
   const rank = (c: Candidate) => healthRank(health[healthKey(c.provider.id, c.model.model_id)]);
   return [0, 1, 2, 3].flatMap((r) => candidates.filter((c) => rank(c) === r));

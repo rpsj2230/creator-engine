@@ -84,7 +84,7 @@ export async function draftProfiles(db: SupabaseClient, admin: SupabaseClient, b
   const { facts, brandVoice } = await profileFacts(db, admin, brand);
   const template = templateProfiles(facts);
   try {
-    const result = await runAgent({ brandId: brand.id, ownerId, agentKey: "scriptwriter", task: "profile_texts", maxTokens: 2400, input: profilePrompt(facts, brandVoice) });
+    const result = await runAgent({ brandId: brand.id, ownerId, agentKey: "scriptwriter", task: "profile_texts", maxTokens: 2400, budgetMs: 240_000, input: profilePrompt(facts, brandVoice) });
     if (!result.ok) return { texts: template, by: "kit", model: null, fromWriter: 0, note: `No AI model answered (${result.detail.slice(0, 140)}), so the texts were assembled from your Brand Kit.` };
     const settled = settleProfiles(parseProfileReply(result.text), template, facts);
     if (settled.fromWriter === 0) return { texts: template, by: "kit", model: null, fromWriter: 0, note: "The writer's reply could not be used, so the texts were assembled from your Brand Kit." };

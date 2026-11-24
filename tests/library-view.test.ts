@@ -98,3 +98,20 @@ describe("filters", () => {
     expect(formatSize(null)).toBe("");
   });
 });
+
+describe("stock photos in the library", () => {
+  it("are their own type", () => {
+    expect(categoryOf({ kind: "image", tags: ["stock-photo", "stock:wikimedia:1", "wikimedia"] })).toBe("stock");
+  });
+
+  it("are labelled with what they show, their licence and photographer", async () => {
+    const { STOCK_LIBRARY_SUBJECTS, stockPhotoMeta, stockIdTag } = await import("@/lib/media/stock-library-core");
+    expect(STOCK_LIBRARY_SUBJECTS.length).toBeGreaterThanOrEqual(15);
+    const subject = STOCK_LIBRARY_SUBJECTS.find((s) => s.slug === "singapore")!;
+    const meta = stockPhotoMeta(subject, { id: "wikimedia:77", url: "https://thumb.wikimedia.org/x.jpg", source: "wikimedia", credit: "Photo by Jane Doe, public domain (via Wikimedia Commons)" });
+    expect(meta.title).toBe("Singapore (stock photo)");
+    expect(meta.description).toContain("Photo by Jane Doe");
+    expect(meta.description).toContain("public domain or CC0");
+    expect(meta.tags).toEqual(["stock-photo", stockIdTag("wikimedia:77"), "wikimedia", "singapore", "singapore"]);
+  });
+});
