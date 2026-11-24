@@ -400,9 +400,71 @@ export default function GuidePage() {
             AI Gateway
           </Link>{" "}
           → <B>Test every model now</B> shows which answer right now. Agent team → an agent&apos;s <B>Model routing</B> lists your own order
-          and then every other switched-on model, which is tried automatically: a model you switch on later joins by itself. Paid models
-          are marked, and are skipped while the monthly AI budget is $0.
+          and then every other switched-on model, which is tried automatically: a model you switch on later joins by itself. Your own
+          order comes first, exactly as you set it. Paid models are marked, and are skipped while the monthly AI budget is $0. A
+          provider is also skipped for agents that use your personal knowledge unless it is allowed to receive it (the provider&apos;s
+          “May receive my personal knowledge”). When a task fails, its message starts with any model of your order that was not
+          tried, and why.
         </p>
+      </Section>
+
+      <Section id="without-ai" title="What works without AI, and what needs it">
+        <p className="text-sm">
+          “AI” here means the writing models in the{" "}
+          <Link href="/ai" className="font-medium text-accent">
+            AI Gateway
+          </Link>{" "}
+          (Claude, OpenRouter, NVIDIA and the like). Voices, pictures, music and video assembly come from separate free services and
+          the video worker, so they keep working when no writing model answers.
+        </p>
+        <div className="grid gap-4 md:grid-cols-2">
+          <div className="rounded-lg border border-border p-4">
+            <h3 className="mb-2 font-semibold text-ok">Works without AI</h3>
+            <ul className="list-disc space-y-1.5 pl-5 text-sm">
+              <li>Signing in, brands, settings, the System check and the nightly database backup.</li>
+              <li>Brand Discovery answers, and the Brand Constitution proposal built from them (a template, not a model).</li>
+              <li>Writing or editing a post yourself, and approving it.</li>
+              <li>The ready-made library and your evergreen bank: posts already written and reviewed, used when no model answers.</li>
+              <li>Planning a month from ideas you already have, and adding posts or ideas by hand (writing them still needs AI, below).</li>
+              <li>Daily research collection: news and feeds are fetched and listed for you.</li>
+              <li>Slide images for carousels and image posts.</li>
+              <li>Voiceovers with the built-in voices, including your own recorded voice.</li>
+              <li>
+                Videos: stock photographs, music, captions, your watermark, the cover image and the carousel video from its slides. (AI
+                pictures for scenes come from a separate free allowance; when it is used up, stock photographs are used.)
+              </li>
+              <li>Scheduling, “Publish now”, publishing to YouTube, Instagram, Facebook and LinkedIn, and the Published list.</li>
+              <li>Media library, storage, Brand Kit settings and your personal knowledge entries.</li>
+              <li>The download kit (video, caption and hashtags in one zip) to post anywhere by hand.</li>
+            </ul>
+          </div>
+          <div className="rounded-lg border border-border p-4">
+            <h3 className="mb-2 font-semibold">Needs an AI model</h3>
+            <ul className="list-disc space-y-1.5 pl-5 text-sm">
+              <li>
+                <B>Ask AI for new suggestions</B> on Campaigns, and the monthly campaign suggestions (Campaign strategist).
+              </li>
+              <li>
+                <B>Let AI fill this campaign</B> (new ideas from a campaign&apos;s brief, research and media).
+              </li>
+              <li>Writing a planned post from its idea (Scriptwriter), and the reviews that score it (Critic, Fact checker, Brand editor).</li>
+              <li>
+                <B>Recreate with this feedback</B> on a post.
+              </li>
+              <li>Topping up the evergreen bank twice a week.</li>
+              <li>Describing and tagging your uploaded photos and clips, so they can be matched to posts (a picture-reading model).</li>
+              <li>Editing your own footage into a post: choosing the best parts and writing the narration.</li>
+              <li>Brand Kit profile texts for each channel.</li>
+              <li>
+                <B>Test every model now</B> and <B>Try this agent</B> in the AI Gateway.
+              </li>
+            </ul>
+            <p className="hint mt-3">
+              When no model answers, these wait and are tried again by themselves; posts already planned are then taken from your
+              evergreen bank or the ready-made library so the schedule is not left empty.
+            </p>
+          </div>
+        </div>
       </Section>
 
       <Section id="checking" title="How to check the system yourself">
