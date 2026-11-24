@@ -39,7 +39,9 @@ export async function GET(request: NextRequest) {
       .eq("id", postId)
       .eq("brand_id", brand.id)
       .maybeSingle();
-    return post ? NextResponse.json({ post }) : NextResponse.json({ error: "Post not found" }, { status: 404 });
+    if (!post) return NextResponse.json({ error: "Post not found" }, { status: 404 });
+    const { data: jobs } = await admin.from("publish_jobs").select("platform, status, scheduled_at, attempts, error, external_post_id, updated_at").eq("content_id", postId);
+    return NextResponse.json({ post, jobs });
   }
 
   // "?rebuild=<id>": build one post's video again from its voiceover, exactly

@@ -291,10 +291,24 @@ export async function datePublishedPosts(admin: Admin = createAdminClient(), pro
   return dated;
 }
 
+// A run that was cut off (a server time limit, a restart) leaves its job
+// marked "publishing" for good, and the post page shows it as going out.
+// After a while such a job is marked failed instead. It is not simply sent
+// again: the channel may have taken the post before the run stopped, so the
+// owner checks the channel first and publishes again from the post's page
+// (a carousel already out is not sent twice).
+export const INTERRUPTED_AFTER_MS = 20 * 60_000;
+export const INTERRUPTED_MESSAGE = "Publishing was interrupted before this channel confirmed it. Check the channel: if the post is not there, publish it again from this page (channels that already have it are not sent it twice).";
+async function releaseInterrupted(admin: Admin): Promise<void> {
+  const before = new Date(Date.now() - INTERRUPTED_AFTER_MS).toISOString();
+  await admin.from("publish_jobs").update({ status: "failed", error: INTERRUPTED_MESSAGE }).eq("status", "publishing").lt("updated_at", before);
+}
+
 // Drains due publish jobs. Each job is claimed, attempted, and marked
 // published or failed. Called on a schedule by /api/cron/publish.
 export async function processPublishQueue(limit = 3, opts: { contentId?: string } = {}): Promise<{ attempted: number; published: number; failed: number }> {
   const admin = createAdminClient();
+  await releaseInterrupted(admin);
   let query = admin
     .from("publish_jobs")
     .select("id, brand_id, content_id, platform, attempts, external_post_id")
