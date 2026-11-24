@@ -21,6 +21,7 @@ import { withImageStyle } from "../src/lib/brand-kit/identity";
 import type { RenderJob, SlidesJob, VoiceJob } from "../src/lib/media/render-job";
 import { canGhost, parseBbox, placeBlock, SLIDE_FRAME, SLIDE_SCALES, slideAlphaArgs, slideAss, slideMeasureArgs, slideRenderArgs } from "../src/lib/media/slides";
 import type { RenderSpec } from "../src/lib/media/render-spec";
+import { fitScenesToAudio } from "../src/lib/media/scenes";
 
 const APP_URL = (process.env.APP_URL ?? "").replace(/\/$/, "");
 const SECRET = process.env.CRON_SECRET ?? "";
@@ -204,11 +205,19 @@ async function renderJob(job: RenderJob): Promise<void> {
     const audioPath = join(dir, "voice.mp3");
     await downloadAsset(job.audioAssetId, audioPath);
 
+    // The scene lengths in the job are estimates from word counts. Fit them to
+    // the voice as it was actually recorded, so captions stay with the words
+    // and the video ends when the narration does.
+    const voiceSeconds = probeSeconds(audioPath);
+    const plannedSeconds = job.scenes.reduce((sum, s) => sum + s.seconds, 0);
+    const scenes = fitScenesToAudio(job.scenes, voiceSeconds);
+    console.log(`voice ${voiceSeconds.toFixed(1)} s, planned ${plannedSeconds.toFixed(1)} s, video ${scenes.reduce((sum, s) => sum + s.seconds, 0).toFixed(1)} s`);
+
     const scenePaths: (string | null)[] = [];
     const sceneKinds: ("image" | "video" | null)[] = [];
     const captionFiles: (string | null)[] = [];
-    for (let i = 0; i < job.scenes.length; i++) {
-      const scene = job.scenes[i];
+    for (let i = 0; i < scenes.length; i++) {
+      const scene = scenes[i];
       if (scene.mediaAssetId && scene.mediaKind) {
         // The owner's own clip/image for this scene.
         const p = join(dir, `scene${i}.media`);
@@ -277,7 +286,7 @@ async function renderJob(job: RenderJob): Promise<void> {
       watermark: job.watermark
         ? { url: "", position: job.watermark.position, opacity: job.watermark.opacity, scale: job.watermark.scale, margin: job.watermark.margin }
         : null,
-      scenes: job.scenes.map((s, index) => ({
+      scenes: scenes.map((s, index) => ({
         index,
         caption: s.caption,
         seconds: s.seconds,

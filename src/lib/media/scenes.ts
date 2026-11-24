@@ -91,6 +91,21 @@ export function planScenes(script: string): Scene[] {
   return scenes.map((s, index) => ({ ...s, index }));
 }
 
+// A short breath after the last word before the video ends.
+export const VOICE_TAIL_SECONDS = 0.8;
+
+// Stretches or squeezes the planned scene lengths so that together they last
+// as long as the recorded voice. The plan is only an estimate from word
+// counts: a voice that reads faster or slower would otherwise leave the
+// captions drifting away from the words, and the video running on in silence
+// (or cutting the narration short). Each scene keeps its share of the time.
+export function fitScenesToAudio<T extends { seconds: number }>(scenes: T[], audioSeconds: number, tail: number = VOICE_TAIL_SECONDS): T[] {
+  const planned = scenes.reduce((sum, s) => sum + Math.max(1, s.seconds), 0);
+  if (scenes.length === 0 || !(audioSeconds > 0) || !(planned > 0)) return scenes;
+  const factor = (audioSeconds + tail) / planned;
+  return scenes.map((s) => ({ ...s, seconds: Math.max(1, Math.round(Math.max(1, s.seconds) * factor * 100) / 100) }));
+}
+
 export function totalSeconds(scenes: Scene[]): number {
   return Math.round(scenes.reduce((sum, s) => sum + s.seconds, 0) * 10) / 10;
 }

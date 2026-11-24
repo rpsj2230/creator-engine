@@ -4,6 +4,7 @@ import { startSelfTest, type SelfTest } from "@/lib/self-test";
 import { adminConfigured, createAdminClient } from "@/lib/supabase/admin";
 import { runSystemCheck } from "@/lib/system-check";
 import { tally, verdict } from "@/lib/system-check-core";
+import { startRenderWorker } from "@/lib/worker-dispatch";
 
 export const maxDuration = 300;
 
@@ -11,7 +12,8 @@ export const maxDuration = 300;
 // with what was found and what to do. "?deep=1" also sends one tiny request to
 // an AI model; "?selftest=1" first starts the start-to-end test (one video
 // post and one carousel from the ready-made library, awaiting approval);
-// "?post=<id>" reports where one post stands instead.
+// "?post=<id>" reports where one post stands instead, and "?rebuild=<id>"
+// builds one post's video again.
 export async function GET(request: NextRequest) {
   if (!cronAuthorized(request)) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   if (!adminConfigured()) return NextResponse.json({ error: "SUPABASE_SECRET_KEY is not set" }, { status: 503 });
@@ -35,6 +37,24 @@ export async function GET(request: NextRequest) {
       .eq("brand_id", brand.id)
       .maybeSingle();
     return post ? NextResponse.json({ post }) : NextResponse.json({ error: "Post not found" }, { status: 404 });
+  }
+
+  // "?rebuild=<id>": build one post's video again from its voiceover, exactly
+  // as the "rebuild" button on the post does.
+  const rebuildId = params.get("rebuild");
+  if (rebuildId && /^[0-9a-f-]{36}$/i.test(rebuildId)) {
+    const { data: queued } = await admin
+      .from("content_items")
+      .update({ render_status: "voiced", render_error: null })
+      .eq("id", rebuildId)
+      .eq("brand_id", brand.id)
+      .neq("status", "published")
+      .not("voiceover_asset_id", "is", null)
+      .in("render_status", ["ready", "failed", "voiced"])
+      .select("id")
+      .maybeSingle();
+    if (!queued) return NextResponse.json({ error: "That post has no voiceover to build from, or is being worked on now." }, { status: 409 });
+    return NextResponse.json({ rebuilding: rebuildId, worker: await startRenderWorker() });
   }
 
   let selfTest: SelfTest | null = null;

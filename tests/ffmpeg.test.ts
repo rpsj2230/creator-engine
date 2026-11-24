@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { buildFfmpegArgs, ffColor, type RenderFiles } from "@/lib/media/ffmpeg";
 import type { RenderSpec } from "@/lib/media/render-spec";
+import { fitScenesToAudio, VOICE_TAIL_SECONDS } from "@/lib/media/scenes";
 
 const baseSpec = (over: Partial<RenderSpec> = {}): RenderSpec => ({
   width: 1080,
@@ -194,5 +195,40 @@ describe("buildFfmpegArgs", () => {
   it("rejects mismatched inputs and empty scene lists", () => {
     expect(() => buildFfmpegArgs(baseSpec(), files({ scenePaths: ["/only-one.jpg"] }))).toThrow(/match the scene count/);
     expect(() => buildFfmpegArgs(baseSpec({ scenes: [] }), files({ scenePaths: [], captionFiles: [] }))).toThrow(/no scenes/);
+  });
+});
+
+describe("fitting scenes to the recorded voice", () => {
+  const plan = [
+    { caption: "a", seconds: 2 },
+    { caption: "b", seconds: 6 },
+    { caption: "c", seconds: 4 },
+  ];
+  const total = (scenes: { seconds: number }[]) => scenes.reduce((sum, s) => sum + s.seconds, 0);
+
+  it("shortens the plan when the voice reads faster, ending just after the last word", () => {
+    const fitted = fitScenesToAudio(plan, 9);
+    expect(total(fitted)).toBeCloseTo(9 + VOICE_TAIL_SECONDS, 1);
+  });
+
+  it("lengthens the plan when the voice reads slower, so the narration is never cut short", () => {
+    const fitted = fitScenesToAudio(plan, 15);
+    expect(total(fitted)).toBeCloseTo(15 + VOICE_TAIL_SECONDS, 1);
+  });
+
+  it("keeps each scene's share of the time, so captions stay with their words", () => {
+    const fitted = fitScenesToAudio(plan, 18);
+    expect(fitted[1].seconds / fitted[0].seconds).toBeCloseTo(3, 1);
+    expect(fitted[2].seconds / fitted[0].seconds).toBeCloseTo(2, 1);
+    expect(fitted.map((s) => s.caption)).toEqual(["a", "b", "c"]);
+  });
+
+  it("never makes a scene shorter than a second", () => {
+    expect(fitScenesToAudio(plan, 2).every((s) => s.seconds >= 1)).toBe(true);
+  });
+
+  it("leaves the plan alone when the voice length is unknown", () => {
+    expect(fitScenesToAudio(plan, 0)).toBe(plan);
+    expect(fitScenesToAudio([], 30)).toEqual([]);
   });
 });
