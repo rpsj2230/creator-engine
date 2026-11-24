@@ -10,7 +10,8 @@ export const maxDuration = 300;
 // The system check as data, for whoever holds the worker password: every stage
 // with what was found and what to do. "?deep=1" also sends one tiny request to
 // an AI model; "?selftest=1" first starts the start-to-end test (one video
-// post and one carousel from the ready-made library, awaiting approval).
+// post and one carousel from the ready-made library, awaiting approval);
+// "?post=<id>" reports where one post stands instead.
 export async function GET(request: NextRequest) {
   if (!cronAuthorized(request)) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   if (!adminConfigured()) return NextResponse.json({ error: "SUPABASE_SECRET_KEY is not set" }, { status: 503 });
@@ -22,6 +23,19 @@ export async function GET(request: NextRequest) {
   const { data: brands } = await query;
   const brand = brands?.[0];
   if (!brand) return NextResponse.json({ error: "No brand" }, { status: 404 });
+
+  // "?post=<id>": where one post stands on the production line, with the ids
+  // of what was made for it, so a finished test can be inspected.
+  const postId = params.get("post");
+  if (postId && /^[0-9a-f-]{36}$/i.test(postId)) {
+    const { data: post } = await admin
+      .from("content_items")
+      .select("id, title, format, language, status, render_status, render_error, voice_seconds, voiceover_asset_id, video_asset_id, slides_status, slides_error, slide_asset_ids")
+      .eq("id", postId)
+      .eq("brand_id", brand.id)
+      .maybeSingle();
+    return post ? NextResponse.json({ post }) : NextResponse.json({ error: "Post not found" }, { status: 404 });
+  }
 
   let selfTest: SelfTest | null = null;
   if (params.get("selftest") === "1") selfTest = await startSelfTest(admin, brand);
