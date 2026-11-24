@@ -89,7 +89,9 @@ export async function GET(request: NextRequest) {
   // it first went out (the publisher also does this on each run).
   if (params.get("datepublished") === "1") {
     const { datePublishedPosts } = await import("@/lib/social/publish");
-    return NextResponse.json({ dated: await datePublishedPosts(admin) });
+    const problems: string[] = [];
+    const dated = await datePublishedPosts(admin, problems);
+    return NextResponse.json({ dated, problems });
   }
 
   // ?routefirst=<model name>: puts that model first in every agent's order

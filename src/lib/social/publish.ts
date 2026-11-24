@@ -261,16 +261,19 @@ async function brandZone(admin: Admin, brandId: string): Promise<string> {
 // A post without a date takes the day it first went out on any channel, so
 // it shows on the calendar and in the month's list on that day, even when
 // its other channels were cancelled.
-async function dateIfUndated(admin: Admin, contentId: string, brandId: string, at: Date): Promise<boolean> {
-  const { data, error } = await admin.from("content_items").update({ proposed_date: dateInZone(at, await brandZone(admin, brandId)) }).eq("id", contentId).is("proposed_date", null).select("id");
+async function dateIfUndated(admin: Admin, contentId: string, brandId: string, at: Date, problems?: string[]): Promise<boolean> {
+  const day = dateInZone(at, await brandZone(admin, brandId));
+  const { data, error } = await admin.from("content_items").update({ proposed_date: day }).eq("id", contentId).is("proposed_date", null).select("id");
+  if (error) problems?.push(`${contentId}: ${error.message} (${day})`);
   return !error && (data ?? []).length > 0;
 }
 
 // Posts that went out before they were dated this way have no date and sit
 // under "Without a date". Each is given the day it first went out. Cheap and
 // idempotent; runs with the publisher and from the System check.
-export async function datePublishedPosts(admin: Admin = createAdminClient()): Promise<number> {
+export async function datePublishedPosts(admin: Admin = createAdminClient(), problems: string[] = []): Promise<number> {
   const full = await admin.from("publish_jobs").select("content_id, brand_id, published_at, updated_at, content_items!inner(proposed_date)").eq("status", "published").is("content_items.proposed_date", null).limit(100);
+  if (full.error) problems.push(`channel records: ${full.error.message}`);
   const rows = (full.error ? [] : (full.data ?? [])) as { content_id: string; brand_id: string; published_at?: string | null; updated_at?: string | null }[];
   const first = new Map<string, { brand: string; at: string }>();
   for (const row of rows) {
@@ -280,10 +283,11 @@ export async function datePublishedPosts(admin: Admin = createAdminClient()): Pr
     if (!seen || at < seen.at) first.set(row.content_id, { brand: row.brand_id, at });
   }
   // Posts marked published by hand have no channel record; they take the day they were marked.
-  const { data: byHand } = await admin.from("content_items").select("id, brand_id, updated_at").eq("status", "published").is("proposed_date", null).limit(50);
+  const { data: byHand, error: byHandError } = await admin.from("content_items").select("id, brand_id, updated_at").eq("status", "published").is("proposed_date", null).limit(50);
+  if (byHandError) problems.push(`published posts: ${byHandError.message}`);
   for (const post of (byHand ?? []) as { id: string; brand_id: string; updated_at: string }[]) if (!first.has(post.id)) first.set(post.id, { brand: post.brand_id, at: post.updated_at });
   let dated = 0;
-  for (const [contentId, { brand, at }] of first) if (await dateIfUndated(admin, contentId, brand, new Date(at))) dated++;
+  for (const [contentId, { brand, at }] of first) if (await dateIfUndated(admin, contentId, brand, new Date(at), problems)) dated++;
   return dated;
 }
 
