@@ -110,7 +110,7 @@ describe("the System check's line about pictures", () => {
   it("is content when the latest video has a picture on every scene", () => {
     const check = picturesCheck({ waiting: [], recent: [withPictures, without] });
     expect(check.state).toBe("ok");
-    expect(check.detail).toContain("every one of its 3 scenes (2 AI pictures, 1 of your own)");
+    expect(check.detail).toContain("every one of its 3 scenes (2 AI pictures, 0 free stock photos, 1 of your own)");
   });
 
   it("has nothing to say before any video was built with this record", () => {

@@ -174,6 +174,29 @@ export async function testModelAction(formData: FormData) {
   done(path, `Test passed in ${result.latencyMs} ms. Reply: "${result.reply}"`);
 }
 
+// Asks every switched-on model a one-word question and reports which
+// answered. It proves the fall-over has somewhere to go, and it teaches the
+// router: models that just answered are tried first from now on.
+export async function testAllModels() {
+  const brand = await getActiveBrand();
+  if (brand.role !== "owner") fail("/ai", "Only the brand owner can test the models.");
+  if (!adminConfigured()) fail("/ai", NEEDS_SECRET);
+  const user = await getUser();
+  const supabase = await createClient();
+  const { data: settings } = await supabase.from("brands").select("ai_monthly_budget_usd").eq("id", brand.id).maybeSingle();
+  const hasBudget = Number((settings as { ai_monthly_budget_usd?: number | null } | null)?.ai_monthly_budget_usd ?? 0) > 0;
+  const { probeModels } = await import("@/lib/ai/probe");
+  const { probeSummary } = await import("@/lib/ai/probe-core");
+  let outcome;
+  try {
+    outcome = await probeModels(user.id, { includePaid: hasBudget });
+  } catch (error) {
+    fail("/ai", error instanceof Error ? error.message : "The models could not be tested.");
+  }
+  revalidatePath("/", "layout");
+  done("/ai", probeSummary(outcome.results, outcome.skippedPaid));
+}
+
 // ------------------------------------------------------------------ brand AI settings
 export async function saveAiSettings(formData: FormData) {
   const brand = await getActiveBrand();

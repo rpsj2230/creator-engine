@@ -126,13 +126,27 @@ card, skip this: the free voice already works.*
       → Actions → Secrets** → add `CF_ACCOUNT_ID` and `CF_API_TOKEN`.
 
 The free allowance is 10,000 units a day, enough for roughly a dozen videos,
-and renews at midnight UTC (5:30 am in India). When it is used up, a video is
-not built with plain backgrounds: it waits, says so on the post and in a
-notification, and is built by itself after the renewal. If you want it at
-once, the post has a **Build it now without pictures** button. Your own photos
-and clips need no allowance, so attaching some to a post avoids the wait.
-**System check → Pictures in videos** shows any video that is waiting, or
-whether the latest video has a picture on every scene.
+and renews at midnight UTC (5:30 am in India).
+
+**When an AI picture cannot be had, a free stock photograph is used instead.**
+Each scene is searched for by its topic (money, family, travel, a laptop at a
+desk and so on) and gets a tall, modern photograph. This needs nothing from
+you: the default source is public-domain photographs (found through
+Openverse, from StockSnap), which may be used without credit or account. The
+post's page lists the photographers anyway.
+
+- [ ] *Optional, for a larger choice:* https://www.pexels.com/api → sign up →
+      **Your API key** → copy it → GitHub → repository → **Settings → Secrets
+      and variables → Actions → Secrets** → add `PEXELS_API_KEY`. Pexels is
+      then searched first. It is free (200 searches an hour).
+- [ ] To use AI pictures and your own media only, add the repository
+      *variable* `STOCK_PHOTOS` with the value `off`.
+
+Order for every scene: your own photo or clip → an AI picture → a stock
+photograph. Only if all three fail does a video wait for the AI allowance to
+renew (it says so on the post, and builds by itself afterwards); the post then
+also has a **Build it now without pictures** button. **System check →
+Pictures in videos** shows what the latest video used.
 
 ### B3 — Auto-publishing to YouTube
 
@@ -337,6 +351,33 @@ system every time it opens and groups the result into six stages.
 Each line is marked *Working*, *Needs attention*, *Not working* or *Optional,
 not set up*, and anything that needs attention says what to do.
 
+### Channel covers
+
+- [ ] **Brand Brain → Channel covers**: choose one of three designs, adjust
+      the line and topics, **Save**, then press **Download** on each image and
+      upload it where the page says: a YouTube banner, a Facebook cover, an X
+      header, a LinkedIn banner, a profile picture, Instagram highlight covers
+      and the 120 by 120 logo Google's Branding page asks for.
+
+They are drawn from your Brand Kit (logo, colours, tagline, handle), so they
+match one another, and the words sit inside the part of each image that every
+device shows. Change the Brand Kit and they follow.
+
+### When an AI model fails
+
+Every task has an ordered list of models. If one fails, is too slow or is
+over its free limit, the next is tried, across all providers. Every answer
+and failure is remembered: models that answered recently go first. The models
+are also asked a one-word question twice a day, so this is known before real
+work arrives.
+
+- [ ] **AI Gateway → Test every model now** shows which models answer right
+      now and how fast, and moves the working ones to the front.
+- [ ] **AI Gateway → Agent team → Model routing** lists, per agent, your own
+      order and then every other switched-on model, which is tried
+      automatically. A model you switch on later joins by itself. Paid models
+      (Claude) are marked and are skipped while the monthly AI budget is $0.
+
 ### Editing your own footage
 
 - [ ] **Brand Brain → Media library** → upload a video you recorded → open
@@ -410,7 +451,8 @@ Your part: approve ideas and posts.
   Hindi → *Hindi and Hinglish, female (Inaya)*.
 - Copying your own voice: it needs your Hugging Face token (B7).
 - A video picked up again after the picture allowance renews: the waiting
-  part was seen on the live system; the rebuild happens after midnight UTC.
+  part was seen on the live system. With stock photographs as a stand-in, a
+  video now rarely has to wait at all.
 - A complete AI-written post saved to the evergreen bank: the writing and
   review steps now run on the live system, but with one slow model answering
   a full cycle has not yet finished inside the hosting time limit. Step 1

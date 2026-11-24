@@ -77,6 +77,15 @@ export async function GET(request: NextRequest) {
     return NextResponse.json({ refootage: refootageId, brief: await footageBrief(admin, refootageId) });
   }
 
+  // "?probe=1": ask every switched-on model one word and report which
+  // answered, exactly as "Test every model now" on the AI Gateway page does.
+  if (params.get("probe") === "1") {
+    const { probeModels } = await import("@/lib/ai/probe");
+    const { probeSummary } = await import("@/lib/ai/probe-core");
+    const outcome = await probeModels(brand.created_by as string);
+    return NextResponse.json({ summary: probeSummary(outcome.results, outcome.skippedPaid), results: outcome.results.map(({ model, provider, ok, ms, error }) => ({ model, provider, ok, seconds: Math.round(ms / 100) / 10, error: error?.slice(0, 120) })) });
+  }
+
   // "?revoice=<id>": record one post's voice again with the worker's built-in
   // voice (the video is rebuilt from it straight after).
   const revoiceId = params.get("revoice");

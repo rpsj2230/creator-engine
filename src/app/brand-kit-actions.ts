@@ -190,3 +190,21 @@ export async function saveLogoVariant(input: { kind: keyof typeof VARIANT_FIELD;
   revalidatePath("/brain/kit");
   return { ok: true };
 }
+
+
+// Saves the design and the words of the channel covers. The covers are drawn
+// again from these and the Brand Kit each time they are shown or downloaded.
+export async function saveCovers(formData: FormData) {
+  const back = (kind: "notice" | "error", message: string): never => redirect(`/brain/covers?${kind}=${encodeURIComponent(message)}`);
+  const brand = await getActiveBrand();
+  if (brand.role !== "owner") back("error", "Only the brand owner can change the covers.");
+  const { adminConfigured, createAdminClient } = await import("@/lib/supabase/admin");
+  if (!adminConfigured()) back("error", "The server is missing SUPABASE_SECRET_KEY, so this cannot be saved yet.");
+  const { parseCoverSettings } = await import("@/lib/brand-kit/covers");
+  const { saveCoverSettings } = await import("@/lib/brand-kit/cover-data");
+  const user = await getUser();
+  const settings = parseCoverSettings({ style: formData.get("style"), line: formData.get("line"), topics: [formData.get("topic_1"), formData.get("topic_2"), formData.get("topic_3")], note: formData.get("note") });
+  await saveCoverSettings(createAdminClient(), brand.id, settings, user.id);
+  revalidatePath("/brain/covers");
+  back("notice", "Saved. The covers below are drawn again with it.");
+}

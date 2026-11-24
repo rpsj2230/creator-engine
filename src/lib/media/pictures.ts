@@ -51,9 +51,15 @@ export const picturesRenewed = (since: string | Date, now: Date): boolean => new
 // Whether a post with this note can be handed to the worker now.
 export const videoClaimable = (note: unknown, updatedAt: string | Date, now: Date): boolean => !isPicturesNote(note) || picturesRenewed(updatedAt, now);
 
-// What each scene of a finished video shows.
-export type ScenePicture = "own" | "ai" | "none";
-export const isScenePicture = (value: unknown): value is ScenePicture => value === "own" || value === "ai" || value === "none";
+// What each scene of a finished video shows: the owner's own photo or clip,
+// an AI picture, a free stock photograph, or nothing (the plain background).
+export type ScenePicture = "own" | "ai" | "stock" | "none";
+export const isScenePicture = (value: unknown): value is ScenePicture => value === "own" || value === "ai" || value === "stock" || value === "none";
+
+// The credits of the stock photographs in a video, each once.
+export function stockCredits(scenes: { credit?: unknown }[]): string[] {
+  return [...new Set(scenes.map((scene) => (typeof scene.credit === "string" ? scene.credit.replace(/\s+/g, " ").trim().slice(0, 160) : "")).filter(Boolean))];
+}
 
 // A line for the owner when a finished video has scenes without a picture.
 export function missingPicturesLine(pictures: unknown[]): string {
@@ -76,19 +82,20 @@ export function picturesCheck(opts: { waiting: { id: string; title: string }[]; 
       id: "pictures",
       label,
       state: "attention",
-      detail: `${opts.waiting.length} video${opts.waiting.length === 1 ? " is" : "s are"} waiting for pictures (first: “${first.title}”). Today's free allowance for AI pictures is used up; ${opts.waiting.length === 1 ? "it is" : "they are"} built by ${opts.waiting.length === 1 ? "itself" : "themselves"} once it renews (midnight UTC, 5:30 am in India). Nothing is needed from you.`,
+      detail: `${opts.waiting.length} video${opts.waiting.length === 1 ? " is" : "s are"} waiting for pictures (first: “${first.title}”). Today's free allowance for AI pictures is used up and no free stock photograph could be found either; ${opts.waiting.length === 1 ? "it is" : "they are"} built by ${opts.waiting.length === 1 ? "itself" : "themselves"} once the allowance renews (midnight UTC, 5:30 am in India). Nothing is needed from you.`,
       fix: "Only if you want one sooner: open the post and press “Build it now without pictures”. Attaching your own photos or clips to a post also avoids the wait, since they need no allowance.",
       href: `/content/${first.id}`,
     };
   }
   const latest = opts.recent.find((video) => video.pictures.some(isScenePicture));
   if (!latest) {
-    return { id: "pictures", label, state: "off", detail: "No video has been built since this line was added, so there is nothing to report yet. Scenes use your own photos and clips first, then an AI picture from the free daily allowance." };
+    return { id: "pictures", label, state: "off", detail: "No video has been built since this line was added, so there is nothing to report yet. Scenes use your own photos and clips first, then an AI picture from the free daily allowance, then a free stock photograph." };
   }
   const known = latest.pictures.filter(isScenePicture);
   const none = known.filter((p) => p === "none").length;
   const ai = known.filter((p) => p === "ai").length;
   const own = known.filter((p) => p === "own").length;
+  const stock = known.filter((p) => p === "stock").length;
   if (none > 0) {
     return {
       id: "pictures",
@@ -99,5 +106,5 @@ export function picturesCheck(opts: { waiting: { id: string; title: string }[]; 
       href: `/content/${latest.id}`,
     };
   }
-  return { id: "pictures", label, state: "ok", detail: `The latest video, “${latest.title}”, has a picture on every one of its ${known.length} scenes (${ai} AI picture${ai === 1 ? "" : "s"}, ${own} of your own).`, href: `/content/${latest.id}` };
+  return { id: "pictures", label, state: "ok", detail: `The latest video, “${latest.title}”, has a picture on every one of its ${known.length} scenes (${ai} AI picture${ai === 1 ? "" : "s"}, ${stock} free stock photo${stock === 1 ? "" : "s"}, ${own} of your own).`, href: `/content/${latest.id}` };
 }

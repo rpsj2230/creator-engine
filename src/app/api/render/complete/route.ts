@@ -22,6 +22,8 @@ type CompleteBody = {
   // What each scene of the finished video shows: the owner's own media, an AI
   // picture, or nothing (the brand's plain background).
   scenePictures?: unknown[];
+  // Who made each stock photograph ("" for scenes without one).
+  sceneCredits?: unknown[];
   picturesProblem?: string;
 };
 
@@ -98,7 +100,15 @@ export async function POST(request: NextRequest) {
   const plan = Array.isArray(item.scene_plan) ? (item.scene_plan as Record<string, unknown>[]) : [];
   const pictures = Array.isArray(body.scenePictures) ? body.scenePictures : [];
   const values: Record<string, unknown> = { video_asset_id: assetId, render_status: "ready", render_error: null };
-  if (plan.length > 0 && pictures.length === plan.length && pictures.every(isScenePicture)) values.scene_plan = plan.map((scene, index) => ({ ...scene, picture: pictures[index] }));
+  const credits = Array.isArray(body.sceneCredits) ? body.sceneCredits : [];
+  if (plan.length > 0 && pictures.length === plan.length && pictures.every(isScenePicture)) {
+    values.scene_plan = plan.map((scene, index) => {
+      const credit = typeof credits[index] === "string" ? (credits[index] as string).replace(/\s+/g, " ").trim().slice(0, 160) : "";
+      const rest = { ...scene };
+      delete (rest as { credit?: unknown }).credit;
+      return { ...rest, picture: pictures[index], ...(pictures[index] === "stock" && credit ? { credit } : {}) };
+    });
+  }
   await admin.from("content_items").update(values).eq("id", body.contentId);
   const missing = missingPicturesLine(pictures);
   await admin.from("notifications").insert({

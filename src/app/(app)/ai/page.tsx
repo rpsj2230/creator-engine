@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import Link from "next/link";
-import { addProvider, saveAiSettings } from "@/app/ai-actions";
+import { addProvider, saveAiSettings, testAllModels } from "@/app/ai-actions";
 import { AiNav } from "@/components/ai-nav";
 import { Flash, type FlashParams } from "@/components/flash";
 import { getActiveBrand } from "@/lib/brand";
@@ -9,6 +9,8 @@ import { adminConfigured } from "@/lib/supabase/admin";
 import { createClient } from "@/lib/supabase/server";
 
 export const metadata: Metadata = { title: "AI Gateway" };
+// "Test every model now" asks each model in turn, which can take a minute.
+export const maxDuration = 120;
 
 type ProviderRow = {
   id: string;
@@ -117,6 +119,26 @@ export default async function AiPage({ searchParams }: { searchParams: FlashPara
           </ul>
         )}
       </section>
+
+      {brand.role === "owner" && (
+        <section className="card mb-6">
+          <h2 className="mb-2 font-semibold">When a model fails</h2>
+          <p className="hint">
+            Every task has an ordered list of models. If one fails, is too slow or has used up its free limit, the next is tried, then
+            the next, across all your providers. Each answer and each failure is remembered: models that answered recently go first, and
+            ones that keep failing are moved to the back and return by themselves when they work again. The models are also asked a
+            one-word question twice a day, so this knowledge is fresh when real work arrives. If no model at all answers, a post comes
+            from your evergreen bank or the ready-made library, so the schedule is never empty.
+          </p>
+          <form action={testAllModels} className="mt-3">
+            <button className="btn-secondary">Test every model now</button>
+            <p className="hint mt-2">
+              Asks every switched-on model one word and shows which answered and how fast. It takes up to a minute. Paid models are
+              included only when the monthly budget below is above $0.
+            </p>
+          </form>
+        </section>
+      )}
 
       <section className="card mb-6">
         <h2 className="mb-2 font-semibold">Add a provider</h2>

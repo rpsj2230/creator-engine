@@ -5,14 +5,16 @@ import { publicFacts } from "@/lib/public-site";
 // policy and its terms. Google's review of an app that connects to YouTube
 // needs all three to be public.
 export default async function PublicLayout({ children }: { children: React.ReactNode }) {
-  const { appName, operator } = await publicFacts();
+  const { appName, operator, tile } = await publicFacts();
   return (
     <div className="mx-auto flex min-h-screen max-w-3xl flex-col px-4 py-6">
       <header className="mb-8 flex flex-wrap items-center justify-between gap-3">
         <Link href="/" className="flex items-center gap-3">
-          {/* The brand's own logo; a plain image, since it comes from the app's own address. */}
-          {/* eslint-disable-next-line @next/next/no-img-element */}
-          <img src="/api/public/logo" alt="" width={40} height={40} className="h-10 w-10 rounded-lg object-contain" />
+          {/* The brand's own logo on its own dark colour, so a light logo shows on a light page. */}
+          <span className="flex h-11 w-11 items-center justify-center rounded-full" style={{ backgroundColor: tile }}>
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img src="/api/public/logo" alt="" width={44} height={44} className="h-11 w-11 object-contain" />
+          </span>
           <span className="text-lg font-semibold">{appName}</span>
         </Link>
         <Link href="/login" className="btn-secondary">

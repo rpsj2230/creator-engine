@@ -185,6 +185,8 @@ const CONTENTS: [string, string][] = [
   ["footage", "Editing your own footage"],
   ["voices", "Voices"],
   ["pictures", "Pictures in videos"],
+  ["covers", "Channel covers"],
+  ["models", "When an AI model fails"],
   ["checking", "Checking the system"],
   ["stuck", "If something looks stuck"],
   ["where", "Where each part runs"],
@@ -230,7 +232,7 @@ export default function GuidePage() {
             [<B key="m">Posts</B>, "Every post on one calendar: planned, being written, waiting for you, approved, published. You review and approve here.", "Daily"],
             [<B key="m">Campaigns</B>, "What the posts are about. The AI suggests themes for the coming weeks; accepting one puts its posts on dates in Posts and starts writing them.", "Monthly, or whenever the calendar looks thin"],
             [<B key="m">Channels</B>, "The accounts posts go out to: YouTube, Facebook, Instagram. Connect once.", "Once"],
-            [<B key="m">Brand Brain</B>, "What the system knows about your brand: Constitution, pillars, Brand Kit, playbook, media library, evergreen bank, research.", "Rarely"],
+            [<B key="m">Brand Brain</B>, "What the system knows about your brand: Constitution, pillars, Brand Kit, channel covers, playbook, media library, evergreen bank, research.", "Rarely"],
             [<B key="m">AI Gateway</B>, "The AI providers and models that research, write and review, and which is tried first.", "When adding a provider"],
             [<B key="m">Settings</B>, "Posting days and times, the voice, the app's address.", "Rarely"],
             [<B key="m">System check</B>, "Whether every part is working, a start-to-end test, and a check of the voice engines.", "When in doubt"],
@@ -343,18 +345,51 @@ export default function GuidePage() {
 
       <Section id="pictures" title="Pictures in videos">
         <p className="text-sm">
-          A scene uses your own photo or clip when one fits the post. Otherwise it gets an AI picture from Cloudflare&apos;s free daily
-          allowance, which is enough for roughly a dozen videos a day and renews at midnight UTC (5:30 am in India).
+          Every scene gets a picture, from the first of these that can supply one: <B>your own photo or clip</B> when one fits the post;
+          an <B>AI picture</B> from Cloudflare&apos;s free daily allowance (enough for roughly a dozen videos a day; it renews at midnight
+          UTC, 5:30 am in India); a <B>free stock photograph</B>, searched for by the scene&apos;s topic, when an AI picture cannot be had.
         </p>
         <p className="text-sm">
-          When the allowance is used up, a video is not built with plain backgrounds. It <B>waits</B>, says so on the post and in a
-          notification, and is built by itself after the renewal. If you want it at once, the post has a{" "}
-          <B>Build it now without pictures</B> button. Your own photos and clips need no allowance, so adding some to the Media library is
-          the surest way to have pictures every time.
+          The stock photographs need no account: they are public-domain photographs that may be used without credit, and the post&apos;s
+          page lists the photographers anyway. Only if all three fail does a video <B>wait</B> for the AI allowance to renew; it says so on
+          the post, builds by itself afterwards, and the post has a <B>Build it now without pictures</B> button.
         </p>
         <p className="hint">
           Every finished video records what each scene shows. If a scene has no picture, the post says so, and System check → “Pictures in
           videos” reports it.
+        </p>
+      </Section>
+
+      <Section id="covers" title="Channel covers">
+        <p className="text-sm">
+          <Link href="/brain/covers" className="font-medium text-accent">
+            Brand Brain → Channel covers
+          </Link>{" "}
+          draws the cover images for every channel from your Brand Kit: a YouTube banner, a Facebook cover, an X header, a LinkedIn banner,
+          a profile picture, Instagram highlight covers, and the small logo Google&apos;s Branding page asks for. Choose one of three designs,
+          adjust the line and the topics, then download each image and upload it where the page says.
+        </p>
+        <p className="hint">
+          Each service crops its cover differently on phones, computers and televisions. The words and logo sit inside the part every
+          device shows, so nothing is cut off.
+        </p>
+      </Section>
+
+      <Section id="models" title="When an AI model fails">
+        <p className="text-sm">
+          Every task has an ordered list of models. If one fails, is too slow or is over its free limit, the next is tried, and so on,
+          across all your providers. Each answer and each failure is remembered: models that answered recently go first, ones that keep
+          failing go to the back and return by themselves when they work again. The models are also asked a one-word question twice a
+          day, so this is known before real work arrives. If no model at all answers, the post comes from your evergreen bank or the
+          ready-made library, so the schedule is never empty.
+        </p>
+        <p className="text-sm">
+          <Link href="/ai" className="font-medium text-accent">
+            AI Gateway
+          </Link>{" "}
+          → <B>Test every model now</B> shows which answer right now. Agent team → an agent&apos;s <B>Model routing</B> lists your own order
+          and then every other switched-on model, which is tried automatically: a model you switch on later joins by itself. Paid models
+          are marked, and are skipped while the monthly AI budget is $0.
         </p>
       </Section>
 

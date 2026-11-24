@@ -19,6 +19,7 @@ import { kokoroArgs, kokoroLangCode, kokoroVoiceFor, parseSceneSeconds } from ".
 import { isVoiceSpec, OWN_VOICE_SPEC, STANDARD_VOICE, voiceEngine, voiceLanguage } from "../src/lib/media/builtin-voices";
 import { generateImage, imagePrompt } from "../src/lib/media/image-gen";
 import { isPictureLimit, type ScenePicture } from "../src/lib/media/pictures";
+import { downloadStock, pickStock, searchStock, stockAvailable, stockQueries, type StockOptions, type StockPhoto } from "../src/lib/media/stock";
 import { withImageStyle } from "../src/lib/brand-kit/identity";
 import type { FootageJob, RenderJob, SlidesJob, VoiceJob } from "../src/lib/media/render-job";
 import { canGhost, parseBbox, placeBlock, SLIDE_FRAME, SLIDE_SCALES, slideAlphaArgs, slideAss, slideMeasureArgs, slideRenderArgs } from "../src/lib/media/slides";
@@ -176,6 +177,36 @@ const CF_IMAGE_MODEL = process.env.CF_IMAGE_MODEL || undefined;
 function imageGenReady(): boolean {
   return Boolean(CF_ACCOUNT_ID && CF_API_TOKEN);
 }
+// Free stock photographs stand in when an AI picture cannot be had. The
+// keyless source is on unless switched off; Pexels joins when its key is set.
+const STOCK: StockOptions = { pexelsKey: process.env.PEXELS_API_KEY || undefined, openverse: process.env.STOCK_PHOTOS !== "off" };
+// Searches already made in this run, so a subject is looked up once.
+const stockFound = new Map<string, StockPhoto[]>();
+
+// A stock photograph for a scene: searched by what the scene shows, never one
+// already used in this video. Returns null when nothing suitable is found.
+async function makeStockImage(dir: string, index: number, caption: string, used: Set<string>): Promise<{ path: string; credit: string } | null> {
+  if (!stockAvailable(STOCK)) return null;
+  // The scene's own topic first, then a general one if that finds nothing new.
+  for (const query of stockQueries(caption, index)) {
+    if (!stockFound.has(query)) stockFound.set(query, await searchStock(query, STOCK));
+    const photo = pickStock(stockFound.get(query) ?? [], used, index);
+    if (!photo) continue;
+    try {
+      const { bytes, extension } = await downloadStock(photo);
+      const path = join(dir, `scene${index}.${extension}`);
+      writeFileSync(path, Buffer.from(bytes));
+      used.add(photo.id);
+      return { path, credit: photo.credit };
+    } catch (error) {
+      // That photograph could not be fetched: it is not offered again, and the next search is tried.
+      used.add(photo.id);
+      console.error(`stock photo scene ${index}: ${error instanceof Error ? error.message : "failed"}`);
+    }
+  }
+  return null;
+}
+
 async function makeSceneImage(dir: string, index: number, caption: string, imageStyle = ""): Promise<string> {
   const ask = (prompt: string) => generateImage({ accountId: CF_ACCOUNT_ID, token: CF_API_TOKEN, model: CF_IMAGE_MODEL, prompt: withImageStyle(prompt, imageStyle) });
   let bytes: Uint8Array;
@@ -306,6 +337,9 @@ async function renderJob(job: RenderJob): Promise<void> {
     const captionFiles: (string | null)[] = [];
     // What each scene shows, for the post: the owner's media, an AI picture, or nothing.
     const scenePictures: ScenePicture[] = [];
+    // Who made each stock photograph, for the post's page.
+    const sceneCredits: string[] = [];
+    const usedStock = new Set<string>();
     // A job from an older server says nothing about pictures: build anyway, as before.
     const pictureRule = job.pictures ?? "optional";
     // Set when the picture service says its free allowance for today is used up.
@@ -320,36 +354,57 @@ async function renderJob(job: RenderJob): Promise<void> {
         scenePaths.push(p);
         sceneKinds.push(scene.mediaKind);
         scenePictures.push("own");
-      } else if (imageGenReady() && pictureRule !== "skip" && !picturesUsedUp) {
-        // No media: generate a relevant image instead of a plain card.
-        try {
-          scenePaths.push(await makeSceneImage(dir, i, scene.caption, job.imageStyle ?? ""));
-          sceneKinds.push("image");
-          scenePictures.push("ai");
-        } catch (error) {
-          const message = error instanceof Error ? error.message : "failed";
-          console.error(`image gen scene ${i}: ${message}`);
-          if (isPictureLimit(message)) picturesUsedUp = message;
-          picturesProblem = message;
-          scenePaths.push(null);
-          sceneKinds.push(null);
-          scenePictures.push("none");
+        sceneCredits.push("");
+      } else if (pictureRule === "skip") {
+        scenePaths.push(null);
+        sceneKinds.push(null);
+        scenePictures.push("none");
+        sceneCredits.push("");
+        picturesProblem = "built without pictures, as you asked";
+      } else {
+        // No media of the owner's: an AI picture, and when that cannot be had
+        // (today's allowance is gone, or it is not set up) a free stock photograph.
+        let path: string | null = null;
+        let kind: ScenePicture = "none";
+        let credit = "";
+        if (imageGenReady() && !picturesUsedUp) {
+          try {
+            path = await makeSceneImage(dir, i, scene.caption, job.imageStyle ?? "");
+            kind = "ai";
+          } catch (error) {
+            const message = error instanceof Error ? error.message : "failed";
+            console.error(`image gen scene ${i}: ${message}`);
+            if (isPictureLimit(message)) picturesUsedUp = message;
+            picturesProblem = message;
+          }
+        } else if (!imageGenReady()) {
+          picturesProblem = "AI pictures are not set up on the worker (the CF_ACCOUNT_ID and CF_API_TOKEN secrets)";
         }
-        // With today's allowance gone the video would have plain backgrounds.
-        // Unless it has waited long enough already, it waits for the renewal.
-        if (picturesUsedUp && pictureRule === "wait") {
-          console.log(`render ${job.contentId}: the free picture allowance is used up; the video waits for it to renew`);
+        if (!path) {
+          try {
+            const stock = await makeStockImage(dir, i, scene.caption, usedStock);
+            if (stock) {
+              path = stock.path;
+              kind = "stock";
+              credit = stock.credit;
+            }
+          } catch (error) {
+            console.error(`stock photo scene ${i}: ${error instanceof Error ? error.message : "failed"}`);
+          }
+        }
+        // With today's allowance gone and no stock photograph either, the
+        // video would have plain backgrounds. Unless it has waited long
+        // enough already, it waits for the allowance to renew.
+        if (!path && picturesUsedUp && pictureRule === "wait" && !scenePictures.includes("stock")) {
+          console.log(`render ${job.contentId}: the free picture allowance is used up and no stock photograph was found; the video waits for the allowance to renew`);
           await complete({ contentId: job.contentId, ok: false, waitForPictures: true, waited: job.picturesWaited ?? 0, error: picturesUsedUp });
           videosWaitingForPictures++;
           return;
         }
-      } else {
-        scenePaths.push(null);
-        sceneKinds.push(null);
-        scenePictures.push("none");
-        if (pictureRule === "skip") picturesProblem = "built without pictures, as you asked";
-        else if (picturesUsedUp) picturesProblem = picturesUsedUp;
-        else if (!imageGenReady()) picturesProblem = "AI pictures are not set up on the worker (the CF_ACCOUNT_ID and CF_API_TOKEN secrets)";
+        scenePaths.push(path);
+        sceneKinds.push(path ? "image" : null);
+        scenePictures.push(kind);
+        sceneCredits.push(credit);
       }
       if (scene.caption.trim()) {
         const c = join(dir, `caption${i}.txt`);
@@ -454,9 +509,10 @@ async function renderJob(job: RenderJob): Promise<void> {
       storage_target_id: job.output.storage_target_id,
       size: statSync(outPath).size,
       scenePictures,
+      sceneCredits,
       picturesProblem: without > 0 ? picturesProblem.slice(0, 300) : "",
     });
-    console.log(`rendered ${job.contentId} (${statSync(outPath).size} bytes; ${scenePictures.filter((p) => p === "ai").length} AI pictures, ${scenePictures.filter((p) => p === "own").length} of your own, ${without} scenes without a picture)`);
+    console.log(`rendered ${job.contentId} (${statSync(outPath).size} bytes; ${scenePictures.filter((p) => p === "ai").length} AI pictures, ${scenePictures.filter((p) => p === "stock").length} stock photographs, ${scenePictures.filter((p) => p === "own").length} of your own, ${without} scenes without a picture)`);
   } catch (error) {
     const message = error instanceof Error ? error.message : "render failed";
     console.error(`render ${job.contentId} failed: ${message}`);

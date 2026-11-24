@@ -245,4 +245,9 @@ jobs:
           CF_ACCOUNT_ID: ${{ secrets.CF_ACCOUNT_ID }}
           CF_API_TOKEN: ${{ secrets.CF_API_TOKEN }}
           CF_IMAGE_MODEL: ${{ vars.CF_IMAGE_MODEL }}
+          # Free stock photographs stand in when an AI picture cannot be had.
+          # The keyless public-domain source is on unless the repository
+          # variable STOCK_PHOTOS is "off"; Pexels joins when its key is set.
+          PEXELS_API_KEY: ${{ secrets.PEXELS_API_KEY }}
+          STOCK_PHOTOS: ${{ vars.STOCK_PHOTOS }}
         run: npx tsx scripts/render-worker.ts

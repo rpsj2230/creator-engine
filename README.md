@@ -301,6 +301,39 @@ added. A quick agent falls back to strong models when no quick one is
 available. Paid models (Claude) are marked, and are skipped while the brand's
 monthly AI budget is zero.
 
+## Stock photographs as a stand-in for AI pictures
+
+A scene without the owner's media gets an AI picture; when that cannot be had
+(the daily allowance is used up, or it is not set up) the worker looks for a
+free stock photograph (`src/lib/media/stock.ts`). The search is by the
+scene's topic, with short phrases that were tried against the catalogue. The
+default source needs no key: public-domain photographs (CC0 and public-domain
+mark only) found through Openverse and limited to one source of modern stock
+photography, fetched through Openverse's own address. Pexels is searched
+first when `PEXELS_API_KEY` is set. A photograph is never used twice in one
+video, a download that is not a picture is refused, and the photographers are
+kept with the scene plan and listed on the post. `STOCK_PHOTOS=off` switches
+it off. Only when no source gives a picture does a video wait for the
+allowance.
+
+## Channel covers
+
+**Brand Brain → Channel covers** draws a YouTube banner, a Facebook cover, an
+X header, a LinkedIn banner, a profile picture, Instagram highlight covers and
+the logo for Google's sign-in screen from the Brand Kit. Sizes, safe areas,
+colours and words are pure (`src/lib/brand-kit/covers.ts`); the picture is
+made with `next/og` from boxes and text (`cover-render.tsx`), so no design
+tool or video software is involved. Three designs share one layout; the words
+always get enough contrast, and the logo always sits on a dark disc.
+
+## Proving the fall-over
+
+**AI Gateway → Test every model now** asks every switched-on model one word
+(`src/lib/ai/probe.ts`) and reports which answered. Each result is recorded
+like any call, so the router, which ranks models by recent health, puts the
+working ones first. The same test runs by itself twice a day from the worker
+route. Paid models are left out unless the brand has a budget.
+
 ## Captions
 
 Video captions are a few large, bold words at a time. Each word appears when

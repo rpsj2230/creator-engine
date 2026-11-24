@@ -13,7 +13,7 @@ import { FORMAT_LABEL, PLATFORMS, STATUS_LABEL, STATUS_TONE, WRITTEN_BY_LABEL } 
 import { RUBRIC, type RubricKey } from "@/lib/content/quality";
 import { createClient } from "@/lib/supabase/server";
 import { FOOTAGE_NOTE, WORKER_NOTES } from "@/lib/media/voice-note";
-import { isPictureInfo, isPicturesNote, missingPicturesLine } from "@/lib/media/pictures";
+import { isPictureInfo, isPicturesNote, missingPicturesLine, stockCredits } from "@/lib/media/pictures";
 
 export const metadata: Metadata = { title: "Content" };
 // AI production runs several model calls in one request.
@@ -71,6 +71,8 @@ export default async function ContentItemPage({ params, searchParams }: { params
   const { data: footageRows } = await supabase.from("content_assets").select("asset_id").eq("content_id", id).eq("role", "footage").limit(1);
   const fromFootage = (footageRows ?? []).length > 0;
   const footageWaiting = item.render_status === "voicing" && item.render_error === FOOTAGE_NOTE;
+  // Who made the stock photographs in the finished video.
+  const photoCredits = !fromFootage && Array.isArray(item.scene_plan) ? stockCredits(item.scene_plan as { credit?: unknown }[]) : [];
   // Scenes of the finished video that show no picture (only for videos built from a script).
   const missingPictures = !fromFootage && Array.isArray(item.scene_plan) ? missingPicturesLine((item.scene_plan as { picture?: unknown }[]).map((scene) => scene.picture)) : "";
   const narrated = fromFootage && Array.isArray(item.scene_plan) && (item.scene_plan as { clip?: unknown }[]).some((scene) => Number.isInteger(scene.clip));
@@ -395,6 +397,12 @@ export default async function ContentItemPage({ params, searchParams }: { params
                   ? "This is the earlier version of the video. The new one, with pictures, replaces it once it is built."
                   : "Final 9:16 video with captions, watermark and voiceover. Approve the post to use it."}
               </p>
+              {photoCredits.length > 0 && (
+                <p className="hint mt-2">
+                  Some scenes use free stock photographs: {photoCredits.slice(0, 8).join("; ")}
+                  {photoCredits.length > 8 ? "; and others" : ""}. They are free to use; crediting the photographers in your description is a courtesy, not a requirement.
+                </p>
+              )}
               {missingPictures && (
                 <p className="mt-2 rounded-lg border border-warn px-3 py-2 text-sm">
                   {missingPictures} This happens when the free daily allowance for AI pictures was used up, or the picture service did not
