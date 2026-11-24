@@ -20,8 +20,33 @@ export const picturesWaits = (note: unknown): number => {
   const days = /\(day (\d+)\)$/.exec(note);
   return days ? Math.max(1, Number(days[1])) : 1;
 };
+// When the AI allowance is used up and the free photo libraries were only
+// busy (they asked the app to slow down), the video is tried again within the
+// hour rather than the next day. After this many tries it waits for the
+// allowance like any other video.
+export const PICTURES_BUSY_NOTE = "Waiting for pictures: today's free allowance for AI pictures is used up and the free photo libraries asked the app to slow down for a while. The video is tried again within the hour.";
+export const MAX_BUSY_TRIES = 6;
+export const BUSY_RETRY_MS = 50 * 60_000;
+export const isPicturesBusyNote = (note: unknown): note is string => typeof note === "string" && note.startsWith(PICTURES_BUSY_NOTE);
+export const picturesBusyNote = (tries: number): string => (tries <= 1 ? PICTURES_BUSY_NOTE : `${PICTURES_BUSY_NOTE} (try ${Math.floor(tries)})`);
+export const busyTries = (note: unknown): number => {
+  if (!isPicturesBusyNote(note)) return 0;
+  const tries = /\(try (\d+)\)$/.exec(note);
+  return tries ? Math.max(1, Number(tries[1])) : 1;
+};
+// Any note that means "this video waits for pictures".
+export const isWaitingForPictures = (note: unknown): note is string => isPicturesNote(note) || isPicturesBusyNote(note);
+
+// The note for a video that could not get pictures: a short wait when the
+// libraries were only busy (up to MAX_BUSY_TRIES times), else the daily one.
+export function waitNote(opts: { previous: unknown; busy: boolean; waited: number }): string {
+  const tries = busyTries(opts.previous);
+  if (opts.busy && tries < MAX_BUSY_TRIES) return picturesBusyNote(tries + 1);
+  return picturesNote(Math.max(0, Math.floor(opts.waited)) + 1);
+}
+
 // Notes that are information for the owner, not an error.
-export const isPictureInfo = (note: unknown): boolean => isPicturesNote(note) || note === NO_PICTURES_NOTE;
+export const isPictureInfo = (note: unknown): boolean => isWaitingForPictures(note) || note === NO_PICTURES_NOTE;
 
 // How the worker treats pictures for one video:
 //   "wait"     – if the allowance is used up, do not build; wait for it to renew;
@@ -48,8 +73,13 @@ export function lastRenewal(now: Date): Date {
 // Whether a post that began waiting at `since` can be tried again now.
 export const picturesRenewed = (since: string | Date, now: Date): boolean => new Date(since).getTime() < lastRenewal(now).getTime();
 
-// Whether a post with this note can be handed to the worker now.
-export const videoClaimable = (note: unknown, updatedAt: string | Date, now: Date): boolean => !isPicturesNote(note) || picturesRenewed(updatedAt, now);
+// Whether a post with this note can be handed to the worker now: one that
+// waits for the libraries after BUSY_RETRY_MS, one that waits for the
+// allowance after it has renewed.
+export function videoClaimable(note: unknown, updatedAt: string | Date, now: Date): boolean {
+  if (isPicturesBusyNote(note)) return now.getTime() - new Date(updatedAt).getTime() >= BUSY_RETRY_MS || picturesRenewed(updatedAt, now);
+  return !isPicturesNote(note) || picturesRenewed(updatedAt, now);
+}
 
 // What each scene of a finished video shows: the owner's own photo or clip,
 // an AI picture, a free stock photograph, or nothing (the plain background).

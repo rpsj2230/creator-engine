@@ -312,15 +312,29 @@ monthly AI budget is zero.
 A scene without the owner's media gets an AI picture; when that cannot be had
 (the daily allowance is used up, or it is not set up) the worker looks for a
 free stock photograph (`src/lib/media/stock.ts`). The search is by the
-scene's topic, with short phrases that were tried against the catalogue. The
-default source needs no key: public-domain photographs (CC0 and public-domain
-mark only) found through Openverse and limited to one source of modern stock
-photography, fetched through Openverse's own address. Pexels is searched
-first when `PEXELS_API_KEY` is set. A photograph is never used twice in one
-video, a download that is not a picture is refused, and the photographers are
-kept with the scene plan and listed on the post. `STOCK_PHOTOS=off` switches
-it off. Only when no source gives a picture does a video wait for the
-allowance.
+scene's topic, with short phrases that were tried against the catalogues.
+Sources, in order: Pexels (`PEXELS_API_KEY`), Pixabay (`PIXABAY_API_KEY`),
+Openverse (no key; CC0 and public-domain mark only, limited to StockSnap,
+fetched through Openverse's own address) and Wikimedia Commons (no key; CC0
+and public domain only, limited to the `Images_from_Unsplash` and
+`Images_from_Pixabay` collections, at 2560 pixels so that the centre of a
+wide photograph stays sharp in the tall frame).
+
+The worker asks the app (`GET /api/render/stock?q=`, worker password): the
+Pexels and Pixabay keys stay on Vercel, and every library's answer is kept
+in Next's data cache for 24 hours (Pixabay requires it; it also spares the
+keyless libraries, which limit anonymous use from shared machines such as
+GitHub's). When the app cannot be reached, the worker asks the keyless
+libraries itself. Every search logs what each library answered
+(`stockReportLine`). A photograph is never used twice in one video, only the
+libraries' own picture addresses are downloaded (`isStockUrl`), a download
+that is not a picture is refused, and the photographers are kept with the
+scene plan and listed on the post. `STOCK_PHOTOS=off` switches it off.
+
+Only when no source gives a picture does a video wait. If a library only
+asked to slow down (HTTP 429/503, or a Commons "error" answer), the video is
+tried again after 50 minutes, up to six times (`PICTURES_BUSY_NOTE`,
+`waitNote`); otherwise it waits for the AI allowance to renew.
 
 ## Channel covers
 

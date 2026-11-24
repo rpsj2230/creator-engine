@@ -14,7 +14,7 @@ import { RUBRIC, type RubricKey } from "@/lib/content/quality";
 import { createClient } from "@/lib/supabase/server";
 import { isSocialPlatform, PLATFORM_LABEL, postLink, publishedAt, publishSummary, type PublishJobView } from "@/lib/social/core";
 import { FOOTAGE_NOTE, WORKER_NOTES } from "@/lib/media/voice-note";
-import { isPictureInfo, isPicturesNote, missingPicturesLine, stockCredits } from "@/lib/media/pictures";
+import { isPictureInfo, isWaitingForPictures, missingPicturesLine, stockCredits } from "@/lib/media/pictures";
 
 export const metadata: Metadata = { title: "Content" };
 // AI production runs several model calls in one request.
@@ -378,14 +378,14 @@ export default async function ContentItemPage({ params, searchParams }: { params
             {item.render_status && item.render_status !== "none" && (
               <span className="badge">
                 {item.render_status === "voicing" && "Making voiceover…"}
-                {item.render_status === "voiced" && (isPicturesNote(item.render_error) ? "Waiting for pictures" : "Voiceover ready")}
+                {item.render_status === "voiced" && (isWaitingForPictures(item.render_error) ? "Waiting for pictures" : "Voiceover ready")}
                 {item.render_status === "rendering" && "Rendering video…"}
                 {item.render_status === "ready" && "Video ready"}
                 {item.render_status === "failed" && "Last attempt failed"}
               </span>
             )}
           </div>
-          {isOwner && item.status !== "published" && isPicturesNote(item.render_error) && (
+          {isOwner && item.status !== "published" && isWaitingForPictures(item.render_error) && (
             <form action={buildWithoutPictures} className="mb-3 rounded-lg border border-warn px-3 py-2">
               <input type="hidden" name="id" value={id} />
               <p className="text-sm">{item.render_error}</p>
@@ -397,14 +397,14 @@ export default async function ContentItemPage({ params, searchParams }: { params
             </form>
           )}
           {item.render_error &&
-            !isPicturesNote(item.render_error) &&
+            !isWaitingForPictures(item.render_error) &&
             (WORKER_NOTES.includes(item.render_error) || isPictureInfo(item.render_error) ? (
               <p className="hint mb-3">{item.render_error}</p>
             ) : (
               <p className="mb-3 rounded-lg border border-danger px-3 py-2 text-sm text-danger">{item.render_error}</p>
             ))}
 
-          {(item.render_status === "ready" || isPicturesNote(item.render_error)) && item.video_asset_id && (
+          {(item.render_status === "ready" || isWaitingForPictures(item.render_error)) && item.video_asset_id && (
             <div className="mb-3">
               <video
                 controls
@@ -414,7 +414,7 @@ export default async function ContentItemPage({ params, searchParams }: { params
                 src={`/api/media/${item.video_asset_id}`}
               />
               <p className="hint mt-1">
-                {isPicturesNote(item.render_error)
+                {isWaitingForPictures(item.render_error)
                   ? "This is the earlier version of the video. The new one, with pictures, replaces it once it is built."
                   : "Final 9:16 video with captions, watermark and voiceover. Approve the post to use it."}
               </p>

@@ -1,6 +1,6 @@
 import "server-only";
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { isPicturesNote, videoClaimable } from "./pictures";
+import { isWaitingForPictures, videoClaimable } from "./pictures";
 
 // Posts whose voiceover is ready and whose video is still to be built. A post
 // that waits for the free picture allowance is left out until it has renewed.
@@ -33,5 +33,5 @@ export async function videosWaitingForPictures(admin: SupabaseClient, brandId?: 
   let query = admin.from("content_items").select("id, title, render_error, updated_at").eq("render_status", "voiced").not("render_error", "is", null).order("updated_at", { ascending: true }).limit(60);
   if (brandId) query = query.eq("brand_id", brandId);
   const { data } = await query;
-  return ((data ?? []) as { id: string; title: string; render_error: string | null; updated_at: string }[]).filter((row) => isPicturesNote(row.render_error)).map(({ id, title, updated_at }) => ({ id, title, updated_at }));
+  return ((data ?? []) as { id: string; title: string; render_error: string | null; updated_at: string }[]).filter((row) => isWaitingForPictures(row.render_error)).map(({ id, title, updated_at }) => ({ id, title, updated_at }));
 }

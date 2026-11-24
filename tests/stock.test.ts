@@ -1,9 +1,58 @@
 import { describe, expect, it } from "vitest";
-import { downloadStock, openverseSearchUrl, parseOpenverse, parsePexels, pexelsSearchUrl, pickStock, searchStock, stockAvailable, stockQueries, type StockPhoto } from "@/lib/media/stock";
+import { downloadStock, isStockUrl, openverseSearchUrl, parseOpenverse, parsePexels, parsePixabay, parseWikimedia, pexelsSearchUrl, pickStock, pixabaySearchUrl, searchStock, searchStockDetailed, stockAvailable, stockQueries, stockReportLine, stockWasBusy, wikimediaSearchUrl, type StockPhoto } from "@/lib/media/stock";
 import { isScenePicture, picturesCheck, stockCredits } from "@/lib/media/pictures";
 
 const ID = "499767b9-30ff-435f-a743-ce9aee033cfe";
 const openverseResult = (over: Record<string, unknown> = {}) => ({ id: ID, title: "Business Man", creator: "Direct Media", license: "cc0", width: 4480, height: 6720, url: "https://cdn.example.com/a.jpg", thumbnail: `https://api.openverse.org/v1/images/${ID}/thumb/`, mature: false, ...over });
+
+const pixabayHit = (over: Record<string, unknown> = {}) => ({ id: 123, user: "Pixa User", imageWidth: 3000, imageHeight: 4500, largeImageURL: "https://pixabay.com/get/abc_1280.jpg", pageURL: "https://pixabay.com/photos/x-123/", ...over });
+const commonsPage = (over: Record<string, unknown> = {}, meta: Record<string, string> = {}) => ({
+  pageid: 77,
+  title: "File:Man at a laptop in an office (Unsplash).jpg",
+  imageinfo: [{ width: 5472, height: 3648, mime: "image/jpeg", thumburl: "https://thumb.wikimedia.org/wikipedia/commons/thumb/a/ab/Man.jpg/2560px-Man.jpg", extmetadata: { License: { value: meta.license ?? "cc0" }, LicenseShortName: { value: meta.short ?? "CC0" }, Artist: { value: '<a href="//x">Jane Doe</a>' } }, ...over }],
+});
+
+describe("Pixabay and Wikimedia Commons", () => {
+  it("asks Pixabay for tall, safe photographs with the owner's key", () => {
+    const url = new URL(pixabaySearchUrl("laptop office", "KEY"));
+    expect(url.origin + url.pathname).toBe("https://pixabay.com/api/");
+    expect(Object.fromEntries(url.searchParams)).toMatchObject({ key: "KEY", q: "laptop office", image_type: "photo", orientation: "vertical", safesearch: "true" });
+  });
+
+  it("reads Pixabay photographs, tall ones only, from Pixabay's own address", () => {
+    expect(parsePixabay({ hits: [pixabayHit()] })).toEqual([{ id: "pixabay:123", url: "https://pixabay.com/get/abc_1280.jpg", source: "pixabay", credit: "Photo by Pixa User on Pixabay" }]);
+    expect(parsePixabay({ hits: [pixabayHit({ imageWidth: 4500, imageHeight: 3000 })] })).toEqual([]);
+    expect(parsePixabay({ hits: [pixabayHit({ largeImageURL: "https://evil.example/x.jpg" })] })).toEqual([]);
+    expect(parsePixabay(null)).toEqual([]);
+  });
+
+  it("searches only Commons' collections of modern stock photographs", () => {
+    const url = new URL(wikimediaSearchUrl("desk"));
+    expect(url.origin + url.pathname).toBe("https://commons.wikimedia.org/w/api.php");
+    expect(url.searchParams.get("gsrsearch")).toBe("desk filetype:bitmap incategory:Images_from_Unsplash|Images_from_Pixabay");
+    expect(url.searchParams.get("iiurlwidth")).toBe("2560");
+  });
+
+  it("keeps only public-domain and CC0 files from Commons, large enough for the frame", () => {
+    expect(parseWikimedia({ query: { pages: [commonsPage()] } })).toEqual([
+      { id: "wikimedia:77", url: "https://thumb.wikimedia.org/wikipedia/commons/thumb/a/ab/Man.jpg/2560px-Man.jpg", source: "wikimedia", credit: "Photo by Jane Doe, public domain (via Wikimedia Commons)" },
+    ]);
+    // A licence that needs credit or sharing alike, a small or odd file, an unexpected address: none.
+    expect(parseWikimedia({ query: { pages: [commonsPage({}, { license: "cc-by-sa-4.0", short: "CC BY-SA 4.0" })] } })).toEqual([]);
+    expect(parseWikimedia({ query: { pages: [commonsPage({ width: 900, height: 600 })] } })).toEqual([]);
+    expect(parseWikimedia({ query: { pages: [commonsPage({ mime: "image/svg+xml" })] } })).toEqual([]);
+    expect(parseWikimedia({ query: { pages: [commonsPage({ thumburl: "https://evil.example/x.jpg" })] } })).toEqual([]);
+    // Tall photographs come before wide ones.
+    const tall = commonsPage({ width: 3000, height: 4500 });
+    tall.pageid = 78;
+    expect(parseWikimedia({ query: { pages: [commonsPage(), tall] } }).map((p) => p.id)).toEqual(["wikimedia:78", "wikimedia:77"]);
+  });
+
+  it("downloads only from the libraries' own picture addresses", () => {
+    for (const url of ["https://images.pexels.com/photos/1/a.jpeg", "https://pixabay.com/get/abc.jpg", "https://api.openverse.org/v1/images/x/thumb/?full_size=true", "https://upload.wikimedia.org/a.jpg", "https://thumb.wikimedia.org/a.jpg"]) expect(isStockUrl(url), url).toBe(true);
+    for (const url of ["https://evil.example/a.jpg", "http://images.pexels.com/a.jpg", "https://wikimedia.org.evil.example/a.jpg"]) expect(isStockUrl(url), url).toBe(false);
+  });
+});
 
 describe("searching for a scene's photograph", () => {
   it("searches by the scene's topic, with a general search to fall back on", () => {
@@ -76,10 +125,12 @@ describe("choosing and fetching", () => {
     expect(pickStock([], new Set(), 0)).toBeNull();
   });
 
-  it("uses the keyless source by default, the keyed one when a key is set, and neither when switched off", () => {
+  it("uses the keyless sources by default, the keyed ones when a key is set, and none when switched off", () => {
     expect(stockAvailable({})).toBe(true);
-    expect(stockAvailable({ openverse: false })).toBe(false);
-    expect(stockAvailable({ openverse: false, pexelsKey: "k" })).toBe(true);
+    expect(stockAvailable({ openverse: false })).toBe(true);
+    expect(stockAvailable({ openverse: false, wikimedia: false })).toBe(false);
+    expect(stockAvailable({ openverse: false, wikimedia: false, pexelsKey: "k" })).toBe(true);
+    expect(stockAvailable({ openverse: false, wikimedia: false, pixabayKey: "k" })).toBe(true);
   });
 
   it("asks each source that is set up, and survives one failing", async () => {
@@ -92,10 +143,36 @@ describe("choosing and fetching", () => {
       }
       return new Response(JSON.stringify({ results: [openverseResult()] }), { status: 200 });
     }) as typeof fetch;
-    const found = await searchStock("person laptop", { pexelsKey: "my-key", fetchImpl });
+    const found = await searchStock("person laptop", { pexelsKey: "my-key", wikimedia: false, fetchImpl });
     expect(asked.length).toBe(2);
     expect(found.map((p) => p.source)).toEqual(["openverse"]);
-    expect(await searchStock("x", { openverse: false, fetchImpl })).toEqual([]);
+    expect(await searchStock("x", { openverse: false, wikimedia: false, fetchImpl })).toEqual([]);
+  });
+
+  it("says what each source answered, and when a source only asked to slow down", async () => {
+    const fetchImpl = (async (url: string | URL) => {
+      const address = String(url);
+      if (address.includes("pixabay")) return new Response(JSON.stringify({ hits: [pixabayHit()] }), { status: 200 });
+      if (address.includes("openverse")) return new Response("Too many requests", { status: 429 });
+      // Commons reports a refusal inside an ordinary answer.
+      return new Response(JSON.stringify({ error: { code: "ratelimited" } }), { status: 200 });
+    }) as typeof fetch;
+    const search = await searchStockDetailed("laptop", { pixabayKey: "k", fetchImpl });
+    expect(search.photos.map((p) => p.source)).toEqual(["pixabay"]);
+    expect(stockReportLine(search.reports)).toBe("pixabay 1 found, openverse busy (429), wikimedia busy (503)");
+    expect(stockWasBusy(search.reports)).toBe(true);
+    const quiet = await searchStockDetailed("laptop", { openverse: false, wikimedia: false, pixabayKey: "k", fetchImpl });
+    expect(stockWasBusy(quiet.reports)).toBe(false);
+  });
+
+  it("keeps the libraries' answers for a day when asked (Pixabay requires it)", async () => {
+    const inits: RequestInit[] = [];
+    const fetchImpl = (async (_url: string | URL, init?: RequestInit) => {
+      inits.push(init ?? {});
+      return new Response(JSON.stringify({ results: [] }), { status: 200 });
+    }) as typeof fetch;
+    await searchStockDetailed("laptop", { wikimedia: false, fetchImpl, init: () => ({ next: { revalidate: 86_400 } }) as RequestInit });
+    expect((inits[0] as { next?: { revalidate?: number } }).next?.revalidate).toBe(86_400);
   });
 
   it("refuses a download that is not a picture", async () => {

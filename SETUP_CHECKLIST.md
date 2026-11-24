@@ -130,23 +130,40 @@ and renews at midnight UTC (5:30 am in India).
 
 **When an AI picture cannot be had, a free stock photograph is used instead.**
 Each scene is searched for by its topic (money, family, travel, a laptop at a
-desk and so on) and gets a tall, modern photograph. This needs nothing from
-you: the default source is public-domain photographs (found through
-Openverse, from StockSnap), which may be used without credit or account. The
-post's page lists the photographers anyway.
+desk and so on). This needs nothing from you: two libraries need no key or
+account and give only photographs free of any licence condition (public
+domain and CC0):
 
-- [ ] *Optional, for a larger choice:* https://www.pexels.com/api → sign up →
-      **Your API key** → copy it → GitHub → repository → **Settings → Secrets
-      and variables → Actions → Secrets** → add `PEXELS_API_KEY`. Pexels is
-      then searched first. It is free (200 searches an hour).
-- [ ] To use AI pictures and your own media only, add the repository
-      *variable* `STOCK_PHOTOS` with the value `off`.
+- **Openverse**: modern tall stock photographs (from StockSnap).
+- **Wikimedia Commons**: its collections of modern stock photographs (about
+  31,000 from Unsplash and 6,200 from Pixabay, from the years those sites
+  published under CC0).
+
+The app's own server makes the searches and keeps each answer for a day, so
+the same few searches rarely reach a library twice. The post's page lists the
+photographers.
+
+- [ ] *Recommended, free, about 2 minutes each, for a much larger choice:*
+      **Pexels**: https://www.pexels.com/api → sign up → **Your API key** →
+      copy it. **Pixabay**: https://pixabay.com/api/docs/ → sign up → the key
+      is shown on that page under "Parameters" → copy it.
+      **Where they go:** Vercel → project → **Settings → Environment
+      Variables** → add `PEXELS_API_KEY` and `PIXABAY_API_KEY` → **Redeploy**.
+      They are then searched first (Pexels: 200 searches an hour; Pixabay: 100
+      a minute).
+- [ ] To use AI pictures and your own media only, add the Vercel variable
+      and the GitHub repository *variable* `STOCK_PHOTOS` with the value `off`.
 
 Order for every scene: your own photo or clip → an AI picture → a stock
-photograph. Only if all three fail does a video wait for the AI allowance to
-renew (it says so on the post, and builds by itself afterwards); the post then
-also has a **Build it now without pictures** button. **System check →
-Pictures in videos** shows what the latest video used.
+photograph (Pexels, Pixabay, Openverse, Wikimedia). Only if all of them fail
+does a video wait:
+- if a photo library only asked the app to slow down, the video is tried
+  again **within the hour** (up to six times);
+- otherwise it waits for the AI allowance to renew at midnight UTC.
+
+Either way the post says so and has a **Build it now without pictures**
+button. **System check → Pictures in videos** shows what the latest video
+used, and the worker's log lists what each library answered.
 
 ### B3 — Auto-publishing to YouTube
 

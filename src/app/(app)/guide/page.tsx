@@ -350,9 +350,12 @@ export default function GuidePage() {
           UTC, 5:30 am in India); a <B>free stock photograph</B>, searched for by the scene&apos;s topic, when an AI picture cannot be had.
         </p>
         <p className="text-sm">
-          The stock photographs need no account: they are public-domain photographs that may be used without credit, and the post&apos;s
-          page lists the photographers anyway. Only if all three fail does a video <B>wait</B> for the AI allowance to renew; it says so on
-          the post, builds by itself afterwards, and the post has a <B>Build it now without pictures</B> button.
+          Stock photographs come from four free libraries: <B>Pexels</B> and <B>Pixabay</B> once you add their free keys in Vercel
+          (setup checklist B2), and <B>Openverse</B> and <B>Wikimedia Commons</B>, which need no account and give only public-domain
+          photographs. The app keeps each library&apos;s answer for a day, so the libraries are rarely asked twice, and the post&apos;s page
+          lists the photographers. Only if every source fails does a video <B>wait</B>: within the hour when a library only asked the app
+          to slow down, otherwise until the AI allowance renews. It says so on the post, builds by itself afterwards, and the post has a{" "}
+          <B>Build it now without pictures</B> button.
         </p>
         <p className="hint">
           Every finished video records what each scene shows. If a scene has no picture, the post says so, and System check → “Pictures in

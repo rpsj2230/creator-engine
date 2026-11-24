@@ -3,14 +3,20 @@
 // scene is searched for by what it shows, and a tall photograph is fitted to
 // the frame like any other picture.
 //
-// Two sources, in this order when both are available:
+// Four sources, in this order when they are available:
 //   Pexels      free with a key the owner adds (PEXELS_API_KEY)
+//   Pixabay     free with a key the owner adds (PIXABAY_API_KEY)
 //   Openverse   needs no key or account: public-domain photographs only
 //               (CC0 and public-domain mark), which may be used without credit
+//   Wikimedia   Commons, needs no key: public-domain and CC0 files only
 //
-// No server-only imports: this runs in the render worker.
+// Searches are made by the app's server, which keeps each answer for a day
+// (Pixabay asks for that, and it spares every library repeated questions), and
+// by the worker itself when the app cannot be reached.
+//
+// No server-only imports: this runs in the render worker too.
 
-export type StockSource = "pexels" | "openverse";
+export type StockSource = "pexels" | "pixabay" | "openverse" | "wikimedia";
 export type StockPhoto = { id: string; url: string; source: StockSource; credit: string };
 
 const AGENT = "creator-engine-worker/1.0 (video scene pictures)";
@@ -96,33 +102,146 @@ export function parsePexels(json: unknown): StockPhoto[] {
   return out;
 }
 
+// ------------------------------------------------------------------ Pixabay
+// Pixabay's free key allows 100 searches a minute; its answers must be kept
+// for 24 hours, and its pictures downloaded (never linked to), which is what
+// the worker does. "largeImageURL" is the picture at up to 1280 pixels.
+export function pixabaySearchUrl(query: string, key: string): string {
+  const q = new URLSearchParams({ key, q: query, image_type: "photo", orientation: "vertical", safesearch: "true", per_page: "20", min_width: "720", min_height: "1000" });
+  return `https://pixabay.com/api/?${q.toString()}`;
+}
+
+export function parsePixabay(json: unknown): StockPhoto[] {
+  const hits = (json as { hits?: unknown[] } | null)?.hits;
+  if (!Array.isArray(hits)) return [];
+  const out: StockPhoto[] = [];
+  for (const raw of hits) {
+    const h = (raw ?? {}) as Record<string, unknown>;
+    const url = typeof h.largeImageURL === "string" ? h.largeImageURL : "";
+    if (!/^https:\/\/pixabay\.com\/get\//.test(url) && !/^https:\/\/cdn\.pixabay\.com\//.test(url)) continue;
+    const width = Number(h.imageWidth);
+    const height = Number(h.imageHeight);
+    if (!(height >= width)) continue;
+    const by = String(h.user ?? "").trim();
+    out.push({ id: `pixabay:${String(h.id)}`, url, source: "pixabay", credit: `${by ? `Photo by ${by.slice(0, 60)}` : "Photo"} on Pixabay` });
+  }
+  return out;
+}
+
+// ------------------------------------------------------------------ Wikimedia Commons
+// Files on Wikimedia Commons whose licence is CC0 or the public domain, at
+// 2560 pixels wide: most of them are wide, and the centre of a wide picture
+// fills the tall frame, so a large copy keeps it sharp. Tall photographs
+// first; wide ones only when large. Only
+// the two collections of modern stock photographs are searched (copied to
+// Commons from Unsplash and Pixabay while those sites published under CC0):
+// the rest of Commons answers a search like "money" with old paintings and
+// kitchen tools.
+export const WIKIMEDIA_COLLECTIONS = ["Images_from_Unsplash", "Images_from_Pixabay"];
+export function wikimediaSearchUrl(query: string): string {
+  const q = new URLSearchParams({
+    action: "query",
+    format: "json",
+    formatversion: "2",
+    generator: "search",
+    gsrnamespace: "6",
+    gsrsearch: `${query} filetype:bitmap incategory:${WIKIMEDIA_COLLECTIONS.join("|")}`,
+    gsrlimit: "40",
+    prop: "imageinfo",
+    iiprop: "url|size|mime|extmetadata",
+    iiextmetadatafilter: "LicenseShortName|License|Artist",
+    iiurlwidth: "2560",
+  });
+  return `https://commons.wikimedia.org/w/api.php?${q.toString()}`;
+}
+
+const plain = (html: unknown): string =>
+  String(html ?? "")
+    .replace(/<[^>]*>/g, " ")
+    .replace(/&[a-z#0-9]+;/gi, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+
+// Commons reports some refusals inside an ordinary answer ("error"), for
+// example when it asks clients to slow down.
+export const wikimediaRefused = (json: unknown): boolean => Boolean((json as { error?: unknown } | null)?.error);
+
+export function parseWikimedia(json: unknown): StockPhoto[] {
+  const pages = (json as { query?: { pages?: unknown[] } } | null)?.query?.pages;
+  if (!Array.isArray(pages)) return [];
+  const tall: StockPhoto[] = [];
+  const wide: StockPhoto[] = [];
+  for (const raw of pages) {
+    const page = (raw ?? {}) as { pageid?: unknown; imageinfo?: Record<string, unknown>[] };
+    const info = page.imageinfo?.[0];
+    if (!info) continue;
+    const meta = (info.extmetadata ?? {}) as Record<string, { value?: unknown } | undefined>;
+    const licence = `${String(meta.License?.value ?? "")} ${String(meta.LicenseShortName?.value ?? "")}`.toLowerCase();
+    if (!/\b(cc0|pd|public domain)\b/.test(licence)) continue;
+    const mime = String(info.mime ?? "");
+    if (mime !== "image/jpeg" && mime !== "image/png") continue;
+    const url = typeof info.thumburl === "string" ? info.thumburl : "";
+    if (!/^https:\/\/(upload|thumb)\.wikimedia\.org\//.test(url)) continue;
+    const width = Number(info.width);
+    const height = Number(info.height);
+    const by = plain(meta.Artist?.value).slice(0, 60);
+    const photo: StockPhoto = { id: `wikimedia:${String(page.pageid)}`, url, source: "wikimedia", credit: `${by ? `Photo by ${by}` : "Photo"}, public domain (via Wikimedia Commons)` };
+    if (width >= 800 && height >= 1000 && height >= width * 1.15) tall.push(photo);
+    else if (width >= 1600 && height >= 900) wide.push(photo);
+  }
+  return [...tall, ...wide];
+}
+
 // ------------------------------------------------------------------ search
-export type StockOptions = { pexelsKey?: string; openverse?: boolean; fetchImpl?: typeof fetch };
-export const stockAvailable = (opts: StockOptions): boolean => Boolean(opts.pexelsKey) || opts.openverse !== false;
+export type StockOptions = { pexelsKey?: string; pixabayKey?: string; openverse?: boolean; wikimedia?: boolean; fetchImpl?: typeof fetch; init?: (source: StockSource) => RequestInit };
+export const stockAvailable = (opts: StockOptions): boolean => Boolean(opts.pexelsKey) || Boolean(opts.pixabayKey) || opts.openverse !== false || opts.wikimedia !== false;
+
+// What a source answered: how many photographs, or why none (a refusal is
+// "busy" when the source asked to slow down).
+export type StockReport = { source: StockSource; status: number; found: number; busy: boolean };
+export type StockSearch = { photos: StockPhoto[]; reports: StockReport[] };
 
 // Photographs for a search, from every source that is set up, best first.
-// A source that fails or has nothing simply adds nothing.
-export async function searchStock(query: string, opts: StockOptions = {}): Promise<StockPhoto[]> {
+// A source that fails or has nothing adds nothing, and says why.
+export async function searchStockDetailed(query: string, opts: StockOptions = {}): Promise<StockSearch> {
   const get = opts.fetchImpl ?? fetch;
-  const found: StockPhoto[] = [];
-  if (opts.pexelsKey) {
+  const photos: StockPhoto[] = [];
+  const reports: StockReport[] = [];
+  const ask = async (source: StockSource, url: string, headers: Record<string, string>, parse: (json: unknown) => StockPhoto[]) => {
     try {
-      const res = await get(pexelsSearchUrl(query), { headers: { Authorization: opts.pexelsKey, "User-Agent": AGENT }, signal: AbortSignal.timeout(15_000) });
-      if (res.ok) found.push(...parsePexels(await res.json()));
+      const res = await get(url, { headers: { "User-Agent": AGENT, ...headers }, signal: AbortSignal.timeout(15_000), ...(opts.init?.(source) ?? {}) });
+      const json: unknown = res.ok ? await res.json() : null;
+      const refused = source === "wikimedia" && wikimediaRefused(json);
+      const list = res.ok && !refused ? parse(json) : [];
+      photos.push(...list);
+      reports.push({ source, status: refused ? 503 : res.status, found: list.length, busy: refused || res.status === 429 || res.status === 503 });
     } catch {
-      // The next source is tried.
+      reports.push({ source, status: 0, found: 0, busy: false });
     }
-  }
-  if (opts.openverse !== false) {
-    try {
-      const res = await get(openverseSearchUrl(query), { headers: { "User-Agent": AGENT }, signal: AbortSignal.timeout(15_000) });
-      if (res.ok) found.push(...parseOpenverse(await res.json()));
-    } catch {
-      // Nothing from this source this time.
-    }
-  }
-  return found;
+  };
+  if (opts.pexelsKey) await ask("pexels", pexelsSearchUrl(query), { Authorization: opts.pexelsKey }, parsePexels);
+  if (opts.pixabayKey) await ask("pixabay", pixabaySearchUrl(query, opts.pixabayKey), {}, parsePixabay);
+  if (opts.openverse !== false) await ask("openverse", openverseSearchUrl(query), {}, parseOpenverse);
+  if (opts.wikimedia !== false) await ask("wikimedia", wikimediaSearchUrl(query), {}, parseWikimedia);
+  return { photos, reports };
 }
+
+export async function searchStock(query: string, opts: StockOptions = {}): Promise<StockPhoto[]> {
+  return (await searchStockDetailed(query, opts)).photos;
+}
+
+// One line for the log: what each source answered.
+export const stockReportLine = (reports: StockReport[]): string =>
+  reports.map((r) => `${r.source} ${r.status === 0 ? "unreachable" : r.status === 200 ? `${r.found} found` : r.busy ? `busy (${r.status})` : `refused (${r.status})`}`).join(", ");
+
+// Whether every source that answered nothing did so because it was busy:
+// then trying again within the hour is worth it.
+export const stockWasBusy = (reports: StockReport[]): boolean => reports.some((r) => r.busy);
+
+// Whether a photograph may be taken from this address. Only the sources'
+// own picture servers are accepted.
+export const isStockUrl = (url: string): boolean =>
+  /^https:\/\/(images\.pexels\.com|pixabay\.com\/get|cdn\.pixabay\.com|api\.openverse\.org\/v1\/images|(upload|thumb)\.wikimedia\.org)\//.test(url);
 
 // The first photograph not yet used in this video, starting a little way in
 // for later scenes so that neighbouring scenes on the same subject differ.

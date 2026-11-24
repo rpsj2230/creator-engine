@@ -2,7 +2,7 @@ import { NextResponse, type NextRequest } from "next/server";
 import { cronAuthorized } from "@/lib/cron-auth";
 import { recordHeartbeat } from "@/lib/heartbeat";
 import { waitingFootage } from "@/lib/media/footage-queue";
-import { isPicturesNote } from "@/lib/media/pictures";
+import { isWaitingForPictures } from "@/lib/media/pictures";
 import { waitingVideos } from "@/lib/media/video-queue";
 import { waitingVoiceovers } from "@/lib/media/voice-queue";
 import { adminConfigured, createAdminClient } from "@/lib/supabase/admin";
@@ -32,7 +32,7 @@ export async function GET(request: NextRequest) {
     // Before migration 0025 this errors and simply counts as nothing waiting.
     admin.from("content_items").select("id", { head: true, count: "exact" }).eq("slides_status", "pending").gte("updated_at", since),
   ]);
-  const videos = videoRows.filter((row) => row.updated_at >= since || isPicturesNote(row.render_error)).length;
+  const videos = videoRows.filter((row) => row.updated_at >= since || isWaitingForPictures(row.render_error)).length;
   const voices = (await waitingVoiceovers(admin, 20)).length;
   const footage = (await waitingFootage(admin, 20)).length;
   const waiting = { voices, footage, videos, slides: slides.count ?? 0 };

@@ -118,3 +118,25 @@ describe("the System check's line about pictures", () => {
     expect(picturesCheck({ waiting: [], recent: [] }).state).toBe("off");
   });
 });
+
+describe("when the free photo libraries are only busy", () => {
+  it("tries again within the hour, a few times, then waits for the allowance like any video", async () => {
+    const { BUSY_RETRY_MS, MAX_BUSY_TRIES, PICTURES_BUSY_NOTE, busyTries, isWaitingForPictures, isPictureInfo, pictureMode, picturesNote, videoClaimable, waitNote } = await import("@/lib/media/pictures");
+    const first = waitNote({ previous: null, busy: true, waited: 0 });
+    expect(first).toBe(PICTURES_BUSY_NOTE);
+    expect(waitNote({ previous: first, busy: true, waited: 0 })).toBe(`${PICTURES_BUSY_NOTE} (try 2)`);
+    expect(busyTries(`${PICTURES_BUSY_NOTE} (try 4)`)).toBe(4);
+    // After the last short try, the daily wait.
+    expect(waitNote({ previous: `${PICTURES_BUSY_NOTE} (try ${MAX_BUSY_TRIES})`, busy: true, waited: 0 })).toBe(picturesNote(1));
+    // Not busy: the daily wait, counted as before.
+    expect(waitNote({ previous: null, busy: false, waited: 1 })).toBe(picturesNote(2));
+    // It is a picture wait, information rather than an error, and a normal "wait" for the worker.
+    expect(isWaitingForPictures(first)).toBe(true);
+    expect(isPictureInfo(first)).toBe(true);
+    expect(pictureMode(first)).toBe("wait");
+    // Claimable again after the short wait, not before.
+    const since = new Date("2026-11-24T15:31:00Z");
+    expect(videoClaimable(first, since, new Date(since.getTime() + BUSY_RETRY_MS - 60_000))).toBe(false);
+    expect(videoClaimable(first, since, new Date(since.getTime() + BUSY_RETRY_MS))).toBe(true);
+  });
+});

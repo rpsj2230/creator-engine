@@ -1,7 +1,7 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { cronAuthorized } from "@/lib/cron-auth";
 import { adminConfigured, createAdminClient } from "@/lib/supabase/admin";
-import { isScenePicture, missingPicturesLine, picturesNote } from "@/lib/media/pictures";
+import { isScenePicture, missingPicturesLine, picturesNote, waitNote } from "@/lib/media/pictures";
 import { VIDEO_TAG } from "@/lib/media/system-media";
 import { registerGeneratedAsset } from "@/lib/storage";
 
@@ -18,6 +18,8 @@ type CompleteBody = {
   // The free allowance for AI pictures is used up and the video was not built:
   // it waits for the allowance to renew. `waited` is how often it has before.
   waitForPictures?: boolean;
+  // The photo libraries asked to slow down: tried again within the hour.
+  stockBusy?: boolean;
   waited?: number;
   // What each scene of the finished video shows: the owner's own media, an AI
   // picture, or nothing (the brand's plain background).
@@ -43,16 +45,18 @@ export async function POST(request: NextRequest) {
   if (!body.contentId) return NextResponse.json({ error: "Missing contentId" }, { status: 400 });
 
   const admin = createAdminClient();
-  const { data: item } = await admin.from("content_items").select("id, brand_id, title, scene_plan").eq("id", body.contentId).maybeSingle();
+  const { data: item } = await admin.from("content_items").select("id, brand_id, title, scene_plan, render_error").eq("id", body.contentId).maybeSingle();
   if (!item) return NextResponse.json({ error: "Content not found" }, { status: 404 });
 
   if (!body.ok && body.waitForPictures) {
     // Not a failure: the post goes back in the queue and is tried again once
     // the allowance has renewed. The owner is told once, with the way to have
     // the video at once.
-    const waits = Math.max(0, Math.floor(Number(body.waited) || 0)) + 1;
-    await admin.from("content_items").update({ render_status: "voiced", render_error: picturesNote(waits) }).eq("id", body.contentId);
-    if (waits === 1) {
+    const waited = Math.max(0, Math.floor(Number(body.waited) || 0));
+    const note = waitNote({ previous: item.render_error, busy: Boolean(body.stockBusy), waited });
+    await admin.from("content_items").update({ render_status: "voiced", render_error: note }).eq("id", body.contentId);
+    // The owner is told once: the first time a video waits for the next day.
+    if (note === picturesNote(1)) {
       await admin.from("notifications").insert({
         brand_id: item.brand_id,
         type: "video",
@@ -61,7 +65,7 @@ export async function POST(request: NextRequest) {
         link: `/content/${body.contentId}`,
       });
     }
-    return NextResponse.json({ ok: true, waiting: true, waits });
+    return NextResponse.json({ ok: true, waiting: true, note });
   }
 
   if (!body.ok) {

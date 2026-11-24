@@ -19,7 +19,7 @@ import { kokoroArgs, kokoroLangCode, kokoroVoiceFor, parseSceneSeconds } from ".
 import { isVoiceSpec, OWN_VOICE_SPEC, STANDARD_VOICE, voiceEngine, voiceLanguage } from "../src/lib/media/builtin-voices";
 import { generateImage, imagePrompt } from "../src/lib/media/image-gen";
 import { isPictureLimit, type ScenePicture } from "../src/lib/media/pictures";
-import { downloadStock, pickStock, searchStock, stockAvailable, stockQueries, type StockOptions, type StockPhoto } from "../src/lib/media/stock";
+import { downloadStock, isStockUrl, pickStock, searchStockDetailed, stockAvailable, stockQueries, stockReportLine, stockWasBusy, type StockOptions, type StockPhoto, type StockSearch } from "../src/lib/media/stock";
 import { withImageStyle } from "../src/lib/brand-kit/identity";
 import type { FootageJob, RenderJob, SlidesJob, VoiceJob } from "../src/lib/media/render-job";
 import { canGhost, parseBbox, placeBlock, SLIDE_FRAME, SLIDE_SCALES, slideAlphaArgs, slideAss, slideMeasureArgs, slideRenderArgs } from "../src/lib/media/slides";
@@ -177,11 +177,34 @@ const CF_IMAGE_MODEL = process.env.CF_IMAGE_MODEL || undefined;
 function imageGenReady(): boolean {
   return Boolean(CF_ACCOUNT_ID && CF_API_TOKEN);
 }
-// Free stock photographs stand in when an AI picture cannot be had. The
-// keyless source is on unless switched off; Pexels joins when its key is set.
-const STOCK: StockOptions = { pexelsKey: process.env.PEXELS_API_KEY || undefined, openverse: process.env.STOCK_PHOTOS !== "off" };
+// Free stock photographs stand in when an AI picture cannot be had. The app
+// searches the libraries (it holds the Pexels and Pixabay keys and keeps each
+// answer for a day); when the app cannot be reached, the worker asks the
+// keyless libraries itself, and Pexels when its key is set here.
+const STOCK: StockOptions = { pexelsKey: process.env.PEXELS_API_KEY || undefined, openverse: process.env.STOCK_PHOTOS !== "off", wikimedia: process.env.STOCK_PHOTOS !== "off" };
 // Searches already made in this run, so a subject is looked up once.
 const stockFound = new Map<string, StockPhoto[]>();
+// Whether a library asked to slow down during this video: then the video is
+// tried again within the hour instead of waiting for the next day.
+let stockBusy = false;
+
+async function findStock(query: string): Promise<StockPhoto[]> {
+  let search: StockSearch | null = null;
+  try {
+    const res = await fetch(`${APP_URL}/api/render/stock?q=${encodeURIComponent(query)}`, { headers: { Authorization: `Bearer ${SECRET}` }, signal: AbortSignal.timeout(60_000) });
+    if (res.ok) search = (await res.json()) as StockSearch;
+  } catch {
+    // The worker searches itself below.
+  }
+  if (!search || search.photos.length === 0) {
+    const own = await searchStockDetailed(query, STOCK);
+    search = search ? { photos: own.photos, reports: [...search.reports, ...own.reports] } : own;
+  }
+  console.log(`stock search "${query}": ${stockReportLine(search.reports)}`);
+  if (search.photos.length === 0 && stockWasBusy(search.reports)) stockBusy = true;
+  // Only the libraries' own picture addresses are downloaded.
+  return search.photos.filter((photo) => isStockUrl(photo.url));
+}
 
 // A stock photograph for a scene: searched by what the scene shows, never one
 // already used in this video. Returns null when nothing suitable is found.
@@ -189,7 +212,7 @@ async function makeStockImage(dir: string, index: number, caption: string, used:
   if (!stockAvailable(STOCK)) return null;
   // The scene's own topic first, then a general one if that finds nothing new.
   for (const query of stockQueries(caption, index)) {
-    if (!stockFound.has(query)) stockFound.set(query, await searchStock(query, STOCK));
+    if (!stockFound.has(query)) stockFound.set(query, await findStock(query));
     const photo = pickStock(stockFound.get(query) ?? [], used, index);
     if (!photo) continue;
     try {
@@ -340,6 +363,7 @@ async function renderJob(job: RenderJob): Promise<void> {
     // Who made each stock photograph, for the post's page.
     const sceneCredits: string[] = [];
     const usedStock = new Set<string>();
+    stockBusy = false;
     // A job from an older server says nothing about pictures: build anyway, as before.
     const pictureRule = job.pictures ?? "optional";
     // Set when the picture service says its free allowance for today is used up.
@@ -396,8 +420,8 @@ async function renderJob(job: RenderJob): Promise<void> {
         // video would have plain backgrounds. Unless it has waited long
         // enough already, it waits for the allowance to renew.
         if (!path && picturesUsedUp && pictureRule === "wait" && !scenePictures.includes("stock")) {
-          console.log(`render ${job.contentId}: the free picture allowance is used up and no stock photograph was found; the video waits for the allowance to renew`);
-          await complete({ contentId: job.contentId, ok: false, waitForPictures: true, waited: job.picturesWaited ?? 0, error: picturesUsedUp });
+          console.log(`render ${job.contentId}: the free picture allowance is used up and no stock photograph was found; ${stockBusy ? "the photo libraries asked to slow down, so it is tried again within the hour" : "the video waits for the allowance to renew"}`);
+          await complete({ contentId: job.contentId, ok: false, waitForPictures: true, stockBusy, waited: job.picturesWaited ?? 0, error: picturesUsedUp });
           videosWaitingForPictures++;
           return;
         }
