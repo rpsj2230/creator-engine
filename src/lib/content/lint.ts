@@ -8,7 +8,13 @@ import type { Draft } from "./produce";
 
 export type LintIssue = { rule: string; message: string; severity: "block" | "warn" };
 export type LintResult = { fixed: Draft; issues: LintIssue[]; score: number; blocking: boolean };
-export type LintOptions = { format: string; language: string; hasSources: boolean };
+export type LintOptions = {
+  format: string;
+  language: string;
+  hasSources: boolean;
+  // Words the brand never uses (Brand Kit). Found ones are flagged.
+  avoidWords?: string[];
+};
 
 // Phrases that signal filler or an "AI tell". Case-insensitive, matched loosely.
 export const CLICHES = [
@@ -84,6 +90,7 @@ export const LINT_RULES: { rule: string; title: string; detail: string; severity
   { rule: "unverified_stat", title: "No statistic without a source", detail: "A percentage, a large number or “studies show” with no source attached blocks the post: remove it or attach the source.", severity: "block" },
   { rule: "too_short", title: "Long enough for the format", detail: "A little under the target length lowers the score; far under it (less than 60% of the minimum) blocks the post.", severity: "either" },
   { rule: "cliche", title: "No filler or “AI-tell” phrases", detail: "One or two stock phrases lower the score; three or more block the post.", severity: "either" },
+  { rule: "brand_avoid", title: "None of the words your brand avoids", detail: "The words listed under “Words to avoid” in your Brand Kit. One or two lower the score; three or more block the post.", severity: "either" },
   { rule: "lang_mismatch", title: "The script is in the post's language", detail: "A post marked English but written mostly in another script is blocked; a post marked Hindi but not written in Devanagari is flagged.", severity: "either" },
   { rule: "hook_long", title: "Keep the hook short", detail: "About 15 words at most.", severity: "warn" },
   { rule: "too_long", title: "Not longer than the format allows", detail: "Scripts over the target length are flagged for trimming.", severity: "warn" },
@@ -126,6 +133,16 @@ export function lintDraft(input: Draft, opts: LintOptions): LintResult {
   // Clichés / AI tells.
   const found = CLICHES.filter((c) => wholeLower.includes(c));
   if (found.length) add("cliche", `Remove filler/AI-tell phrases: ${found.slice(0, 4).join("; ")}${found.length > 4 ? "…" : ""}.`, found.length >= 3 ? "block" : "warn");
+
+  // Words the brand has said it never uses.
+  if (opts.avoidWords && opts.avoidWords.length > 0) {
+    const hit = opts.avoidWords.filter((w) => {
+      const word = w.toLowerCase().trim();
+      if (!word) return false;
+      return /^[a-z0-9' -]+$/.test(word) ? new RegExp(`(^|[^a-z0-9])${word.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}([^a-z0-9]|$)`).test(wholeLower) : wholeLower.includes(word);
+    });
+    if (hit.length) add("brand_avoid", `Uses words your brand avoids: ${hit.slice(0, 5).join(", ")}.`, hit.length >= 3 ? "block" : "warn");
+  }
 
   // Placeholder / unfinished.
   const ph = PLACEHOLDERS.filter((p) => wholeLower.includes(p));

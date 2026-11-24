@@ -17,6 +17,7 @@ import { buildFfmpegArgs, type RenderFiles } from "../src/lib/media/ffmpeg";
 import { piperArgs, piperModelFor, piperText, wavToMp3Args } from "../src/lib/media/piper";
 import { kokoroArgs, kokoroLangCode, kokoroVoiceFor } from "../src/lib/media/kokoro";
 import { generateImage, imagePrompt } from "../src/lib/media/image-gen";
+import { withImageStyle } from "../src/lib/brand-kit/identity";
 import type { RenderJob, SlidesJob, VoiceJob } from "../src/lib/media/render-job";
 import { canGhost, parseBbox, placeBlock, SLIDE_FRAME, SLIDE_SCALES, slideAlphaArgs, slideAss, slideMeasureArgs, slideRenderArgs } from "../src/lib/media/slides";
 import type { RenderSpec } from "../src/lib/media/render-spec";
@@ -100,8 +101,8 @@ const CF_IMAGE_MODEL = process.env.CF_IMAGE_MODEL || undefined;
 function imageGenReady(): boolean {
   return Boolean(CF_ACCOUNT_ID && CF_API_TOKEN);
 }
-async function makeSceneImage(dir: string, index: number, caption: string): Promise<string> {
-  const bytes = await generateImage({ accountId: CF_ACCOUNT_ID, token: CF_API_TOKEN, model: CF_IMAGE_MODEL, prompt: imagePrompt(caption) });
+async function makeSceneImage(dir: string, index: number, caption: string, imageStyle = ""): Promise<string> {
+  const bytes = await generateImage({ accountId: CF_ACCOUNT_ID, token: CF_API_TOKEN, model: CF_IMAGE_MODEL, prompt: withImageStyle(imagePrompt(caption), imageStyle) });
   const path = join(dir, `scene${index}.png`);
   writeFileSync(path, Buffer.from(bytes));
   return path;
@@ -217,7 +218,7 @@ async function renderJob(job: RenderJob): Promise<void> {
       } else if (imageGenReady()) {
         // No media: generate a relevant image instead of a plain card.
         try {
-          scenePaths.push(await makeSceneImage(dir, i, scene.caption));
+          scenePaths.push(await makeSceneImage(dir, i, scene.caption, job.imageStyle ?? ""));
           sceneKinds.push("image");
         } catch (error) {
           console.error(`image gen scene ${i}: ${error instanceof Error ? error.message : "failed"}`);

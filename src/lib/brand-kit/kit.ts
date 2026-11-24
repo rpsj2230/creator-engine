@@ -24,6 +24,8 @@ export type BrandKit = {
   watermark_margin: number;
   tagline: string | null;
   handle: string | null;
+  // The wider identity (logo variants, voice, hashtags…); see identity.ts.
+  identity?: unknown;
 };
 
 // Defaults drawn from The NRI Techie assets: dark navy, cyan accent, white text.

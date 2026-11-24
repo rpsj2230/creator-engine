@@ -7,6 +7,7 @@ import { generateVoiceover } from "@/lib/media/voiceover";
 import { loadPlaybook } from "./playbook-load";
 import { queueSlides } from "@/lib/media/slides-queue";
 import { matchMedia } from "./media-match";
+import { parseIdentity, voiceBrief } from "@/lib/brand-kit/identity";
 import { categoryFor } from "./templates";
 import { voiceAvailable } from "@/lib/media/tts";
 
@@ -114,6 +115,9 @@ export async function produceForItem(contentId: string, ownerId: string): Promis
   const styleExamples = history.styleExamples;
   // The brand's own hook formulas, structures and examples (Writing playbook).
   const playbook = await loadPlaybook(admin, item.brand_id);
+  // The brand's voice rules from the Brand Kit (the column arrives with 0028).
+  const { data: kitIdentity } = await admin.from("brand_kits").select("identity").eq("brand_id", item.brand_id).maybeSingle();
+  const identity = parseIdentity((kitIdentity as { identity?: unknown } | null)?.identity);
 
   const brief: Brief = {
     title: item.title,
@@ -127,6 +131,8 @@ export async function produceForItem(contentId: string, ownerId: string): Promis
     styleExamples,
     lessons: history.lessons,
     playbook,
+    brandVoice: voiceBrief(identity) || undefined,
+    avoidWords: identity.avoidWords,
     revisionNote: (item as { revision_note?: string | null }).revision_note ?? null,
   };
 

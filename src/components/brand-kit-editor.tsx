@@ -6,6 +6,8 @@ import { BRAND_FONTS, type BrandKit } from "@/lib/brand-kit/kit";
 import { watermarkCssPercent } from "@/lib/brand-kit/overlay";
 import { MUSIC_AUTO, MUSIC_NONE, MUSIC_TRACKS, musicUrl } from "@/lib/media/music";
 import { MusicPreview } from "@/components/music-preview";
+import { BrandIdentityFields } from "@/components/brand-identity-fields";
+import { identityChecklist, parseIdentity } from "@/lib/brand-kit/identity";
 
 type ImageOption = { id: string; title: string };
 
@@ -16,6 +18,7 @@ export function BrandKitEditor({
   images,
   audio,
   musicReady,
+  identityReady,
   canEdit,
 }: {
   kit: BrandKit;
@@ -23,6 +26,8 @@ export function BrandKitEditor({
   audio: ImageOption[];
   // False until migration 0023 adds the built-in music choice.
   musicReady: boolean;
+  // False until migration 0028 adds the wider identity.
+  identityReady: boolean;
   canEdit: boolean;
 }) {
   const [v, setV] = useState(kit);
@@ -41,6 +46,10 @@ export function BrandKitEditor({
       setV((p) => ({ ...p, music_asset_id: null, music_preset: value.startsWith("track:") ? value.slice(6) : value }));
     }
   };
+
+  const identity = parseIdentity(kit.identity);
+  const checklist = identityChecklist(identity, kit);
+  const setCount = checklist.filter((c) => c.done).length;
 
   const wmId = v.watermark_asset_id ?? v.logo_asset_id;
   const css = watermarkCssPercent(1, { position: v.watermark_position, scale: v.watermark_scale, margin: v.watermark_margin });
@@ -173,6 +182,8 @@ export function BrandKitEditor({
             </div>
           </section>
 
+          <BrandIdentityFields identity={identity} images={images} ready={identityReady} />
+
           {canEdit && <button className="btn">Save Brand Kit</button>}
         </fieldset>
       </form>
@@ -204,6 +215,20 @@ export function BrandKitEditor({
           )}
         </div>
         <p className="hint mt-2">The watermark shows in the chosen corner. The preview updates as you change settings.</p>
+
+        <h3 className="mb-2 mt-4 text-sm font-semibold text-muted">
+          Kit completeness: {setCount} of {checklist.length}
+        </h3>
+        <div className="mb-2 h-1.5 overflow-hidden rounded bg-surface-2" aria-hidden="true">
+          <div className="h-full bg-accent" style={{ width: `${Math.round((setCount / checklist.length) * 100)}%` }} />
+        </div>
+        <ul className="space-y-0.5 text-xs">
+          {checklist.map((c) => (
+            <li key={c.label} className={c.done ? "" : "text-muted"}>
+              {c.done ? "✓" : "○"} {c.label}
+            </li>
+          ))}
+        </ul>
 
         <h3 className="mb-2 mt-4 text-sm font-semibold text-muted">Your selected assets</h3>
         <ul className="grid grid-cols-2 gap-2">

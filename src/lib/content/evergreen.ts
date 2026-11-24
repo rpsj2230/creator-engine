@@ -94,7 +94,7 @@ export function pickTopic(topics: string[], existingTitles: string[]): string | 
 
 // The brief for an evergreen post. No sources are attached, so the linter
 // blocks any statistic — which is exactly right for a timeless post.
-export function evergreenBrief(opts: { title: string; pillarName: string; format: string; language: string; styleExamples?: string[]; lessons?: string[]; playbook?: Brief["playbook"] }): Brief {
+export function evergreenBrief(opts: { title: string; pillarName: string; format: string; language: string; styleExamples?: string[]; lessons?: string[]; playbook?: Brief["playbook"]; brandVoice?: string; avoidWords?: string[] }): Brief {
   return {
     title: opts.title,
     pillar: opts.pillarName,
@@ -106,6 +106,8 @@ export function evergreenBrief(opts: { title: string; pillarName: string; format
     styleExamples: opts.styleExamples,
     lessons: opts.lessons,
     playbook: opts.playbook,
+    brandVoice: opts.brandVoice,
+    avoidWords: opts.avoidWords,
   };
 }
 

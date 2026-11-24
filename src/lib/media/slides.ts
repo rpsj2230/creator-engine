@@ -29,6 +29,9 @@ export type Slide = {
 
 export type SlideTheme = {
   background: string; // #RRGGBB
+  // The brand's secondary colour; the background wash runs towards it. When
+  // not set, the wash runs towards a tint of the accent.
+  secondary?: string | null;
   accent: string;
   text: string;
   font: string;
@@ -249,7 +252,7 @@ export function slideRenderArgs(opts: {
   // FFmpeg's `gradients` source, whose angle differs from one run to the next:
   // every slide of a carousel must share exactly the same background.
   const [r0, g0, b0] = rgb(opts.theme.background);
-  const [r1, g1, b1] = rgb(mix(opts.theme.background, opts.theme.accent, 0.26));
+  const [r1, g1, b1] = rgb(opts.theme.secondary && HEX.test(opts.theme.secondary) ? mix(opts.theme.background, opts.theme.secondary, 0.55) : mix(opts.theme.background, opts.theme.accent, 0.26));
   const t = "(X/W*0.45+Y/H*0.55)";
   const channel = (from: number, to: number) => `'${from}+(${to - from})*${t}*${t}'`;
   const wash = `geq=r=${channel(r0, r1)}:g=${channel(g0, g1)}:b=${channel(b0, b1)}`;

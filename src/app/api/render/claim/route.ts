@@ -5,6 +5,7 @@ import { prepareGeneratedUpload } from "@/lib/storage";
 import { FRAME_SIZES, type WatermarkPosition } from "@/lib/brand-kit/overlay";
 import type { RenderJob } from "@/lib/media/render-job";
 import { resolveMusic } from "@/lib/media/music";
+import { parseIdentity } from "@/lib/brand-kit/identity";
 import { categoryFor } from "@/lib/content/templates";
 
 export const maxDuration = 60;
@@ -109,6 +110,7 @@ export async function POST(request: NextRequest) {
     audioAssetId: candidate.voiceover_asset_id as string,
     musicAssetId: music.assetId,
     musicTrack: music.track,
+    imageStyle: parseIdentity(kit?.identity).imageStyle || null,
     watermark:
       kit?.watermark_enabled && kit?.watermark_asset_id
         ? {

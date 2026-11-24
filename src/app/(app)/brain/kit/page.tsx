@@ -26,11 +26,12 @@ export default async function BrandKitPage({ searchParams }: { searchParams: Fla
     );
   }
 
-  const [kitR, imagesR, audioR, musicReady] = await Promise.all([
+  const [kitR, imagesR, audioR, musicReady, identityReady] = await Promise.all([
     supabase.from("brand_kits").select("*").eq("brand_id", brand.id).maybeSingle(),
     supabase.from("media_assets").select("id, title").eq("brand_id", brand.id).eq("kind", "image").order("created_at", { ascending: false }).limit(200),
     supabase.from("media_assets").select("id, title").eq("brand_id", brand.id).eq("kind", "audio").order("created_at", { ascending: false }).limit(200),
     columnReady(supabase, "brand_kits", "music_preset"),
+    columnReady(supabase, "brand_kits", "identity"),
   ]);
   const kit: BrandKit = { brand_id: brand.id, ...DEFAULT_KIT, ...(kitR.data ?? {}) } as BrandKit;
   const images = (imagesR.data ?? []) as { id: string; title: string }[];
@@ -42,7 +43,7 @@ export default async function BrandKitPage({ searchParams }: { searchParams: Fla
       <BrainNav current="/brain/kit" />
       <Flash {...flash} />
       <p className="hint mb-6">
-        The look applied to every image and video the system makes for {brand.name}: your logo, watermark, colours and fonts.
+        Everything that makes {brand.name} recognisable: logos, colours, fonts, music, voice, the words you use and avoid, your hashtags and sign-off. Each part is applied automatically to what the system makes.
         Change it here and all new media follows. These are your content colours, separate from this app&apos;s own interface.
       </p>
       {images.length === 0 && (
@@ -50,7 +51,7 @@ export default async function BrandKitPage({ searchParams }: { searchParams: Fla
           Upload your logo and cover to the <a href="/brain/media" className="text-accent">media library</a> first, then pick them here.
         </p>
       )}
-      <BrandKitEditor kit={kit} images={images} audio={audio} musicReady={musicReady} canEdit={brand.role === "owner"} />
+      <BrandKitEditor kit={kit} images={images} audio={audio} musicReady={musicReady} identityReady={identityReady} canEdit={brand.role === "owner"} />
     </div>
   );
 }

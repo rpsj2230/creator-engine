@@ -4,6 +4,7 @@ import { adminConfigured, createAdminClient } from "@/lib/supabase/admin";
 import { prepareGeneratedUpload } from "@/lib/storage";
 import type { SlidesJob } from "@/lib/media/render-job";
 import { parseSlides, type SlideTheme } from "@/lib/media/slides";
+import { markFor, parseIdentity } from "@/lib/brand-kit/identity";
 
 export const maxDuration = 60;
 
@@ -53,8 +54,10 @@ export async function POST(request: NextRequest) {
     candidate.pillar_id ? admin.from("content_pillars").select("name").eq("id", candidate.pillar_id).maybeSingle() : Promise.resolve({ data: null }),
   ]);
   const handle = typeof kit?.handle === "string" && kit.handle.trim() ? kit.handle.trim() : (brand?.name ?? "");
+  const identity = parseIdentity(kit?.identity);
   const theme: SlideTheme = {
     background: kit?.background_color ?? "#04050c",
+    secondary: identity.secondaryColor,
     accent: kit?.accent_color ?? "#38bdf8",
     text: kit?.text_color ?? "#ffffff",
     font: kit?.heading_font ?? "Inter",
@@ -75,13 +78,14 @@ export async function POST(request: NextRequest) {
   }
 
   // The watermark, or failing that the logo, goes in the corner of every slide.
-  const markId = (kit?.watermark_enabled !== false && (kit?.watermark_asset_id || kit?.logo_asset_id)) || null;
+  // The logo made for this kind of background is used when the kit has one.
+  const markId = kit?.watermark_enabled !== false ? markFor(theme.background, identity, { watermark_asset_id: kit?.watermark_asset_id as string | null, logo_asset_id: kit?.logo_asset_id as string | null }) : null;
   const job: SlidesJob = {
     contentId: candidate.id,
     brandId: candidate.brand_id,
     theme,
     slides,
-    watermark: markId ? { assetId: markId as string, scale: Number(kit?.watermark_scale ?? 0.14), opacity: Number(kit?.watermark_opacity ?? 0.85) } : null,
+    watermark: markId ? { assetId: markId, scale: Number(kit?.watermark_scale ?? 0.14), opacity: Number(kit?.watermark_opacity ?? 0.85) } : null,
     outputs,
   };
   return NextResponse.json({ slidesJob: job });

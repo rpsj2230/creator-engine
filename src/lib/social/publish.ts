@@ -7,6 +7,7 @@ import { refreshIfNeeded } from "./oauth";
 import { uploadYouTubeCaption, uploadYouTubeVideo } from "./youtube";
 import { publishFacebookPhotos, publishFacebookVideo, publishInstagramImages, publishInstagramReel } from "./meta";
 import { hasSlides } from "@/lib/media/slides-queue";
+import { parseIdentity, withBrandHashtags, withSignOff } from "@/lib/brand-kit/identity";
 
 type Admin = ReturnType<typeof createAdminClient>;
 
@@ -52,8 +53,12 @@ async function publishOne(admin: Admin, job: JobRow): Promise<string> {
     tokens = refreshed;
   }
 
-  const hashtags = (item.hashtags ?? []) as string[];
-  const caption = socialCaption(item.caption ?? "", hashtags);
+  // The brand's own hashtags and sign-off are added to every post. (The
+  // identity column arrives with migration 0028; before it nothing is added.)
+  const { data: kitRow } = await admin.from("brand_kits").select("identity").eq("brand_id", job.brand_id).maybeSingle();
+  const identity = parseIdentity((kitRow as { identity?: unknown } | null)?.identity);
+  const hashtags = withBrandHashtags((item.hashtags ?? []) as string[], identity);
+  const caption = socialCaption(withSignOff(item.caption ?? "", identity), hashtags);
 
   if (job.platform === "youtube") {
     const video = await fetchAssetBytes(admin, item.video_asset_id);

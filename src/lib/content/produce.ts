@@ -31,6 +31,10 @@ export type Brief = {
   // The brand's own hook formulas, structures and examples, when it has edited
   // them; the built-in ones are used otherwise.
   playbook?: Pick<Playbook, "hooks" | "structures" | "examples">;
+  // The brand's voice from the Brand Kit, as text for the writer, and the
+  // words it never uses (also enforced by the quality check).
+  brandVoice?: string;
+  avoidWords?: string[];
   revisionNote?: string | null;
 };
 
@@ -148,7 +152,7 @@ ${media}
 
 ${scaffoldText(fmt, brief.title, brief.playbook)}
 
-${style}${lessons}
+${style}${lessons}${brief.brandVoice ? `\n\n${brief.brandVoice}` : ""}
 
 Quality rules: use specific, verifiable details rather than generic phrases; never invent personal experiences, prices or statistics; avoid filler such as "in today's fast-paced world" or "unlock the power of"; every point must help the viewer act or understand something new.`;
 }
@@ -224,7 +228,7 @@ const summaryFor = (e: Evaluated, attempts: number) =>
 export async function produceContent(brief: Brief, run: RunAgent, options: ProduceOptions = {}): Promise<ProduceResult> {
   const useLint = options.lint !== false;
   const candidates = Math.max(1, options.candidates ?? 2);
-  const lintOpts = { format: normalizeFormat(brief.format), language: brief.language, hasSources: brief.sources.length > 0 };
+  const lintOpts = { format: normalizeFormat(brief.format), language: brief.language, hasSources: brief.sources.length > 0, avoidWords: brief.avoidWords };
 
   const drafts: Draft[] = [];
   const reviews: ReviewRecord[] = [];

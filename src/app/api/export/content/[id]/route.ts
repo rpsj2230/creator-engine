@@ -1,3 +1,4 @@
+import { parseIdentity, withBrandHashtags, withSignOff } from "@/lib/brand-kit/identity";
 import { NextResponse, type NextRequest } from "next/server";
 import JSZip from "jszip";
 import { createClient } from "@/lib/supabase/server";
@@ -23,14 +24,17 @@ export async function GET(_request: NextRequest, { params }: { params: Promise<{
     .maybeSingle();
   if (!item) return new NextResponse("Not found", { status: 404 });
 
+  const { data: kitRow } = await supabase.from("brand_kits").select("identity").eq("brand_id", brand.id).maybeSingle();
+  const identity = parseIdentity((kitRow as { identity?: unknown } | null)?.identity);
   const post: ExportPost = {
     id: item.id,
     title: item.title,
     status: item.status,
     proposed_date: item.proposed_date,
     platforms: item.platforms ?? [],
-    caption: item.caption ?? "",
-    hashtags: item.hashtags ?? [],
+    // As it would be published: with the brand's sign-off and hashtags.
+    caption: withSignOff(item.caption ?? "", identity),
+    hashtags: withBrandHashtags((item.hashtags ?? []) as string[], identity),
     hasVideo: Boolean(item.video_asset_id),
   };
   const slug = slugify(post.title);

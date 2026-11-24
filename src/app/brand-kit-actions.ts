@@ -7,14 +7,15 @@ import { createClient } from "@/lib/supabase/server";
 import { getActiveBrand, getUser } from "@/lib/brand";
 import { BRAND_FONTS } from "@/lib/brand-kit/kit";
 import { isMusicPreset, MUSIC_NONE } from "@/lib/media/music";
+import { parseIdentity } from "@/lib/brand-kit/identity";
 
 function go(kind: "error" | "notice", message: string): never {
   redirect(`/brain/kit?${kind}=${encodeURIComponent(message)}`);
 }
 
 // Columns added after the first Brand Kit migration, and the migration each needs.
-const OPTIONAL_COLUMNS: Record<string, string> = { avatar_asset_id: "0015", music_asset_id: "0021", music_preset: "0023" };
-const COLUMN_LABEL: Record<string, string> = { avatar_asset_id: "the profile avatar", music_asset_id: "the uploaded music track", music_preset: "the built-in music choice" };
+const OPTIONAL_COLUMNS: Record<string, string> = { avatar_asset_id: "0015", music_asset_id: "0021", music_preset: "0023", identity: "0028" };
+const COLUMN_LABEL: Record<string, string> = { avatar_asset_id: "the profile avatar", music_asset_id: "the uploaded music track", music_preset: "the built-in music choice", identity: "the brand identity (logo variants, voice, hashtags and the rest)" };
 
 const hex = z.string().regex(/^#[0-9a-fA-F]{6}$/, "Use a 6-digit hex colour.");
 const optId = z.preprocess((v) => (v === "" || v == null ? null : v), z.string().uuid().nullable());
@@ -54,6 +55,33 @@ export async function saveBrandKit(formData: FormData) {
     tagline: parsed.data.tagline || null,
     handle: parsed.data.handle || null,
     watermark_enabled: formData.get("watermark_enabled") === "on",
+    // Everything in the identity sections, checked and tidied before saving.
+    identity: parseIdentity({
+      logoOnDarkAssetId: formData.get("id_logo_dark"),
+      logoOnLightAssetId: formData.get("id_logo_light"),
+      iconAssetId: formData.get("id_icon"),
+      secondaryColor: formData.get("id_secondary_on") === "on" ? formData.get("id_secondary") : null,
+      neutralColor: formData.get("id_neutral_on") === "on" ? formData.get("id_neutral") : null,
+      mission: formData.get("id_mission"),
+      audience: formData.get("id_audience"),
+      toneWords: formData.get("id_tone"),
+      preferredWords: formData.get("id_prefer"),
+      avoidWords: formData.get("id_avoid"),
+      brandHashtags: formData.get("id_hashtags"),
+      signOff: formData.get("id_signoff"),
+      imageStyle: formData.get("id_image_style"),
+      profiles: {
+        youtube: formData.get("id_p_youtube"),
+        instagram: formData.get("id_p_instagram"),
+        facebook: formData.get("id_p_facebook"),
+        linkedin: formData.get("id_p_linkedin"),
+        x: formData.get("id_p_x"),
+        whatsapp: formData.get("id_p_whatsapp"),
+        website: formData.get("id_p_website"),
+      },
+      copyrightLine: formData.get("id_copyright"),
+      disclaimer: formData.get("id_disclaimer"),
+    }),
     updated_by: user.id,
     updated_at: new Date().toISOString(),
   };

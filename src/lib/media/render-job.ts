@@ -45,6 +45,8 @@ export type RenderJob = {
   // Or the key of a built-in track (public/music/<key>.mp3), used when no
   // asset is set. Optional so a worker and server on different versions agree.
   musicTrack?: string | null;
+  // How the brand's visuals should look, added to every AI image request.
+  imageStyle?: string | null;
   watermark: { assetId: string; position: WatermarkPosition; opacity: number; scale: number; margin: number } | null;
   scenes: RenderJobScene[];
   output: RenderOutputTarget;
