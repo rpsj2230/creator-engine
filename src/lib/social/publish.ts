@@ -8,7 +8,7 @@ import { isEndedMessage, isMetaReconnectError, LINKEDIN_RECONNECT_MESSAGE, META_
 import { publishLinkedInImages, publishLinkedInVideo } from "./linkedin";
 import { refreshIfNeeded } from "./oauth";
 import { uploadYouTubeCaption, uploadYouTubeVideo } from "./youtube";
-import { instagramPermalink, publishFacebookPhotos, publishFacebookVideo, publishInstagramImages, publishInstagramReel } from "./meta";
+import { instagramHost, instagramPermalink, publishFacebookPhotos, publishFacebookVideo, publishInstagramImages, publishInstagramReel } from "./meta";
 import { hasSlides } from "@/lib/media/slides-queue";
 import { parseIdentity, withBrandHashtags, withSignOff } from "@/lib/brand-kit/identity";
 
@@ -80,7 +80,9 @@ async function publishWith(admin: Admin, job: JobRow, noteConnection: (id: strin
   // page can link to it.
   const account = (conn.external_id as string | null) ?? null;
   const accessToken = tokens.accessToken;
-  const done = async (id: string): Promise<Published> => ({ id, url: job.platform === "instagram" ? await instagramPermalink(id, accessToken) : postLink(job.platform, id, account) });
+  // Instagram signed in with its own login is reached on Instagram's host.
+  const igHost = instagramHost(tokens.login);
+  const done = async (id: string): Promise<Published> => ({ id, url: job.platform === "instagram" ? await instagramPermalink(id, accessToken, fetch, igHost) : postLink(job.platform, id, account) });
 
   // The brand's own hashtags and sign-off are added to every post. (The
   // identity column arrives with migration 0028; before it nothing is added.)
@@ -137,7 +139,7 @@ async function publishWith(admin: Admin, job: JobRow, noteConnection: (id: strin
     return done(
       job.platform === "facebook"
         ? await publishFacebookPhotos({ pageId: conn.external_id, pageToken: tokens.accessToken, imageUrls: urls, caption })
-        : await publishInstagramImages({ igUserId: conn.external_id, token: tokens.accessToken, imageUrls: urls, caption }),
+        : await publishInstagramImages({ igUserId: conn.external_id, token: tokens.accessToken, imageUrls: urls, caption, graph: igHost }),
     );
   }
 
@@ -149,7 +151,7 @@ async function publishWith(admin: Admin, job: JobRow, noteConnection: (id: strin
   if (job.platform === "facebook") {
     return done(await publishFacebookVideo({ pageId: conn.external_id, pageToken: tokens.accessToken, videoUrl: url, caption }));
   }
-  return done(await publishInstagramReel({ igUserId: conn.external_id, token: tokens.accessToken, videoUrl: url, caption }));
+  return done(await publishInstagramReel({ igUserId: conn.external_id, token: tokens.accessToken, videoUrl: url, caption, graph: igHost }));
 }
 
 // Once every channel a post was scheduled for has published it, the post

@@ -3,7 +3,7 @@ import { headers } from "next/headers";
 import { Flash, type FlashParams } from "@/components/flash";
 import { getActiveBrand } from "@/lib/brand";
 import { createClient } from "@/lib/supabase/server";
-import { googleConfigured, KIND_SITE, linkedinConfigured, metaConfigured } from "@/lib/social/oauth";
+import { googleConfigured, instagramConfigured, KIND_SITE, linkedinConfigured, metaConfigured } from "@/lib/social/oauth";
 import { PLATFORM_LABEL, isSocialPlatform } from "@/lib/social/core";
 import { linkedinAccepted } from "@/lib/migration-probe";
 import { disconnectSocial } from "@/app/publish-actions";
@@ -15,7 +15,7 @@ import { adminConfigured, createAdminClient } from "@/lib/supabase/admin";
 export const metadata: Metadata = { title: "Channels" };
 
 type Channel = {
-  key: "youtube" | "meta" | "linkedin";
+  key: "youtube" | "meta" | "linkedin" | "instagram";
   title: string;
   platforms: ("youtube" | "facebook" | "instagram" | "linkedin")[];
   posts: string;
@@ -100,19 +100,43 @@ export default async function ChannelsPage({ searchParams }: { searchParams: Fla
       ],
     },
     {
+      key: "instagram",
+      title: "Instagram",
+      platforms: ["instagram"],
+      posts: "Videos go out as Reels; a carousel goes out as its slide images (up to 10). Connected with Instagram's own login: no Facebook Page and no business portfolio needed.",
+      configured: instagramConfigured(),
+      connectLabel: "Connect Instagram",
+      setup: {
+        minutes: "about 10 minutes, once (in the same Meta app as Facebook)",
+        steps: [
+          "Your Instagram must be a professional account, Creator or Business; both are free (Instagram → Settings → Account type and tools → Switch to professional account). It does not need a Facebook Page.",
+          "developers.facebook.com → My Apps → your app (create one as in the Facebook steps if you have none) → Use cases → “Manage messaging & content on Instagram” → Customise → choose “API setup with Instagram login”. Meta's “Unified Login” setup is meant for businesses serving clients and needs a business portfolio, so it is not used here.",
+          "Permissions: add instagram_business_basic and instagram_business_content_publish.",
+          `“Set up Instagram business login” → Business login settings → OAuth redirect URIs: ${base}/api/social/instagram/callback → Save.`,
+          "In the same Business login settings, copy the “Instagram app ID” and “Instagram app secret” into Vercel → project → Settings → Environment Variables, then redeploy.",
+          "If Instagram refuses the sign-in because the app is not set up for your account: App roles → Roles → add your Instagram account as an Instagram tester, then accept it in Instagram → Settings → Website permissions → Apps and websites → Tester invites.",
+          "Publish → Go live (the same step as for Facebook), so your posts are visible to everyone.",
+        ],
+        variables: ["INSTAGRAM_APP_ID", "INSTAGRAM_APP_SECRET"],
+      },
+      note: "Instagram's access lasts 60 days; the app renews it by itself every few weeks, so there is nothing to remember. Without these two keys, Instagram can still be connected through your Facebook Page (see Facebook below).",
+    },
+    {
       key: "meta",
-      title: "Facebook and Instagram",
-      platforms: ["facebook", "instagram"],
-      posts: "Videos go out as Reels; a carousel goes out as its slide images (up to 10 on Instagram). Both are connected with one Facebook sign-in.",
+      title: "Facebook Page",
+      platforms: instagramConfigured() ? ["facebook"] : ["facebook", "instagram"],
+      posts: instagramConfigured()
+        ? "Videos go out as Page videos; a carousel goes out as one post of its slide images."
+        : "Videos go out as Page videos; a carousel goes out as one post of its slide images. Until Instagram is connected with its own login (above), this sign-in also connects the Instagram account linked to your Page.",
       configured: metaConfigured(),
-      connectLabel: "Connect Facebook + Instagram",
+      connectLabel: instagramConfigured() ? "Connect Facebook Page" : "Connect Facebook + Instagram",
       setup: {
         minutes: "about 20 minutes, once",
         steps: [
-          "You do not need a registered business. Meta's “Business verification” and “App Review” are needed only when people other than you use the app. You are its admin and it posts only to your own Page and Instagram account, so neither applies.",
-          "Facebook can post to a Page, not to a personal profile. If you have no Page, create one free (Facebook → Pages → Create new Page). Your Instagram must be a professional account, Creator or Business, both free (Instagram → Settings → Account type and tools), linked to that Page.",
-          "developers.facebook.com → My Apps → Create app. App details: a name and your email. Use cases: choose “Manage everything on your Page” and “Manage messaging & content on Instagram”. Business: “I don't want to connect a business portfolio yet”. Requirements: press Next (that screen lists what other people's use would need). Overview → Go to dashboard.",
-          "Use cases → “Manage everything on your Page” → Customise → add the permissions pages_manage_posts and pages_read_engagement (pages_show_list and business_management are already there). Use cases → “Manage messaging & content on Instagram” → “API setup with Facebook login” → add instagram_basic and instagram_content_publish. Each permission the app asks for must be added here, or Facebook shows “Invalid Scopes”.",
+          "You do not need a registered business. Meta's “Business verification” and “App Review” are needed only when people other than you use the app. You are its admin and it posts only to your own Page, so neither applies.",
+          "Facebook can post to a Page, not to a personal profile. If you have no Page, create one free (Facebook → Pages → Create new Page).",
+          "developers.facebook.com → My Apps → Create app. App details: a name and your email. Use cases: choose “Manage everything on your Page” (and “Manage messaging & content on Instagram” for Instagram). Business: “I don't want to connect a business portfolio yet”. Requirements: press Next (that screen lists what other people's use would need). Overview → Go to dashboard.",
+          "Use cases → “Manage everything on your Page” → Customise → add the permissions pages_manage_posts and pages_read_engagement (pages_show_list and business_management are already there). Each permission the app asks for must be added here, or Facebook shows “Invalid Scopes”.",
           `Facebook Login for Business → Settings → Valid OAuth Redirect URIs: ${base}/api/social/meta/callback → Save.`,
           `App settings → Basic: App icon (Brand Kit → Channel covers → “App icon for Meta”, 1024 × 1024); Privacy Policy URL ${base}/policy; Terms of Service URL ${base}/terms; User data deletion → Data deletion instructions URL ${base}/data-deletion; a category; your contact email. Save.`,
           "On the same page copy the App ID and App secret into Vercel → project → Settings → Environment Variables, then redeploy.",
@@ -184,7 +208,7 @@ export default async function ChannelsPage({ searchParams }: { searchParams: Fla
                   <div className={`rounded-lg border px-3 py-2 text-sm ${notice.tone === "ok" ? "border-border" : notice.tone === "soon" ? "border-warn" : "border-danger text-danger"}`}>
                     <p>{notice.text}</p>
                     {isOwner && (
-                      <a href={`/api/social/${channel.key}/connect`} className={`${notice.tone === "ok" ? "btn-secondary" : "btn"} mt-2 inline-flex`}>
+                      <a href={`/api/social/${channel.key === "instagram" && !instagramConfigured() ? "meta" : channel.key}/connect`} className={`${notice.tone === "ok" ? "btn-secondary" : "btn"} mt-2 inline-flex`}>
                         Connect again
                       </a>
                     )}

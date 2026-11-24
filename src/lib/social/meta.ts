@@ -3,6 +3,10 @@ import { isMetaReconnectError } from "./health-core";
 import { META_VERSION } from "./oauth";
 
 const GRAPH = `https://graph.facebook.com/${META_VERSION}`;
+// Instagram signed in with its own login (no Facebook Page) is reached on
+// Instagram's host, with the same requests.
+export const IG_GRAPH = `https://graph.instagram.com/${META_VERSION}`;
+export const instagramHost = (login: string | undefined): string => (login === "instagram" ? IG_GRAPH : GRAPH);
 
 // Posts a video to a Facebook Page by handing Meta a public (signed) URL it
 // pulls from. Returns the post/video id.
@@ -26,8 +30,10 @@ export async function publishInstagramReel(opts: {
   caption: string;
   pollMs?: number;
   timeoutMs?: number;
+  graph?: string;
 }): Promise<string> {
-  const create = await fetch(`${GRAPH}/${opts.igUserId}/media`, {
+  const host = opts.graph ?? GRAPH;
+  const create = await fetch(`${host}/${opts.igUserId}/media`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ media_type: "REELS", video_url: opts.videoUrl, caption: opts.caption, access_token: opts.token }),
@@ -40,14 +46,14 @@ export async function publishInstagramReel(opts: {
   const deadline = Date.now() + (opts.timeoutMs ?? 4 * 60_000);
   for (;;) {
     await new Promise((r) => setTimeout(r, interval));
-    const st = await fetch(`${GRAPH}/${containerId}?fields=status_code&access_token=${encodeURIComponent(opts.token)}`);
+    const st = await fetch(`${host}/${containerId}?fields=status_code&access_token=${encodeURIComponent(opts.token)}`);
     const sj = (await st.json()) as { status_code?: string };
     if (sj.status_code === "FINISHED") break;
     if (sj.status_code === "ERROR" || sj.status_code === "EXPIRED") throw new Error(`Instagram processing ${sj.status_code}`);
     if (Date.now() > deadline) throw new Error("Instagram processing timed out; it may still finish — check Instagram before retrying.");
   }
 
-  const pub = await fetch(`${GRAPH}/${opts.igUserId}/media_publish`, {
+  const pub = await fetch(`${host}/${opts.igUserId}/media_publish`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ creation_id: containerId, access_token: opts.token }),
@@ -63,19 +69,20 @@ export const INSTAGRAM_CAROUSEL_MAX = 10;
 
 type GraphReply = { id?: string; post_id?: string; error?: { message?: string } };
 
-async function graphPost(path: string, body: Record<string, unknown>, what: string): Promise<GraphReply & { id: string }> {
-  const res = await fetch(`${GRAPH}/${path}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+async function graphPost(path: string, body: Record<string, unknown>, what: string, host: string = GRAPH): Promise<GraphReply & { id: string }> {
+  const res = await fetch(`${host}/${path}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
   const data = (await res.json()) as GraphReply;
   if (!res.ok || !data.id) throw new Error(`${what} failed: ${data.error?.message ?? `HTTP ${res.status}`}`);
   return data as GraphReply & { id: string };
 }
 
 // Waits until Instagram has finished preparing a container.
-async function waitForContainer(containerId: string, token: string, opts: { pollMs?: number; timeoutMs?: number }): Promise<void> {
+async function waitForContainer(containerId: string, token: string, opts: { pollMs?: number; timeoutMs?: number; graph?: string }): Promise<void> {
+  const host = opts.graph ?? GRAPH;
   const interval = opts.pollMs ?? 3000;
   const deadline = Date.now() + (opts.timeoutMs ?? 90_000);
   for (;;) {
-    const st = await fetch(`${GRAPH}/${containerId}?fields=status_code&access_token=${encodeURIComponent(token)}`);
+    const st = await fetch(`${host}/${containerId}?fields=status_code&access_token=${encodeURIComponent(token)}`);
     const sj = (await st.json()) as { status_code?: string };
     if (sj.status_code === "FINISHED") return;
     if (sj.status_code === "ERROR" || sj.status_code === "EXPIRED") throw new Error(`Instagram processing ${sj.status_code}`);
@@ -86,23 +93,24 @@ async function waitForContainer(containerId: string, token: string, opts: { poll
 
 // Publishes one image, or several as a carousel, to Instagram from public
 // (signed) URLs. Returns the media id.
-export async function publishInstagramImages(opts: { igUserId: string; token: string; imageUrls: string[]; caption: string; pollMs?: number; timeoutMs?: number }): Promise<string> {
+export async function publishInstagramImages(opts: { igUserId: string; token: string; imageUrls: string[]; caption: string; pollMs?: number; timeoutMs?: number; graph?: string }): Promise<string> {
+  const host = opts.graph ?? GRAPH;
   const urls = opts.imageUrls;
   if (urls.length === 0) throw new Error("There are no images to publish.");
   if (urls.length > INSTAGRAM_CAROUSEL_MAX) throw new Error(`Instagram accepts at most ${INSTAGRAM_CAROUSEL_MAX} images in a carousel; this post has ${urls.length}. Shorten it, or post it by hand from the kit.`);
 
   let containerId: string;
   if (urls.length === 1) {
-    containerId = (await graphPost(`${opts.igUserId}/media`, { image_url: urls[0], caption: opts.caption, access_token: opts.token }, "Instagram image")).id;
+    containerId = (await graphPost(`${opts.igUserId}/media`, { image_url: urls[0], caption: opts.caption, access_token: opts.token }, "Instagram image", host)).id;
   } else {
     const children: string[] = [];
     for (const [index, url] of urls.entries()) {
-      children.push((await graphPost(`${opts.igUserId}/media`, { image_url: url, is_carousel_item: true, access_token: opts.token }, `Instagram slide ${index + 1}`)).id);
+      children.push((await graphPost(`${opts.igUserId}/media`, { image_url: url, is_carousel_item: true, access_token: opts.token }, `Instagram slide ${index + 1}`, host)).id);
     }
-    containerId = (await graphPost(`${opts.igUserId}/media`, { media_type: "CAROUSEL", children: children.join(","), caption: opts.caption, access_token: opts.token }, "Instagram carousel")).id;
+    containerId = (await graphPost(`${opts.igUserId}/media`, { media_type: "CAROUSEL", children: children.join(","), caption: opts.caption, access_token: opts.token }, "Instagram carousel", host)).id;
   }
   await waitForContainer(containerId, opts.token, opts);
-  return (await graphPost(`${opts.igUserId}/media_publish`, { creation_id: containerId, access_token: opts.token }, "Instagram publish")).id;
+  return (await graphPost(`${opts.igUserId}/media_publish`, { creation_id: containerId, access_token: opts.token }, "Instagram publish", host)).id;
 }
 
 // Publishes one photo, or several as a single multi-photo post, to a Facebook
@@ -125,9 +133,9 @@ export async function publishFacebookPhotos(opts: { pageId: string; pageToken: s
 // Whether Meta still accepts a Page token: "ended" when it does not (the app
 // was removed in Facebook's settings, the password changed, or Meta withdrew
 // it), "ok" when it does, "unknown" when Meta could not be asked just now.
-export async function metaAccessState(token: string, fetchImpl: typeof fetch = fetch): Promise<"ok" | "ended" | "unknown"> {
+export async function metaAccessState(token: string, fetchImpl: typeof fetch = fetch, host: string = GRAPH): Promise<"ok" | "ended" | "unknown"> {
   try {
-    const res = await fetchImpl(`${GRAPH}/me?fields=id&access_token=${encodeURIComponent(token)}`);
+    const res = await fetchImpl(`${host}/me?fields=id&access_token=${encodeURIComponent(token)}`);
     if (res.ok) return "ok";
     const text = await res.text().catch(() => "");
     let code = 0;
@@ -144,9 +152,9 @@ export async function metaAccessState(token: string, fetchImpl: typeof fetch = f
 
 // The public address of a published Instagram post. Best effort: null when
 // Meta does not give it.
-export async function instagramPermalink(mediaId: string, token: string, fetchImpl: typeof fetch = fetch): Promise<string | null> {
+export async function instagramPermalink(mediaId: string, token: string, fetchImpl: typeof fetch = fetch, host: string = GRAPH): Promise<string | null> {
   try {
-    const res = await fetchImpl(`${GRAPH}/${encodeURIComponent(mediaId)}?fields=permalink&access_token=${encodeURIComponent(token)}`);
+    const res = await fetchImpl(`${host}/${encodeURIComponent(mediaId)}?fields=permalink&access_token=${encodeURIComponent(token)}`);
     if (!res.ok) return null;
     const link = ((await res.json()) as { permalink?: string }).permalink;
     return typeof link === "string" && /^https:\/\/(www\.)?instagram\.com\//.test(link) ? link : null;

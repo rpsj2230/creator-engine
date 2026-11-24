@@ -1,9 +1,9 @@
 import "server-only";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { isSocialPlatform, PLATFORM_LABEL, parseTokens, type SocialPlatform } from "./core";
-import { connectionNotice, formatWhen, isReconnectError, newHealth, parseHealth, reconnectMessage, RECONNECT_MESSAGE, shouldRemove, shouldWarn, type ConnectionHealth } from "./health-core";
+import { connectionNotice, formatWhen, isEndedMessage, isReconnectError, newHealth, parseHealth, reconnectMessage, RECONNECT_MESSAGE, shouldRemove, shouldWarn, type ConnectionHealth } from "./health-core";
 import { linkedinSignInState } from "./linkedin";
-import { metaAccessState } from "./meta";
+import { instagramHost, metaAccessState } from "./meta";
 import { refreshIfNeeded } from "./oauth";
 
 // One row of the audit log per connection holds its health; it is replaced in
@@ -67,6 +67,16 @@ async function stillWorks(admin: SupabaseClient, conn: Conn, platform: SocialPla
   const tokens = parseTokens((secret as string) ?? null);
   if (!tokens) return "unknown";
   if (platform === "linkedin") return linkedinSignInState(tokens.accessToken);
+  // Instagram's own login: its token is renewed here when due, then checked.
+  if (platform === "instagram" && tokens.login === "instagram") {
+    try {
+      const fresh = await refreshIfNeeded("instagram", tokens);
+      if (fresh.accessToken !== tokens.accessToken) await admin.rpc("set_social_secret", { p_conn: conn.id, p_secret: JSON.stringify(fresh) });
+      return metaAccessState(fresh.accessToken, fetch, instagramHost("instagram"));
+    } catch (error) {
+      return isEndedMessage(error instanceof Error ? error.message : "") ? "ended" : "unknown";
+    }
+  }
   if (platform === "facebook" || platform === "instagram") return metaAccessState(tokens.accessToken);
   if (!tokens.refreshToken) return "unknown";
   try {

@@ -49,7 +49,7 @@ export const LINKEDIN_RECONNECT_MESSAGE =
   "LinkedIn has ended the sign-in, so nothing can be posted to LinkedIn until it is connected again. LinkedIn ends every sign-in 60 days after it is made. Open Channels and press “Connect again”.";
 
 export const META_RECONNECT_MESSAGE =
-  "Facebook has ended the app's access, so nothing can be posted to Facebook or Instagram until it is connected again. This happens when the app is removed in Facebook's settings, the Facebook password is changed, or Meta withdraws the access. Open Channels and press “Connect again”.";
+  "Meta has ended the app's access, so nothing can be posted to Facebook or Instagram until it is connected again. This happens when the app is removed in Facebook's or Instagram's settings, the password is changed, or Meta withdraws the access. Open Channels and press “Connect again”.";
 
 // What the owner is told when a channel's sign-in has ended.
 export function reconnectMessage(platform: SocialPlatform): string {
@@ -103,7 +103,7 @@ export function connectionNotice(health: ConnectionHealth | null, now: Date, tim
   if (!health) return { tone: "ok", text: "" };
   if (platform === "facebook" || platform === "instagram") {
     return health.state === "ended"
-      ? { tone: "ended", text: "Facebook has ended the app's access, so nothing can be posted to Facebook or Instagram until you connect again. This happens when the app is removed in Facebook's settings, the Facebook password is changed, or Meta withdraws the access." }
+      ? { tone: "ended", text: `Meta has ended the app's access, so nothing can be posted to ${platform === "instagram" ? "Instagram" : "Facebook"} until you connect again. This happens when the app is removed in Facebook's or Instagram's settings, the password is changed, or Meta withdraws the access.` }
       : { tone: "ok", text: "" };
   }
   if (platform === "linkedin") {

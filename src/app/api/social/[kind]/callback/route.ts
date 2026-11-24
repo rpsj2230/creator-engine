@@ -87,7 +87,9 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
   }
 
   const names = seeds!.map((s) => PLATFORM_LABEL[s.platform]).join(" + ");
-  const note = !ends
+  const note = kind === "instagram"
+    ? " Instagram's access lasts 60 days and the app renews it by itself, so there is nothing to remember."
+    : !ends
     ? ""
     : kind === "linkedin"
       ? ` LinkedIn ends every sign-in 60 days after it is made; this one ends on ${ends}. You will be reminded the day before; “Connect again” on this page starts a fresh 60 days.`

@@ -114,7 +114,30 @@ export type SocialTokens = {
   // When Google will end the whole sign-in (ISO time). It sets one for a
   // project that is still in "Testing": 7 days after the sign-in.
   refreshExpiresAt?: string | null;
+  // "instagram": an Instagram account signed in with Instagram's own login
+  // (no Facebook Page). Its token is used on graph.instagram.com and renewed
+  // by the app. Absent: signed in through Facebook.
+  login?: "instagram";
 };
+
+// Instagram's own login gives a 60-day token that the app may renew once it
+// is a day old. It is renewed when less than this many days are left, so a
+// publishing run or the six-hourly check always renews it in good time.
+export const INSTAGRAM_RENEW_DAYS_LEFT = 45;
+export function instagramNeedsRenewal(tokens: SocialTokens, now = new Date()): boolean {
+  if (tokens.login !== "instagram" || typeof tokens.expiresAt !== "number") return false;
+  const left = tokens.expiresAt - Math.floor(now.getTime() / 1000);
+  return left > 0 && left < INSTAGRAM_RENEW_DAYS_LEFT * 86_400;
+}
+
+// Instagram's replies sometimes wrap the result in "data": [ ... ] and
+// sometimes do not; this reads both.
+export function firstRecord(body: unknown): Record<string, unknown> {
+  const record = (body && typeof body === "object" ? body : {}) as Record<string, unknown>;
+  const data = record.data;
+  if (Array.isArray(data) && data[0] && typeof data[0] === "object") return data[0] as Record<string, unknown>;
+  return record;
+}
 
 export function parseTokens(json: string | null): SocialTokens | null {
   if (!json) return null;

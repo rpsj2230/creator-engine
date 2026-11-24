@@ -49,7 +49,8 @@ export default async function DataDeletionPage() {
       <Part id="facebook" title="1. Facebook and Instagram">
         <p>
           When a Facebook Page and its Instagram account are connected, the app stores the Page access token Meta issues, the Page&apos;s
-          and the Instagram account&apos;s name and ID, and the IDs of the posts it published for you. It does not read your messages,
+          and the Instagram account&apos;s name and ID, and the IDs of the posts it published for you. When Instagram is connected with
+          its own login, it stores that Instagram access token and the account&apos;s username and ID instead. It does not read your messages,
           friends, followers or other posts, and it stores nothing else from Meta.
         </p>
         <ol className="list-decimal space-y-2 pl-5">

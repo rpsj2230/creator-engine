@@ -15,7 +15,7 @@ import { readVoiceReport } from "./media/voice-report";
 import { ownVoiceCheck, voiceChoiceCheck, voiceEnginesCheck } from "./media/voice-report-core";
 import { waitingVoiceovers } from "./media/voice-queue";
 import { isSystemMade } from "./media/system-media";
-import { googleConfigured, linkedinConfigured, metaConfigured } from "./social/oauth";
+import { googleConfigured, instagramConfigured, linkedinConfigured, metaConfigured } from "./social/oauth";
 import { ago, aiHistoryCheck, databaseCheck, MIGRATION_PROBES, timerCheck, type Check, type Proof, type SystemReport } from "./system-check-core";
 import { migrationPresent } from "./migration-probe";
 import { renderWorkerStatus } from "./worker-dispatch";
@@ -355,8 +355,8 @@ export async function runSystemCheck(admin: SupabaseClient, brand: Brand, opts: 
       ? { id: "meta", stage: "publishing", label: "Facebook and Instagram", state: "problem", detail: connectionNotice(otherHealth.get(metaEnded.id) ?? null, now, brand.timezone, "facebook").text, fix: "Channels → Connect again.", href: "/publish" }
       : meta.length > 0
       ? { id: "meta", stage: "publishing", label: "Facebook and Instagram", state: "ok", detail: `Connected: ${meta.map((c) => `${c.platform}${c.account_name ? ` (${c.account_name})` : ""}`).join(", ")}. Videos go out as Reels and carousels as their slide images.`, href: "/publish" }
-      : metaConfigured()
-        ? { id: "meta", stage: "publishing", label: "Facebook and Instagram", state: "attention", detail: "The Meta keys are in place but no Page or Instagram account is connected.", fix: "Channels → Connect Facebook + Instagram.", href: "/publish" }
+      : metaConfigured() || instagramConfigured()
+        ? { id: "meta", stage: "publishing", label: "Facebook and Instagram", state: "attention", detail: "The Meta keys are in place but no Page or Instagram account is connected.", fix: instagramConfigured() ? "Channels → Connect Instagram, and Connect Facebook Page." : "Channels → Connect Facebook + Instagram.", href: "/publish" }
         : { id: "meta", stage: "publishing", label: "Facebook and Instagram", state: "off", detail: "Auto-publishing to Facebook and Instagram is not set up. Until it is, download each post's kit from the post's page and post it yourself.", fix: "Optional: setup checklist, Part B4.", href: "/publish" },
   );
   add(

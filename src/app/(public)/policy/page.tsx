@@ -141,6 +141,9 @@ export default async function PolicyPage() {
         <p>
           <strong>Facebook and Instagram.</strong> If you connect a Facebook Page and its Instagram account, the app stores the Page
           token Meta issues and the Page&apos;s and account&apos;s name and ID, and uses them only to publish your approved posts there.
+          If you connect Instagram with Instagram&apos;s own login instead, the app stores the Instagram access token, the account&apos;s
+          username and ID, and renews the token before it runs out; it asks only for permission to read the account&apos;s basic details
+          and to publish to it.
         </p>
         <p>
           <strong>LinkedIn.</strong> If you connect your LinkedIn profile, the app asks LinkedIn for permission to sign you in (your
