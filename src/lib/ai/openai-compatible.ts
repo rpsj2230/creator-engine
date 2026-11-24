@@ -1,3 +1,4 @@
+import { emptyReplyReason, isLimitRefusal, outputLimit, readReply } from "./reply-core";
 import type { ChatMessage } from "./types";
 
 export class ProviderError extends Error {
@@ -43,26 +44,34 @@ export async function chat(
   messages: ChatMessage[],
   options: { temperature?: number; maxTokens?: number; timeoutMs?: number } = {},
 ): Promise<ChatResult> {
-  const data = await request(
-    `${trimSlash(baseUrl)}/chat/completions`,
-    apiKey,
-    {
-      method: "POST",
-      body: JSON.stringify({
-        model,
-        messages,
-        temperature: options.temperature ?? 0.7,
-        ...(options.maxTokens ? { max_tokens: options.maxTokens } : {}),
-      }),
-    },
-    options.timeoutMs ?? 60_000,
-  );
-  const text = data?.choices?.[0]?.message?.content;
-  if (typeof text !== "string" || text.trim() === "") {
-    throw new ProviderError("The provider returned an empty response", 200, false);
+  const send = (maxTokens: number | undefined) =>
+    request(
+      `${trimSlash(baseUrl)}/chat/completions`,
+      apiKey,
+      {
+        method: "POST",
+        body: JSON.stringify({
+          model,
+          messages,
+          temperature: options.temperature ?? 0.7,
+          ...(maxTokens ? { max_tokens: maxTokens } : {}),
+        }),
+      },
+      options.timeoutMs ?? 60_000,
+    );
+  let data;
+  try {
+    data = await send(outputLimit(options.maxTokens));
+  } catch (error) {
+    // A model that allows less room than that is asked again with the smaller
+    // limit the caller wanted (or the provider's own default).
+    if (!(error instanceof ProviderError) || !isLimitRefusal(error.status, error.message)) throw error;
+    data = await send(options.maxTokens);
   }
+  const reply = readReply(data);
+  if (reply.text === "") throw new ProviderError(emptyReplyReason(reply), 200, false);
   return {
-    text,
+    text: reply.text,
     inputTokens: data?.usage?.prompt_tokens ?? null,
     outputTokens: data?.usage?.completion_tokens ?? null,
   };

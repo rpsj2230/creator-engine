@@ -5,7 +5,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { ContextIncompleteError, loadBrandContext } from "./context";
 import { chat, listModels, ProviderError } from "./openai-compatible";
-import { estimateCostUsd, guessFamily, guessTier, isFreeChatModel, isStrongFreeModel, planAgentRoute, planRoute, type Skipped } from "./router";
+import { deferProvider, estimateCostUsd, extendRoute, failingStreaks, guessFamily, guessTier, healthyFirst, isFreeChatModel, isStrongFreeModel, planAgentRoute, planRoute, type Skipped } from "./router";
 import type { Agent, ChatMessage, Model, Provider, ProviderUsage } from "./types";
 
 export type GatewayResult =
@@ -39,8 +39,18 @@ export type AgentRequest = {
 
 type ProviderRow = Omit<Provider, "has_key"> & { secret_id: string | null };
 
+// A model's recent failures count against it for this long, then it is given
+// a fresh start.
+const HEALTH_WINDOW_MS = 3 * 3_600_000;
+// One task may try this many models, for this long in total, and wait this
+// long for any one of them. Free models can be slow, but a task that waits a
+// minute each on ten of them outlives the job that asked for it.
+const MAX_ATTEMPTS = 10;
+const TASK_BUDGET_MS = 130_000;
+const PER_ATTEMPT_MS = 60_000;
+
 async function loadRouting(admin: SupabaseClient, ownerId: string) {
-  const [providers, models, calls] = await Promise.all([
+  const [providers, models, calls, recent] = await Promise.all([
     admin
       .from("ai_providers")
       .select("id, name, base_url, enabled, priority, requests_per_minute, requests_per_day, allow_personal_data, secret_id")
@@ -52,6 +62,16 @@ async function loadRouting(admin: SupabaseClient, ownerId: string) {
       .eq("owner_id", ownerId)
       .in("status", ["ok", "error", "rate_limited"])
       .gte("created_at", new Date(new Date().setUTCHours(0, 0, 0, 0)).toISOString()),
+    // What happened lately, newest first, to try working models before ones
+    // that have just failed several times running.
+    admin
+      .from("ai_calls")
+      .select("provider_id, model_id, status")
+      .eq("owner_id", ownerId)
+      .in("status", ["ok", "error", "rate_limited"])
+      .gte("created_at", new Date(Date.now() - HEALTH_WINDOW_MS).toISOString())
+      .order("created_at", { ascending: false })
+      .limit(400),
   ]);
   const failed = providers.error ?? models.error ?? calls.error;
   if (failed) throw new Error(`Could not load AI routing data: ${failed.message}`);
@@ -68,6 +88,7 @@ async function loadRouting(admin: SupabaseClient, ownerId: string) {
     providers: ((providers.data ?? []) as ProviderRow[]).map((p) => ({ ...p, has_key: p.secret_id !== null })),
     models: (models.data ?? []) as Model[],
     usage,
+    streaks: failingStreaks((recent.data ?? []) as { provider_id: string | null; model_id: string | null; status: string }[]),
   };
 }
 
@@ -121,7 +142,7 @@ export async function runAgent(request: AgentRequest): Promise<GatewayResult> {
     throw error;
   }
 
-  const { providers, models, usage } = await loadRouting(admin, request.ownerId);
+  const { providers, models, usage, streaks } = await loadRouting(admin, request.ownerId);
   const remaining = Number(brand.ai_monthly_budget_usd) - (await monthSpend(admin, request.brandId));
   // A brand can pin an explicit, ordered list of models to an agent (a default
   // plus up to nine fallbacks, across any provider). When set, that list wins
@@ -148,7 +169,19 @@ export async function runAgent(request: AgentRequest): Promise<GatewayResult> {
         remainingBudgetUsd: remaining,
         allowDegraded: request.allowDegraded,
       });
-  if (plan.candidates.length === 0) {
+  // After a pinned list, the models ordinary routing would use are added, so
+  // the work can still reach another provider when every pinned model fails.
+  const beyond = usingRoute
+    ? planRoute(providers, models, usage, {
+        tier: agent.tier,
+        excludeFamilies: request.excludeFamilies,
+        containsPersonalData: context.containsPersonalData,
+        remainingBudgetUsd: remaining,
+        allowDegraded: true,
+      }).candidates
+    : [];
+  let queue = healthyFirst(extendRoute(plan.candidates, beyond), streaks);
+  if (queue.length === 0) {
     const detail = usingRoute
       ? `None of the models pinned to ${agent.name} are available right now.`
       : `No ${agent.tier} model is available right now for ${agent.name}.`;
@@ -161,9 +194,19 @@ export async function runAgent(request: AgentRequest): Promise<GatewayResult> {
     { role: "user", content: request.input },
   ];
   const errors: string[] = [];
-  // Cap fallbacks so one task cannot burn through every provider's quota. A
-  // pinned route may list up to ten models; tier routing stays conservative.
-  for (const [attempt, candidate] of plan.candidates.slice(0, usingRoute ? 10 : 4).entries()) {
+  const deadline = Date.now() + TASK_BUDGET_MS;
+  const failedHere: Record<string, number> = {};
+  // Each model is tried in turn. What fails is recorded and the next is tried;
+  // a provider that keeps failing is put behind the others.
+  for (let attempt = 0; attempt < MAX_ATTEMPTS && queue.length > 0; attempt++) {
+    const left = deadline - Date.now();
+    if (attempt > 0 && left < 10_000) {
+      errors.push("stopped: the time allowed for one task ran out");
+      break;
+    }
+    const candidate = queue[0];
+    queue = queue.slice(1);
+    const timeoutMs = Math.max(10_000, Math.min(PER_ATTEMPT_MS, left));
     const started = Date.now();
     const base = {
       owner_id: request.ownerId,
@@ -181,10 +224,11 @@ export async function runAgent(request: AgentRequest): Promise<GatewayResult> {
       const { data: secret, error: secretError } = await admin.rpc("get_ai_provider_secret", { p_provider: candidate.provider.id });
       if (secretError || !secret) throw new ProviderError("API key could not be read", null, false);
       const result = isAnthropic(candidate.provider.base_url)
-        ? await anthropicChat(secret as string, candidate.model.model_id, messages)
+        ? await anthropicChat(secret as string, candidate.model.model_id, messages, { timeoutMs })
         : await chat(candidate.provider.base_url, secret as string, candidate.model.model_id, messages, {
             temperature: Number(agent.temperature),
             maxTokens: request.maxTokens,
+            timeoutMs,
           });
       await admin.from("ai_calls").insert({
         ...base,
@@ -218,6 +262,8 @@ export async function runAgent(request: AgentRequest): Promise<GatewayResult> {
         .from("ai_providers")
         .update({ last_status: rateLimited ? "rate_limited" : "error", last_error: message.slice(0, 500), last_checked_at: new Date().toISOString() })
         .eq("id", candidate.provider.id);
+      failedHere[candidate.provider.id] = (failedHere[candidate.provider.id] ?? 0) + 1;
+      if (rateLimited || failedHere[candidate.provider.id] >= 2) queue = deferProvider(queue, candidate.provider.id);
     }
   }
   await notify(admin, request.brandId, "AI provider failures", errors.join(" | ").slice(0, 900), "warning");

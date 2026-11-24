@@ -122,6 +122,49 @@ export function planRoute(
   return { candidates, skipped };
 }
 
+// ------------------------------------------------------------------ fall-over
+// A pinned list can name models from one provider only. If that provider is
+// having a bad hour, every model on the list fails the same way. So the models
+// ordinary routing would use are added after the list, those from providers
+// the list does not use first, and the work can still reach another provider.
+export function extendRoute(pinned: Candidate[], rest: Candidate[]): Candidate[] {
+  const seen = new Set(pinned.map((c) => c.model.id));
+  const pinnedProviders = new Set(pinned.map((c) => c.provider.id));
+  const extra = rest.filter((c) => !seen.has(c.model.id));
+  return [...pinned, ...extra.filter((c) => !pinnedProviders.has(c.provider.id)), ...extra.filter((c) => pinnedProviders.has(c.provider.id))];
+}
+
+export const healthKey = (providerId: string | null | undefined, modelId: string | null | undefined): string => `${providerId ?? ""}:${modelId ?? ""}`;
+
+// How many times in a row each model has failed most recently. `calls` are
+// newest first; a success ends that model's run.
+export function failingStreaks(calls: { provider_id: string | null; model_id: string | null; status: string }[]): Record<string, number> {
+  const streak: Record<string, number> = {};
+  const settled = new Set<string>();
+  for (const call of calls) {
+    const key = healthKey(call.provider_id, call.model_id);
+    if (settled.has(key)) continue;
+    if (call.status === "ok") settled.add(key);
+    else if (call.status === "error" || call.status === "rate_limited") streak[key] = (streak[key] ?? 0) + 1;
+  }
+  return streak;
+}
+
+// What was learnt from recent work is used: a model that has just failed
+// several times in a row is tried after the ones that have not, instead of
+// first again. It is still tried, so it comes back by itself once it works.
+export function healthyFirst(candidates: Candidate[], streaks: Record<string, number>, threshold = 2): Candidate[] {
+  const failing = (c: Candidate) => (streaks[healthKey(c.provider.id, c.model.model_id)] ?? 0) >= threshold;
+  return [...candidates.filter((c) => !failing(c)), ...candidates.filter(failing)];
+}
+
+// Within one task: once a provider has failed twice running (or said it is
+// over its limit), its remaining models wait until the other providers' have
+// been tried.
+export function deferProvider(queue: Candidate[], providerId: string): Candidate[] {
+  return [...queue.filter((c) => c.provider.id !== providerId), ...queue.filter((c) => c.provider.id === providerId)];
+}
+
 export function estimateCostUsd(model: Model, inputTokens: number, outputTokens: number) {
   return (inputTokens * Number(model.input_cost_per_mtok) + outputTokens * Number(model.output_cost_per_mtok)) / 1_000_000;
 }
