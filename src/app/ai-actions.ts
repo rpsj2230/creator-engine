@@ -308,6 +308,32 @@ export async function saveAgentRoute(formData: FormData) {
   );
 }
 
+// Puts one model at the top of every agent's order at once.
+export async function putModelFirstEverywhere(formData: FormData) {
+  const path = "/ai/agents";
+  const brand = await getActiveBrand();
+  if (brand.role !== "owner") fail(path, "Only the brand owner can change agent routing.");
+  const modelId = String(formData.get("model_id") ?? "").trim();
+  if (!modelId) fail(path, "Choose a model.");
+  const supabase = await createClient();
+  const { data: model } = await supabase.from("ai_models").select("id, model_id, input_cost_per_mtok, output_cost_per_mtok").eq("id", modelId).maybeSingle();
+  if (!model) fail(path, "That model is not one of yours.");
+  const { putModelFirstForAll } = await import("@/lib/ai/route-first");
+  let result: { agents: string[]; failed: string[] } = { agents: [], failed: [] };
+  try {
+    result = await putModelFirstForAll(supabase, brand.id, modelId);
+  } catch (error) {
+    fail(path, error instanceof Error ? error.message : "Could not change the routing.");
+  }
+  revalidatePath(path);
+  const paid = Number(model.input_cost_per_mtok) > 0 || Number(model.output_cost_per_mtok) > 0;
+  const { data: budgetRow } = await supabase.from("brands").select("ai_monthly_budget_usd").eq("id", brand.id).maybeSingle();
+  const budget = Number((budgetRow as { ai_monthly_budget_usd?: number | null } | null)?.ai_monthly_budget_usd ?? 0) || 0;
+  const budgetNote = paid && budget <= 0 ? " It is a paid model and the monthly AI budget is $0, so it is skipped until you set a budget." : "";
+  if (result.failed.length > 0) fail(path, `${model.model_id} is first for ${result.agents.length} agents; ${result.failed.length} could not be changed (${result.failed.join(", ")}).`);
+  done(path, `${model.model_id} is now first for all ${result.agents.length} agents. Each agent's other models follow it in the same order.${budgetNote}`);
+}
+
 export async function resetAgent(formData: FormData) {
   const path = "/ai/agents";
   const brand = await getActiveBrand();

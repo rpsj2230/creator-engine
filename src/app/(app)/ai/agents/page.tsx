@@ -1,5 +1,5 @@
 import type { Metadata } from "next";
-import { resetAgent, saveAgentOverride } from "@/app/ai-actions";
+import { putModelFirstEverywhere, resetAgent, saveAgentOverride } from "@/app/ai-actions";
 import { AgentTrial } from "@/components/agent-trial";
 import { AgentRouteEditor, type RouteModel } from "@/components/agent-route-editor";
 import { AiNav } from "@/components/ai-nav";
@@ -92,6 +92,27 @@ export default async function AgentsPage({ searchParams }: { searchParams: Flash
         Each agent has one responsibility and always receives {brand.name}&apos;s approved Brand Constitution, pillars
         and (where needed) verified personal knowledge. If that context is missing, the agent does not run.
       </p>
+      {isOwner && routesReady && routeModels.length > 0 && (
+        <form action={putModelFirstEverywhere} className="card mb-4 flex flex-wrap items-end gap-2">
+          <div className="min-w-56 flex-1">
+            <label className="label" htmlFor="first_everywhere">Put one model first for every agent</label>
+            <select id="first_everywhere" name="model_id" className="input" defaultValue={routeModels.find((m) => m.label === "claude-opus-5-5")?.id ?? routeModels[0].id}>
+              {routeModels.map((m) => (
+                <option key={m.id} value={m.id}>
+                  {m.label} ({m.provider}
+                  {m.paid ? ", paid" : ", free"})
+                </option>
+              ))}
+            </select>
+          </div>
+          <button className="btn-secondary">Put it first everywhere</button>
+          <p className="hint w-full">
+            Moves the model to the top of every agent&apos;s order; the models already listed stay after it, and the automatic ones after
+            those. A paid model is used only while the monthly AI budget has money left
+            {budgetUsd > 0 ? ` (now $${budgetUsd} a month).` : "; the budget is $0 now, so a paid model would be skipped."}
+          </p>
+        </form>
+      )}
       <ul className="space-y-3">
         {agents.map(({ agent, customised }) => (
           <li key={agent.key} className="card">

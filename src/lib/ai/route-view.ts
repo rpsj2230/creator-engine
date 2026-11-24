@@ -41,3 +41,9 @@ export function paidNote(models: RouteModel[], budgetUsd: number): string {
     ? `Paid models (marked “paid”) are used only while this month's AI budget of $${budgetUsd.toFixed(2)} has money left; after that they are skipped and the free models carry on.`
     : "Paid models (marked “paid”) are switched on but are never used while the monthly AI budget is $0.00. To let them run, set a budget under AI Gateway → Providers and usage.";
 }
+
+// An agent's list with one model moved (or added) to the top; the rest keep
+// their order. Used to put one model first for every agent at once.
+export function putFirst(route: string[], modelId: string, max = MAX_PINNED): string[] {
+  return [modelId, ...route.filter((id) => id !== modelId)].slice(0, max);
+}

@@ -44,6 +44,57 @@ export async function GET(request: NextRequest) {
 
   // "?rebuild=<id>": build one post's video again from its voiceover, exactly
   // as the "rebuild" button on the post does.
+  // ?aiusage=1: the last 30 days of AI calls, per day and per agent, with the
+  // average size of a call, to size limits and budgets from real use.
+  if (params.get("aiusage") === "1") {
+    const since = new Date(Date.now() - 30 * 86_400_000).toISOString();
+    const { data: calls } = await admin.from("ai_calls").select("agent_key, model_id, status, input_tokens, output_tokens, cost_usd, created_at").eq("brand_id", brand.id).gte("created_at", since).limit(20000);
+    type Call = { agent_key: string | null; model_id: string | null; status: string; input_tokens: number | null; output_tokens: number | null; cost_usd: number; created_at: string };
+    const rows = (calls ?? []) as Call[];
+    const ok = rows.filter((c) => c.status === "ok");
+    const perDay = new Map<string, { all: number; ok: number }>();
+    for (const c of rows) {
+      const day = c.created_at.slice(0, 10);
+      const entry = perDay.get(day) ?? { all: 0, ok: 0 };
+      entry.all++;
+      if (c.status === "ok") entry.ok++;
+      perDay.set(day, entry);
+    }
+    const perAgent = new Map<string, { calls: number; input: number; output: number }>();
+    for (const c of ok) {
+      const key = c.agent_key ?? "none";
+      const entry = perAgent.get(key) ?? { calls: 0, input: 0, output: 0 };
+      entry.calls++;
+      entry.input += Number(c.input_tokens) || 0;
+      entry.output += Number(c.output_tokens) || 0;
+      perAgent.set(key, entry);
+    }
+    const statuses = [...new Set(rows.map((c) => c.status))].map((s) => [s, rows.filter((c) => c.status === s).length]);
+    return NextResponse.json({
+      calls: rows.length,
+      statuses: Object.fromEntries(statuses),
+      spentUsd: rows.reduce((sum, c) => sum + Number(c.cost_usd), 0),
+      perDay: Object.fromEntries([...perDay.entries()].sort()),
+      perAgent: Object.fromEntries([...perAgent.entries()].map(([k, v]) => [k, { calls: v.calls, avgInput: Math.round(v.input / v.calls), avgOutput: Math.round(v.output / v.calls) }])),
+    });
+  }
+
+  // ?routefirst=<model name>: puts that model first in every agent's order
+  // (the same as the owner's "Put it first everywhere" button).
+  const routeFirst = params.get("routefirst");
+  if (routeFirst && /^[\w.:/-]{2,120}$/.test(routeFirst)) {
+    const { data: providers } = await admin.from("ai_providers").select("id, name, enabled").eq("owner_id", brand.created_by);
+    const providerIds = (providers ?? []).map((p) => p.id as string);
+    const { data: models } = providerIds.length > 0 ? await admin.from("ai_models").select("id, model_id, enabled, provider_id, input_cost_per_mtok, output_cost_per_mtok").in("provider_id", providerIds).eq("model_id", routeFirst) : { data: [] };
+    const model = (models ?? []).find((m) => m.enabled) ?? (models ?? [])[0];
+    if (!model) return NextResponse.json({ error: `No model named ${routeFirst} among the owner's providers.`, providers: (providers ?? []).map((p) => p.name) }, { status: 404 });
+    const { putModelFirstForAll } = await import("@/lib/ai/route-first");
+    const result = await putModelFirstForAll(admin, brand.id, model.id as string);
+    const { data: budgetRow } = await admin.from("brands").select("ai_monthly_budget_usd, ai_paused").eq("id", brand.id).maybeSingle();
+    const provider = (providers ?? []).find((p) => p.id === model.provider_id);
+    return NextResponse.json({ model: model.model_id, modelEnabled: model.enabled, provider: provider?.name, providerEnabled: provider?.enabled, paid: Number(model.input_cost_per_mtok) > 0 || Number(model.output_cost_per_mtok) > 0, ...result, budget: budgetRow });
+  }
+
   const rebuildId = params.get("rebuild");
   if (rebuildId && /^[0-9a-f-]{36}$/i.test(rebuildId)) {
     const { data: queued } = await admin
