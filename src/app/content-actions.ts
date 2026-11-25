@@ -843,16 +843,29 @@ export async function answerCommonQuestions(formData: FormData) {
   if (brand.role !== "owner") go(path, "error", "Only the brand owner can answer for their own experience.");
   const user = await getUser();
   const supabase = await createClient();
-  const { openQuestions, readCommonQuestions, applyAnswerToPosts } = await import("@/lib/content/owner-questions");
+  const { openQuestions, applyAnswerToPosts } = await import("@/lib/content/owner-questions");
   const { isTimeSensitive, knowledgeTitle, OWNER_ANSWER_TAG, SUGGESTED_ANSWER_TAG, TIME_SENSITIVE_TAG } = await import("@/lib/content/owner-questions-core");
   const open = await openQuestions(supabase, brand.id);
-  const groups = await readCommonQuestions(supabase, brand.id, open.list);
+  // The form carries each group exactly as it was shown (its question and the
+  // posts' questions it covers), so regrouping in the background meanwhile
+  // cannot lose the answers. Questions no longer waiting are simply skipped.
+  const count = Math.min(30, Number(formData.get("groups")) || 0);
+  const groups: { question: string; suggestion: string; items: { postId: string; question: string }[] }[] = [];
+  for (let i = 0; i < count; i += 1) {
+    let items: { postId: string; question: string }[] = [];
+    try {
+      const raw = JSON.parse(String(formData.get(`ci_${i}`) ?? "[]")) as unknown;
+      items = (Array.isArray(raw) ? raw : []).filter((it): it is { postId: string; question: string } => typeof it?.postId === "string" && typeof it?.question === "string" && /^[0-9a-f-]{36}$/i.test(it.postId));
+    } catch {
+      items = [];
+    }
+    groups.push({ question: String(formData.get(`cq_${i}`) ?? "").slice(0, 240), suggestion: String(formData.get(`cs_${i}`) ?? ""), items });
+  }
   const finished = new Set<string>();
   let answered = 0;
   for (const [i, group] of groups.entries()) {
     const answer = String(formData.get(`c_${i}`) ?? "").trim().slice(0, 2000);
-    // The form must still describe the same group (the list may have changed since it was shown).
-    if (!answer || String(formData.get(`cq_${i}`) ?? "") !== group.question) continue;
+    if (!answer || !group.question || group.items.length === 0) continue;
     const title = knowledgeTitle(group.question);
     const tags = [OWNER_ANSWER_TAG, ...(answer === group.suggestion ? [SUGGESTED_ANSWER_TAG] : []), ...(isTimeSensitive(group.question, answer) ? [TIME_SENSITIVE_TAG] : [])];
     const { data: same } = await supabase.from("personal_knowledge").select("id").eq("brand_id", brand.id).eq("title", title).limit(1);

@@ -191,7 +191,7 @@ export function parseOwnerQuestions(raw: unknown): OwnerQuestions | null {
     note: typeof d.note === "string" ? d.note : "",
     answered: d.answered === true,
     source: d.source === "ai" || d.source === "topic" ? d.source : "draft",
-    ...(offered ? { suggestions: questions.map((_, i) => (typeof offered[i] === "string" ? tidy(offered[i] as string).slice(0, MAX_SUGGESTION) : "")) } : {}),
+    ...(offered ? { suggestions: kept.map((p) => (typeof p.s === "string" ? cleanSuggestion(p.s).slice(0, MAX_SUGGESTION) : "")) } : {}),
     ...(typeof d.suggestedAt === "string" ? { suggestedAt: d.suggestedAt } : {}),
     ...(d.skipped === true ? { skipped: true } : {}),
     ...(Array.isArray(d.known)
@@ -215,6 +215,7 @@ export function suggestionPrompt(post: { title: string; hook: string | null; scr
   return [
     `The creator must answer short questions about their own life for the post “${post.title}”. Draft an answer to each one for them to review, correct and confirm.`,
     "Use, in this order: (1) the creator's verified personal knowledge in your context, which always wins; (2) what is typical and common for an Indian IT professional living and working in Singapore: everyday routines, MRT and bus commuting, hawker centres and food courts, renting an HDB flat or a condo room, costs given as rough ranges, office culture, keeping in touch with family in India by video calls, festivals and year-end away from home; (3) for a question about trying a free AI tool, what a careful first try of that kind of tool usually shows: what worked and what did not.",
+    "Write only the creator's own words: never a note to them inside an answer (no “please confirm”, no “replace with your own”).",
     "Answer every question, in the first person as the creator, in one or two plain sentences, so they only need to check and correct. Prefer “usually”, “about” and ranges to exact figures; a typical cost may be given as a range (for example a hawker meal at about S$5 to S$8). Where a question asks for a moment, a mistake, a surprise or an example, give the most typical one for someone in their position, written plainly, so they can keep it or replace it with their own. Never name an employer, a colleague, a street, a building, an estate or a school, and give no exact salary, address or ID number. Never contradict the personal knowledge. Give an empty string only for a fact that is unique to the creator and not in their personal knowledge: the city or town they came from, and the month or year they moved.",
     asked.note ? `Leave out: ${asked.note}` : "",
     STUDIO_FACTS,
@@ -240,6 +241,19 @@ export function parseSuggestedAnswers(text: string, count: number): string[] | n
   return parseSuggestionReply(text, count)?.answers ?? null;
 }
 
+// A suggested answer is the creator's own words only: notes addressed to
+// them ("Please confirm or replace with your own example") are removed, so
+// they can never be saved as a fact.
+export function cleanSuggestion(text: string): string {
+  return tidy(
+    text
+      .split(/(?<=[.!?])\s+/)
+      .filter((sentence) => !/^\(?\s*(please\s+)?(confirm|replace|edit|check|adjust|update|change)\b|\b(replace|swap) (it |this )?with your own\b|\bif (this|that) is not (true|right|accurate)\b|\bconfirm (this|it) (yourself|before)\b/i.test(sentence.trim()))
+      .join(" ")
+      .replace(/\s*\[(please |owner)[^\]]*\]\s*/gi, " "),
+  ).replace(/\s+([.,;:!?])/g, "$1");
+}
+
 // The suggested answers and which questions personal knowledge already
 // answers (indexes from 0), or null.
 export function parseSuggestionReply(text: string, count: number): { answers: string[]; known: number[] } | null {
@@ -255,7 +269,7 @@ export function parseSuggestionReply(text: string, count: number): { answers: st
   }
   const answers = (data as { answers?: unknown } | null)?.answers;
   if (!Array.isArray(answers)) return null;
-  const out = Array.from({ length: count }, (_, i) => (typeof answers[i] === "string" ? tidy(answers[i] as string).slice(0, MAX_SUGGESTION) : ""));
+  const out = Array.from({ length: count }, (_, i) => (typeof answers[i] === "string" ? cleanSuggestion(answers[i] as string).slice(0, MAX_SUGGESTION) : ""));
   if (!out.some(Boolean)) return null;
   const rawKnown = (data as { known?: unknown }).known;
   const known = Array.isArray(rawKnown) ? [...new Set(rawKnown.map(Number).filter((n) => Number.isInteger(n) && n >= 1 && n <= count && out[n - 1]).map((n) => n - 1))] : [];
@@ -443,7 +457,7 @@ export function parseCommonGroups(text: string, list: OpenQuestion[]): CommonGro
     idx.forEach((i) => used.add(i));
     out.push({
       question: tidy(g.question).slice(0, 240),
-      suggestion: idx.map((i) => list[i].suggestion).find(Boolean) ?? "",
+      suggestion: cleanSuggestion(idx.map((i) => list[i].suggestion).find(Boolean) ?? ""),
       items: idx.map((i) => ({ postId: list[i].postId, question: list[i].question })),
     });
   }
@@ -459,7 +473,7 @@ export function liveGroups(groups: CommonGroup[], open: Pick<OpenQuestion, "post
   const waiting = new Set(open.map((q) => `${q.postId}|${tidy(q.question)}`));
   return groups
     .filter((g) => !TEST_SPECIFIC.test(g.question))
-    .map((g) => ({ ...g, items: g.items.filter((it) => waiting.has(`${it.postId}|${tidy(it.question)}`)) }))
+    .map((g) => ({ ...g, suggestion: cleanSuggestion(g.suggestion ?? ""), items: g.items.filter((it) => waiting.has(`${it.postId}|${tidy(it.question)}`)) }))
     .filter((g) => new Set(g.items.map((it) => it.postId)).size >= 2);
 }
 

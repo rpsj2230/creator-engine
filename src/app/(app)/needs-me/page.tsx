@@ -77,8 +77,11 @@ export default async function NeedsMePage({ searchParams }: { searchParams: Prom
         hint="These facts are asked by several posts in different words. Answer each once: it is saved once to your Personal knowledge and filled into every post that asked it. Leave any blank to skip it."
       >
         <form action={answerCommonQuestions} className="card space-y-4">
+          <input type="hidden" name="groups" value={needs.common.length} />
           {needs.common.map((group, i) => (
             <div key={i}>
+              <input type="hidden" name={`ci_${i}`} value={JSON.stringify(group.items)} />
+              <input type="hidden" name={`cs_${i}`} value={group.suggestion} />
               <label className="label" htmlFor={`c_${i}`}>
                 {group.question} <span className="hint font-normal">(asked by {new Set(group.items.map((it) => it.postId)).size} posts)</span>
               </label>

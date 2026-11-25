@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { answersFromForm, answersNote, draftGaps, knowledgeTitle, needsOwnerDetails, ownerInputNeeded, ownerPlaceholders, parseAiQuestions, parseOwnerQuestions, parseSuggestedAnswers, parseSuggestionReply, withKnownAnswers, needsSuggestions, promisesOwnStory, parseCommonGroups, liveGroups, questionSetKey, isLookupQuestion, isTimeSensitive, parsePersonalQuestionsMode, personalDetailsRule, questionsFromDraft, questionsFromTopic, suggestionPrompt } from "@/lib/content/owner-questions-core";
+import { answersFromForm, answersNote, draftGaps, knowledgeTitle, needsOwnerDetails, ownerInputNeeded, ownerPlaceholders, parseAiQuestions, parseOwnerQuestions, parseSuggestedAnswers, parseSuggestionReply, withKnownAnswers, needsSuggestions, promisesOwnStory, parseCommonGroups, liveGroups, questionSetKey, cleanSuggestion, isLookupQuestion, isTimeSensitive, parsePersonalQuestionsMode, personalDetailsRule, questionsFromDraft, questionsFromTopic, suggestionPrompt } from "@/lib/content/owner-questions-core";
 
 // A real failed draft: the writer would not invent the owner's life.
 const DRAFT = `In [city you moved from], I never did this. In Singapore, I do it daily.
@@ -244,5 +244,14 @@ describe("answer once", () => {
   it("notices when the waiting questions change", () => {
     expect(questionSetKey(list)).toBe(questionSetKey([...list].reverse()));
     expect(questionSetKey(list)).not.toBe(questionSetKey(list.slice(1)));
+  });
+});
+
+describe("suggested answers hold only the owner's own words", () => {
+  it("drops notes addressed to the owner", () => {
+    expect(cleanSuggestion("My red flag is a rushed deposit. Please confirm or replace with your own example.")).toBe("My red flag is a rushed deposit.");
+    expect(cleanSuggestion("I take the MRT. Replace with your own if different. It takes about 35 minutes.")).toBe("I take the MRT. It takes about 35 minutes.");
+    expect(cleanSuggestion("I usually video call on Sundays [please confirm the day].")).toBe("I usually video call on Sundays.");
+    expect(cleanSuggestion("I checked the agreement before paying.")).toBe("I checked the agreement before paying.");
   });
 });
