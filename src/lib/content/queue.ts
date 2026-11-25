@@ -116,7 +116,9 @@ export async function processQueue(limit = 2, hardStop?: number, opts: { atOnce?
     const outcome = await produceForItem(job.content_id, brand.created_by, { deadline: hardStop });
 
     if (outcome.ok) {
-      await admin.from("generation_jobs").update({ status: "done", last_error: null, updated_at: new Date().toISOString() }).eq("id", job.id);
+      // Only if it is still this run's: a post queued again while it was being
+      // written (for example to be rewritten with a new angle) stays queued.
+      await admin.from("generation_jobs").update({ status: "done", last_error: null, updated_at: new Date().toISOString() }).eq("id", job.id).eq("status", "running");
       results.push({ content: job.content_id, outcome: "done" });
     } else if (outcome.retryable && attempts < 30) {
       // No AI right now. If the slot is close, prepare a stand-in rather than

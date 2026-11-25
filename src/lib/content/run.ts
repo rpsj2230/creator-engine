@@ -243,8 +243,16 @@ export async function produceForItem(contentId: string, ownerId: string, opts: {
     // (step 2), never before. Any made for earlier words no longer match.
     await admin.from("content_items").update({ render_status: "none", render_error: null, voiceover_asset_id: null, voice_seconds: null, scene_plan: null, video_asset_id: null, slides_status: "none", slide_asset_ids: [] }).eq("id", contentId).neq("status", "approved");
     const title = (values.title as string | undefined) ?? item.title;
+    // A post that came out as the same post as another one (in any campaign),
+    // in other words, is rewritten once with a clearly different angle.
+    const { newAngleNeeded } = await import("./repeats-server");
+    const sameAs = await newAngleNeeded(admin, item.brand_id, contentId, title).catch(() => null);
     const { finishAmend, pendingAmend } = await import("./amend");
-    if (await pendingAmend(admin, contentId)) {
+    if (sameAs) {
+      await admin.from("content_items").update({ status: "needs_revision", revision_note: `This post repeats another one: “${sameAs.slice(0, 160)}”. Rewrite it with a clearly different angle, point or story, and a different title, so the two never feel like the same post.` }).eq("id", contentId);
+      const { enqueue } = await import("./queue");
+      await enqueue(admin, item.brand_id, [contentId]);
+    } else if (await pendingAmend(admin, contentId)) {
       // A change asked for at Ready to schedule: the script was approved
       // already, so the changed post is approved again by itself, its video
       // is remade, and it comes back to Ready to schedule to be watched.

@@ -111,3 +111,52 @@ export function repeatPairs<P extends Titled>(posts: P[], weights?: Map<string, 
   }
   return pairs;
 }
+
+// The meaning check: one AI request per planning batch catches the repeats
+// that use different words ("send it to your parents" / "before it goes to
+// your family"). It lists the existing posts and the new ideas by number and
+// asks which ideas make essentially the same post.
+export function repeatCheckPrompt(ideas: Titled[], posts: Titled[]): string {
+  return [
+    "You check a content plan for repeats. Below are posts the brand already has (made or planned) and new ideas.",
+    "List every new idea that would make essentially the same post as an existing post or as an earlier new idea: the same main point, advice or story, even in other words or a different format. A genuinely different angle on the same subject is NOT a repeat (for example, two posts about RAG: one explaining it, one on its limits).",
+    "",
+    "Existing posts:",
+    ...posts.map((p, i) => `P${i + 1}. ${p.title}`),
+    "",
+    "New ideas:",
+    ...ideas.map((p, i) => `N${i + 1}. ${p.title}`),
+    "",
+    'Answer with JSON only: {"repeats":[{"idea":"N3","like":"P12"}]} (like may also be an earlier N). Use {"repeats":[]} when there are none.',
+  ].join("\n");
+}
+
+export function parseRepeatCheck(text: string, ideas: Titled[], posts: Titled[]): { idea: Titled; like: Titled }[] {
+  const match = /\{[\s\S]*\}/.exec(text ?? "");
+  if (!match) return [];
+  let list: unknown[] = [];
+  try {
+    list = ((JSON.parse(match[0]) as { repeats?: unknown[] }).repeats ?? []) as unknown[];
+  } catch {
+    return [];
+  }
+  const pick = (ref: unknown): Titled | null => {
+    const m = /^([NP])(\d+)$/i.exec(String(ref ?? "").trim());
+    if (!m) return null;
+    const n = Number(m[2]) - 1;
+    return (m[1].toUpperCase() === "N" ? ideas[n] : posts[n]) ?? null;
+  };
+  const out: { idea: Titled; like: Titled }[] = [];
+  const seen = new Set<string>();
+  for (const raw of list) {
+    const r = (raw ?? {}) as { idea?: unknown; like?: unknown };
+    const idea = /^N/i.test(String(r.idea ?? "")) ? pick(r.idea) : null;
+    const like = pick(r.like);
+    // An idea is never its own repeat, and an earlier idea it repeats must come before it.
+    if (!idea || !like || like.id === idea.id || seen.has(idea.id)) continue;
+    if (ideas.includes(like as never) && ideas.indexOf(like as never) > ideas.indexOf(idea as never)) continue;
+    seen.add(idea.id);
+    out.push({ idea, like });
+  }
+  return out;
+}

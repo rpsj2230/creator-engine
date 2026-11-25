@@ -1,6 +1,6 @@
 import "server-only";
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { MAYBE_REPEAT_AT, repeatPairs, withoutRepeats, wordWeights } from "./repeats";
+import { MAYBE_REPEAT_AT, parseRepeatCheck, repeatCheckPrompt, repeatOf, repeatPairs, withoutRepeats, wordWeights, type Titled } from "./repeats";
 
 export type ComparablePost = { id: string; title: string; status: string; proposed_date: string | null; campaign_id: string | null };
 
@@ -21,12 +21,35 @@ export async function comparablePosts(db: SupabaseClient, brandId: string): Prom
 // Ideas about to become posts, without those that repeat an existing post or
 // an idea earlier in the list. The repeats are marked rejected, so they are
 // never planned again. Returns the ideas to plan, in their order.
-export async function dropRepeatIdeas<I extends { id: string; title: string }>(db: SupabaseClient, brandId: string, ideas: I[]): Promise<{ keep: I[]; dropped: { title: string; like: string }[] }> {
+export async function dropRepeatIdeas<I extends { id: string; title: string }>(db: SupabaseClient, brandId: string, ideas: I[], opts: { meaning?: boolean } = {}): Promise<{ keep: I[]; dropped: { title: string; like: string }[] }> {
   if (ideas.length === 0) return { keep: [], dropped: [] };
   const posts = await comparablePosts(db, brandId);
-  const { keep, repeats } = withoutRepeats(ideas, posts);
-  if (repeats.length > 0) await db.from("ideas").update({ status: "rejected" }).in("id", repeats.map((r) => r.idea.id));
-  return { keep, dropped: repeats.map((r) => ({ title: r.idea.title, like: r.like.title })) };
+  // 1. Same words (free, instant).
+  const { keep: byWords, repeats } = withoutRepeats(ideas, posts);
+  const dropped = repeats.map((r) => ({ id: r.idea.id, title: r.idea.title, like: r.like.title }));
+  // 2. Same meaning in other words: one AI request for the whole batch
+  // (about a cent). Without an answer, the word check stands.
+  let keep = byWords;
+  if (opts.meaning !== false && byWords.length > 0) {
+    const found = await meaningRepeats(db, brandId, byWords, posts).catch(() => []);
+    const gone = new Set(found.map((f) => f.idea.id));
+    keep = byWords.filter((i) => !gone.has(i.id));
+    dropped.push(...found.map((f) => ({ id: f.idea.id, title: f.idea.title, like: f.like.title })));
+  }
+  if (dropped.length > 0) await db.from("ideas").update({ status: "rejected" }).in("id", dropped.map((d) => d.id));
+  return { keep, dropped: dropped.map(({ title, like }) => ({ title, like })) };
+}
+
+async function meaningRepeats(db: SupabaseClient, brandId: string, ideas: Titled[], posts: ComparablePost[]): Promise<{ idea: Titled; like: Titled }[]> {
+  const { data: brand } = await db.from("brands").select("created_by").eq("id", brandId).maybeSingle();
+  const ownerId = (brand as { created_by?: string } | null)?.created_by;
+  if (!ownerId) return [];
+  // The most relevant existing posts first: upcoming, then the most recent.
+  const today = new Date().toISOString().slice(0, 10);
+  const shortlist = [...posts].sort((a, b) => Number((b.proposed_date ?? "") >= today) - Number((a.proposed_date ?? "") >= today)).slice(0, 250);
+  const { runAgent } = await import("@/lib/ai/gateway");
+  const reply = await runAgent({ brandId, ownerId, agentKey: "campaign_strategist", task: "repeat_check", input: repeatCheckPrompt(ideas, shortlist), maxTokens: 1500, budgetMs: 60_000, effort: "low" }).catch(() => null);
+  return reply?.ok ? parseRepeatCheck(reply.text, ideas, shortlist) : [];
 }
 
 // Upcoming posts that may repeat each other, for the owner to decide (Needs
@@ -36,4 +59,20 @@ export async function possibleRepeats(db: SupabaseClient, brandId: string): Prom
   const today = new Date().toISOString().slice(0, 10);
   const upcoming = all.filter((p) => p.status !== "published" && (!p.proposed_date || p.proposed_date >= today));
   return repeatPairs(upcoming, wordWeights(all.map((p) => p.title)), MAYBE_REPEAT_AT);
+}
+
+const NEW_ANGLE_ACTION = "content.new_angle";
+
+// After writing: the title of another post (any campaign, made or planned)
+// that this one repeats, when it has not been rewritten for that already
+// (once only: a second time it goes to the owner, who sees it under
+// Possible repeats). Null when it is not a repeat.
+export async function newAngleNeeded(db: SupabaseClient, brandId: string, contentId: string, title: string): Promise<string | null> {
+  const others = (await comparablePosts(db, brandId)).filter((p) => p.id !== contentId);
+  const like = repeatOf(title, others, wordWeights([title, ...others.map((o) => o.title)]));
+  if (!like) return null;
+  const { data } = await db.from("audit_logs").select("id").eq("entity_id", contentId).eq("action", NEW_ANGLE_ACTION).limit(1);
+  if ((data ?? []).length > 0) return null;
+  await db.from("audit_logs").insert({ brand_id: brandId, actor_type: "system", action: NEW_ANGLE_ACTION, entity_type: "content_item", entity_id: contentId, details: { like: like.title, likeId: like.id } });
+  return like.title;
 }

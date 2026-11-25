@@ -51,3 +51,17 @@ describe("near-repeat posts", () => {
     expect(topicSimilarity("", "anything")).toBe(0);
   });
 });
+
+describe("the meaning check (one AI request per batch)", () => {
+  it("lists existing posts and new ideas by number and reads the answer back", async () => {
+    const { parseRepeatCheck, repeatCheckPrompt } = await import("@/lib/content/repeats");
+    const ideas = [{ id: "a", title: "Check an AI Hindi message before it reaches your family" }, { id: "b", title: "Singapore MRT etiquette" }, { id: "c", title: "Hindi texts to family: what AI gets wrong" }];
+    const posts = [{ id: "p1", title: "English to Hindi with free AI: three checks before you send it to your parents" }];
+    const prompt = repeatCheckPrompt(ideas, posts);
+    expect(prompt).toContain("P1. English to Hindi");
+    expect(prompt).toContain("N2. Singapore MRT etiquette");
+    const found = parseRepeatCheck('Sure: {"repeats":[{"idea":"N1","like":"P1"},{"idea":"N3","like":"N1"},{"idea":"N1","like":"N3"},{"idea":"N2","like":"N9"}]}', ideas, posts);
+    expect(found.map((f) => [f.idea.id, f.like.id])).toEqual([["a", "p1"], ["c", "a"]]);
+    expect(parseRepeatCheck("no json", ideas, posts)).toEqual([]);
+  });
+});
