@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { answersFromForm, answersNote, draftGaps, knowledgeTitle, needsOwnerDetails, ownerInputNeeded, ownerPlaceholders, parseAiQuestions, parseOwnerQuestions, parseSuggestedAnswers, needsSuggestions, parsePersonalQuestionsMode, personalDetailsRule, questionsFromDraft, questionsFromTopic, suggestionPrompt } from "@/lib/content/owner-questions-core";
+import { answersFromForm, answersNote, draftGaps, knowledgeTitle, needsOwnerDetails, ownerInputNeeded, ownerPlaceholders, parseAiQuestions, parseOwnerQuestions, parseSuggestedAnswers, needsSuggestions, isLookupQuestion, isTimeSensitive, parsePersonalQuestionsMode, personalDetailsRule, questionsFromDraft, questionsFromTopic, suggestionPrompt } from "@/lib/content/owner-questions-core";
 
 // A real failed draft: the writer would not invent the owner's life.
 const DRAFT = `In [city you moved from], I never did this. In Singapore, I do it daily.
@@ -161,5 +161,23 @@ describe("how often the owner is asked", () => {
     expect(personalDetailsRule("essential")).toContain("at most 4");
     expect(personalDetailsRule("never")).not.toContain("square brackets");
     expect(personalDetailsRule("never")).toContain("every post");
+  });
+});
+
+describe("facts that go out of date", () => {
+  it("does not ask the owner to look things up", () => {
+    expect(isLookupQuestion("Could you check the MOM work pass page and tell me the date you checked it, so I can quote that date in the video?")).toBe(true);
+    expect(isLookupQuestion("Please confirm the fee on the official site")).toBe(true);
+    expect(isLookupQuestion("Roughly which year did you move to Singapore?")).toBe(false);
+    const parsed = parseOwnerQuestions({ questions: ["Your commute?", "Check the MOM page and give the date you checked it", "Year you moved?"], suggestions: ["MRT", "April 2026", ""], note: "", answered: false, source: "ai" });
+    expect(parsed?.questions).toEqual(["Your commute?", "Year you moved?"]);
+    expect(parsed?.suggestions).toEqual(["MRT", ""]);
+  });
+  it("marks prices, rules and 'now' facts as changing, but not past events", () => {
+    expect(isTimeSensitive("A typical weekday lunch costs me", "about S$5 to S$8")).toBe(true);
+    expect(isTimeSensitive("Work pass rules", "the minimum qualifying salary rule")).toBe(true);
+    expect(isTimeSensitive("What I use for notes", "Currently I use a free app")).toBe(true);
+    expect(isTimeSensitive("Year you moved", "I moved in 2019")).toBe(false);
+    expect(isTimeSensitive("Your commute", "I take the MRT and walk the last stretch")).toBe(false);
   });
 });

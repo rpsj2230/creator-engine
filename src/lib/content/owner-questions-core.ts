@@ -108,7 +108,7 @@ const capital = (text: string) => (text ? text[0].toUpperCase() + text.slice(1) 
 // them, else its blanks.
 export function questionsFromDraft(text: string): { questions: string[]; note: string } {
   const gaps = draftGaps(text);
-  const questions = (gaps.asks.length > 0 ? gaps.asks : gaps.blanks.map((b) => capital(b))).slice(0, MAX_QUESTIONS);
+  const questions = (gaps.asks.length > 0 ? gaps.asks : gaps.blanks.map((b) => capital(b))).filter((q) => !isLookupQuestion(q)).slice(0, MAX_QUESTIONS);
   return { questions, note: gaps.note };
 }
 
@@ -173,9 +173,16 @@ export function questionsFromTopic(title: string): string[] {
 export function parseOwnerQuestions(raw: unknown): OwnerQuestions | null {
   const d = raw as Partial<OwnerQuestions> | null;
   if (!d || !Array.isArray(d.questions)) return null;
-  const questions = d.questions.filter((q): q is string => typeof q === "string" && q.trim().length > 0).map(tidy).slice(0, MAX_QUESTIONS);
+  const given = Array.isArray(d.suggestions) ? (d.suggestions as unknown[]) : null;
+  // Questions and their suggestions stay paired while empty and look-up
+  // questions are dropped.
+  const kept = (d.questions as unknown[])
+    .map((q, i) => ({ q, s: given?.[i] }))
+    .filter((p): p is { q: string; s: unknown } => typeof p.q === "string" && p.q.trim().length > 0 && !isLookupQuestion(p.q))
+    .slice(0, MAX_QUESTIONS);
+  const questions = kept.map((p) => tidy(p.q));
   if (questions.length === 0) return null;
-  const offered = Array.isArray(d.suggestions) ? (d.suggestions as unknown[]) : null;
+  const offered = given ? kept.map((p) => p.s) : null;
   return {
     questions,
     note: typeof d.note === "string" ? d.note : "",
@@ -311,11 +318,31 @@ export function parsePersonalQuestionsMode(raw: unknown): PersonalQuestionsMode 
 export function personalDetailsRule(mode: PersonalQuestionsMode): string {
   const general =
     "If the topic needs the creator's own memory, test, numbers or opinion and it is not in their verified personal knowledge, do not invent it and do not leave blanks or questions: write the post honestly in general terms (what people in their position usually find, how to do it, what to check), never claiming it happened to the creator, and give it a fitting title in a \"title\" field when the given one promises their own story (for example “What newcomers miss most at year-end” instead of “What I miss most”).";
+  const dates =
+    " Dates: an official rule, fee or figure from a source is given “as of” the source's date (or today's month when it has none); never leave a blank for when a source was checked. A fact from personal knowledge marked as one that can change is given with its recorded month.";
   return mode === "never"
-    ? `Personal details: ${general} This applies to every post.`
-    : `Personal details: ${general} Only when the campaign or angle explicitly promises the creator's own test or story may you leave a short blank in square brackets for each missing detail (at most ${MAX_QUESTIONS}), such as [TOOL NAME] or [OWNER TO CONFIRM: the year you moved].`;
+    ? `Personal details: ${general} This applies to every post.${dates}`
+    : `Personal details: ${general} Only when the campaign or angle explicitly promises the creator's own test or story may you leave a short blank in square brackets for each missing detail (at most ${MAX_QUESTIONS}), such as [TOOL NAME] or [OWNER TO CONFIRM: the year you moved].${dates}`;
 }
 
 // The note for a post the owner chose to have written without their details.
 export const WITHOUT_DETAILS_NOTE =
   "Write this without the creator's own details: they chose not to add them. Remove every blank, bracket and [Owner: ...] note. Make it an honest, useful general post for the audience (what people in their position usually find, how to do it, what to check), never claiming any of it happened to the creator, and give it a fitting title in a \"title\" field if the current one promises their own story or test.";
+
+// A question that asks the creator to look something up ("check the MOM page
+// and tell me the date you checked it"). Sources are the app's job, and the
+// answer would only be true for one post, so such questions are not asked.
+export function isLookupQuestion(question: string): boolean {
+  return /\b(check|look up|look at|visit|open|confirm)\b[^.?]*\b(page|website|site|link|portal|source|gov\.sg|mom)\b|date you (checked|looked|visited|confirmed)|when you (checked|looked|visited)/i.test(question);
+}
+
+// A fact that can change with time: a price, cost, fee, salary, rule or
+// anything stated as true "now". Saved with that mark, it is only used with
+// its date ("as of Nov 2026") and dropped once it is a year old, so a later
+// post never repeats an old figure as if it were current.
+export const TIME_SENSITIVE_TAG = "time-sensitive";
+export const KNOWLEDGE_FRESH_MONTHS = 12;
+export function isTimeSensitive(question: string, answer: string): boolean {
+  const text = `${question} ${answer}`;
+  return /S\$|US\$|\$\s?\d|₹|\bRs\.?\s?\d|\bINR\b|\bSGD\b|\bprice|\bcost|\brent\b|\bfee|\bsalary|\bpay\b|\bwage|\brule|\bpolicy|\brequirement|\bquota|\blevy|\bcurrently\b|\bthese days\b|\bright now\b|\bat the moment\b|\bthis year\b|\bper cent\b|\d\s?%|\bversion\b|\bfree (tier|plan)\b/i.test(text);
+}

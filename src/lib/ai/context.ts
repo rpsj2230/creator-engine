@@ -13,7 +13,24 @@ export type BrandContext = {
   containsPersonalData: boolean;
 };
 
-type KnowledgeRow = { kind: string; title: string; body: string };
+type KnowledgeRow = { kind: string; title: string; body: string; tags?: string[] | null; updated_at?: string | null; created_at?: string | null };
+
+// Facts that can change (prices, rules, "now") are used only with their date
+// and only while fresh; past events ("moved in 2019") stay true and are kept.
+const TIME_SENSITIVE = "time-sensitive";
+const FRESH_MONTHS = 12;
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+const monthYear = (iso: string) => `${MONTHS[Number(iso.slice(5, 7)) - 1] ?? ""} ${iso.slice(0, 4)}`.trim();
+export function knowledgeLine(k: KnowledgeRow, now: Date): string | null {
+  const recorded = (k.updated_at ?? k.created_at ?? "").slice(0, 10);
+  const changes = (k.tags ?? []).includes(TIME_SENSITIVE);
+  if (changes && recorded) {
+    const cutoff = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - FRESH_MONTHS, now.getUTCDate())).toISOString().slice(0, 10);
+    if (recorded < cutoff) return null;
+  }
+  const when = recorded ? ` [recorded ${monthYear(recorded)}${changes ? "; can change: give it as “as of” that month" : ""}]` : "";
+  return `- (${k.kind}) ${k.title}: ${k.body}${when}`;
+}
 
 // Pure assembly and validation, separated from data loading so the
 // completeness rules can be tested directly.
@@ -24,6 +41,7 @@ export function assembleBrandContext(input: {
   pillars: Pillar[];
   knowledge: KnowledgeRow[];
   includePersonalKnowledge: boolean;
+  now?: Date;
 }): BrandContext {
   const missing: string[] = [];
   if (!input.constitution) missing.push("no approved Brand Constitution");
@@ -49,15 +67,15 @@ export function assembleBrandContext(input: {
     }
   }
 
+  const now = input.now ?? new Date();
+  const lines = input.includePersonalKnowledge ? input.knowledge.map((k) => knowledgeLine(k, now)).filter((l): l is string => l !== null) : [];
   const knowledge = input.includePersonalKnowledge ? input.knowledge : [];
   if (input.includePersonalKnowledge) {
     parts.push("## Verified personal knowledge from the owner");
+    parts.push(lines.length > 0 ? lines.join("\n") : "None recorded. Do not write any personal experience, story or opinion on the owner's behalf.");
     parts.push(
-      knowledge.length > 0
-        ? knowledge.map((k) => `- (${k.kind}) ${k.title}: ${k.body}`).join("\n")
-        : "None recorded. Do not write any personal experience, story or opinion on the owner's behalf.",
+      "Only the items above may be presented as the owner's experience. Never invent or embellish one. Each shows when it was recorded: a past event stays true, but a price, cost, rule or anything true “now” is given as “as of” its recorded month, never as today's figure.",
     );
-    parts.push("Only the items above may be presented as the owner's experience. Never invent or embellish one.");
   }
   return {
     text: parts.join("\n\n"),
@@ -77,7 +95,7 @@ export async function loadBrandContext(
     // A fixed order keeps the context identical from call to call, which is
     // what lets Claude serve it from its prompt cache.
     supabase.from("content_pillars").select("*").eq("brand_id", brandId).order("sort_order", { ascending: true }).order("created_at", { ascending: true }).order("id", { ascending: true }),
-    supabase.from("personal_knowledge").select("kind, title, body").eq("brand_id", brandId).eq("verified", true).order("created_at", { ascending: true }).order("id", { ascending: true }),
+    supabase.from("personal_knowledge").select("kind, title, body, tags, created_at, updated_at").eq("brand_id", brandId).eq("verified", true).order("created_at", { ascending: true }).order("id", { ascending: true }),
   ]);
   const failed = brand.error ?? constitution.error ?? pillars.error ?? knowledge.error;
   // A retrieval failure is not the same as missing context, but it has the

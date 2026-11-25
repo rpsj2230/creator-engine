@@ -185,6 +185,13 @@ export default async function NeedsMePage({ searchParams }: { searchParams: Flas
         </div>
       </Group>
 
+      <Group title="Personal facts to refresh" count={needs.knowledgeToRefresh > 0 ? 1 : 0} hint="Facts that change with time (a price, a cost, a rule) recorded over a year ago. They are no longer used in posts, so nothing out of date is repeated. Update the ones that still matter.">
+        <div className="card flex flex-wrap items-center gap-3">
+          <p className="min-w-0 flex-1 text-sm">{needs.knowledgeToRefresh} fact{needs.knowledgeToRefresh === 1 ? "" : "s"} over a year old.</p>
+          <Link href="/brain/knowledge" className="btn-secondary min-h-9 px-3">Update them</Link>
+        </div>
+      </Group>
+
       <Group title="Brand Constitution" count={needs.constitution ? 1 : 0} hint="A new version of the rules every post is written by.">
         <div className="card flex flex-wrap items-center gap-3">
           <p className="min-w-0 flex-1 text-sm">Version {needs.constitution?.version} is waiting for your approval.</p>

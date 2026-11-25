@@ -251,8 +251,14 @@ export async function GET(request: NextRequest) {
   // source blocked them). Lists them; with &go=1 queues them to be written
   // again under the current rules. Posts waiting for the owner's answers stay.
   if (params.get("requeuehigh") === "1") {
-    const { data: held } = await admin.from("content_items").select("id, title, status, quality_score").eq("brand_id", brand.id).in("status", ["rejected", "needs_revision"]).gte("quality_score", 85).limit(100);
-    const rows = (held ?? []) as { id: string; title: string; status: string; quality_score: number }[];
+    // &all=1: every post the review held back (not one the owner rejected), at any score.
+    const all = params.get("all") === "1";
+    let heldQuery = admin.from("content_items").select("id, title, status, quality_score, rejection_reason").eq("brand_id", brand.id).in("status", ["rejected", "needs_revision"]).limit(200);
+    if (!all) heldQuery = heldQuery.gte("quality_score", 85);
+    const { data: held } = await heldQuery;
+    const rows = ((held ?? []) as { id: string; title: string; status: string; quality_score: number; rejection_reason: string | null }[]).filter(
+      (r) => r.status === "needs_revision" || !r.rejection_reason || /did not pass quality review/i.test(r.rejection_reason),
+    );
     const { data: asked } = rows.length ? await admin.from("audit_logs").select("entity_id, details").eq("brand_id", brand.id).eq("action", "content.owner_questions").in("entity_id", rows.map((r) => r.id)).order("id", { ascending: false }) : { data: [] };
     const open = new Set<string>();
     const seen = new Set<string>();

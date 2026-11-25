@@ -46,6 +46,8 @@ export type Brief = {
   revisionNote?: string | null;
   // Whether a post that needs the owner's own life may ask them (Settings).
   personalQuestions?: PersonalQuestionsMode;
+  // Today's date (YYYY-MM-DD), so figures are given "as of" a real month.
+  today?: string;
 };
 
 export type CampaignBrief = {
@@ -180,6 +182,7 @@ function briefText(brief: Brief) {
 Pillar: ${brief.pillar}
 Format: ${brief.format}
 Language: ${brief.language}
+Today: ${brief.today ?? new Date().toISOString().slice(0, 10)}
 ${narratorNote(brief.narrator, brief.language) ? `${narratorNote(brief.narrator, brief.language)}\n` : ""}Format target: ${formatTarget(fmt)}
 ${brief.angle ? `Angle: ${brief.angle}\n` : ""}${campaign}Sources:
 ${sources}

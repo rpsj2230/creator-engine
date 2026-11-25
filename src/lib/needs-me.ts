@@ -21,6 +21,9 @@ export type NeedsMe = {
   suggestions: { id: string; name: string; objective: string; start: string | null; end: string | null; posts: number }[];
   channels: { key: string; title: string; detail: string; href: string }[];
   knowledgeToConfirm: number;
+  // Facts that can change (prices, rules) recorded over a year ago: no
+  // longer used in posts until the owner updates them.
+  knowledgeToRefresh: number;
   constitution: { version: number } | null;
   total: number;
 };
@@ -30,7 +33,8 @@ const post = (r: PostRow): NeedPost => ({ id: r.id, title: r.title, date: r.prop
 
 export const readNeedsMe = cache(async (db: SupabaseClient, brand: { id: string; role: string; timezone?: string | null }): Promise<NeedsMe> => {
   const owner = brand.role === "owner";
-  const [approveR, editR, questionsR, proposalsR, failedR, knowledgeR, docsR, connsR] = await Promise.all([
+  const yearAgo = new Date(Date.now() - 365 * 86_400_000).toISOString();
+  const [approveR, editR, questionsR, proposalsR, failedR, knowledgeR, docsR, connsR, staleR] = await Promise.all([
     db.from("content_items").select("id, title, proposed_date, format, quality_score, status").eq("brand_id", brand.id).eq("status", "ready_for_approval").order("proposed_date", { ascending: true, nullsFirst: false }).limit(200),
     db.from("content_items").select("id, title, proposed_date, format, quality_score, status, quality_summary").eq("brand_id", brand.id).eq("status", "needs_revision").order("proposed_date", { ascending: true, nullsFirst: false }).limit(200),
     db.from("audit_logs").select("entity_id, details").eq("brand_id", brand.id).eq("action", OWNER_QUESTIONS_ACTION).order("id", { ascending: false }).limit(500),
@@ -39,6 +43,7 @@ export const readNeedsMe = cache(async (db: SupabaseClient, brand: { id: string;
     db.from("personal_knowledge").select("id", { count: "exact", head: true }).eq("brand_id", brand.id).eq("verified", false),
     db.from("brand_documents").select("version, status").eq("brand_id", brand.id).eq("kind", "constitution").in("status", ["draft", "proposed"]).limit(1),
     db.from("social_connections").select("id, platform, enabled").eq("brand_id", brand.id).eq("enabled", true),
+    db.from("personal_knowledge").select("id", { count: "exact", head: true }).eq("brand_id", brand.id).eq("verified", true).contains("tags", ["time-sensitive"]).lt("updated_at", yearAgo),
   ]);
 
   // Posts waiting for the owner's answers: the latest questions of each post, not yet answered.
@@ -89,10 +94,11 @@ export const readNeedsMe = cache(async (db: SupabaseClient, brand: { id: string;
     suggestions: owner ? proposals : [],
     channels: owner ? channels : [],
     knowledgeToConfirm: owner ? (knowledgeR.count ?? 0) : 0,
+    knowledgeToRefresh: owner ? (staleR.count ?? 0) : 0,
     constitution: owner && (docsR.data ?? [])[0] ? { version: Number((docsR.data ?? [])[0].version) } : null,
     total: 0,
   };
-  result.total = result.approve.length + result.answer.length + result.edit.length + result.suggestions.length + result.channels.length + (result.knowledgeToConfirm > 0 ? 1 : 0) + (result.constitution ? 1 : 0);
+  result.total = result.approve.length + result.answer.length + result.edit.length + result.suggestions.length + result.channels.length + (result.knowledgeToConfirm > 0 ? 1 : 0) + (result.knowledgeToRefresh > 0 ? 1 : 0) + (result.constitution ? 1 : 0);
   return result;
 });
 

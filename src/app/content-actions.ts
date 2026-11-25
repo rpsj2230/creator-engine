@@ -718,7 +718,7 @@ async function saveOwnerAnswers(
   if (!post) return { saved: 0, error: "Content not found." };
   if (post.status === "published") return { saved: 0, error: "This post is already published." };
   const { readOwnerQuestions, saveOwnerQuestions } = await import("@/lib/content/owner-questions");
-  const { answersFromForm, answersNote, knowledgeTitle, OWNER_ANSWER_TAG, SUGGESTED_ANSWER_TAG } = await import("@/lib/content/owner-questions-core");
+  const { answersFromForm, answersNote, isTimeSensitive, knowledgeTitle, OWNER_ANSWER_TAG, SUGGESTED_ANSWER_TAG, TIME_SENSITIVE_TAG } = await import("@/lib/content/owner-questions-core");
   const asked = await readOwnerQuestions(supabase, brandId, id);
   if (!asked || asked.answered) return { saved: 0, error: "There are no open questions for this post." };
   const { pairs, unanswered } = answersFromForm(form, id, asked, legacyNames);
@@ -731,7 +731,9 @@ async function saveOwnerAnswers(
       kind: "experience",
       title: knowledgeTitle(p.question),
       body: p.answer,
-      tags: p.suggested ? [OWNER_ANSWER_TAG, SUGGESTED_ANSWER_TAG] : [OWNER_ANSWER_TAG],
+      // A price, rule or "now" fact is marked, so later posts give it with its
+      // date and stop using it once it is a year old.
+      tags: [OWNER_ANSWER_TAG, ...(p.suggested ? [SUGGESTED_ANSWER_TAG] : []), ...(isTimeSensitive(p.question, p.answer) ? [TIME_SENSITIVE_TAG] : [])],
       pillar_id: post.pillar_id ?? null,
       provenance: "owner_confirmed",
       verified: true,

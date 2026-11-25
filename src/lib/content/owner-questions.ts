@@ -50,7 +50,7 @@ export async function askOwnerForDetails(
       [
         `A short social media post titled “${post.title}” could not be finished because it needs the creator's own real experience, which is not on record.`,
         issues.length ? `The reviewers said:\n${issues.slice(0, 6).map((i) => `- ${i}`).join("\n")}` : "",
-        "Write 3 to 5 short, friendly questions to ask the creator, each answerable in one or two sentences, about their own experience of this topic. Do not ask for an address, an area, an employer's name, ID numbers or an exact salary. Do not ask anything their verified personal knowledge already answers.",
+        "Write 2 to 4 short, friendly questions to ask the creator, each answerable in one or two sentences, about their own experience of this topic. Do not ask for an address, an area, an employer's name, ID numbers or an exact salary. Do not ask anything their verified personal knowledge already answers. Never ask them to check a website, a source or a rule, or when they checked one: sources are found by the app.",
         'Reply with only a JSON object: {"questions": [string]}',
       ]
         .filter(Boolean)
