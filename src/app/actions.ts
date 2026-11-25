@@ -574,3 +574,62 @@ export async function markNotificationsRead() {
   revalidatePath("/", "layout");
   redirect("/notifications");
 }
+
+// ---------------------------------------------------------- possible duplicates
+// Merges one proposed group, with the merged words as the owner left them.
+export async function mergeKnowledgeGroup(formData: FormData) {
+  const path = "/brain/knowledge";
+  const brand = await getActiveBrand();
+  if (brand.role !== "owner") fail(path, "Only the brand owner can merge personal facts.");
+  const user = await getUser();
+  const keep = String(formData.get("keep") ?? "");
+  let remove: string[] = [];
+  try {
+    remove = (JSON.parse(String(formData.get("remove") ?? "[]")) as unknown[]).filter((v): v is string => typeof v === "string" && /^[0-9a-f-]{36}$/i.test(v));
+  } catch {
+    remove = [];
+  }
+  const title = String(formData.get("title") ?? "").replace(/\s+/g, " ").trim().slice(0, 120);
+  const body = String(formData.get("body") ?? "").trim().slice(0, 5000);
+  if (!/^[0-9a-f-]{36}$/i.test(keep) || remove.length === 0) fail(path, "That suggestion is no longer valid.");
+  if (title.length < 3 || body.length < 3) fail(path, "Give the merged fact a title and some words.");
+  const supabase = await createClient();
+  const { mergeGroup } = await import("@/lib/knowledge/merge");
+  const result = await mergeGroup(supabase, brand.id, user.id, { keep, remove }, { title, body });
+  revalidatePath(path);
+  if (!result.ok) fail(path, result.message);
+  done(path, result.message);
+}
+
+export async function dismissKnowledgeGroup(formData: FormData) {
+  const path = "/brain/knowledge";
+  const brand = await getActiveBrand();
+  if (brand.role !== "owner") fail(path, "Only the brand owner can do this.");
+  const user = await getUser();
+  let ids: string[] = [];
+  try {
+    ids = (JSON.parse(String(formData.get("ids") ?? "[]")) as unknown[]).filter((v): v is string => typeof v === "string");
+  } catch {
+    ids = [];
+  }
+  const supabase = await createClient();
+  const { dismissGroup } = await import("@/lib/knowledge/merge");
+  await dismissGroup(supabase, brand.id, user.id, ids);
+  revalidatePath(path);
+  done(path, "Noted: these are kept as separate facts and will not be suggested again.");
+}
+
+// Looks for possible duplicates now, in the background.
+export async function findDuplicatesAction() {
+  const path = "/brain/knowledge";
+  const brand = await getActiveBrand();
+  if (brand.role !== "owner") fail(path, "Only the brand owner can do this.");
+  const user = await getUser();
+  const { after } = await import("next/server");
+  after(async () => {
+    const { createAdminClient } = await import("@/lib/supabase/admin");
+    const { suggestDuplicates } = await import("@/lib/knowledge/merge");
+    await suggestDuplicates(createAdminClient(), brand.id, user.id, Date.now() + 270_000).catch(() => 0);
+  });
+  done(path, "Looking for possible duplicates. This takes a minute or two; reload the page to see them.");
+}

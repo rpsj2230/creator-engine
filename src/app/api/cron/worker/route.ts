@@ -43,8 +43,14 @@ export async function GET(request: NextRequest) {
         const { embedFacts } = await import("@/lib/knowledge/vectors");
         await embedFacts(createAdminClient(), { deadline: started + 250_000 }).catch(() => null);
       }
-      // Automatic merging of facts is switched off: merges are proposed for
-      // the owner to confirm instead (it removed too much on its own).
+      // Possible duplicate facts are proposed (never merged) once 20 new ones
+      // have arrived; the owner merges them on Personal knowledge.
+      if (Date.now() < started + 200_000) {
+        const { suggestIfGrown } = await import("@/lib/knowledge/merge");
+        const admin = createAdminClient();
+        const { data: owners } = await admin.from("brands").select("id, created_by");
+        for (const b of (owners ?? []) as { id: string; created_by: string }[]) await suggestIfGrown(admin, b.id, b.created_by, started + 265_000).catch(() => false);
+      }
       // "Answer once" groups, worked out again only when the waiting questions changed.
       if (Date.now() < started + 230_000) {
         const { refreshCommonQuestions } = await import("@/lib/content/owner-questions");

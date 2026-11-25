@@ -298,12 +298,13 @@ export async function GET(request: NextRequest) {
     return NextResponse.json({ runs: (logs ?? []).length, merges: ((logs ?? []) as { details: { merged?: { into: string; from: string[] }[] } | null; created_at: string }[]).flatMap((l) => (l.details?.merged ?? []).map((m) => ({ at: l.created_at.slice(11, 19), into: m.into, from: m.from }))) });
   }
 
-  // ?mergeknowledge=1: lists facts that say the same thing (one AI pass per
-  // topic); with &go=1 merges each group into its newest fact.
+  // ?mergeknowledge=1: proposes possible duplicates now (nothing is merged;
+  // the owner reviews them on Personal knowledge) and lists them.
   if (params.get("mergeknowledge") === "1") {
-    const { mergeDuplicateFacts } = await import("@/lib/knowledge/merge");
-    const result = await mergeDuplicateFacts(admin, brand.id, brand.created_by, { apply: params.get("go") === "1", deadline: Date.now() + 260_000 });
-    return NextResponse.json({ applied: params.get("go") === "1", groups: result.groups.length, removed: result.removed, merges: result.groups.map((g) => `${g.into}  <=  ${g.titles.join(" | ")}`) });
+    const { suggestDuplicates, readSuggestions } = await import("@/lib/knowledge/merge");
+    const count = await suggestDuplicates(admin, brand.id, brand.created_by, Date.now() + 260_000);
+    const view = await readSuggestions(admin, brand.id);
+    return NextResponse.json({ proposed: count, groups: view.map((g) => `${g.title}  <=  ${g.facts.map((f) => f.title).join(" | ")}`) });
   }
 
   // ?tagknowledge=1: tags Personal knowledge facts not tagged yet (topics and

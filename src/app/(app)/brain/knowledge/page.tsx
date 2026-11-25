@@ -2,7 +2,8 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { Pager } from "@/components/pager";
 import { slicePage } from "@/lib/paging";
-import { addKnowledge, confirmAllKnowledge, confirmKnowledge, deleteKnowledge, toggleCoreKnowledge } from "@/app/actions";
+import { addKnowledge, confirmAllKnowledge, confirmKnowledge, deleteKnowledge, dismissKnowledgeGroup, findDuplicatesAction, mergeKnowledgeGroup, toggleCoreKnowledge } from "@/app/actions";
+import { readSuggestions } from "@/lib/knowledge/merge";
 import { CORE_TAG, RETRIEVAL_THRESHOLD, topicsInTags } from "@/lib/knowledge/topics";
 import { KNOWLEDGE_PROMPTS } from "@/lib/knowledge/seed";
 import { BrainNav } from "@/components/brain-nav";
@@ -23,6 +24,9 @@ const KINDS = [
 
 type Item = { id: string; kind: string; title: string; body: string; verified: boolean; created_at: string; tags: string[] | null };
 
+// Looking for duplicates runs after the page has answered.
+export const maxDuration = 300;
+
 export default async function KnowledgePage({ searchParams }: { searchParams: Promise<Record<string, string | string[] | undefined>> }) {
   const params = await searchParams;
   const one = (key: string) => (typeof params[key] === "string" ? (params[key] as string) : undefined);
@@ -41,6 +45,7 @@ export default async function KnowledgePage({ searchParams }: { searchParams: Pr
   const editable = canEdit(brand.role);
   const isOwner = brand.role === "owner";
   const waiting = items.filter((item) => !item.verified);
+  const duplicates = isOwner ? await readSuggestions(supabase, brand.id) : [];
   const confirmedCount = items.length - waiting.length;
   const coreCount = items.filter((item) => item.verified && (item.tags ?? []).includes(CORE_TAG)).length;
 
@@ -59,6 +64,48 @@ export default async function KnowledgePage({ searchParams }: { searchParams: Pr
           : `${confirmedCount} confirmed facts: each post gets your core profile (${coreCount}), your boundaries and the facts whose topics and words match it.`}{" "}
         Topics are tagged automatically; pin a fact to your core profile when every post should know it.
       </p>
+      {isOwner && (
+        <section className="card mb-4" id="duplicates">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h2 className="font-semibold">Possible duplicates{duplicates.length > 0 ? ` (${duplicates.length})` : ""}</h2>
+            <form action={findDuplicatesAction}>
+              <button className="btn-secondary min-h-9 px-3 text-sm">Find possible duplicates</button>
+            </form>
+          </div>
+          <p className="hint mt-1">
+            Facts that seem to say the same thing, with a merged version. Nothing changes until you press Merge; edit the merged words first
+            if you like. “Not duplicates” keeps them apart and they are not suggested again. New suggestions are looked for by themselves once 20
+            new facts have arrived.
+          </p>
+          {duplicates.length === 0 && <p className="hint mt-2">No possible duplicates right now.</p>}
+          <ul className="mt-3 space-y-4">
+            {duplicates.map((g) => (
+              <li key={g.keep} className="rounded-xl border border-border p-3">
+                <p className="text-sm font-medium">These {g.facts.length} facts:</p>
+                <ul className="mt-1 space-y-1 text-sm">
+                  {g.facts.map((f) => (
+                    <li key={f.id}>
+                      <span className="font-medium">{f.title}</span>: <span className="text-muted">{f.body.slice(0, 300)}{f.body.length > 300 ? "…" : ""}</span>
+                    </li>
+                  ))}
+                </ul>
+                <form action={mergeKnowledgeGroup} className="mt-3 space-y-2">
+                  <input type="hidden" name="keep" value={g.keep} />
+                  <input type="hidden" name="remove" value={JSON.stringify(g.remove)} />
+                  <label className="label" htmlFor={`mt_${g.keep}`}>Merged into one fact</label>
+                  <input className="input" id={`mt_${g.keep}`} name="title" defaultValue={g.title} maxLength={120} required />
+                  <textarea className="input" name="body" rows={3} defaultValue={g.body} maxLength={5000} required aria-label="Merged words" />
+                  <button className="btn min-h-9 px-3">Merge</button>
+                </form>
+                <form action={dismissKnowledgeGroup} className="mt-2">
+                  <input type="hidden" name="ids" value={JSON.stringify([g.keep, ...g.remove])} />
+                  <button className="btn-secondary min-h-9 px-3">Not duplicates</button>
+                </form>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
       {isOwner && waiting.length > 0 && (
         <div className="card mb-4 flex flex-wrap items-center justify-between gap-3 border-warn">
           <p className="text-sm">
