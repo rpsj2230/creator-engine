@@ -229,7 +229,20 @@ async function saveWords(formData: FormData): Promise<{ id: string; path: string
   // is ready, and nothing is published from the old one meanwhile. (A video
   // cut from the owner's own footage is left as it is.)
   const spokenChanged = input.script !== current.script && (input.script ?? "").trim().length >= 20;
-  const lookChanged = input.title !== current.title || input.hook !== (current.hook ?? "");
+  // The owner's own words for the video's cover (an empty box hands the
+  // cover back to the line written for the title).
+  let coverChanged = false;
+  if (formData.has("cover_line")) {
+    const typed = String(formData.get("cover_line") ?? "").replace(/\s+/g, " ").trim().slice(0, 60);
+    const { readCoverRecord } = await import("@/lib/media/cover-line-server");
+    const { COVER_LINE_ACTION } = await import("@/lib/media/cover-line");
+    const record = await readCoverRecord(supabase, brand.id, id).catch(() => null);
+    if (typed !== (record?.by === "owner" ? record.line : "")) {
+      coverChanged = true;
+      await supabase.from("audit_logs").insert({ brand_id: brand.id, actor_id: user.id, action: COVER_LINE_ACTION, entity_type: "content_item", entity_id: id, details: { line: typed, key: null, by: typed ? "owner" : "ai" } });
+    }
+  }
+  const lookChanged = input.title !== current.title || input.hook !== (current.hook ?? "") || coverChanged;
   let remade = "";
   if (!languageChanged && (spokenChanged || (lookChanged && current.voiceover_asset_id))) {
     const { data: footage } = await supabase.from("content_assets").select("asset_id").eq("content_id", id).eq("role", "footage").limit(1);
@@ -251,7 +264,7 @@ async function saveWords(formData: FormData): Promise<{ id: string; path: string
           const { startRenderWorker } = await import("@/lib/worker-dispatch");
           await startRenderWorker().catch(() => null);
         });
-        remade = " The video and its cover are being rebuilt with the new title; the current video stays until the new one is ready.";
+        remade = ` The video and its cover are being rebuilt with the new ${coverChanged && input.title === current.title && input.hook === (current.hook ?? "") ? "cover words" : "title"}; the current video stays until the new one is ready.`;
       }
     }
   }

@@ -24,6 +24,9 @@ import { collaboratorsFor } from "@/lib/social/collaborators";
 import { readOwnerQuestions } from "@/lib/content/owner-questions";
 import { FOOTAGE_NOTE, isWorkerNote, workerNoteText } from "@/lib/media/voice-note";
 import { isPictureInfo, isWaitingForPictures, missingPicturesLine, stockCredits } from "@/lib/media/pictures";
+import { readCoverRecord } from "@/lib/media/cover-line-server";
+import { coverLineKey, savedCoverLine } from "@/lib/media/cover-line";
+import { coverLine } from "@/lib/media/cover";
 
 export const metadata: Metadata = { title: "Content" };
 // AI production runs several model calls in one request.
@@ -50,7 +53,7 @@ export default async function ContentItemPage({ params, searchParams }: { params
     const full = await supabase.from("publish_jobs").select("platform, status, error, scheduled_at, external_post_id, post_url, published_at, updated_at").eq("content_id", id);
     return ((full.error ? (await supabase.from("publish_jobs").select("platform, status, error, scheduled_at, external_post_id, updated_at").eq("content_id", id)).data : full.data) ?? []) as PublishJobView[];
   };
-  const [reviewsR, versionsR, jobR, publishReady, publishJobs, defaultChannels, autoSchedule, ownerQuestions, coverR, kitR, usedR, footageR, collaboratorList, pillarRow, siblingsR] = await Promise.all([
+  const [reviewsR, versionsR, jobR, publishReady, publishJobs, defaultChannels, autoSchedule, ownerQuestions, coverR, kitR, usedR, footageR, collaboratorList, pillarRow, siblingsR, coverRecord] = await Promise.all([
     supabase.from("content_reviews").select("*").eq("content_id", id).order("attempt", { ascending: false }).order("id"),
     supabase.from("content_versions").select("id, version, author, note, script, created_at").eq("content_id", id).order("version", { ascending: false }).limit(20),
     supabase.from("generation_jobs").select("status, attempts, next_attempt_at, last_error").eq("content_id", id).maybeSingle(),
@@ -70,7 +73,12 @@ export default async function ContentItemPage({ params, searchParams }: { params
     // Previous / next when the page was not opened from a list: the posts
     // with the same status, by date.
     supabase.from("content_items").select("id, title").eq("brand_id", brand.id).eq("status", item.status).order("proposed_date", { ascending: true, nullsFirst: false }).order("created_at", { ascending: true }).limit(400),
+    item.format === "short_video" ? readCoverRecord(supabase, brand.id, id).catch(() => null) : Promise.resolve(null),
   ]);
+  // The words on the video's cover: the owner's own, or the ones written for
+  // this title (shown as the field's placeholder).
+  const ownCover = coverRecord?.by === "owner" ? coverRecord.line : "";
+  const autoCover = (coverRecord?.by === "ai" ? savedCoverLine(coverRecord, coverLineKey(item.title, item.hook)) : null) ?? coverLine(item.title ?? "", item.hook);
   const siblings = ((siblingsR.data ?? []) as { id: string; title: string }[]).map((r) => ({ href: `/content/${r.id}`, title: r.title }));
   // The list this page was opened from (Needs me → Ready to schedule, a month
   // of posts, a campaign…): previous / next stay in it.
@@ -321,6 +329,15 @@ export default async function ContentItemPage({ params, searchParams }: { params
             <label className="label" htmlFor="hook">Opening hook</label>
             <textarea className="input" id="hook" name="hook" rows={2} defaultValue={item.hook ?? ""} />
           </div>
+          {item.format === "short_video" && (
+            <div>
+              <label className="label" htmlFor="cover_line">Words on the cover (optional)</label>
+              <input className="input" id="cover_line" name="cover_line" maxLength={42} defaultValue={ownCover} placeholder={autoCover} />
+              <p className="hint mt-1">
+                The big words on the thumbnail and the video&apos;s first seconds. Up to 6 words that name the topic, e.g. &ldquo;Singapore job offer? Ask these 4 first&rdquo;. Leave empty to use the line written for this title{autoCover ? <> (now: &ldquo;{autoCover}&rdquo;)</> : null}. Changing it rebuilds the video and its cover.
+              </p>
+            </div>
+          )}
           <div>
             <label className="label" htmlFor="script">Script</label>
             <textarea className="input" id="script" name="script" rows={12} defaultValue={item.script} />

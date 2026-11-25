@@ -10,7 +10,8 @@ import { categoryFor } from "@/lib/content/templates";
 import { pictureMode, picturesWaits } from "@/lib/media/pictures";
 import { waitingVideos } from "@/lib/media/video-queue";
 import { hasSlides } from "@/lib/media/slides-queue";
-import { coverLine } from "@/lib/media/cover";
+import { ensureCoverLine } from "@/lib/media/cover-line-server";
+import { keyTerms } from "@/lib/media/cover-line";
 import { ensureVisualPlan } from "@/lib/media/visual-plan-server";
 import { placeMedia, type SceneVisual } from "@/lib/media/visual-plan";
 import { boardStyleFor, parseVideoStyle, VIDEO_STYLE_ACTION } from "@/lib/media/video-style";
@@ -75,6 +76,10 @@ export async function POST(request: NextRequest) {
   // changed since the slides were drawn, the usual pictures are used instead.
   const slideIds = Array.isArray(candidate.slide_asset_ids) ? candidate.slide_asset_ids.filter((id): id is string => typeof id === "string") : [];
   const slides = hasSlides(candidate.format) && candidate.slides_status === "ready" && slideIds.length === scenePlan.length ? slideIds : null;
+  // The cover's words (a carousel's first slide is its own cover), written
+  // while the scenes are planned: a short line naming what the video is about.
+  const language = (candidate as { language?: string | null }).language ?? null;
+  const coverWords = slides ? Promise.resolve("") : ensureCoverLine(admin, { id: candidate.id, brand_id: candidate.brand_id, title: candidate.title ?? null, hook: candidate.hook ?? null, script: candidate.script ?? null, language });
 
   // What each scene shows: an explainer board or stock footage, planned once
   // from the scene's words. The owner's own media go to footage scenes, each
@@ -87,7 +92,7 @@ export async function POST(request: NextRequest) {
       topic = typeof pillarRow?.name === "string" ? pillarRow.name : "";
     }
     try {
-      visuals = (await ensureVisualPlan(admin, { id: candidate.id, brand_id: candidate.brand_id, title: candidate.title ?? null, pillarName: topic, scene_plan: candidate.scene_plan, language: (candidate as { language?: string | null }).language ?? null })) ?? visuals;
+      visuals = (await ensureVisualPlan(admin, { id: candidate.id, brand_id: candidate.brand_id, title: candidate.title ?? null, pillarName: topic, scene_plan: candidate.scene_plan, language })) ?? visuals;
     } catch (error) {
       console.error(`visual plan ${candidate.id}: ${error instanceof Error ? error.message : "failed"}`);
     }
@@ -145,7 +150,8 @@ export async function POST(request: NextRequest) {
       label = typeof pillar?.name === "string" ? pillar.name : "";
     }
     cover = {
-      line: slides ? "" : coverLine(candidate.title ?? "", candidate.hook),
+      line: await coverWords,
+      keys: keyTerms(candidate.title ?? ""),
       label: label.length <= 40 ? label : "",
       output: await prepareGeneratedUpload(admin, candidate.brand_id, `cover-${candidate.id}.jpg`, "image/jpeg"),
     };

@@ -84,7 +84,8 @@ export type RenderJob = {
   // The cover: the words drawn on it (none for a carousel, whose first slide
   // is its cover), a small label above them, and where to upload the JPEG.
   // Optional so a worker and server on different versions agree.
-  cover?: { line: string; label: string; output: RenderOutputTarget } | null;
+  // keys: the names the title is about (Singapore, CPF), coloured on it.
+  cover?: { line: string; label: string; keys?: string[]; output: RenderOutputTarget } | null;
   output: RenderOutputTarget;
 };
 

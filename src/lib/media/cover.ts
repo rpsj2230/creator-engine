@@ -23,6 +23,11 @@ const MAX_CHARS = 48;
 const SMALL = new Set(
   "a an and or of to in on for your you with is are it its at by from this that how why what into as be my our their the not no do does can when than then so if vs".split(" "),
 );
+const COUNTS: Record<string, string> = { two: "2", three: "3", four: "4", five: "5", six: "6", seven: "7", eight: "8", nine: "9", ten: "10", eleven: "11", twelve: "12" };
+const ARTICLES = new Set(["a", "an", "the"]);
+// Words a shortened line must not end on ("… about CPF before").
+const DANGLING = new Set("before after about over under without using via between should could would will must need know".split(" "));
+const FILLER = /\b(?:to (?:ask|know|consider|check|try|learn|remember)|you (?:should|need to|must))\b/gi;
 const isDevanagari = (text: string) => /[ऀ-ॿ]/.test(text);
 const tidy = (text: string) => text.replace(/\s+/g, " ").trim();
 const bare = (word: string) => word.replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, "");
@@ -34,7 +39,17 @@ export function coverLine(title: string, hook?: string | null): string {
   let line = tidy(title) || tidy(hook ?? "").split(/(?<=[.!?।])\s+/)[0] || "";
   line = line.replace(/[.।॥:;,]+$/u, "").trim();
   const words = () => line.split(" ").filter(Boolean);
-  if (words().length <= MAX_WORDS && line.length <= MAX_CHARS) return line;
+  const fits = () => words().length <= MAX_WORDS && line.length <= MAX_CHARS;
+  // Counts as digits: "4 questions" reads faster than "Four questions".
+  line = words().map((w) => (COUNTS[bare(w).toLowerCase()] ? w.replace(bare(w), COUNTS[bare(w).toLowerCase()]) : w)).join(" ");
+  if (fits()) return line;
+  // Shortened without losing what it is about: first the articles, then
+  // words that add nothing on a cover ("questions to ask" → "questions"),
+  // so "… accepting a Singapore job offer" keeps "Singapore job offer".
+  line = words().filter((w, i) => i === 0 || !ARTICLES.has(bare(w).toLowerCase())).join(" ");
+  if (fits()) return line;
+  line = tidy(line.replace(FILLER, " "));
+  if (fits()) return line;
   const head = line.split(/\s*(?::|\s[-–—]\s)\s*/)[0]?.trim() ?? "";
   if (head && head !== line && head.split(" ").length >= 2 && head.length <= MAX_CHARS) return head;
   const kept: string[] = [];
@@ -42,16 +57,20 @@ export function coverLine(title: string, hook?: string | null): string {
     if (kept.length >= MAX_WORDS || [...kept, word].join(" ").length > MAX_CHARS) break;
     kept.push(word);
   }
-  while (kept.length > 2 && SMALL.has(bare(kept[kept.length - 1]).toLowerCase())) kept.pop();
+  while (kept.length > 2 && (SMALL.has(bare(kept[kept.length - 1]).toLowerCase()) || DANGLING.has(bare(kept[kept.length - 1]).toLowerCase()))) kept.pop();
   return kept.join(" ").replace(/[.,:;–—-]+$/u, "");
 }
 
 // Which words are drawn in the accent colour: a number when there is one,
 // else a short capitalised name (AI, NRI, UPI), else the longest real word.
-export function coverHighlights(line: string): number[] {
+// The names the title is about (Singapore, CPF), when given, are coloured
+// too, so the topic stands out beside the number.
+export function coverHighlights(line: string, keys: string[] = []): number[] {
   const words = line.split(" ").map(bare);
   const numbers = words.flatMap((w, i) => (/\d/.test(w) ? [i] : []));
-  if (numbers.length > 0) return numbers;
+  const stems = keys.map((k) => k.toLowerCase().replace(/s$/, "")).filter((k) => k.length >= 2);
+  const named = words.flatMap((w, i) => (!numbers.includes(i) && stems.some((k) => w.toLowerCase().startsWith(k.length > 5 ? k.slice(0, -1) : k)) ? [i] : [])).slice(0, 2);
+  if (numbers.length + named.length > 0) return [...numbers, ...named].sort((a, b) => a - b);
   const acronyms = words.flatMap((w, i) => (/^[A-Z]{2,5}s?$/.test(w) ? [i] : []));
   if (acronyms.length > 0) return acronyms.slice(0, 2);
   let best = -1;
@@ -165,7 +184,7 @@ function partitions(n: number, maxLines: number): number[][] {
 // plus common short verbs and pronouns ("to get", "what I", "we were").
 const LINKING = new Set([...SMALL, ..."get got i me we us he she they them was were will has have had about after before over up out just all more most much".split(" ")]);
 
-export function layoutCover(line: string, opts: { label?: string; width?: number; top?: number; bottom?: number; margin?: number; maxSize?: number } = {}): CoverLayout {
+export function layoutCover(line: string, opts: { label?: string; keys?: string[]; width?: number; top?: number; bottom?: number; margin?: number; maxSize?: number } = {}): CoverLayout {
   const width = opts.width ?? COVER_FRAME.width;
   const top = opts.top ?? COVER_SAFE.top;
   const bottom = opts.bottom ?? COVER_SAFE.bottom;
@@ -173,7 +192,7 @@ export function layoutCover(line: string, opts: { label?: string; width?: number
   const maxSize = opts.maxSize ?? MAX_SIZE;
   const words = tidy(line).split(" ").filter(Boolean).map(capital);
   if (words.length === 0) return { rows: [], label: null };
-  const highlights = coverHighlights(tidy(line));
+  const highlights = coverHighlights(tidy(line), opts.keys);
   const key = highlights.length === 1 ? highlights[0] : -1;
   const label = (opts.label ?? "").trim().toUpperCase();
   const labelSize = label ? Math.round(Math.min(118, maxSize * 0.28)) : 0;
@@ -314,7 +333,7 @@ const assHeader = (font: string, width: number, height: number, margin: number) 
 ];
 
 // The whole ASS document for a cover: the words centred in the safe square.
-export function coverAss(line: string, theme: CoverTheme, opts: { label?: string } = {}): string {
+export function coverAss(line: string, theme: CoverTheme, opts: { label?: string; keys?: string[] } = {}): string {
   const { width } = COVER_FRAME;
   const header = assHeader(theme.font, COVER_FRAME.width, COVER_FRAME.height, COVER_MARGIN);
   if (isDevanagari(line)) {
@@ -323,14 +342,14 @@ export function coverAss(line: string, theme: CoverTheme, opts: { label?: string
     const event = `Dialogue: 0,0:00:00.00,0:01:00.00,Cover,,0,0,0,,{\\an5\\pos(${width / 2},${y})}${coverText(line, theme, opts)}`;
     return [...header, event, ""].join("\n");
   }
-  const events = coverEvents(layoutCover(line, { label: opts.label }), theme, { start: "0:00:00.00", end: "0:01:00.00", style: "Cover", width });
+  const events = coverEvents(layoutCover(line, { label: opts.label, keys: opts.keys }), theme, { start: "0:00:00.00", end: "0:01:00.00", style: "Cover", width });
   return [...header, ...events, ""].join("\n");
 }
 
 // The same words opening the video, in its upper part (the captions run
 // lower down), fading out after a couple of seconds. Added to the video's
 // caption file, whose frame and fonts it shares.
-export function titleCardEvent(line: string, theme: CoverTheme, frame: { width: number; height: number }, style = "Cap"): string {
+export function titleCardEvent(line: string, theme: CoverTheme, frame: { width: number; height: number }, style = "Cap", keys: string[] = []): string {
   const end = `0:00:0${Math.floor(TITLE_CARD.seconds)}.${String(Math.round((TITLE_CARD.seconds % 1) * 100)).padStart(2, "0")}`;
   const fade = "\\fad(120,380)";
   if (isDevanagari(line)) {
@@ -343,7 +362,7 @@ export function titleCardEvent(line: string, theme: CoverTheme, frame: { width: 
   const k = frame.width / COVER_FRAME.width;
   const centre = frame.height * TITLE_CARD.y;
   const half = frame.height * 0.17;
-  const layout = layoutCover(line, { width: frame.width, top: centre - half, bottom: centre + half, margin: Math.round((COVER_MARGIN - 10) * k), maxSize: Math.round(MAX_SIZE * 0.75 * k) });
+  const layout = layoutCover(line, { keys, width: frame.width, top: centre - half, bottom: centre + half, margin: Math.round((COVER_MARGIN - 10) * k), maxSize: Math.round(MAX_SIZE * 0.75 * k) });
   const dim = `Dialogue: 1,0:00:00.00,${end},${style},,0,0,0,,{\\an7\\pos(0,0)${fade}\\p1\\bord0\\shad0\\c&H000000&\\1a&H30&}m 0 0 l ${frame.width} 0 l ${frame.width} ${frame.height} l 0 ${frame.height}{\\p0}`;
   return [dim, ...coverEvents(layout, theme, { start: "0:00:00.00", end, style, width: frame.width, extra: fade }).map((e) => e.replace(/^Dialogue: (\d)/, (_, l: string) => `Dialogue: ${Number(l) + 1}`))].join("\n");
 }

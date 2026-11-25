@@ -641,7 +641,7 @@ async function renderJob(job: RenderJob): Promise<void> {
     const captionsAssPath = allSlides ? null : join(dir, "captions.ass");
     const coverTheme: CoverTheme = { accent: job.colors.accent, text: job.colors.text, font: CAPTION_FONT, hindiFont: CAPTION_FONT_HINDI };
     // The cover's words also open the video for its first seconds.
-    const titleCard = (ass: string) => (job.cover?.line ? withTitleCard(ass, titleCardEvent(job.cover.line, coverTheme, job.frame)) : ass);
+    const titleCard = (ass: string) => (job.cover?.line ? withTitleCard(ass, titleCardEvent(job.cover.line, coverTheme, job.frame, "Cap", job.cover.keys ?? [])) : ass);
     // Each board over its scene's time span (after the title card on the first scene).
     const sceneStarts = scenes.reduce<number[]>((acc, s, i) => [...acc, i === 0 ? 0 : acc[i - 1] + scenes[i - 1].seconds], []);
     // Running captions are left out over whiteboard scenes (unless the owner
@@ -704,7 +704,7 @@ async function renderJob(job: RenderJob): Promise<void> {
         let assPath: string | null = null;
         if (job.cover.line) {
           assPath = join(dir, "cover.ass");
-          writeFileSync(assPath, coverAss(job.cover.line, coverTheme, { label: job.cover.label }));
+          writeFileSync(assPath, coverAss(job.cover.line, coverTheme, { label: job.cover.label, keys: job.cover.keys ?? [] }));
         }
         const first = scenePaths[0] && sceneKinds[0] ? { path: scenePaths[0] as string, kind: sceneKinds[0] as "image" | "video", fit: spec.scenes[0]?.fit } : null;
         const watermark = job.watermark && watermarkPath ? { path: watermarkPath, position: job.watermark.position, scale: job.watermark.scale, opacity: job.watermark.opacity, margin: job.watermark.margin } : null;

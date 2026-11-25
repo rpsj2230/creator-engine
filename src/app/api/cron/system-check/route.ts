@@ -374,7 +374,7 @@ export async function GET(request: NextRequest) {
     return NextResponse.json({ timezone: schedule.timezone, days: schedule.days, weekdayTimes: schedule.weekdayTimes, weekendTimes: schedule.weekendTimes, posts: byPost.size, shared: [...timeUse].filter(([, n]) => n > 1).map(([at, n]) => `${at} × ${n}`), byDay: days });
   }
 
-  // ?rerender=approved|ready&go=1: builds the finished videos of these posts
+  // ?rerender=approved|ready[&cut=1]&go=1: builds the finished videos of these posts
   // again (same voice, same media), so they get the current cover and title
   // card. Approved posts first, as they publish soonest. Carousels (whose
   // first slide is the cover) and posts cut from the owner's footage are left.
@@ -385,7 +385,13 @@ export async function GET(request: NextRequest) {
     const candidates = ((rows ?? []) as { id: string; title: string; format: string | null }[]).filter((r) => !["carousel", "image"].includes(String(r.format ?? "")));
     const { data: footage } = candidates.length ? await admin.from("content_assets").select("content_id").in("content_id", candidates.map((c) => c.id)).eq("role", "footage") : { data: [] };
     const fromFootage = new Set(((footage ?? []) as { content_id: string }[]).map((f) => f.content_id));
-    const pick = candidates.filter((c) => !fromFootage.has(c.id));
+    // &cut=1: only posts whose title was too long for the cover, so the old
+    // cover shows a cut-off line ("Four questions to ask before accepting").
+    const cut = (t: string) => {
+      const line = t.replace(/\s+/g, " ").trim().replace(/[.:;,]+$/, "");
+      return line.split(" ").length > 8 || line.length > 48;
+    };
+    const pick = candidates.filter((c) => !fromFootage.has(c.id) && (params.get("cut") !== "1" || cut(c.title ?? "")));
     if (params.get("go") === "1" && pick.length > 0) {
       for (const c of pick) await admin.from("content_items").update({ render_status: "voiced", render_error: null }).eq("id", c.id).eq("render_status", "ready");
       const { startRenderWorker } = await import("@/lib/worker-dispatch");
