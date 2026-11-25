@@ -573,6 +573,7 @@ export async function recreateWithFeedback(formData: FormData) {
   const { data } = await supabase.from("content_items").select("status").eq("id", id).eq("brand_id", brand.id).maybeSingle();
   if (!data) go(path, "error", "Content not found.");
   if (data.status === "published") go(path, "error", "Published content cannot be recreated.");
+  if (data.status === "approved") await sendBackForRewrite(supabase, brand.id, id);
   await supabase.from("content_items").update({ revision_note: note.slice(0, 2000), render_status: "none" }).eq("id", id);
   const { enqueue } = await import("@/lib/content/queue");
   await enqueue(supabase, brand.id, [id]);
@@ -959,6 +960,9 @@ export async function rewriteOne(id: string, formData: FormData) {
   const { data } = await supabase.from("content_items").select("status, title, quality_summary").eq("id", id).eq("brand_id", brand.id).maybeSingle();
   if (!data) go(back, "error", "That post was not found.");
   if (data.status === "published") go(back, "error", "A published post cannot be rewritten.");
+  // An approved post is locked: it goes back for approval first, and its
+  // waiting channels are cancelled, so nothing old goes out meanwhile.
+  if (data.status === "approved") await sendBackForRewrite(supabase, brand.id, id);
   // The owner's own words if they wrote any; otherwise the reviewers' open points.
   const own = String(formData.get(`note_${id}`) ?? "").trim();
   const points = String(data.quality_summary ?? "").replace(/^Score \d+\/100 after \d+ attempts?\.\s*(Open points:\s*)?/i, "").trim();
@@ -967,6 +971,11 @@ export async function rewriteOne(id: string, formData: FormData) {
   await enqueue(supabase, brand.id, [id]);
   revalidatePath("/", "layout");
   go(back, "notice", `“${String(data.title ?? "").slice(0, 80)}” is being rewritten${own.length >= 3 ? " with your note" : ""}. It comes back for approval, with a new video, when ready.`);
+}
+
+async function sendBackForRewrite(supabase: Awaited<ReturnType<typeof createClient>>, brandId: string, id: string) {
+  await supabase.from("content_items").update({ status: "ready_for_approval" }).eq("id", id).eq("brand_id", brandId).eq("status", "approved");
+  await supabase.from("publish_jobs").update({ status: "canceled", error: "Sent back to be rewritten." }).eq("content_id", id).eq("brand_id", brandId).eq("status", "queued");
 }
 
 export async function scheduleOne(id: string, formData: FormData) {

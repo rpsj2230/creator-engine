@@ -324,14 +324,54 @@ export async function GET(request: NextRequest) {
       const text = `${p.title} ${p.hook ?? ""} ${p.script ?? ""} ${p.caption ?? ""}`.toLowerCase();
       return avoid.some((w) => new RegExp(`\\b${w.toLowerCase().replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`).test(text)) && words.length > 0;
     });
-    const rewrite = using.filter((p) => p.status !== "approved");
+    // &approved=1 also rewrites approved posts the owner asked to change: each
+    // goes back for approval and its waiting channels are cancelled (a post
+    // already out on a channel is left alone and listed).
+    const withApproved = params.get("approved") === "1";
+    const { data: outJobs } = await admin.from("publish_jobs").select("content_id").in("content_id", using.map((p) => p.id)).eq("status", "published");
+    const partlyOut = new Set(((outJobs ?? []) as { content_id: string }[]).map((j) => j.content_id));
+    const rewrite = using.filter((p) => (p.status !== "approved" || withApproved) && !partlyOut.has(p.id));
+    if (withApproved && params.get("rewrite") === "1") {
+      const reopen = rewrite.filter((p) => p.status === "approved").map((p) => p.id);
+      if (reopen.length > 0) {
+        await admin.from("content_items").update({ status: "ready_for_approval" }).in("id", reopen).eq("status", "approved");
+        await admin.from("publish_jobs").update({ status: "canceled", error: "Sent back to be rewritten." }).in("content_id", reopen).eq("status", "queued");
+      }
+    }
     if (params.get("rewrite") === "1" && rewrite.length > 0) {
       const note = `Use the brand's words: never ${avoid.map((w) => `“${w}”`).join(" or ")}${prefer.length ? `; say ${prefer.map((w) => `“${w}”`).join(" or ")} instead` : ""}, in the title too (give a new title in the "title" field if the current one uses it). Keep everything else.`;
       for (const p of rewrite) await admin.from("content_items").update({ revision_note: note, render_status: "none" }).eq("id", p.id);
       const { enqueue } = await import("@/lib/content/queue");
       await enqueue(admin, brand.id, rewrite.map((p) => p.id));
     }
-    return NextResponse.json({ avoidWords: nextAvoid, preferredWords: nextPrefer, wordSwaps: nextSwaps, postsUsingThem: using.length, rewritten: params.get("rewrite") === "1" ? rewrite.length : 0, approvedUsingThem: using.filter((p) => p.status === "approved").map((p) => p.title) });
+    return NextResponse.json({ avoidWords: nextAvoid, preferredWords: nextPrefer, wordSwaps: nextSwaps, postsUsingThem: using.length, rewritten: params.get("rewrite") === "1" ? rewrite.length : 0, approvedUsingThem: using.filter((p) => p.status === "approved").map((p) => p.title), alreadyOutSomewhere: using.filter((p) => partlyOut.has(p.id)).map((p) => p.title), rewrittenTitles: params.get("rewrite") === "1" ? rewrite.map((p) => p.title) : [] });
+  }
+
+  // ?schedulegrid=1: the posting schedule and every post waiting to publish,
+  // day by day, with the posting times shared by more than one post.
+  if (params.get("schedulegrid") === "1") {
+    const { brandSchedule } = await import("@/lib/social/queue-publishing");
+    const { dateInZone, formatInZone } = await import("@/lib/content/posting-schedule");
+    const schedule = await brandSchedule(admin, brand.id, brand.timezone);
+    const { data: jobs } = await admin.from("publish_jobs").select("content_id, platform, scheduled_at").eq("brand_id", brand.id).eq("status", "queued").order("scheduled_at").limit(1000);
+    const rows = (jobs ?? []) as { content_id: string; platform: string; scheduled_at: string }[];
+    const ids = [...new Set(rows.map((r) => r.content_id))];
+    const { data: posts } = ids.length ? await admin.from("content_items").select("id, title").in("id", ids) : { data: [] };
+    const titleOf = new Map(((posts ?? []) as { id: string; title: string }[]).map((p) => [p.id, p.title]));
+    const byPost = new Map<string, { at: string; platforms: string[] }>();
+    for (const r of rows) {
+      const cur = byPost.get(r.content_id);
+      if (cur) cur.platforms.push(r.platform);
+      else byPost.set(r.content_id, { at: r.scheduled_at, platforms: [r.platform] });
+    }
+    const days: Record<string, string[]> = {};
+    const timeUse = new Map<string, number>();
+    for (const [id, p] of byPost) {
+      const day = dateInZone(new Date(p.at), schedule.timezone);
+      (days[day] ??= []).push(`${formatInZone(new Date(p.at), schedule.timezone)} · ${(titleOf.get(id) ?? id).slice(0, 60)} (${p.platforms.join(", ")})`);
+      timeUse.set(p.at.slice(0, 16), (timeUse.get(p.at.slice(0, 16)) ?? 0) + 1);
+    }
+    return NextResponse.json({ timezone: schedule.timezone, days: schedule.days, weekdayTimes: schedule.weekdayTimes, weekendTimes: schedule.weekendTimes, posts: byPost.size, shared: [...timeUse].filter(([, n]) => n > 1).map(([at, n]) => `${at} × ${n}`), byDay: days });
   }
 
   // ?buildmissing=1: posts waiting for approval or a schedule that have no
