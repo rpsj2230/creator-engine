@@ -275,6 +275,26 @@ export async function GET(request: NextRequest) {
     return NextResponse.json({ queued: params.get("go") === "1", posts: pick.map((r) => `${r.quality_score} ${r.status} ${r.title}`), waitingForOwner: rows.length - pick.length });
   }
 
+  // ?dedupeknowledge=1: lists Personal knowledge facts stored more than once
+  // (same title and wording); with &go=1 keeps the newest copy of each and
+  // removes the rest. Same title with different wording is only listed.
+  if (params.get("dedupeknowledge") === "1") {
+    const { data: facts } = await admin.from("personal_knowledge").select("id, title, body, updated_at").eq("brand_id", brand.id).order("updated_at", { ascending: false }).limit(5000);
+    const norm = (t: string) => t.replace(/\s+/g, " ").trim().toLowerCase();
+    const seen = new Map<string, string>();
+    const extra: string[] = [];
+    const byTitle = new Map<string, Set<string>>();
+    for (const f of (facts ?? []) as { id: string; title: string; body: string }[]) {
+      const key = `${norm(f.title)}\u0000${norm(f.body)}`;
+      if (seen.has(key)) extra.push(f.id);
+      else seen.set(key, f.id);
+      (byTitle.get(norm(f.title)) ?? byTitle.set(norm(f.title), new Set()).get(norm(f.title))!).add(norm(f.body));
+    }
+    if (params.get("go") === "1" && extra.length > 0) await admin.from("personal_knowledge").delete().in("id", extra);
+    const differing = [...byTitle.entries()].filter(([, bodies]) => bodies.size > 1).map(([title, bodies]) => `${title} (${bodies.size} versions)`);
+    return NextResponse.json({ facts: (facts ?? []).length, exactCopies: extra.length, removed: params.get("go") === "1" ? extra.length : 0, sameTitleDifferentWording: differing });
+  }
+
   // ?written=1: where every post the writing queue finished stands now.
   if (params.get("written") === "1") {
     const { data: jobs } = await admin.from("generation_jobs").select("content_id, status").eq("brand_id", brand.id).limit(2000);

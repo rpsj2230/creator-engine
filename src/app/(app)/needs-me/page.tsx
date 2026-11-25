@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import type { ReactNode } from "react";
-import { answerManyOwnerQuestions, answerOnePostQuestions, approveContent, deleteSelectedPosts, rejectSelectedPosts, writeManyWithoutDetails, writeWithoutDetails } from "@/app/content-actions";
+import { answerManyOwnerQuestions, answerOnePostQuestions, approveContent, deleteSelectedPosts, rejectSelectedPosts, scheduleSelected, writeManyWithoutDetails, writeWithoutDetails } from "@/app/content-actions";
 import { acceptProposal, rejectProposal } from "@/app/campaign-proposal-actions";
 import { BulkPostBar } from "@/components/bulk-post-bar";
 import { Flash, type FlashParams } from "@/components/flash";
@@ -106,7 +106,24 @@ export default async function NeedsMePage({ searchParams }: { searchParams: Flas
         </form>
       </Group>
 
-      <Group title="Approve posts" count={needs.approve.length} hint="Written, reviewed and, for videos, built. Open one to watch it; approving schedules it at its posting time.">
+      <Group title="Ready to schedule" count={needs.schedule.length} hint="Approved, not published yet. Open each one to watch the finished video and slides, then schedule it: it goes out at the best free time on its date, or the next free posting time. Posts still being built can be ticked once they are ready.">
+        <form action={scheduleSelected}>
+          <BulkPostBar canReject={false} canDelete={false} confirm={{ label: "Schedule selected", action: scheduleSelected }} />
+          <ul className="space-y-2">
+            {needs.schedule.map((post) => (
+              <li key={post.id} className="card flex flex-wrap items-center gap-3">
+                <input type="checkbox" name="ids" value={post.id} disabled={!post.ready} aria-label={`Select ${post.title}`} />
+                <PostLine post={post}>
+                  <span className={post.ready ? "badge border-ok text-ok" : "badge"}>{post.output}</span>
+                </PostLine>
+                <Link href={`/content/${post.id}`} className="btn-secondary min-h-9 px-3">Watch and schedule</Link>
+              </li>
+            ))}
+          </ul>
+        </form>
+      </Group>
+
+      <Group title="Approve posts" count={needs.approve.length} hint="Written and reviewed; videos and slides are built as well. Approving locks the words only: the post then moves to Ready to schedule, where you watch the finished video and slides before it is scheduled.">
         <form action={approveContent}>
           <input type="hidden" name="back" value="/needs-me" />
           <BulkPostBar reject={rejectSelectedPosts} remove={deleteSelectedPosts} canReject />

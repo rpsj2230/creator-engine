@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { answersFromForm, answersNote, draftGaps, knowledgeTitle, needsOwnerDetails, ownerInputNeeded, ownerPlaceholders, parseAiQuestions, parseOwnerQuestions, parseSuggestedAnswers, needsSuggestions, isLookupQuestion, isTimeSensitive, parsePersonalQuestionsMode, personalDetailsRule, questionsFromDraft, questionsFromTopic, suggestionPrompt } from "@/lib/content/owner-questions-core";
+import { answersFromForm, answersNote, draftGaps, knowledgeTitle, needsOwnerDetails, ownerInputNeeded, ownerPlaceholders, parseAiQuestions, parseOwnerQuestions, parseSuggestedAnswers, parseSuggestionReply, withKnownAnswers, needsSuggestions, isLookupQuestion, isTimeSensitive, parsePersonalQuestionsMode, personalDetailsRule, questionsFromDraft, questionsFromTopic, suggestionPrompt } from "@/lib/content/owner-questions-core";
 
 // A real failed draft: the writer would not invent the owner's life.
 const DRAFT = `In [city you moved from], I never did this. In Singapore, I do it daily.
@@ -147,7 +147,10 @@ describe("when to draft suggestions again", () => {
     expect(needsSuggestions(some, "2026-11-25T04:00:00Z")).toBe(true);
     expect(needsSuggestions(some, null, true)).toBe(true);
     expect(needsSuggestions({ ...some, suggestedAt: undefined }, null)).toBe(true);
-    expect(needsSuggestions({ ...some, suggestions: ["Pune", "MRT"] }, "2026-11-25T04:00:00Z")).toBe(false);
+    // Fully suggested, but Personal knowledge grew since: checked again, as
+    // an answer given on another post may answer this one.
+    expect(needsSuggestions({ ...some, suggestions: ["Pune", "MRT"] }, "2026-11-25T04:00:00Z")).toBe(true);
+    expect(needsSuggestions({ ...some, suggestions: ["Pune", "MRT"] }, "2026-11-25T02:00:00Z")).toBe(false);
   });
 });
 
@@ -179,5 +182,27 @@ describe("facts that go out of date", () => {
     expect(isTimeSensitive("What I use for notes", "Currently I use a free app")).toBe(true);
     expect(isTimeSensitive("Year you moved", "I moved in 2019")).toBe(false);
     expect(isTimeSensitive("Your commute", "I take the MRT and walk the last stretch")).toBe(false);
+  });
+});
+
+describe("questions Personal knowledge already answers", () => {
+  const asked = { questions: ["Year you moved?", "Your commute?", "City you came from?"], note: "", answered: false, source: "ai" as const, suggestions: ["", "MRT", ""] };
+  it("reads which questions are already known", () => {
+    expect(parseSuggestionReply('{"answers": ["2019", "MRT and a short walk", "Pune"], "known": [1, 3, 9]}', 3)).toEqual({ answers: ["2019", "MRT and a short walk", "Pune"], known: [0, 2] });
+    expect(parseSuggestionReply('{"answers": ["2019", "MRT", ""], "known": [3]}', 3)?.known).toEqual([]);
+  });
+  it("takes known questions off the owner's list and keeps their answers for the rewrite", () => {
+    const next = withKnownAnswers(asked, ["2019", "MRT and a short walk", "Pune"], [0, 2]);
+    expect(next.questions).toEqual(["Your commute?"]);
+    expect(next.suggestions).toEqual(["MRT"]);
+    expect(next.known).toEqual([{ question: "Year you moved?", answer: "2019" }, { question: "City you came from?", answer: "Pune" }]);
+    expect(next.answered).toBe(false);
+  });
+  it("needs nothing from the owner when every question is known", () => {
+    const next = withKnownAnswers(asked, ["2019", "MRT", "Pune"], [0, 1, 2]);
+    expect(next.questions).toEqual([]);
+    expect(next.answered).toBe(true);
+    // Stored and read back, known answers survive.
+    expect(parseOwnerQuestions({ ...asked, known: next.known })?.known).toHaveLength(3);
   });
 });

@@ -5,11 +5,13 @@ import { parseAutoSchedule } from "@/lib/content/default-channels";
 // India: weekdays 8:00 pm, 1:00 pm, 8:30 am; weekends 11:00 am, 8:00 pm.
 const india = defaultSchedule("Asia/Kolkata");
 
-describe("approving a post schedules it", () => {
-  it("is on unless the owner switched it off", () => {
-    expect(parseAutoSchedule(null)).toBe(true);
-    expect(parseAutoSchedule({ channels: ["YouTube"] })).toBe(true);
-    expect(parseAutoSchedule({ channels: [], autoSchedule: false })).toBe(false);
+describe("scheduling on approval", () => {
+  it("is off unless the owner switches it on: approved posts wait to be scheduled", () => {
+    expect(parseAutoSchedule(null)).toBe(false);
+    expect(parseAutoSchedule({ channels: ["YouTube"] })).toBe(false);
+    // The earlier setting, on by default, is no longer read.
+    expect(parseAutoSchedule({ channels: [], autoSchedule: true })).toBe(false);
+    expect(parseAutoSchedule({ channels: [], scheduleOnApprove: true })).toBe(true);
   });
 });
 

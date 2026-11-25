@@ -34,10 +34,12 @@ export function parseCarouselVideo(raw: unknown): boolean {
   return (raw as { carouselVideo?: unknown } | null)?.carouselVideo !== false;
 }
 
-// Whether approving a post also schedules it. On unless the owner turned it
-// off in Settings; saved with the default channels.
+// Whether approving a post also schedules it. Off unless the owner turns it
+// on in Settings: approving locks the words, and the owner schedules the post
+// after seeing its finished video and slides. (An earlier setting,
+// "autoSchedule", was on by default; it is no longer read.)
 export function parseAutoSchedule(raw: unknown): boolean {
-  return (raw as { autoSchedule?: unknown } | null)?.autoSchedule !== false;
+  return (raw as { scheduleOnApprove?: unknown } | null)?.scheduleOnApprove === true;
 }
 
 export type PostShape = {

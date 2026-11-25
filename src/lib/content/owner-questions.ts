@@ -1,6 +1,6 @@
 import "server-only";
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { OWNER_QUESTIONS_ACTION, needsOwnerDetails, needsSuggestions, parseAiQuestions, parseOwnerQuestions, parseSuggestedAnswers, questionsFromDraft, questionsFromTopic, suggestionPrompt, type OwnerQuestions } from "./owner-questions-core";
+import { OWNER_QUESTIONS_ACTION, needsOwnerDetails, needsSuggestions, parseAiQuestions, parseOwnerQuestions, parseSuggestionReply, questionsFromDraft, questionsFromTopic, suggestionPrompt, withKnownAnswers, answersNote, type OwnerQuestions } from "./owner-questions-core";
 
 type Post = { id: string; brand_id: string; title: string; hook: string | null; script: string | null };
 
@@ -80,15 +80,23 @@ export async function askOwnerForDetails(
 // owner confirms.
 export async function suggestAnswers(db: SupabaseClient, post: Post, asked: OwnerQuestions, run: (input: string) => Promise<string | null>): Promise<OwnerQuestions | null> {
   const reply = await run(suggestionPrompt(post, asked)).catch(() => null);
-  const fresh = reply ? parseSuggestedAnswers(reply, asked.questions.length) : null;
-  if (!fresh) return null;
+  const parsed = reply ? parseSuggestionReply(reply, asked.questions.length) : null;
+  if (!parsed) return null;
   // Suggestions already there are kept; only the empty ones are filled.
-  const answers = fresh.map((answer, i) => asked.suggestions?.[i] || answer);
-  const changed = !asked.suggestions || answers.some((a, i) => a !== asked.suggestions?.[i]);
-  // The attempt is recorded even when nothing new came of it, so the same
-  // blanks are not asked about again until Personal knowledge grows.
-  const next: OwnerQuestions = { ...asked, suggestions: answers, suggestedAt: new Date().toISOString() };
+  const suggestions = parsed.answers.map((answer, i) => asked.suggestions?.[i] || answer);
+  const changed = !asked.suggestions || suggestions.some((a, i) => a !== asked.suggestions?.[i]) || parsed.known.length > 0;
+  // Questions Personal knowledge already answers leave the owner's list. The
+  // attempt is recorded even when nothing new came of it, so the same post is
+  // not checked again until Personal knowledge grows.
+  const next = withKnownAnswers({ ...asked, suggestions, suggestedAt: new Date().toISOString() }, parsed.answers, parsed.known);
   await saveOwnerQuestions(db, post, next, { type: "system", id: null });
+  // Every question was already answered: the post is rewritten with those
+  // facts and leaves Needs me without the owner doing anything.
+  if (next.answered && !asked.answered) {
+    await db.from("content_items").update({ revision_note: answersNote(next.known ?? [], []), render_status: "none" }).eq("id", post.id).eq("brand_id", post.brand_id);
+    const { enqueue } = await import("./queue");
+    await enqueue(db, post.brand_id, [post.id]);
+  }
   return changed ? next : null;
 }
 

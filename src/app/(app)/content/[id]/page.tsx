@@ -682,10 +682,12 @@ export default async function ContentItemPage({ params, searchParams }: { params
             <form action={approveContent}>
               <input type="hidden" name="ids" value={id} />
               <input type="hidden" name="back" value={`/content/${id}`} />
-              <button className="btn">{autoSchedule ? "Approve and schedule" : "Approve and lock this version"}</button>
+              <button className="btn">{autoSchedule ? "Approve and schedule" : "Approve"}</button>
               <p className="hint mt-2">
                 Save any edits first.
-                {autoSchedule ? " Approving locks the words and schedules the post on your channels at its posting time (Settings → Channels for every post)." : ""}
+                {autoSchedule
+                  ? " Approving locks the words and schedules the post on your channels at its posting time (Settings → Channels for every post)."
+                  : " Approving locks the words; nothing is published yet. Then watch the finished video and slides and press Schedule to publish (here, or under Needs me → Ready to schedule)."}
               </p>
             </form>
           )}

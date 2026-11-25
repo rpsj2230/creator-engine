@@ -162,11 +162,11 @@ export default async function SettingsPage({ searchParams }: { searchParams: Fla
           <label className="flex items-start gap-2 text-sm">
             <input type="checkbox" name="auto_schedule" className="mt-1" defaultChecked={autoSchedule} disabled={active.role !== "owner"} />
             <span>
-              <span className="font-medium">Approving a post schedules it.</span>{" "}
+              <span className="font-medium">Schedule a post as soon as it is approved</span> (off is recommended).{" "}
               <span className="text-muted">
-                It goes out at the best free time on its date in your posting schedule; a post with no date, or a date already passed,
-                takes the next free posting time. Withdrawing the approval, or changing the words, stops it. Unticked, an approved post
-                waits until you press Schedule to publish.
+                Off: approving locks the words, and the post waits under Needs me → Ready to schedule, where you watch the finished
+                video and slides and schedule it with one click. On: approving also schedules it at the best free time on its date (or
+                the next free posting time), without that second look.
               </span>
             </span>
           </label>

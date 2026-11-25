@@ -268,7 +268,8 @@ export async function approveContent(formData: FormData) {
     notScheduled.length > 0 ? ` Not scheduled yet (press Schedule to publish on the post once it is ready): ${notScheduled.join("; ")}` : "",
   ].join("");
   if (problems.length > 0) go(back, "error", `${approved} approved. ${problems.length} could not be approved: ${[...new Set(problems)].join("; ")}.${scheduleNote}`);
-  go(back, "notice", `${approved} piece${approved === 1 ? "" : "s"} approved and locked.${scheduleNote}`);
+  const waitNote = scheduled.length === 0 && notScheduled.length === 0 && approved > 0 ? " Nothing is published yet: watch the finished video and slides, then schedule it (on the post, or Needs me → Ready to schedule)." : "";
+  go(back, "notice", `${approved} piece${approved === 1 ? "" : "s"} approved and locked.${scheduleNote}${waitNote}`);
 }
 
 export async function rejectContent(formData: FormData) {
@@ -482,11 +483,37 @@ export async function schedulePublish(formData: FormData) {
   const brand = await getActiveBrand();
   if (brand.role !== "owner") go(path, "error", "Only the brand owner can schedule publishing.");
   const supabase = await createClient();
-  const result = await queuePublishing(supabase, brand, id, formData.get("when") === "now" ? "now" : "slot");
+  // "Schedule" never means "now" (that is the Publish now button): a post whose
+  // date has passed, or has none, takes the next free posting time.
+  const result = await queuePublishing(supabase, brand, id, formData.get("when") === "now" ? "now" : "auto");
   if (!result.ok) go(path, "error", result.message);
   revalidatePath(path);
   if (result.runNow) await publishSoon(id, result.count);
   go(path, "notice", result.message);
+}
+
+// Schedules the ticked approved posts (Needs me → Ready to schedule), each at
+// the best free time on its date or the next free posting time.
+export async function scheduleSelected(formData: FormData) {
+  const path = "/needs-me";
+  const brand = await getActiveBrand();
+  if (brand.role !== "owner") go(path, "error", "Only the brand owner can schedule publishing.");
+  const ids = [...new Set(formData.getAll("ids").map(String).filter((v) => /^[0-9a-f-]{36}$/i.test(v)))];
+  if (ids.length === 0) go(path, "error", "Tick at least one post first.");
+  const supabase = await createClient();
+  const done: string[] = [];
+  const problems: string[] = [];
+  for (const id of ids) {
+    const result = await queuePublishing(supabase, brand, id, "auto");
+    if (!result.ok) problems.push(result.message);
+    else {
+      done.push(result.message.split(".")[0]);
+      if (result.runNow) await publishSoon(id, result.count);
+    }
+  }
+  revalidatePath("/", "layout");
+  if (done.length === 0) go(path, "error", problems[0] ?? "Nothing was scheduled.");
+  go(path, "notice", `Scheduled ${done.length} post${done.length === 1 ? "" : "s"}.${problems.length ? ` ${problems.length} could not be: ${[...new Set(problems)].join("; ")}` : ""}`);
 }
 
 // Cancels any queued or failed publish jobs for the post.
@@ -725,25 +752,40 @@ async function saveOwnerAnswers(
   if (pairs.length === 0) return { saved: 0, error: "Answer at least one question (a sentence or two is enough)." };
 
   // Saved as your own, verified experience, for this post and every later one.
-  const { error: saveError } = await supabase.from("personal_knowledge").insert(
-    pairs.map((p) => ({
-      brand_id: brandId,
-      kind: "experience",
-      title: knowledgeTitle(p.question),
-      body: p.answer,
-      // A price, rule or "now" fact is marked, so later posts give it with its
-      // date and stop using it once it is a year old.
-      tags: [OWNER_ANSWER_TAG, ...(p.suggested ? [SUGGESTED_ANSWER_TAG] : []), ...(isTimeSensitive(p.question, p.answer) ? [TIME_SENSITIVE_TAG] : [])],
-      pillar_id: post.pillar_id ?? null,
-      provenance: "owner_confirmed",
-      verified: true,
-      created_by: userId,
-    })),
-  );
-  if (saveError) return { saved: 0, error: saveError.message };
+  // Each fact is kept once: the same question answered again updates the
+  // fact already there (the newest answer wins) instead of adding a copy.
+  const rows = pairs.map((p) => ({
+    brand_id: brandId,
+    kind: "experience",
+    title: knowledgeTitle(p.question),
+    body: p.answer,
+    // A price, rule or "now" fact is marked, so later posts give it with its
+    // date and stop using it once it is a year old.
+    tags: [OWNER_ANSWER_TAG, ...(p.suggested ? [SUGGESTED_ANSWER_TAG] : []), ...(isTimeSensitive(p.question, p.answer) ? [TIME_SENSITIVE_TAG] : [])],
+    pillar_id: post.pillar_id ?? null,
+    provenance: "owner_confirmed",
+    verified: true,
+    created_by: userId,
+  }));
+  const { data: existing } = await supabase.from("personal_knowledge").select("id, title, body").eq("brand_id", brandId).in("title", [...new Set(rows.map((r) => r.title))]);
+  const sameTitle = new Map(((existing ?? []) as { id: string; title: string; body: string }[]).map((k) => [k.title.trim().toLowerCase(), k]));
+  const fresh: typeof rows = [];
+  for (const row of rows) {
+    const found = sameTitle.get(row.title.trim().toLowerCase());
+    if (!found) fresh.push(row);
+    else if (found.body.trim() !== row.body.trim()) {
+      const { error } = await supabase.from("personal_knowledge").update({ body: row.body, tags: row.tags, verified: true }).eq("id", found.id);
+      if (error) return { saved: 0, error: error.message };
+    }
+  }
+  if (fresh.length > 0) {
+    const { error: saveError } = await supabase.from("personal_knowledge").insert(fresh);
+    if (saveError) return { saved: 0, error: saveError.message };
+  }
   await saveOwnerQuestions(supabase, { id, brand_id: brandId }, { ...asked, answered: true }, { type: "user", id: userId });
-  // Rewritten with the answers (and re-voiced when it passes review).
-  await supabase.from("content_items").update({ revision_note: answersNote(pairs, unanswered), render_status: "none" }).eq("id", id).eq("brand_id", brandId);
+  // Rewritten with the answers, and with what Personal knowledge already
+  // answered for this post (and re-voiced when it passes review).
+  await supabase.from("content_items").update({ revision_note: answersNote([...(asked.known ?? []), ...pairs], unanswered), render_status: "none" }).eq("id", id).eq("brand_id", brandId);
   return { saved: pairs.length };
 }
 

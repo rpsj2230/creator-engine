@@ -16,6 +16,9 @@ export type NeedGroup = "answer" | "approve" | "edit" | "channel" | "suggestion"
 export type NeedPost = { id: string; title: string; date: string | null; format: string; score: number | null };
 export type NeedsMe = {
   approve: NeedPost[];
+  // Approved, not yet sent to any channel: the owner watches the finished
+  // video and slides, then schedules. `ready` is false while they are built.
+  schedule: (NeedPost & { output: string; ready: boolean })[];
   answer: (NeedPost & { questions: OwnerQuestions })[];
   edit: (NeedPost & { summary: string | null })[];
   suggestions: { id: string; name: string; objective: string; start: string | null; end: string | null; posts: number }[];
@@ -34,7 +37,7 @@ const post = (r: PostRow): NeedPost => ({ id: r.id, title: r.title, date: r.prop
 export const readNeedsMe = cache(async (db: SupabaseClient, brand: { id: string; role: string; timezone?: string | null }): Promise<NeedsMe> => {
   const owner = brand.role === "owner";
   const yearAgo = new Date(Date.now() - 365 * 86_400_000).toISOString();
-  const [approveR, editR, questionsR, proposalsR, failedR, knowledgeR, docsR, connsR, staleR] = await Promise.all([
+  const [approveR, editR, questionsR, proposalsR, failedR, knowledgeR, docsR, connsR, staleR, approvedR] = await Promise.all([
     db.from("content_items").select("id, title, proposed_date, format, quality_score, status").eq("brand_id", brand.id).eq("status", "ready_for_approval").order("proposed_date", { ascending: true, nullsFirst: false }).limit(200),
     db.from("content_items").select("id, title, proposed_date, format, quality_score, status, quality_summary").eq("brand_id", brand.id).eq("status", "needs_revision").order("proposed_date", { ascending: true, nullsFirst: false }).limit(200),
     db.from("audit_logs").select("entity_id, details").eq("brand_id", brand.id).eq("action", OWNER_QUESTIONS_ACTION).order("id", { ascending: false }).limit(500),
@@ -44,7 +47,26 @@ export const readNeedsMe = cache(async (db: SupabaseClient, brand: { id: string;
     db.from("brand_documents").select("version, status").eq("brand_id", brand.id).eq("kind", "constitution").in("status", ["draft", "proposed"]).limit(1),
     db.from("social_connections").select("id, platform, enabled").eq("brand_id", brand.id).eq("enabled", true),
     db.from("personal_knowledge").select("id", { count: "exact", head: true }).eq("brand_id", brand.id).eq("verified", true).contains("tags", ["time-sensitive"]).lt("updated_at", yearAgo),
+    db.from("content_items").select("id, title, proposed_date, format, quality_score, status, video_asset_id, render_status, slides_status, slide_asset_ids").eq("brand_id", brand.id).eq("status", "approved").order("proposed_date", { ascending: true, nullsFirst: false }).limit(200),
   ]);
+
+  // Approved posts with no channel job yet: waiting for the owner to schedule.
+  type ApprovedRow = PostRow & { video_asset_id: string | null; render_status: string | null; slides_status: string | null; slide_asset_ids: string[] | null };
+  const approvedRows = (approvedR.data ?? []) as ApprovedRow[];
+  const { data: jobRows } = approvedRows.length
+    ? await db.from("publish_jobs").select("content_id").in("content_id", approvedRows.map((r) => r.id)).in("status", ["queued", "running", "published"])
+    : { data: [] };
+  const sent = new Set(((jobRows ?? []) as { content_id: string }[]).map((j) => j.content_id));
+  const schedule = approvedRows
+    .filter((r) => !sent.has(r.id))
+    .map((r) => {
+      const slides = (r.slide_asset_ids ?? []).length > 0;
+      const video = Boolean(r.video_asset_id);
+      const videoComing = !video && ["voicing", "voiced", "rendering"].includes(String(r.render_status ?? ""));
+      const slidesComing = r.slides_status === "pending" || r.slides_status === "rendering";
+      const parts = [video ? "video ready" : videoComing ? "video being made" : "", slides ? "slides ready" : slidesComing ? "slides being made" : ""].filter(Boolean);
+      return { ...post(r), output: parts.join(", ") || "no video or slides yet", ready: (video || slides) && !videoComing && !slidesComing };
+    });
 
   // Posts waiting for the owner's answers: the latest questions of each post, not yet answered.
   const latest = new Map<string, OwnerQuestions | null>();
@@ -89,6 +111,7 @@ export const readNeedsMe = cache(async (db: SupabaseClient, brand: { id: string;
 
   const result: NeedsMe = {
     approve: owner ? ((approveR.data ?? []) as PostRow[]).map(post) : [],
+    schedule: owner ? schedule : [],
     answer: owner ? answer : [],
     edit: ((editR.data ?? []) as PostRow[]).filter((r) => !answering.has(r.id)).map((r) => ({ ...post(r), summary: r.quality_summary ?? null })),
     suggestions: owner ? proposals : [],
@@ -98,7 +121,7 @@ export const readNeedsMe = cache(async (db: SupabaseClient, brand: { id: string;
     constitution: owner && (docsR.data ?? [])[0] ? { version: Number((docsR.data ?? [])[0].version) } : null,
     total: 0,
   };
-  result.total = result.approve.length + result.answer.length + result.edit.length + result.suggestions.length + result.channels.length + (result.knowledgeToConfirm > 0 ? 1 : 0) + (result.knowledgeToRefresh > 0 ? 1 : 0) + (result.constitution ? 1 : 0);
+  result.total = result.approve.length + result.schedule.length + result.answer.length + result.edit.length + result.suggestions.length + result.channels.length + (result.knowledgeToConfirm > 0 ? 1 : 0) + (result.knowledgeToRefresh > 0 ? 1 : 0) + (result.constitution ? 1 : 0);
   return result;
 });
 

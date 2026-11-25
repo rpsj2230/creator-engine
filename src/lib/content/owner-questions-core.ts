@@ -30,6 +30,9 @@ export type OwnerQuestions = {
   suggestedAt?: string;
   // Closed without answers: the owner chose "Write without my details".
   skipped?: boolean;
+  // Questions already answered by verified Personal knowledge: taken off the
+  // owner's list and used when the post is rewritten.
+  known?: { question: string; answer: string }[];
 };
 
 const tidy = (text: string) => text.replace(/\s+/g, " ").trim();
@@ -191,6 +194,13 @@ export function parseOwnerQuestions(raw: unknown): OwnerQuestions | null {
     ...(offered ? { suggestions: questions.map((_, i) => (typeof offered[i] === "string" ? tidy(offered[i] as string).slice(0, MAX_SUGGESTION) : "")) } : {}),
     ...(typeof d.suggestedAt === "string" ? { suggestedAt: d.suggestedAt } : {}),
     ...(d.skipped === true ? { skipped: true } : {}),
+    ...(Array.isArray(d.known)
+      ? {
+          known: (d.known as unknown[])
+            .filter((k): k is { question: string; answer: string } => typeof (k as { question?: unknown })?.question === "string" && typeof (k as { answer?: unknown })?.answer === "string")
+            .slice(0, 20),
+        }
+      : {}),
   };
 }
 
@@ -210,7 +220,7 @@ export function suggestionPrompt(post: { title: string; hook: string | null; scr
     STUDIO_FACTS,
     excerpt ? `The post so far:\n${excerpt}` : "",
     `Questions:\n${asked.questions.map((q, i) => `${i + 1}. ${q}`).join("\n")}`,
-    `Reply with only a JSON object: {"answers": [string]} with exactly ${asked.questions.length} answers in the same order.`,
+    `Reply with only a JSON object: {"answers": [string], "known": [number]} with exactly ${asked.questions.length} answers in the same order. "known" lists the numbers of the questions whose answer is stated in the creator's verified personal knowledge itself (not a typical guess); those are answered from it without asking them again.`,
   ]
     .filter(Boolean)
     .join("\n\n");
@@ -227,6 +237,12 @@ export const STUDIO_FACTS = [
 
 // The suggested answers in a model's reply, one per question, or null.
 export function parseSuggestedAnswers(text: string, count: number): string[] | null {
+  return parseSuggestionReply(text, count)?.answers ?? null;
+}
+
+// The suggested answers and which questions personal knowledge already
+// answers (indexes from 0), or null.
+export function parseSuggestionReply(text: string, count: number): { answers: string[]; known: number[] } | null {
   const start = text.indexOf("{");
   if (start === -1) return null;
   let data: unknown = null;
@@ -240,7 +256,25 @@ export function parseSuggestedAnswers(text: string, count: number): string[] | n
   const answers = (data as { answers?: unknown } | null)?.answers;
   if (!Array.isArray(answers)) return null;
   const out = Array.from({ length: count }, (_, i) => (typeof answers[i] === "string" ? tidy(answers[i] as string).slice(0, MAX_SUGGESTION) : ""));
-  return out.some(Boolean) ? out : null;
+  if (!out.some(Boolean)) return null;
+  const rawKnown = (data as { known?: unknown }).known;
+  const known = Array.isArray(rawKnown) ? [...new Set(rawKnown.map(Number).filter((n) => Number.isInteger(n) && n >= 1 && n <= count && out[n - 1]).map((n) => n - 1))] : [];
+  return { answers: out, known };
+}
+
+// Takes the questions personal knowledge already answers off a post's list.
+// When none are left, the post needs nothing from the owner.
+export function withKnownAnswers(asked: OwnerQuestions, answers: string[], known: number[]): OwnerQuestions {
+  const knownSet = new Set(known);
+  const keep = asked.questions.map((_, i) => i).filter((i) => !knownSet.has(i));
+  const newlyKnown = known.map((i) => ({ question: asked.questions[i], answer: answers[i] }));
+  return {
+    ...asked,
+    questions: keep.map((i) => asked.questions[i]),
+    suggestions: keep.map((i) => asked.suggestions?.[i] || answers[i] || ""),
+    known: [...(asked.known ?? []), ...newlyKnown],
+    answered: asked.answered || keep.length === 0,
+  };
 }
 
 // The answers the owner confirmed for one post, read from a form where each
@@ -297,10 +331,11 @@ export function needsSuggestions(asked: OwnerQuestions, knowledgeAt: string | nu
   if (asked.answered) return false;
   const given = asked.suggestions ?? [];
   if (!given.some(Boolean)) return true;
-  const blanks = asked.questions.some((_, i) => !given[i]);
-  if (!blanks) return false;
-  if (force || !asked.suggestedAt) return true;
-  return knowledgeAt !== null && knowledgeAt > asked.suggestedAt;
+  // Never checked against Personal knowledge yet, or it has grown since: an
+  // answer given on another post may answer this one too.
+  if (!asked.suggestedAt) return true;
+  if (knowledgeAt !== null && knowledgeAt > asked.suggestedAt) return true;
+  return force && asked.questions.some((_, i) => !given[i]);
 }
 
 // How the app treats posts that need the owner's own life:
