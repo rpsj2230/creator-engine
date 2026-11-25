@@ -30,7 +30,7 @@ export default async function StagePage({
     <div className="max-w-2xl">
       <Link href="/discovery" className="hint">← All stages</Link>
       <div className="mt-2">
-        <DetailNav current={`/discovery/${stage.order}`} fallback={stages.map((st) => ({ href: `/discovery/${st.order}`, title: st.name }))} fallbackName="Discovery stages" />
+        <DetailNav current={`/discovery/${stage.order}`} items={stages.map((st) => ({ href: `/discovery/${st.order}`, title: st.name }))} name="Discovery stages" />
       </div>
       <h1 className="mt-2 text-2xl font-bold">{stage.order}. {stage.name}</h1>
       <p className="hint mb-6 mt-1">Stage {stages.indexOf(stage) + 1} of {stages.length}. Leave blank anything you are unsure about.</p>

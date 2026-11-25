@@ -1,33 +1,97 @@
-import Link from "next/link";
-import { approveOne, rejectOne, rewriteOne, scheduleOne } from "@/app/content-actions";
+"use client";
 
-// One post's own buttons in a list. They must sit inside the list's <form>
-// (with its "back" field): each button is bound to its post, so ticking is
-// not needed for a single post.
-export function PostRowActions({ id, approve, approveLabel = "Approve", rewrite, rewriteLabel = "Rewrite", reject, schedule, openLabel = "Open" }: { id: string; approve?: boolean; approveLabel?: string; rewrite?: boolean; rewriteLabel?: string; reject?: boolean; schedule?: boolean; openLabel?: string }) {
+import Link from "next/link";
+import { useRouter } from "next/navigation";
+import { useState, useTransition } from "react";
+import { approveRow, rejectRow, rewriteRow, scheduleRow, type RowResult } from "@/app/row-actions";
+import { showActionToast } from "./action-toast";
+
+// One post's own buttons in a list. They work in place: the page does not
+// reload or jump, a message confirms what happened, and the list updates
+// (the post leaves it when it is done), so the owner carries on down the list.
+// Rewrite and Reject use the post's own note boxes (inside its preview).
+
+type Kind = "schedule" | "approve" | "rewrite" | "reject";
+
+const valueOf = (id: string) => (document.getElementById(id) as HTMLTextAreaElement | null)?.value ?? "";
+
+export function PostRowActions({
+  id,
+  from = "",
+  approve,
+  approveLabel = "Approve",
+  rewrite,
+  rewriteLabel = "Rewrite",
+  reject,
+  schedule,
+  openLabel = "Open",
+}: {
+  id: string;
+  from?: string;
+  approve?: boolean;
+  approveLabel?: string;
+  rewrite?: boolean;
+  rewriteLabel?: string;
+  reject?: boolean;
+  schedule?: boolean;
+  openLabel?: string;
+}) {
+  const router = useRouter();
+  const [pending, startTransition] = useTransition();
+  const [busy, setBusy] = useState<Kind | null>(null);
+  const [done, setDone] = useState<string | null>(null);
+
+  const run = (kind: Kind) => {
+    setBusy(kind);
+    startTransition(async () => {
+      let result: RowResult;
+      try {
+        result =
+          kind === "schedule"
+            ? await scheduleRow(id)
+            : kind === "approve"
+              ? await approveRow(id)
+              : kind === "reject"
+                ? await rejectRow(id, valueOf(`reason_${id}`))
+                : await rewriteRow(id, valueOf(`note_${id}`));
+      } catch {
+        result = { ok: false, message: "That did not go through. Check your connection and try again." };
+      }
+      showActionToast(result.ok, result.message);
+      setBusy(null);
+      if (result.ok) {
+        setDone({ schedule: "Scheduled ✓", approve: "Approved ✓", reject: "Rejected", rewrite: "Being rewritten ✓" }[kind]);
+        // Fresh data without leaving or scrolling the page.
+        router.refresh();
+      }
+    });
+  };
+
+  if (done) return <span className="badge border-ok text-ok">{done}</span>;
+  const label = (kind: Kind, text: string) => (busy === kind && pending ? "Working…" : text);
   return (
     <div className="flex flex-wrap items-center gap-2">
       {schedule && (
-        <button className="btn min-h-9 px-3" formAction={scheduleOne.bind(null, id)}>
-          Schedule
+        <button type="button" className="btn min-h-9 px-3" disabled={pending} onClick={() => run("schedule")}>
+          {label("schedule", "Schedule")}
         </button>
       )}
       {approve && (
-        <button className="btn min-h-9 px-3" formAction={approveOne.bind(null, id)}>
-          {approveLabel}
+        <button type="button" className="btn min-h-9 px-3" disabled={pending} onClick={() => run("approve")}>
+          {label("approve", approveLabel)}
         </button>
       )}
       {rewrite && (
-        <button className="btn-secondary min-h-9 px-3" formAction={rewriteOne.bind(null, id)} title="Rewrites it with your note below (open Preview), or with the reviewers' points">
-          {rewriteLabel}
+        <button type="button" className="btn-secondary min-h-9 px-3" disabled={pending} onClick={() => run("rewrite")} title="Rewrites it with your note (in Preview), or with the reviewers' points">
+          {label("rewrite", rewriteLabel)}
         </button>
       )}
       {reject && (
-        <button className="btn-secondary min-h-9 px-3 text-danger" formAction={rejectOne.bind(null, id)} title="Rejects it, with your reason below (open Preview) if you give one">
-          Reject
+        <button type="button" className="btn-secondary min-h-9 px-3 text-danger" disabled={pending} onClick={() => run("reject")} title="Rejects it, with your reason (in Preview) if you give one">
+          {label("reject", "Reject")}
         </button>
       )}
-      <Link href={`/content/${id}`} className="btn-secondary min-h-9 px-3">
+      <Link href={`/content/${id}${from ? `?from=${from}` : ""}`} className="btn-secondary min-h-9 px-3">
         {openLabel}
       </Link>
     </div>
@@ -35,7 +99,6 @@ export function PostRowActions({ id, approve, approveLabel = "Approve", rewrite,
 }
 
 // Inside a post's preview: what Rewrite and Reject use for this post only.
-// Text areas, so pressing Enter never submits the list's form by mistake.
 export function PostNoteFields({ id, rewrite, reject }: { id: string; rewrite?: boolean; reject?: boolean }) {
   if (!rewrite && !reject) return null;
   return (
@@ -43,13 +106,13 @@ export function PostNoteFields({ id, rewrite, reject }: { id: string; rewrite?: 
       {rewrite && (
         <div>
           <label className="label" htmlFor={`note_${id}`}>What should change? (used by Rewrite)</label>
-          <textarea className="input" id={`note_${id}`} name={`note_${id}`} rows={2} maxLength={2000} placeholder="e.g. Shorter hook; add one real example; say AI agent, not chatbot" />
+          <textarea className="input" id={`note_${id}`} rows={2} maxLength={2000} placeholder="e.g. Shorter hook; add one real example; say AI agent, not chatbot" />
         </div>
       )}
       {reject && (
         <div>
           <label className="label" htmlFor={`reason_${id}`}>Why reject? (optional, teaches future posts)</label>
-          <textarea className="input" id={`reason_${id}`} name={`reason_${id}`} rows={2} maxLength={1000} placeholder="e.g. Too generic; not my audience" />
+          <textarea className="input" id={`reason_${id}`} rows={2} maxLength={1000} placeholder="e.g. Too generic; not my audience" />
         </div>
       )}
     </div>

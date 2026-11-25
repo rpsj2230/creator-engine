@@ -99,7 +99,7 @@ export default async function CampaignPage({ params, searchParams }: { params: P
     <div>
       <Link href="/campaigns" className="hint">← Campaigns</Link>
       <div className="mt-2">
-        <DetailNav current={`/campaigns/${id}`} fallback={campaignNav} fallbackName="Campaigns" />
+        <DetailNav current={`/campaigns/${id}`} items={campaignNav} name="Campaigns" />
       </div>
       <div className="mb-4 mt-2 flex flex-wrap items-center gap-2">
         <span className="h-3.5 w-3.5 shrink-0 rounded-full" style={{ backgroundColor: campaignColor(c) }} title="This campaign's colour: its posts carry it on the Posts calendar" />
@@ -179,14 +179,14 @@ export default async function CampaignPage({ params, searchParams }: { params: P
                   {posts.map((p) => (
                     <li key={p.id} className="card flex flex-wrap items-center gap-3">
                       {editable && <input type="checkbox" name="ids" value={p.id} disabled={p.status === "published"} aria-label={`Select ${p.title}`} title={p.status === "published" ? "Published posts cannot be removed here" : undefined} />}
-                      <Link href={`/content/${p.id}`} className="min-w-0 flex-1 font-medium hover:underline">{p.title}</Link>
+                      <Link href={`/content/${p.id}?from=campaign-${id}`} className="min-w-0 flex-1 font-medium hover:underline">{p.title}</Link>
                       <span className="flex items-center gap-2">
                         {p.proposed_date && <span className="hint">{p.proposed_date}</span>}
                         <span className={`badge ${STATUS_TONE[p.status] ?? ""}`}>{STATUS_LABEL[p.status]}</span>
                       </span>
                       {brand.role === "owner" && (p.status === "ready_for_approval" || p.status === "needs_revision") && (
                         <div className="basis-full">
-                          <PostRowActions id={p.id} approve approveLabel={p.status === "needs_revision" ? "Approve as it is" : "Approve"} rewrite rewriteLabel={p.status === "needs_revision" ? "Let AI fix" : "Rewrite"} reject />
+                          <PostRowActions id={p.id} from={`campaign-${id}`} approve approveLabel={p.status === "needs_revision" ? "Approve as it is" : "Approve"} rewrite rewriteLabel={p.status === "needs_revision" ? "Let AI fix" : "Rewrite"} reject />
                         </div>
                       )}
                       <PostPreview id={p.id} label="Preview script and video">

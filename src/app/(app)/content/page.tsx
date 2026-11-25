@@ -170,11 +170,11 @@ export default async function ContentPage({
   const pipelineCount = (key: string) =>
     key === "planned" ? items.filter((i) => i.status !== "rejected").length : key === "ready_for_approval" ? awaiting.length : items.filter((i) => i.status === key).length;
 
-  const row = (item: Item, selectable: boolean) => (
+  const row = (item: Item, selectable: boolean, from = "") => (
     <li key={item.id} className="card flex flex-wrap items-center gap-3" style={campaignBorder(item)}>
       {selectable && <input type="checkbox" name="ids" value={item.id} aria-label={`Select ${item.title}`} />}
       <div className="min-w-0 flex-1">
-        <Link href={`/content/${item.id}`} className="font-semibold hover:underline">{item.title}</Link>
+        <Link href={`/content/${item.id}${from ? `?from=${from}` : ""}`} className="font-semibold hover:underline">{item.title}</Link>
         <p className="hint mt-1">
           {item.proposed_date ? new Date(`${item.proposed_date}T00:00:00Z`).toLocaleDateString("en-SG", { day: "numeric", month: "short", weekday: "short", timeZone: "UTC" }) : "No date"} ·{" "}
           {pillarName(item.pillar_id)} · {FORMAT_LABEL[item.format]}
@@ -185,14 +185,14 @@ export default async function ContentPage({
         {item.written_by && WRITTEN_BY_SHORT[item.written_by] && <span className="badge">{WRITTEN_BY_SHORT[item.written_by]}</span>}
         {item.quality_score !== null && <span className="badge">{item.quality_score}/100</span>}
         {item.quality_blocked && !awaitingAnswers.has(item.id) && <span className="badge border-danger text-danger">Blocking issue</span>}
-        {awaitingAnswers.has(item.id) && <Link href={`/content/${item.id}`} className="badge border-warn text-warn">Needs your answers</Link>}
+        {awaitingAnswers.has(item.id) && <Link href={`/content/${item.id}${from ? `?from=${from}` : ""}`} className="badge border-warn text-warn">Needs your answers</Link>}
         {channelBadge(item.id)}
         <span className={`badge ${STATUS_TONE[item.status] ?? ""}`}>{STATUS_LABEL[item.status]}</span>
       </span>
       {/* A post waiting for approval gets its own buttons (inside the list's form). */}
       {selectable && isOwner && (item.status === "ready_for_approval" || item.status === "needs_revision") && (
         <div className="basis-full">
-          <PostRowActions id={item.id} approve approveLabel={item.status === "needs_revision" ? "Approve as it is" : "Approve"} rewrite rewriteLabel={item.status === "needs_revision" ? "Let AI fix" : "Rewrite"} reject />
+          <PostRowActions id={item.id} from={from} approve approveLabel={item.status === "needs_revision" ? "Approve as it is" : "Approve"} rewrite rewriteLabel={item.status === "needs_revision" ? "Let AI fix" : "Rewrite"} reject />
         </div>
       )}
       <PostPreview id={item.id} label="Preview script and video">
@@ -354,7 +354,7 @@ export default async function ContentPage({
             <input type="hidden" name="back" value={qs({})} />
             <BulkPostBar reject={rejectSelectedPosts} remove={deleteSelectedPosts} canReject />
             <ListNavScope name="Posts · Awaiting your approval" items={navItems(awaiting)}>
-              <ul className="mb-3 space-y-2">{slicePage(awaiting, params.wp).rows.map((item) => row(item, true))}</ul>
+              <ul className="mb-3 space-y-2">{slicePage(awaiting, params.wp).rows.map((item) => row(item, true, "awaiting"))}</ul>
             </ListNavScope>
             <Pager page={slicePage(awaiting, params.wp).page} path="/content" params={pageParams} param="wp" label="posts" />
             <button className="btn mt-3">Approve selected</button>
@@ -377,7 +377,7 @@ export default async function ContentPage({
                 <li key={row.item.id} className="card" style={campaignBorder(row.item)}>
                   <div className="flex flex-wrap items-start justify-between gap-2">
                     <div className="min-w-0 flex-1">
-                      <Link href={`/content/${row.item.id}`} className="font-semibold hover:underline">{row.item.title}</Link>
+                      <Link href={`/content/${row.item.id}?from=month-${month}`} className="font-semibold hover:underline">{row.item.title}</Link>
                       <p className="hint mt-1">
                         {publishedWhen(row)} · {pillarName(row.item.pillar_id)} · {FORMAT_LABEL[row.item.format]}
                       </p>
@@ -421,12 +421,12 @@ export default async function ContentPage({
               <input type="hidden" name="back" value={qs({})} />
               <BulkPostBar reject={rejectSelectedPosts} remove={deleteSelectedPosts} canReject={brand.role === "owner"} />
               <ListNavScope name={`Posts · ${monthLabel}`} items={navItems(items)}>
-                <ul className="space-y-2">{slicePage(items, params.page).rows.map((item) => row(item, item.status !== "published"))}</ul>
+                <ul className="space-y-2">{slicePage(items, params.page).rows.map((item) => row(item, item.status !== "published", `month-${month}`))}</ul>
               </ListNavScope>
             </form>
           ) : (
             <ListNavScope name={`Posts · ${monthLabel}`} items={navItems(items)}>
-              <ul className="space-y-2">{slicePage(items, params.page).rows.map((item) => row(item, false))}</ul>
+              <ul className="space-y-2">{slicePage(items, params.page).rows.map((item) => row(item, false, `month-${month}`))}</ul>
             </ListNavScope>
           )}
           <Pager page={slicePage(items, params.page).page} path="/content" params={pageParams} param="page" label="posts" />
@@ -452,7 +452,7 @@ export default async function ContentPage({
                         </div>
                         <div className="space-y-1">
                           {dayItems.slice(0, 4).map((item) => (
-                            <Link key={item.id} href={`/content/${item.id}`} title={`${item.title} — ${STATUS_LABEL[item.status]}`} className="flex items-center gap-1 rounded bg-surface-2 px-1 py-0.5 text-[11px] leading-tight hover:bg-border" style={campaignBorder(item)}>
+                            <Link key={item.id} href={`/content/${item.id}?from=month-${month}`} title={`${item.title} — ${STATUS_LABEL[item.status]}`} className="flex items-center gap-1 rounded bg-surface-2 px-1 py-0.5 text-[11px] leading-tight hover:bg-border" style={campaignBorder(item)}>
                               <span className="h-2 w-2 shrink-0 rounded-full" style={{ backgroundColor: STATUS_DOT[item.status] ?? "#94a3b8" }} />
                               <span className="truncate">{item.title}</span>
                             </Link>
@@ -482,12 +482,12 @@ export default async function ContentPage({
               <input type="hidden" name="back" value={qs({})} />
               <BulkPostBar reject={rejectSelectedPosts} remove={deleteSelectedPosts} canReject={brand.role === "owner"} />
               <ListNavScope name="Posts · Without a date" items={navItems(undated)}>
-                <ul className="space-y-2">{slicePage(undated, params.up).rows.map((item) => row(item, item.status !== "published"))}</ul>
+                <ul className="space-y-2">{slicePage(undated, params.up).rows.map((item) => row(item, item.status !== "published", "undated"))}</ul>
               </ListNavScope>
             </form>
           ) : (
             <ListNavScope name="Posts · Without a date" items={navItems(undated)}>
-              <ul className="space-y-2">{slicePage(undated, params.up).rows.map((item) => row(item, false))}</ul>
+              <ul className="space-y-2">{slicePage(undated, params.up).rows.map((item) => row(item, false, "undated"))}</ul>
             </ListNavScope>
           )}
           <Pager page={slicePage(undated, params.up).page} path="/content" params={pageParams} param="up" label="posts" />

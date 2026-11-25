@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { ActionToaster } from "@/components/action-toast";
 import { cookies } from "next/headers";
 import { Bell, Plus } from "lucide-react";
 import { signOut, switchBrand } from "@/app/actions";
@@ -98,6 +99,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
           </div>
         </header>
         <BusyIndicator />
+        <ActionToaster />
         <main className="flex-1 px-4 py-6 md:px-8">
           <div className="mx-auto max-w-5xl">{children}</div>
         </main>

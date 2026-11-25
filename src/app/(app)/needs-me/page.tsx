@@ -36,10 +36,10 @@ function Group({ title, count, hint, children, id }: { title: string; count: num
 
 const navItem = (post: { id: string; title: string }) => ({ href: `/content/${post.id}`, title: post.title });
 
-function PostLine({ post, children }: { post: NeedPost; children?: ReactNode }) {
+function PostLine({ post, from, children }: { post: NeedPost; from?: string; children?: ReactNode }) {
   return (
     <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-3 gap-y-1">
-      <Link href={`/content/${post.id}`} className="min-w-0 font-medium hover:underline">
+      <Link href={`/content/${post.id}${from ? `?from=${from}` : ""}`} className="min-w-0 font-medium hover:underline">
         {post.title}
       </Link>
       <span className="hint">
@@ -177,10 +177,10 @@ export default async function NeedsMePage({ searchParams }: { searchParams: Prom
             {toSchedule.rows.map((post) => (
               <li key={post.id} className="card flex flex-wrap items-center gap-3">
                 <input type="checkbox" name="ids" value={post.id} aria-label={`Select ${post.title}`} />
-                <PostLine post={post}>
+                <PostLine post={post} from="nm-schedule">
                   <span className="badge border-ok text-ok">{post.output}</span>
                 </PostLine>
-                <PostRowActions id={post.id} schedule />
+                <PostRowActions id={post.id} from="nm-schedule" schedule />
                 <PostPreview id={post.id} label="Watch the video and read the script" />
               </li>
             ))}
@@ -199,7 +199,7 @@ export default async function NeedsMePage({ searchParams }: { searchParams: Prom
           <ul className="mt-3 space-y-1">
             {needs.building.map((post) => (
               <li key={post.id} className="flex flex-wrap items-center gap-2">
-                <Link href={`/content/${post.id}`} className="hover:underline">{post.title}</Link>
+                <Link href={`/content/${post.id}?from=nm-building`} className="hover:underline">{post.title}</Link>
                 <span className="badge">{post.output}</span>
               </li>
             ))}
@@ -229,8 +229,8 @@ export default async function NeedsMePage({ searchParams }: { searchParams: Prom
             {toApprove.rows.map((post) => (
               <li key={post.id} className="card flex flex-wrap items-center gap-3">
                 <input type="checkbox" name="ids" value={post.id} aria-label={`Select ${post.title}`} />
-                <PostLine post={post} />
-                <PostRowActions id={post.id} approve rewrite reject />
+                <PostLine post={post} from="nm-approve" />
+                <PostRowActions id={post.id} from="nm-approve" approve rewrite reject />
                 <PostPreview id={post.id} label="Preview script and video">
                   <PostNoteFields id={post.id} rewrite reject />
                 </PostPreview>
@@ -252,8 +252,8 @@ export default async function NeedsMePage({ searchParams }: { searchParams: Prom
             {toEdit.rows.map((post) => (
               <li key={post.id} className="card flex flex-wrap items-center gap-3">
                 <input type="checkbox" name="ids" value={post.id} aria-label={`Select ${post.title}`} />
-                <PostLine post={post} />
-                <PostRowActions id={post.id} approve approveLabel="Approve as it is" rewrite rewriteLabel="Let AI fix" reject openLabel="Open and edit" />
+                <PostLine post={post} from="nm-edit" />
+                <PostRowActions id={post.id} from="nm-edit" approve approveLabel="Approve as it is" rewrite rewriteLabel="Let AI fix" reject openLabel="Open and edit" />
                 {post.summary && <p className="hint basis-full line-clamp-2">{post.summary}</p>}
                 <PostPreview id={post.id} label="Preview script and video">
                   <PostNoteFields id={post.id} rewrite reject />

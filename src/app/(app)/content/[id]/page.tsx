@@ -12,6 +12,7 @@ import { Flash, type FlashParams } from "@/components/flash";
 import { canEdit, getActiveBrand } from "@/lib/brand";
 import { FORMAT_LABEL, PLATFORMS, STATUS_LABEL, STATUS_TONE, WRITTEN_BY_LABEL } from "@/lib/content/labels";
 import { DetailNav } from "@/components/detail-nav";
+import { navList, navQuery } from "@/lib/nav-lists";
 import { RUBRIC, type RubricKey } from "@/lib/content/quality";
 import { createClient } from "@/lib/supabase/server";
 import { isSocialPlatform, normalizePlatform, PLATFORM_LABEL, postLinks, publishedAt, publishingNow, publishSummary, type PublishJobView, type SocialPlatform } from "@/lib/social/core";
@@ -71,6 +72,10 @@ export default async function ContentItemPage({ params, searchParams }: { params
     supabase.from("content_items").select("id, title").eq("brand_id", brand.id).eq("status", item.status).order("proposed_date", { ascending: true, nullsFirst: false }).order("created_at", { ascending: true }).limit(400),
   ]);
   const siblings = ((siblingsR.data ?? []) as { id: string; title: string }[]).map((r) => ({ href: `/content/${r.id}`, title: r.title }));
+  // The list this page was opened from (Needs me → Ready to schedule, a month
+  // of posts, a campaign…): previous / next stay in it.
+  const fromKey = (flash as { from?: unknown }).from;
+  const fromList = await navList(supabase, brand, typeof fromKey === "string" ? fromKey : null).catch(() => null);
   // Who shares this post, from Settings → Collaborators.
   const postCollaborators = collaboratorsFor(collaboratorList, (item.pillar_id as string | null) ?? null, ((pillarRow.data as { parent_id?: string | null } | null)?.parent_id as string | null) ?? null);
   const job = jobR.data;
@@ -139,7 +144,7 @@ export default async function ContentItemPage({ params, searchParams }: { params
     <div>
       <Link href={`/content${month}`} className="hint">← Content</Link>
       <div className="mt-2">
-        <DetailNav current={`/content/${id}`} fallback={siblings} fallbackName={`Posts: ${STATUS_LABEL[item.status] ?? "all"}`} />
+        <DetailNav current={`/content/${id}`} items={fromList && fromList.items.some((i) => i.href === `/content/${id}`) ? fromList.items : siblings} name={fromList && fromList.items.some((i) => i.href === `/content/${id}`) ? fromList.name : `Posts: ${STATUS_LABEL[item.status] ?? "all"}`} query={fromList && fromList.items.some((i) => i.href === `/content/${id}`) ? navQuery(fromList.key) : ""} />
       </div>
       <div className="mb-4 mt-2 flex flex-wrap items-center justify-between gap-2">
         <h1 className="text-2xl font-bold">{item.title}</h1>
@@ -529,7 +534,8 @@ export default async function ContentItemPage({ params, searchParams }: { params
               <p className="mb-3 rounded-lg border border-danger px-3 py-2 text-sm text-danger">{item.render_error}</p>
             ))}
 
-          {(item.render_status === "ready" || isWaitingForPictures(item.render_error)) && item.video_asset_id && (
+          {/* The current video is always shown, also while a newer version is being made. */}
+          {item.video_asset_id && (
             <div className="mb-3">
               <video
                 controls
@@ -556,7 +562,9 @@ export default async function ContentItemPage({ params, searchParams }: { params
               <p className="hint mt-1">
                 {isWaitingForPictures(item.render_error)
                   ? "This is the earlier version of the video. The new one, with pictures, replaces it once it is built."
-                  : "Final 9:16 video with captions, watermark and voiceover. Approve the post to use it."}
+                  : ["voicing", "voiced", "rendering"].includes(String(item.render_status ?? ""))
+                    ? "This is the current video. A newer version is being made and replaces it by itself when it is ready (usually within 30 minutes)."
+                    : "Final 9:16 video with captions, watermark and voiceover. Approve the post to use it."}
               </p>
               {photoCredits.length > 0 && (
                 <p className="hint mt-2">

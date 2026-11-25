@@ -51,7 +51,7 @@ export default async function ProviderPage({
     <div>
       <Link href="/ai" className="hint">← AI Gateway</Link>
       <div className="mt-2">
-        <DetailNav current={`/ai/providers/${id}`} fallback={providerNav} fallbackName="AI providers" />
+        <DetailNav current={`/ai/providers/${id}`} items={providerNav} name="AI providers" />
       </div>
       <h1 className="mb-4 mt-2 text-2xl font-bold">{provider.name}</h1>
       <Flash {...flash} />

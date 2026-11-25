@@ -399,12 +399,14 @@ export async function GET(request: NextRequest) {
   const coverOf = params.get("coverof");
   if (coverOf && /^[0-9a-f-]{36}$/i.test(coverOf)) {
     const { coverOf: tag } = await import("@/lib/media/system-media");
-    const { data: assets } = await admin.from("media_assets").select("id, storage_path, storage_target_id, created_at").eq("brand_id", brand.id).contains("tags", [tag(coverOf)]).order("created_at", { ascending: false }).limit(1);
-    const asset = (assets ?? [])[0] as { storage_path: string | null; storage_target_id: string | null; created_at: string } | undefined;
-    if (!asset?.storage_path) return NextResponse.json({ error: "No cover yet" }, { status: 404 });
-    if (asset.storage_target_id) return NextResponse.json({ error: "This cover is kept in your own storage; open it in the app." }, { status: 409 });
-    const { data: signed } = await admin.storage.from("media").createSignedUrl(asset.storage_path, 600);
-    return NextResponse.json({ createdAt: asset.created_at, url: signed?.signedUrl ?? null });
+    const { data: assets } = await admin.from("media_assets").select("id, created_at").eq("brand_id", brand.id).contains("tags", [tag(coverOf)]).order("created_at", { ascending: false }).limit(1);
+    const asset = (assets ?? [])[0] as { id: string; created_at: string } | undefined;
+    if (!asset) return NextResponse.json({ error: "No cover yet" }, { status: 404 });
+    // The image itself, wherever it is kept (the app's storage or the owner's).
+    const { fetchAssetBytes } = await import("@/lib/storage/fetch");
+    const file = await fetchAssetBytes(admin, asset.id);
+    if (!file) return NextResponse.json({ error: "The cover could not be read" }, { status: 502 });
+    return new NextResponse(new Uint8Array(file.bytes), { headers: { "Content-Type": "image/jpeg", "X-Cover-Created": asset.created_at, "Cache-Control": "no-store" } });
   }
 
   // ?buildmissing=1: posts waiting for approval or a schedule that have no
