@@ -989,3 +989,17 @@ export async function scheduleOne(id: string, formData: FormData) {
   revalidatePath("/", "layout");
   go(back, "notice", result.message);
 }
+
+// Needs me → YouTube Collabs to add: the owner added the Collab in Studio.
+export async function markCollabDone(videoId: string) {
+  const back = "/needs-me";
+  if (!/^[\w-]{6,20}$/.test(videoId)) go(back, "error", "That video was not found.");
+  const brand = await getActiveBrand();
+  if (brand.role !== "owner") go(back, "error", "Only the brand owner can do this.");
+  const supabase = await createClient();
+  const user = await getUser();
+  const { COLLAB_DONE_ACTION } = await import("@/lib/social/collab-todo");
+  await supabase.from("audit_logs").insert({ brand_id: brand.id, actor_id: user.id, actor_type: "user", action: COLLAB_DONE_ACTION, entity_type: "brand", entity_id: brand.id, details: { videoId } });
+  revalidatePath("/", "layout");
+  go(back, "notice", "Marked done.");
+}

@@ -1,4 +1,5 @@
 import "server-only";
+import { COLLAB_TODO_ACTION } from "./collab-todo";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { fetchAssetBytes, signedAssetUrl } from "@/lib/storage/fetch";
 import { srtFromScenes } from "@/lib/media/srt";
@@ -181,7 +182,11 @@ async function publishWith(admin: Admin, job: JobRow, noteConnection: (id: strin
         note = error instanceof Error ? error.message : "YouTube did not take the cover.";
       }
     }
-    if (studioNote(videoId)) notes.push(studioNote(videoId));
+    if (studioNote(videoId)) {
+      notes.push(studioNote(videoId));
+      // A to-do on Needs me: open the video in Studio, add the Collab, press Done.
+      await admin.from("audit_logs").insert({ brand_id: job.brand_id, actor_type: "system", action: COLLAB_TODO_ACTION, entity_type: "content_item", entity_id: job.content_id, details: { videoId, title: item.title, who: collaborators.youtubeLine.replace(/^With\s+/i, ""), at: new Date().toISOString() } }).then(() => undefined, () => undefined);
+    }
     return withNotes({ ...(await done(videoId)), note });
   }
 

@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import type { ReactNode } from "react";
-import { answerCommonQuestions, approveContent, fixSelectedWithAI, deleteSelectedPosts, rejectSelectedPosts, scheduleSelected, writeManyWithoutDetails, writeWithoutDetails } from "@/app/content-actions";
+import { answerCommonQuestions, approveContent, markCollabDone, fixSelectedWithAI, deleteSelectedPosts, rejectSelectedPosts, scheduleSelected, writeManyWithoutDetails, writeWithoutDetails } from "@/app/content-actions";
 import { acceptProposal, rejectProposal } from "@/app/campaign-proposal-actions";
 import { BulkPostBar } from "@/components/bulk-post-bar";
 import { Pager } from "@/components/pager";
@@ -104,6 +104,7 @@ export default async function NeedsMePage({ searchParams }: { searchParams: Prom
           <span className="font-semibold">{needs.total} waiting:</span>
           {needs.approve.length > 0 && <a href="#approve" className="text-accent hover:underline">{needs.approve.length} to approve</a>}
           {needs.schedule.length > 0 && <a href="#schedule" className="text-accent hover:underline">{needs.schedule.length} to schedule</a>}
+          {needs.collabs.length > 0 && <a href="#collabs" className="text-accent hover:underline">{needs.collabs.length} YouTube Collab{needs.collabs.length === 1 ? "" : "s"} to add</a>}
           {needs.buildFailed.length > 0 && <a href="#build-failed" className="text-accent hover:underline">{needs.buildFailed.length} video{needs.buildFailed.length === 1 ? "" : "s"} could not be made</a>}
           {needs.edit.length > 0 && <a href="#edit" className="text-accent hover:underline">{needs.edit.length} to fix</a>}
           {needs.answer.length > 0 && <a href="#facts" className="text-accent hover:underline">{needs.facts.length} fact{needs.facts.length === 1 ? "" : "s"} for {needs.answer.length} post{needs.answer.length === 1 ? "" : "s"}</a>}
@@ -263,6 +264,23 @@ export default async function NeedsMePage({ searchParams }: { searchParams: Prom
           <Pager page={toEdit.page} path="/needs-me" params={params} param="ep" hash="#edit" label="posts" />
         </form>
         </ListNavScope>
+      </Group>
+
+      <Group title="YouTube Collabs to add" id="collabs" count={needs.collabs.length} hint="YouTube lets you add a Collab only in YouTube Studio, one video at a time (there is no way for apps to do it). Only your collaborator posts appear here. Open the video, choose Collaborations (or Collabs) → invite the channel named below → Save, then press Done. Their name is already in the description either way.">
+        <ul className="space-y-2">
+          {needs.collabs.map((c) => (
+            <li key={c.videoId} className="card flex flex-wrap items-center gap-3">
+              <div className="min-w-0 flex-1">
+                <Link href={`/content/${c.contentId}`} className="font-medium hover:underline">{c.title}</Link>
+                <p className="hint mt-0.5">Invite: {c.who || "your collaborator"}</p>
+              </div>
+              <a href={c.studioUrl} target="_blank" rel="noopener noreferrer" className="btn min-h-9 px-3">Open in YouTube Studio ↗</a>
+              <form action={markCollabDone.bind(null, c.videoId)}>
+                <button className="btn-secondary min-h-9 px-3">Done</button>
+              </form>
+            </li>
+          ))}
+        </ul>
       </Group>
 
       <Group title="Campaign suggestions" count={needs.suggestions.length} hint="Accepting one creates the campaign, plans its posts on dates and starts writing them.">

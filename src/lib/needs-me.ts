@@ -6,6 +6,7 @@ import { isSocialPlatform, PLATFORM_LABEL } from "@/lib/social/core";
 import { connectionNotice } from "@/lib/social/health-core";
 import { adminConfigured, createAdminClient } from "@/lib/supabase/admin";
 import { AUTO_BUILD_ACTION, MAX_AUTO_BUILDS, outputState } from "@/lib/media/build-missing-core";
+import { openCollabTodos, type CollabTodo } from "@/lib/social/collab-todo";
 
 // Everything that waits for the owner, in one list: posts to approve, posts
 // that need their answers or edits, campaign suggestions, channels that
@@ -25,6 +26,8 @@ export type NeedsMe = {
   building: (NeedPost & { output: string })[];
   // Approved, but the video or slides could not be made after several tries.
   buildFailed: (NeedPost & { reason: string })[];
+  // Collaborator videos out on YouTube whose Collab is still to be added in Studio.
+  collabs: CollabTodo[];
   answer: (NeedPost & { questions: OwnerQuestions })[];
   // Every fact the waiting posts still need, each shown once.
   facts: MissingFact[];
@@ -152,11 +155,13 @@ export const readNeedsMe = cache(async (db: SupabaseClient, brand: { id: string;
     // The panel is a convenience; Needs me works without it.
   }
 
+  const collabs = owner ? await openCollabTodos(db, brand.id).catch(() => []) : [];
   const result: NeedsMe = {
     approve: owner ? ((approveR.data ?? []) as PostRow[]).map(post) : [],
     schedule: owner ? schedule : [],
     building: owner ? building : [],
     buildFailed: owner ? buildFailed : [],
+    collabs,
     answer: owner ? answer : [],
     facts: owner ? facts : [],
     edit: ((editR.data ?? []) as PostRow[]).filter((r) => !answering.has(r.id)).map((r) => ({ ...post(r), summary: r.quality_summary ?? null })),
@@ -169,7 +174,7 @@ export const readNeedsMe = cache(async (db: SupabaseClient, brand: { id: string;
     constitution: owner && (docsR.data ?? [])[0] ? { version: Number((docsR.data ?? [])[0].version) } : null,
     total: 0,
   };
-  result.total = result.approve.length + result.schedule.length + result.buildFailed.length + result.answer.length + result.edit.length + result.suggestions.length + result.channels.length + (result.knowledgeToConfirm > 0 ? 1 : 0) + (result.knowledgeToRefresh > 0 ? 1 : 0) + (result.constitution ? 1 : 0);
+  result.total = result.approve.length + result.schedule.length + result.buildFailed.length + result.collabs.length + result.answer.length + result.edit.length + result.suggestions.length + result.channels.length + (result.knowledgeToConfirm > 0 ? 1 : 0) + (result.knowledgeToRefresh > 0 ? 1 : 0) + (result.constitution ? 1 : 0);
   return result;
 });
 

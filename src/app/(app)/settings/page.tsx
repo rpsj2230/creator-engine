@@ -202,7 +202,7 @@ export default async function SettingsPage({ searchParams }: { searchParams: Fla
             <input type="checkbox" name="enabled" defaultChecked={keeper.enabled} disabled={active.role !== "owner"} /> Keep every posting time filled
           </label>
           <div>
-            <label className="label" htmlFor="perDay">Posts each posting day</label>
+            <label className="label" htmlFor="perDay">How many posting times to keep filled each day</label>
             <select className="input" id="perDay" name="perDay" defaultValue={String(keeper.perDay)} disabled={active.role !== "owner"}>
               <option value="schedule">Every posting time ({schedule.weekdayTimes.length} on weekdays, {schedule.weekendTimes.length} at weekends)</option>
               <option value="1">1 a day</option>
@@ -392,6 +392,10 @@ export default async function SettingsPage({ searchParams }: { searchParams: Fla
             {active.role === "owner" && !scheduleError && <button className="btn">Save posting schedule</button>}
           </fieldset>
         </form>
+        <p className="mt-3 text-sm">
+          <span className="font-medium">Most posts in a day:</span> {schedule.weekdayTimes.length} on weekdays and {schedule.weekendTimes.length} at weekends — one post per time above, never two at the same time.
+          A post scheduled for a day whose times are all taken goes out at the next free time (usually the next day). To post less, remove times (for example, keep only 20:00).
+        </p>
         {nextSlots.length > 0 && (
           <p className="mt-3 text-sm">
             Next posting times: <span className="font-medium">{nextSlots.map((at) => formatInZone(at, schedule.timezone)).join(" · ")}</span>{" "}
