@@ -275,6 +275,14 @@ export async function GET(request: NextRequest) {
     return NextResponse.json({ queued: params.get("go") === "1", posts: pick.map((r) => `${r.quality_score} ${r.status} ${r.title}`), waitingForOwner: rows.length - pick.length });
   }
 
+  // ?commonquestions=1: works out the "Answer once" groups now and lists them.
+  if (params.get("commonquestions") === "1") {
+    const { refreshCommonQuestions, readCommonQuestions } = await import("@/lib/content/owner-questions");
+    const result = await refreshCommonQuestions(admin, brand.id, brand.created_by);
+    const groups = await readCommonQuestions(admin, brand.id);
+    return NextResponse.json({ ...result, groups: groups.map((g) => `${g.question} (${new Set(g.items.map((i) => i.postId)).size} posts)${g.suggestion ? ` => ${g.suggestion.slice(0, 100)}` : ""}`) });
+  }
+
   // ?unaskgeneral=1: posts waiting for the owner's answers that never promised
   // the owner's own story or test (a general topic the reviewers sent their
   // way). Lists them; with &go=1 closes their questions and rewrites them as

@@ -32,7 +32,14 @@ export async function GET(request: NextRequest) {
   if (Date.now() < started + 190_000) {
     try {
       const { fillMissingSuggestions } = await import("@/lib/content/owner-questions");
-      suggested = await fillMissingSuggestions(createAdminClient(), { limit: 6, deadline: started + 275_000, atOnce: 3 });
+      suggested = await fillMissingSuggestions(createAdminClient(), { limit: 6, deadline: started + 250_000, atOnce: 3 });
+      // "Answer once" groups, worked out again only when the waiting questions changed.
+      if (Date.now() < started + 230_000) {
+        const { refreshCommonQuestions } = await import("@/lib/content/owner-questions");
+        const admin = createAdminClient();
+        const { data: brandRows } = await admin.from("brands").select("id, created_by");
+        for (const b of (brandRows ?? []) as { id: string; created_by: string }[]) await refreshCommonQuestions(admin, b.id, b.created_by).catch(() => null);
+      }
     } catch {
       // Suggestions are a convenience; the writing above is what matters.
     }

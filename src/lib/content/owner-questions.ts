@@ -1,6 +1,6 @@
 import "server-only";
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { OWNER_QUESTIONS_ACTION, needsOwnerDetails, needsSuggestions, parseAiQuestions, parseOwnerQuestions, parseSuggestionReply, questionsFromDraft, questionsFromTopic, suggestionPrompt, withKnownAnswers, answersNote, type OwnerQuestions } from "./owner-questions-core";
+import { OWNER_QUESTIONS_ACTION, needsOwnerDetails, needsSuggestions, parseAiQuestions, parseOwnerQuestions, parseSuggestionReply, questionsFromDraft, questionsFromTopic, suggestionPrompt, withKnownAnswers, answersNote, COMMON_QUESTIONS_ACTION, commonQuestionsPrompt, liveGroups, parseCommonGroups, parseCommonQuestions, questionSetKey, type CommonGroup, type OpenQuestion, type OwnerQuestions } from "./owner-questions-core";
 
 type Post = { id: string; brand_id: string; title: string; hook: string | null; script: string | null };
 
@@ -158,4 +158,72 @@ export async function suggestNow(admin: SupabaseClient, post: Post, ownerId: str
     const reply = await runAgent({ brandId: post.brand_id, ownerId, agentKey: "scriptwriter", task: "suggest_answers", input, maxTokens: 1500, budgetMs: 50_000, effort: "low" });
     return reply.ok ? reply.text : null;
   });
+}
+
+// Every question still waiting for the owner on this brand's posts.
+export async function openQuestions(db: SupabaseClient, brandId: string): Promise<{ list: OpenQuestion[]; byPost: Map<string, OwnerQuestions> }> {
+  const { data } = await db.from("audit_logs").select("entity_id, details").eq("brand_id", brandId).eq("action", OWNER_QUESTIONS_ACTION).order("id", { ascending: false }).limit(3000);
+  const latest = new Map<string, OwnerQuestions | null>();
+  for (const row of (data ?? []) as { entity_id: string; details: unknown }[]) if (!latest.has(row.entity_id)) latest.set(row.entity_id, parseOwnerQuestions(row.details));
+  const openIds = [...latest.entries()].filter(([, q]) => q && !q.answered).map(([id]) => id);
+  if (openIds.length === 0) return { list: [], byPost: new Map() };
+  const { data: posts } = await db.from("content_items").select("id, title").eq("brand_id", brandId).in("id", openIds).not("status", "in", "(approved,published,in_review)");
+  const byPost = new Map<string, OwnerQuestions>();
+  const list: OpenQuestion[] = [];
+  for (const post of (posts ?? []) as { id: string; title: string }[]) {
+    const asked = latest.get(post.id)!;
+    byPost.set(post.id, asked);
+    asked.questions.forEach((question, i) => list.push({ postId: post.id, postTitle: post.title, question, suggestion: asked.suggestions?.[i] ?? "" }));
+  }
+  return { list, byPost };
+}
+
+// The "Answer once" groups for Needs me: as last worked out, limited to the
+// questions still waiting.
+export async function readCommonQuestions(db: SupabaseClient, brandId: string, open?: OpenQuestion[]): Promise<CommonGroup[]> {
+  const { data } = await db.from("audit_logs").select("details").eq("brand_id", brandId).eq("action", COMMON_QUESTIONS_ACTION).order("id", { ascending: false }).limit(1);
+  const stored = parseCommonQuestions((data?.[0] as { details?: unknown } | undefined)?.details ?? null);
+  if (!stored) return [];
+  return liveGroups(stored.groups, open ?? (await openQuestions(db, brandId)).list);
+}
+
+// Works out the groups again when the set of waiting questions has changed
+// (one AI call), and stores them.
+export async function refreshCommonQuestions(admin: SupabaseClient, brandId: string, ownerId: string): Promise<{ groups: number; posts: number; refreshed: boolean }> {
+  const { list } = await openQuestions(admin, brandId);
+  const posts = new Set(list.map((q) => q.postId)).size;
+  if (posts < 2) return { groups: 0, posts, refreshed: false };
+  const key = questionSetKey(list);
+  const { data } = await admin.from("audit_logs").select("details").eq("brand_id", brandId).eq("action", COMMON_QUESTIONS_ACTION).order("id", { ascending: false }).limit(1);
+  const stored = parseCommonQuestions((data?.[0] as { details?: unknown } | undefined)?.details ?? null);
+  if (stored?.key === key) return { groups: liveGroups(stored.groups, list).length, posts, refreshed: false };
+  const { runAgent } = await import("@/lib/ai/gateway");
+  const reply = await runAgent({ brandId, ownerId, agentKey: "scriptwriter", task: "group_questions", input: commonQuestionsPrompt(list.slice(0, 200)), maxTokens: 3000, budgetMs: 90_000, effort: "low" });
+  if (!reply.ok) return { groups: stored ? liveGroups(stored.groups, list).length : 0, posts, refreshed: false };
+  const groups = parseCommonGroups(reply.text, list.slice(0, 200));
+  await admin.from("audit_logs").insert({ brand_id: brandId, actor_type: "system", action: COMMON_QUESTIONS_ACTION, entity_type: "brand", entity_id: brandId, details: { key, groups, at: new Date().toISOString() } });
+  return { groups: groups.length, posts, refreshed: true };
+}
+
+// Fills one answer into every post that asked for it: those questions leave
+// the posts' lists, and a post with nothing left is rewritten with what it now
+// knows. Returns the posts that need nothing more from the owner.
+export async function applyAnswerToPosts(db: SupabaseClient, brandId: string, items: { postId: string; question: string }[], answer: string, byPost: Map<string, OwnerQuestions>, actorId: string | null): Promise<string[]> {
+  const finished: string[] = [];
+  const perPost = new Map<string, string[]>();
+  for (const it of items) perPost.set(it.postId, [...(perPost.get(it.postId) ?? []), it.question]);
+  for (const [postId, questions] of perPost) {
+    const asked = byPost.get(postId);
+    if (!asked || asked.answered) continue;
+    const idx = asked.questions.map((q, i) => (questions.includes(q) ? i : -1)).filter((i) => i >= 0);
+    if (idx.length === 0) continue;
+    const next = withKnownAnswers(asked, asked.questions.map((_, i) => (idx.includes(i) ? answer : "")), idx);
+    byPost.set(postId, next);
+    await saveOwnerQuestions(db, { id: postId, brand_id: brandId }, next, { type: actorId ? "user" : "system", id: actorId });
+    if (next.answered) {
+      await db.from("content_items").update({ revision_note: answersNote(next.known ?? [], []), render_status: "none" }).eq("id", postId).eq("brand_id", brandId);
+      finished.push(postId);
+    }
+  }
+  return finished;
 }

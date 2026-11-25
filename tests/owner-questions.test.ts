@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { answersFromForm, answersNote, draftGaps, knowledgeTitle, needsOwnerDetails, ownerInputNeeded, ownerPlaceholders, parseAiQuestions, parseOwnerQuestions, parseSuggestedAnswers, parseSuggestionReply, withKnownAnswers, needsSuggestions, promisesOwnStory, isLookupQuestion, isTimeSensitive, parsePersonalQuestionsMode, personalDetailsRule, questionsFromDraft, questionsFromTopic, suggestionPrompt } from "@/lib/content/owner-questions-core";
+import { answersFromForm, answersNote, draftGaps, knowledgeTitle, needsOwnerDetails, ownerInputNeeded, ownerPlaceholders, parseAiQuestions, parseOwnerQuestions, parseSuggestedAnswers, parseSuggestionReply, withKnownAnswers, needsSuggestions, promisesOwnStory, parseCommonGroups, liveGroups, questionSetKey, isLookupQuestion, isTimeSensitive, parsePersonalQuestionsMode, personalDetailsRule, questionsFromDraft, questionsFromTopic, suggestionPrompt } from "@/lib/content/owner-questions-core";
 
 // A real failed draft: the writer would not invent the owner's life.
 const DRAFT = `In [city you moved from], I never did this. In Singapore, I do it daily.
@@ -215,5 +215,27 @@ describe("which posts may ask the owner at all", () => {
     expect(promisesOwnStory("What is a vector database and why do AI agents need one?", ["AI agents crash course", "Explain each idea plainly"])).toBe(false);
     expect(promisesOwnStory("RAG explained: the open-book exam for AI")).toBe(false);
     expect(promisesOwnStory("Work pass basics in plain words", ["Singapore job hunting guide for Indian professionals"])).toBe(false);
+  });
+});
+
+describe("answer once", () => {
+  const list = [
+    { postId: "p1", postTitle: "My first weeks", question: "Roughly which year did you move to Singapore?", suggestion: "" },
+    { postId: "p2", postTitle: "Job hunting", question: "When did you move (the year is enough)?", suggestion: "2019" },
+    { postId: "p2", postTitle: "Job hunting", question: "How long did your search take?", suggestion: "" },
+    { postId: "p3", postTitle: "Commute", question: "How do you get to work?", suggestion: "MRT" },
+  ];
+  it("groups the same fact asked by different posts, and nothing else", () => {
+    const groups = parseCommonGroups('{"groups": [{"question": "Which year did you move to Singapore?", "items": [1, 2]}, {"question": "Commute", "items": [4]}, {"question": "Dup", "items": [1, 3]}]}', list);
+    expect(groups).toEqual([{ question: "Which year did you move to Singapore?", suggestion: "2019", items: [{ postId: "p1", question: list[0].question }, { postId: "p2", question: list[1].question }] }]);
+  });
+  it("keeps a group only while its questions still wait in two posts", () => {
+    const groups = parseCommonGroups('{"groups": [{"question": "Year moved?", "items": [1, 2]}]}', list);
+    expect(liveGroups(groups, list)).toHaveLength(1);
+    expect(liveGroups(groups, list.filter((q) => q.postId !== "p1"))).toHaveLength(0);
+  });
+  it("notices when the waiting questions change", () => {
+    expect(questionSetKey(list)).toBe(questionSetKey([...list].reverse()));
+    expect(questionSetKey(list)).not.toBe(questionSetKey(list.slice(1)));
   });
 });

@@ -819,6 +819,58 @@ export async function answerOnePostQuestions(postId: string, formData: FormData)
   return confirmAnswers([postId], formData, "This post could not be found.");
 }
 
+
+// After answers are saved, the other waiting posts are checked against the
+// grown Personal knowledge straight away, so a fact given once fills every
+// post that asks for it (in the background, after the page has answered).
+function recheckOtherPosts() {
+  after(async () => {
+    try {
+      const { fillMissingSuggestions } = await import("@/lib/content/owner-questions");
+      await fillMissingSuggestions(createAdminClient(), { limit: 40, deadline: Date.now() + 240_000, atOnce: 4 });
+    } catch (error) {
+      console.error(`recheck after answers: ${error instanceof Error ? error.message : "failed"}`);
+    }
+  });
+}
+
+// "Answer once": one answer per common question, saved once to Personal
+// knowledge and filled into every post that asked it. Posts left with no
+// questions are rewritten with what they now know.
+export async function answerCommonQuestions(formData: FormData) {
+  const path = "/needs-me";
+  const brand = await getActiveBrand();
+  if (brand.role !== "owner") go(path, "error", "Only the brand owner can answer for their own experience.");
+  const user = await getUser();
+  const supabase = await createClient();
+  const { openQuestions, readCommonQuestions, applyAnswerToPosts } = await import("@/lib/content/owner-questions");
+  const { isTimeSensitive, knowledgeTitle, OWNER_ANSWER_TAG, SUGGESTED_ANSWER_TAG, TIME_SENSITIVE_TAG } = await import("@/lib/content/owner-questions-core");
+  const open = await openQuestions(supabase, brand.id);
+  const groups = await readCommonQuestions(supabase, brand.id, open.list);
+  const finished = new Set<string>();
+  let answered = 0;
+  for (const [i, group] of groups.entries()) {
+    const answer = String(formData.get(`c_${i}`) ?? "").trim().slice(0, 2000);
+    // The form must still describe the same group (the list may have changed since it was shown).
+    if (!answer || String(formData.get(`cq_${i}`) ?? "") !== group.question) continue;
+    const title = knowledgeTitle(group.question);
+    const tags = [OWNER_ANSWER_TAG, ...(answer === group.suggestion ? [SUGGESTED_ANSWER_TAG] : []), ...(isTimeSensitive(group.question, answer) ? [TIME_SENSITIVE_TAG] : [])];
+    const { data: same } = await supabase.from("personal_knowledge").select("id").eq("brand_id", brand.id).eq("title", title).limit(1);
+    const existingId = (same?.[0] as { id?: string } | undefined)?.id;
+    const saved = existingId
+      ? await supabase.from("personal_knowledge").update({ body: answer, tags, verified: true }).eq("id", existingId)
+      : await supabase.from("personal_knowledge").insert({ brand_id: brand.id, kind: "experience", title, body: answer, tags, provenance: "owner_confirmed", verified: true, created_by: user.id });
+    if (saved.error) go(path, "error", saved.error.message);
+    for (const id of await applyAnswerToPosts(supabase, brand.id, group.items, answer, open.byPost, user.id)) finished.add(id);
+    answered += 1;
+  }
+  if (answered === 0) go(path, "error", "Write at least one answer first.");
+  if (finished.size > 0) await enqueue(supabase, brand.id, [...finished]);
+  recheckOtherPosts();
+  revalidatePath("/", "layout");
+  go(path, "notice", `Saved ${answered} answer${answered === 1 ? "" : "s"} once each to your Personal knowledge and filled them into every post that asked.${finished.size ? ` ${finished.size} post${finished.size === 1 ? " needs" : "s need"} nothing more and ${finished.size === 1 ? "is" : "are"} being rewritten.` : ""}`);
+}
+
 // "Write without my details": the post's questions are closed and it is
 // rewritten as an honest general post (retitled if its title promised the
 // owner's own story). For one post (its own button) or the ticked ones.
@@ -872,6 +924,7 @@ async function confirmAnswers(chosen: string[], formData: FormData, noneMessage:
     }
   }
   if (done.length > 0) await enqueue(supabase, brand.id, done);
+  if (done.length > 0) recheckOtherPosts();
   revalidatePath("/", "layout");
   if (done.length === 0) go(path, "error", problems[0] ?? "Nothing was saved.");
   go(

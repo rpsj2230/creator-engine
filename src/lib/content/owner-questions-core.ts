@@ -391,3 +391,74 @@ const OWN_STORY = /\b(I|we) (tested|tried|test|try|learned|moved|miss|wish|use|b
 export function promisesOwnStory(title: string, context: (string | null | undefined)[] = []): boolean {
   return firstPersonTitle(title) || OWN_STORY.test(context.filter(Boolean).join(" \n "));
 }
+
+// ---------------------------------------------------------------- answer once
+// Several posts often ask for the same fact in different words ("When did you
+// move?", "Which year did you arrive?"). These are grouped, so the owner
+// answers each fact once and every post that asked it is filled in.
+export const COMMON_QUESTIONS_ACTION = "content.common_questions";
+export type OpenQuestion = { postId: string; postTitle: string; question: string; suggestion: string };
+export type CommonGroup = { question: string; suggestion: string; items: { postId: string; question: string }[] };
+
+// A key for the set of open questions, so grouping is only redone when it changes.
+export function questionSetKey(list: Pick<OpenQuestion, "postId" | "question">[]): string {
+  const text = list.map((q) => `${q.postId}|${tidy(q.question).toLowerCase()}`).sort().join("\n");
+  let hash = 2166136261;
+  for (let i = 0; i < text.length; i += 1) hash = Math.imul(hash ^ text.charCodeAt(i), 16777619) >>> 0;
+  return `${list.length}:${hash.toString(16)}`;
+}
+
+export function commonQuestionsPrompt(list: OpenQuestion[]): string {
+  return [
+    "Below are questions waiting for one creator, each from a different post. Many ask for the same fact in different words. Group the questions that ask for the same fact about the creator, so they answer it once.",
+    "Only make a group when its questions come from at least two different posts and one answer would truly answer every question in it. For each group write one short, neutral question that covers them all.",
+    `Questions:\n${list.map((q, i) => `${i + 1}. [${q.postTitle.slice(0, 60)}] ${q.question}`).join("\n")}`,
+    'Reply with only a JSON object: {"groups": [{"question": string, "items": [number]}]}',
+  ].join("\n\n");
+}
+
+export function parseCommonGroups(text: string, list: OpenQuestion[]): CommonGroup[] {
+  const start = text.indexOf("{");
+  if (start === -1) return [];
+  let data: unknown = null;
+  for (let end = text.lastIndexOf("}"); end > start && data === null; end = text.lastIndexOf("}", end - 1)) {
+    try {
+      data = JSON.parse(text.slice(start, end + 1));
+    } catch {
+      data = null;
+    }
+  }
+  const groups = (data as { groups?: unknown } | null)?.groups;
+  if (!Array.isArray(groups)) return [];
+  const used = new Set<number>();
+  const out: CommonGroup[] = [];
+  for (const g of groups as { question?: unknown; items?: unknown }[]) {
+    if (typeof g?.question !== "string" || !Array.isArray(g.items)) continue;
+    const idx = [...new Set(g.items.map(Number).filter((n) => Number.isInteger(n) && n >= 1 && n <= list.length && !used.has(n - 1)).map((n) => n - 1))];
+    const posts = new Set(idx.map((i) => list[i].postId));
+    if (posts.size < 2) continue;
+    idx.forEach((i) => used.add(i));
+    out.push({
+      question: tidy(g.question).slice(0, 240),
+      suggestion: idx.map((i) => list[i].suggestion).find(Boolean) ?? "",
+      items: idx.map((i) => ({ postId: list[i].postId, question: list[i].question })),
+    });
+  }
+  return out.slice(0, 20);
+}
+
+// The stored groups, kept only for questions still waiting, and only while a
+// group still spans two posts or more.
+export function liveGroups(groups: CommonGroup[], open: Pick<OpenQuestion, "postId" | "question">[]): CommonGroup[] {
+  const waiting = new Set(open.map((q) => `${q.postId}|${tidy(q.question)}`));
+  return groups
+    .map((g) => ({ ...g, items: g.items.filter((it) => waiting.has(`${it.postId}|${tidy(it.question)}`)) }))
+    .filter((g) => new Set(g.items.map((it) => it.postId)).size >= 2);
+}
+
+export function parseCommonQuestions(raw: unknown): { key: string; groups: CommonGroup[] } | null {
+  const d = raw as { key?: unknown; groups?: unknown } | null;
+  if (!d || typeof d.key !== "string" || !Array.isArray(d.groups)) return null;
+  const groups = (d.groups as CommonGroup[]).filter((g) => typeof g?.question === "string" && Array.isArray(g.items));
+  return { key: d.key, groups };
+}

@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import type { ReactNode } from "react";
-import { answerManyOwnerQuestions, answerOnePostQuestions, approveContent, deleteSelectedPosts, rejectSelectedPosts, scheduleSelected, writeManyWithoutDetails, writeWithoutDetails } from "@/app/content-actions";
+import { answerCommonQuestions, answerManyOwnerQuestions, answerOnePostQuestions, approveContent, deleteSelectedPosts, rejectSelectedPosts, scheduleSelected, writeManyWithoutDetails, writeWithoutDetails } from "@/app/content-actions";
 import { acceptProposal, rejectProposal } from "@/app/campaign-proposal-actions";
 import { BulkPostBar } from "@/components/bulk-post-bar";
 import { Pager } from "@/components/pager";
@@ -69,6 +69,27 @@ export default async function NeedsMePage({ searchParams }: { searchParams: Prom
       <Flash {...(flash as Awaited<FlashParams>)} />
 
       {needs.total === 0 && <p className="card text-sm">Nothing needs you right now. New items appear here by themselves, and the menu shows how many are waiting.</p>}
+
+      <Group
+        title="Answer once"
+        id="once"
+        count={needs.common.length}
+        hint="These facts are asked by several posts in different words. Answer each once: it is saved once to your Personal knowledge and filled into every post that asked it. Leave any blank to skip it."
+      >
+        <form action={answerCommonQuestions} className="card space-y-4">
+          {needs.common.map((group, i) => (
+            <div key={i}>
+              <label className="label" htmlFor={`c_${i}`}>
+                {group.question} <span className="hint font-normal">(asked by {new Set(group.items.map((it) => it.postId)).size} posts)</span>
+              </label>
+              <input type="hidden" name={`cq_${i}`} value={group.question} />
+              <textarea className="input" id={`c_${i}`} name={`c_${i}`} rows={2} maxLength={2000} defaultValue={group.suggestion} />
+              {group.suggestion && <p className="hint mt-1">Suggested. Edit it if it is not true for you.</p>}
+            </div>
+          ))}
+          <button className="btn">Save these answers for every post</button>
+        </form>
+      </Group>
 
       <Group
         title="Answer questions"
