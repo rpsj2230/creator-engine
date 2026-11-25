@@ -70,6 +70,19 @@ export default async function NeedsMePage({ searchParams }: { searchParams: Prom
       <Flash {...(flash as Awaited<FlashParams>)} />
 
       {needs.total === 0 && <p className="card text-sm">Nothing needs you right now. New items appear here by themselves, and the menu shows how many are waiting.</p>}
+      {needs.total > 0 && (
+        <nav className="card mb-6 flex flex-wrap gap-x-4 gap-y-2 text-sm" aria-label="What is waiting">
+          <span className="font-semibold">{needs.total} waiting:</span>
+          {needs.approve.length > 0 && <a href="#approve" className="text-accent hover:underline">{needs.approve.length} to approve</a>}
+          {needs.schedule.length > 0 && <a href="#schedule" className="text-accent hover:underline">{needs.schedule.length} to schedule</a>}
+          {needs.edit.length > 0 && <a href="#edit" className="text-accent hover:underline">{needs.edit.length} to fix</a>}
+          {needs.answer.length > 0 && <a href="#facts" className="text-accent hover:underline">{needs.facts.length} fact{needs.facts.length === 1 ? "" : "s"} for {needs.answer.length} post{needs.answer.length === 1 ? "" : "s"}</a>}
+          {needs.suggestions.length > 0 && <span>{needs.suggestions.length} campaign suggestion{needs.suggestions.length === 1 ? "" : "s"}</span>}
+          {needs.channels.length > 0 && <span>{needs.channels.length} channel issue{needs.channels.length === 1 ? "" : "s"}</span>}
+          {needs.knowledgeToConfirm + needs.knowledgeToRefresh > 0 && <span>personal facts to check</span>}
+          {needs.constitution && <span>Brand Constitution</span>}
+        </nav>
+      )}
 
       <Group
         title="Facts your posts are missing"

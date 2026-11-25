@@ -44,7 +44,10 @@ async function checkInstagram(conn: Conn | null, username: string): Promise<{ ok
     const b = data.business_discovery;
     return { ok: true, detail: `@${b.username}${b.name ? ` (${b.name})` : ""}${typeof b.followers_count === "number" ? `, ${b.followers_count.toLocaleString("en-SG")} followers` : ""}: found, a public business or creator account.` };
   }
-  return { ok: false, detail: `@${username} was not found as a public business or creator account (${(data.error?.message ?? `HTTP ${res.status}`).slice(0, 140)}). Check the spelling; a personal or private account must switch to a public professional account to be invited reliably.` };
+  return {
+    ok: false,
+    detail: `@${username} could not be confirmed (${(data.error?.message ?? `HTTP ${res.status}`).slice(0, 120)}). Instagram only lets apps look up business and creator accounts, so a public personal account may still work but cannot be checked; a private account cannot take a collab. Check the spelling. If Instagram refuses the collab when posting, the post goes out with “With @${username}” in the caption instead.`,
+  };
 }
 
 async function checkFacebook(conn: Conn | null, pageId: string): Promise<{ ok: boolean; detail: string }> {

@@ -79,7 +79,8 @@ describe("which posts and channels", () => {
     expect(plan.facebookPages).toEqual(["102345678901234"]);
     expect(plan.youtubeLine).toBe("With @one");
     expect(plan.linkedinLine).toBe("With Name 0 and Name 1");
-    expect(collaboratorPlan([])).toEqual({ instagram: [], instagramLeftOut: [], facebookPages: [], youtubeLine: "", linkedinLine: "" });
+    expect(plan.instagramMention).toBe("With @a1, @b2, @c3 and @d4");
+    expect(collaboratorPlan([])).toEqual({ instagram: [], instagramLeftOut: [], instagramMention: "", facebookPages: [], youtubeLine: "", linkedinLine: "" });
   });
 
   it("adds the mention line once", () => {

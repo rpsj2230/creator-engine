@@ -129,15 +129,17 @@ async function publishWith(admin: Admin, job: JobRow, noteConnection: (id: strin
   if (collaborators.instagramLeftOut.length > 0 && job.platform === "instagram") notes.push(`Instagram takes at most 3 collaborators, so ${collaborators.instagramLeftOut.map((u) => `@${u}`).join(", ")} ${collaborators.instagramLeftOut.length === 1 ? "was" : "were"} left out.`);
   // Instagram: tries with the collaborators, and once more without them if
   // Instagram refuses them before anything is posted.
-  const toInstagram = async (send: (usernames: string[]) => Promise<string>): Promise<string> => {
+  // `mention`: the collab was refused, so the accounts are @-mentioned in the
+  // caption instead (they are notified and the post links to them).
+  const toInstagram = async (send: (usernames: string[], mention?: boolean) => Promise<string>): Promise<string> => {
     if (collaborators.instagram.length === 0) return send([]);
     try {
       return await send(collaborators.instagram);
     } catch (error) {
       const message = error instanceof Error ? error.message : "";
       if (!isInstagramContainerError(message)) throw error;
-      notes.push(`Instagram did not accept the collaborators (${message.replace(/^Instagram \w+ failed: /, "")}), so it was posted without them.`);
-      return send([]);
+      notes.push(`Instagram did not accept the collaborators (${message.replace(/^Instagram \w+ failed: /, "")}), so it was posted with them mentioned in the caption instead.`);
+      return send([], true);
     }
   };
 
@@ -152,7 +154,10 @@ async function publishWith(admin: Admin, job: JobRow, noteConnection: (id: strin
     // YouTube Collabs are added in YouTube Studio only, so the collaborator's
     // channel is named in the description, where its @handle links to it.
     const { snippet, status } = youtubeSnippet({ title: item.title, caption: withLine(item.caption ?? "", collaborators.youtubeLine), hashtags });
-    if (collaborators.youtubeLine) notes.push(`${collaborators.youtubeLine} is in the description; to show it on their channel too, add them as a Collab in YouTube Studio.`);
+    // YouTube Collabs are added per video in YouTube Studio (no API); the
+    // link opens this video's page there, so only the posts that have a
+    // collaborator ever get one.
+    const studioNote = (videoId: string) => (collaborators.youtubeLine ? `${collaborators.youtubeLine} is in the description. To show this video on their channel too, add them as a Collab for this video: https://studio.youtube.com/video/${videoId}/edit` : "");
     const videoId = await uploadYouTubeVideo({ accessToken: tokens.accessToken, video: video.bytes, snippet, status });
     // Best-effort caption track so viewers can switch/auto-translate (e.g. Hindi).
     try {
@@ -176,6 +181,7 @@ async function publishWith(admin: Admin, job: JobRow, noteConnection: (id: strin
         note = error instanceof Error ? error.message : "YouTube did not take the cover.";
       }
     }
+    if (studioNote(videoId)) notes.push(studioNote(videoId));
     return withNotes({ ...(await done(videoId)), note });
   }
 
@@ -205,7 +211,7 @@ async function publishWith(admin: Admin, job: JobRow, noteConnection: (id: strin
     return done(
       job.platform === "facebook"
         ? await publishFacebookPhotos({ pageId: externalId, pageToken: accessToken, imageUrls: urls, caption })
-        : await toInstagram((usernames) => publishInstagramImages({ igUserId: externalId, token: accessToken, imageUrls: urls, caption, graph: igHost, collaborators: usernames })),
+        : await toInstagram((usernames, mention) => publishInstagramImages({ igUserId: externalId, token: accessToken, imageUrls: urls, caption: mention ? withLine(caption, collaborators.instagramMention) : caption, graph: igHost, collaborators: usernames })),
     );
   };
 
@@ -244,7 +250,7 @@ async function publishWith(admin: Admin, job: JobRow, noteConnection: (id: strin
     }
     // Instagram fetches the cover from its address, like the video.
     const coverUrl = coverId ? await signedAssetUrl(admin, coverId) : null;
-    return done(await toInstagram((usernames) => publishInstagramReel({ igUserId: externalId, token: accessToken, videoUrl: url, caption, graph: igHost, coverUrl, collaborators: usernames })));
+    return done(await toInstagram((usernames, mention) => publishInstagramReel({ igUserId: externalId, token: accessToken, videoUrl: url, caption: mention ? withLine(caption, collaborators.instagramMention) : caption, graph: igHost, coverUrl, collaborators: usernames })));
   };
 
   if (parts.slides && parts.video) {

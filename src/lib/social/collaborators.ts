@@ -87,6 +87,8 @@ export function collaboratorPlan(list: Collaborator[]) {
   return {
     instagram: instagram.slice(0, INSTAGRAM_COLLABORATORS_MAX),
     instagramLeftOut: instagram.slice(INSTAGRAM_COLLABORATORS_MAX),
+    // Used when Instagram refuses a collab (for example a private account).
+    instagramMention: instagram.length > 0 ? `With ${joinNames(instagram.map((u) => `@${u}`))}` : "",
     facebookPages: [...new Set(list.map((c) => c.facebookPageId).filter(Boolean))],
     // Named in the YouTube description, where an @handle links to the channel.
     youtubeLine: youtubeLine(list),
