@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
+import { DetailNav } from "@/components/detail-nav";
 import { saveDiscoveryStage } from "@/app/actions";
 import { canEdit, getActiveBrand } from "@/lib/brand";
 import { loadDiscovery } from "@/lib/discovery";
@@ -28,6 +29,9 @@ export default async function StagePage({
   return (
     <div className="max-w-2xl">
       <Link href="/discovery" className="hint">← All stages</Link>
+      <div className="mt-2">
+        <DetailNav current={`/discovery/${stage.order}`} fallback={stages.map((st) => ({ href: `/discovery/${st.order}`, title: st.name }))} fallbackName="Discovery stages" />
+      </div>
       <h1 className="mt-2 text-2xl font-bold">{stage.order}. {stage.name}</h1>
       <p className="hint mb-6 mt-1">Stage {stages.indexOf(stage) + 1} of {stages.length}. Leave blank anything you are unsure about.</p>
       <Flash {...flash} />

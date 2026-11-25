@@ -3,6 +3,9 @@ import Link from "next/link";
 import { ChevronLeft, ChevronRight, Download } from "lucide-react";
 import { approveContent, deleteSelectedPosts, planMonthAction, rejectSelectedPosts } from "@/app/content-actions";
 import { BulkPostBar } from "@/components/bulk-post-bar";
+import { PostPreview } from "@/components/post-preview";
+import { PostNoteFields, PostRowActions } from "@/components/post-row-actions";
+import { ListNavScope } from "@/components/detail-nav";
 import { Pager } from "@/components/pager";
 import { slicePage } from "@/lib/paging";
 import { CampaignFilter } from "@/components/campaign-filter";
@@ -186,8 +189,19 @@ export default async function ContentPage({
         {channelBadge(item.id)}
         <span className={`badge ${STATUS_TONE[item.status] ?? ""}`}>{STATUS_LABEL[item.status]}</span>
       </span>
+      {/* A post waiting for approval gets its own buttons (inside the list's form). */}
+      {selectable && isOwner && (item.status === "ready_for_approval" || item.status === "needs_revision") && (
+        <div className="basis-full">
+          <PostRowActions id={item.id} approve approveLabel={item.status === "needs_revision" ? "Approve as it is" : "Approve"} rewrite rewriteLabel={item.status === "needs_revision" ? "Let AI fix" : "Rewrite"} reject />
+        </div>
+      )}
+      <PostPreview id={item.id} label="Preview script and video">
+        {selectable && isOwner && (item.status === "ready_for_approval" || item.status === "needs_revision") ? <PostNoteFields id={item.id} rewrite reject /> : null}
+      </PostPreview>
     </li>
   );
+  const isOwner = brand.role === "owner";
+  const navItems = (list: Item[]) => list.map((i) => ({ href: `/content/${i.id}`, title: i.title }));
 
   // The posts that went out this month, by the moment each first went out,
   // with every channel it reached. Posts marked published by hand (posted
@@ -339,7 +353,9 @@ export default async function ContentPage({
           <form action={approveContent}>
             <input type="hidden" name="back" value={qs({})} />
             <BulkPostBar reject={rejectSelectedPosts} remove={deleteSelectedPosts} canReject />
-            <ul className="mb-3 space-y-2">{slicePage(awaiting, params.wp).rows.map((item) => row(item, true))}</ul>
+            <ListNavScope name="Posts · Awaiting your approval" items={navItems(awaiting)}>
+              <ul className="mb-3 space-y-2">{slicePage(awaiting, params.wp).rows.map((item) => row(item, true))}</ul>
+            </ListNavScope>
             <Pager page={slicePage(awaiting, params.wp).page} path="/content" params={pageParams} param="wp" label="posts" />
             <button className="btn mt-3">Approve selected</button>
             <p className="hint mt-2">Approving locks the wording; nothing is published yet. Then watch the finished video and slides and schedule it (on the post, or Needs me → Ready to schedule). Any later change to the words needs approval again.</p>
@@ -355,6 +371,7 @@ export default async function ContentPage({
             <p className="hint card">Nothing was published in {monthLabel}.</p>
           ) : (
             <>
+            <ListNavScope name={`Published in ${monthLabel}`} items={navItems(publishedRows.map((r) => r.item))}>
             <ul className="space-y-2">
               {slicePage(publishedRows, params.pp).rows.map((row) => (
                 <li key={row.item.id} className="card" style={campaignBorder(row.item)}>
@@ -385,9 +402,11 @@ export default async function ContentPage({
                       ))}
                     </ul>
                   )}
+                  <PostPreview id={row.item.id} label="Preview script and video" />
                 </li>
               ))}
             </ul>
+            </ListNavScope>
             <Pager page={slicePage(publishedRows, params.pp).page} path="/content" params={pageParams} param="pp" label="posts" />
             </>
           )}
@@ -401,10 +420,14 @@ export default async function ContentPage({
             <form>
               <input type="hidden" name="back" value={qs({})} />
               <BulkPostBar reject={rejectSelectedPosts} remove={deleteSelectedPosts} canReject={brand.role === "owner"} />
-              <ul className="space-y-2">{slicePage(items, params.page).rows.map((item) => row(item, item.status !== "published"))}</ul>
+              <ListNavScope name={`Posts · ${monthLabel}`} items={navItems(items)}>
+                <ul className="space-y-2">{slicePage(items, params.page).rows.map((item) => row(item, item.status !== "published"))}</ul>
+              </ListNavScope>
             </form>
           ) : (
-            <ul className="space-y-2">{slicePage(items, params.page).rows.map((item) => row(item, false))}</ul>
+            <ListNavScope name={`Posts · ${monthLabel}`} items={navItems(items)}>
+              <ul className="space-y-2">{slicePage(items, params.page).rows.map((item) => row(item, false))}</ul>
+            </ListNavScope>
           )}
           <Pager page={slicePage(items, params.page).page} path="/content" params={pageParams} param="page" label="posts" />
         </section>
@@ -458,10 +481,14 @@ export default async function ContentPage({
             <form>
               <input type="hidden" name="back" value={qs({})} />
               <BulkPostBar reject={rejectSelectedPosts} remove={deleteSelectedPosts} canReject={brand.role === "owner"} />
-              <ul className="space-y-2">{slicePage(undated, params.up).rows.map((item) => row(item, item.status !== "published"))}</ul>
+              <ListNavScope name="Posts · Without a date" items={navItems(undated)}>
+                <ul className="space-y-2">{slicePage(undated, params.up).rows.map((item) => row(item, item.status !== "published"))}</ul>
+              </ListNavScope>
             </form>
           ) : (
-            <ul className="space-y-2">{slicePage(undated, params.up).rows.map((item) => row(item, false))}</ul>
+            <ListNavScope name="Posts · Without a date" items={navItems(undated)}>
+              <ul className="space-y-2">{slicePage(undated, params.up).rows.map((item) => row(item, false))}</ul>
+            </ListNavScope>
           )}
           <Pager page={slicePage(undated, params.up).page} path="/content" params={pageParams} param="up" label="posts" />
         </section>

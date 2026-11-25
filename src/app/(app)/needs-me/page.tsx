@@ -10,6 +10,9 @@ import { Flash, type FlashParams } from "@/components/flash";
 import { getActiveBrand } from "@/lib/brand";
 import { FORMAT_LABEL } from "@/lib/content/labels";
 import { readNeedsMe, type NeedPost } from "@/lib/needs-me";
+import { PostPreview } from "@/components/post-preview";
+import { PostNoteFields, PostRowActions } from "@/components/post-row-actions";
+import { ListNavScope } from "@/components/detail-nav";
 import { createClient } from "@/lib/supabase/server";
 
 export const metadata: Metadata = { title: "Needs me" };
@@ -30,6 +33,8 @@ function Group({ title, count, hint, children, id }: { title: string; count: num
     </section>
   );
 }
+
+const navItem = (post: { id: string; title: string }) => ({ href: `/content/${post.id}`, title: post.title });
 
 function PostLine({ post, children }: { post: NeedPost; children?: ReactNode }) {
   return (
@@ -163,7 +168,9 @@ export default async function NeedsMePage({ searchParams }: { searchParams: Prom
       </Group>
 
       <Group title="Ready to schedule" id="schedule" count={needs.schedule.length} hint="Approved, with the finished video or slides. Open each one to watch it, then schedule it: it goes out at the best free time on its date, or the next free posting time.">
+        <ListNavScope name="Needs me · Ready to schedule" items={needs.schedule.map(navItem)}>
         <form action={scheduleSelected}>
+          <input type="hidden" name="back" value="/needs-me" />
           <BulkPostBar canReject={false} canDelete={false} confirm={{ label: "Schedule selected", action: scheduleSelected }} />
           <ul className="space-y-2">
             {toSchedule.rows.map((post) => (
@@ -172,12 +179,14 @@ export default async function NeedsMePage({ searchParams }: { searchParams: Prom
                 <PostLine post={post}>
                   <span className="badge border-ok text-ok">{post.output}</span>
                 </PostLine>
-                <Link href={`/content/${post.id}`} className="btn-secondary min-h-9 px-3">Watch and schedule</Link>
+                <PostRowActions id={post.id} schedule />
+                <PostPreview id={post.id} label="Watch the video and read the script" />
               </li>
             ))}
           </ul>
           <Pager page={toSchedule.page} path="/needs-me" params={params} param="sp" hash="#schedule" label="posts" />
         </form>
+        </ListNavScope>
       </Group>
 
       {needs.building.length > 0 && (
@@ -211,6 +220,7 @@ export default async function NeedsMePage({ searchParams }: { searchParams: Prom
       </Group>
 
       <Group title="Approve posts" id="approve" count={needs.approve.length} hint="Written and reviewed; videos and slides are built as well. Approving locks the words only: the post then moves to Ready to schedule, where you watch the finished video and slides before it is scheduled.">
+        <ListNavScope name="Needs me · Approve posts" items={needs.approve.map(navItem)}>
         <form action={approveContent}>
           <input type="hidden" name="back" value="/needs-me" />
           <BulkPostBar reject={rejectSelectedPosts} remove={deleteSelectedPosts} canReject />
@@ -219,33 +229,40 @@ export default async function NeedsMePage({ searchParams }: { searchParams: Prom
               <li key={post.id} className="card flex flex-wrap items-center gap-3">
                 <input type="checkbox" name="ids" value={post.id} aria-label={`Select ${post.title}`} />
                 <PostLine post={post} />
-                <Link href={`/content/${post.id}`} className="btn-secondary min-h-9 px-3">Review</Link>
+                <PostRowActions id={post.id} approve rewrite reject />
+                <PostPreview id={post.id} label="Preview script and video">
+                  <PostNoteFields id={post.id} rewrite reject />
+                </PostPreview>
               </li>
             ))}
           </ul>
           <Pager page={toApprove.page} path="/needs-me" params={params} param="ap" hash="#approve" label="posts" />
           <button className="btn">Approve selected</button>
         </form>
+        </ListNavScope>
       </Group>
 
       <Group title="Fix and approve" id="edit" count={needs.edit.length} hint="Scored 70–84 after three rounds: close, but below the 85 needed. Let the AI fix the review points (it comes back for approval), approve it as it is, or open it, correct the words and press Save and approve.">
+        <ListNavScope name="Needs me · Fix and approve" items={needs.edit.map(navItem)}>
         <form action={fixSelectedWithAI}>
           <input type="hidden" name="back" value="/needs-me" />
           <BulkPostBar canReject={false} canDelete={false} confirm={{ label: "Let AI fix selected", action: fixSelectedWithAI }} secondary={{ label: "Approve selected as they are", action: approveContent }} />
           <ul className="space-y-2">
             {toEdit.rows.map((post) => (
-              <li key={post.id} className="card">
-                <div className="flex flex-wrap items-center gap-3">
-                  <input type="checkbox" name="ids" value={post.id} aria-label={`Select ${post.title}`} />
-                  <PostLine post={post} />
-                  <Link href={`/content/${post.id}`} className="btn-secondary min-h-9 px-3">Open and edit</Link>
-                </div>
-                {post.summary && <p className="hint mt-1 line-clamp-2">{post.summary}</p>}
+              <li key={post.id} className="card flex flex-wrap items-center gap-3">
+                <input type="checkbox" name="ids" value={post.id} aria-label={`Select ${post.title}`} />
+                <PostLine post={post} />
+                <PostRowActions id={post.id} approve approveLabel="Approve as it is" rewrite rewriteLabel="Let AI fix" reject openLabel="Open and edit" />
+                {post.summary && <p className="hint basis-full line-clamp-2">{post.summary}</p>}
+                <PostPreview id={post.id} label="Preview script and video">
+                  <PostNoteFields id={post.id} rewrite reject />
+                </PostPreview>
               </li>
             ))}
           </ul>
           <Pager page={toEdit.page} path="/needs-me" params={params} param="ep" hash="#edit" label="posts" />
         </form>
+        </ListNavScope>
       </Group>
 
       <Group title="Campaign suggestions" count={needs.suggestions.length} hint="Accepting one creates the campaign, plans its posts on dates and starts writing them.">

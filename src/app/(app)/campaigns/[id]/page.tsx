@@ -1,6 +1,9 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
+import { DetailNav, ListNavScope } from "@/components/detail-nav";
+import { PostPreview } from "@/components/post-preview";
+import { PostNoteFields, PostRowActions } from "@/components/post-row-actions";
 import { attachAsset, createCampaignPost, deleteCampaign, detachAsset, planCampaignPosts, updateCampaign } from "@/app/campaign-actions";
 import { requestIdeasAction } from "@/app/campaign-proposal-actions";
 import { deleteSelectedPosts, rejectSelectedPosts } from "@/app/content-actions";
@@ -31,8 +34,13 @@ export default async function CampaignPage({ params, searchParams }: { params: P
   const supabase = await createClient();
   if (!(await tableReady(supabase, "campaigns"))) notFound();
 
-  const { data: campaign } = await supabase.from("campaigns").select("*").eq("id", id).eq("brand_id", brand.id).maybeSingle();
+  const [{ data: campaign }, { data: allCampaigns }] = await Promise.all([
+    supabase.from("campaigns").select("*").eq("id", id).eq("brand_id", brand.id).maybeSingle(),
+    // Previous / next, in the order of the Campaigns page (newest first).
+    supabase.from("campaigns").select("id, name").eq("brand_id", brand.id).order("created_at", { ascending: false }).limit(300),
+  ]);
   if (!campaign) notFound();
+  const campaignNav = ((allCampaigns ?? []) as { id: string; name: string }[]).map((c) => ({ href: `/campaigns/${c.id}`, title: c.name }));
   const c = campaign as Campaign;
   const path = `/campaigns/${c.id}`;
   const ideasTask = await readAiTask(supabase, brand.id, "campaign_ideas", c.id);
@@ -90,6 +98,9 @@ export default async function CampaignPage({ params, searchParams }: { params: P
   return (
     <div>
       <Link href="/campaigns" className="hint">← Campaigns</Link>
+      <div className="mt-2">
+        <DetailNav current={`/campaigns/${id}`} fallback={campaignNav} fallbackName="Campaigns" />
+      </div>
       <div className="mb-4 mt-2 flex flex-wrap items-center gap-2">
         <span className="h-3.5 w-3.5 shrink-0 rounded-full" style={{ backgroundColor: campaignColor(c) }} title="This campaign's colour: its posts carry it on the Posts calendar" />
         <h1 className="text-2xl font-bold">{c.name}</h1>
@@ -163,6 +174,7 @@ export default async function CampaignPage({ params, searchParams }: { params: P
               <form>
                 <input type="hidden" name="back" value={path} />
                 {editable && <BulkPostBar reject={rejectSelectedPosts} remove={deleteSelectedPosts} canReject={brand.role === "owner"} />}
+                <ListNavScope name={`Campaign · ${String(campaign.name ?? "")}`} items={posts.map((p) => ({ href: `/content/${p.id}`, title: p.title }))}>
                 <ul className="space-y-2">
                   {posts.map((p) => (
                     <li key={p.id} className="card flex flex-wrap items-center gap-3">
@@ -172,9 +184,18 @@ export default async function CampaignPage({ params, searchParams }: { params: P
                         {p.proposed_date && <span className="hint">{p.proposed_date}</span>}
                         <span className={`badge ${STATUS_TONE[p.status] ?? ""}`}>{STATUS_LABEL[p.status]}</span>
                       </span>
+                      {brand.role === "owner" && (p.status === "ready_for_approval" || p.status === "needs_revision") && (
+                        <div className="basis-full">
+                          <PostRowActions id={p.id} approve approveLabel={p.status === "needs_revision" ? "Approve as it is" : "Approve"} rewrite rewriteLabel={p.status === "needs_revision" ? "Let AI fix" : "Rewrite"} reject />
+                        </div>
+                      )}
+                      <PostPreview id={p.id} label="Preview script and video">
+                        {brand.role === "owner" && (p.status === "ready_for_approval" || p.status === "needs_revision") ? <PostNoteFields id={p.id} rewrite reject /> : null}
+                      </PostPreview>
                     </li>
                   ))}
                 </ul>
+                </ListNavScope>
               </form>
             )}
           </section>

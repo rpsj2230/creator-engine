@@ -314,7 +314,10 @@ export async function GET(request: NextRequest) {
     const list = (v: unknown) => (Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : []);
     const nextAvoid = [...new Set([...list(identity.avoidWords), ...avoid])];
     const nextPrefer = [...new Set([...list(identity.preferredWords), ...prefer])];
-    await admin.from("brand_kits").update({ identity: { ...identity, avoidWords: nextAvoid, preferredWords: nextPrefer } }).eq("brand_id", brand.id);
+    // &swaps=AI chatbot/chatbot=>AI agent;old=>new: "always say it this way" rules.
+    const { parseWordSwaps } = await import("@/lib/brand-kit/identity");
+    const nextSwaps = parseWordSwaps([...parseWordSwaps(identity.wordSwaps), ...parseWordSwaps((params.get("swaps") ?? "").split(";").join("\n"))]);
+    await admin.from("brand_kits").update({ identity: { ...identity, avoidWords: nextAvoid, preferredWords: nextPrefer, wordSwaps: nextSwaps } }).eq("brand_id", brand.id);
     const { data: posts } = await admin.from("content_items").select("id, title, status, hook, script, caption").eq("brand_id", brand.id).neq("status", "published").limit(1000);
     const words = nextAvoid.map((w) => w.toLowerCase());
     const using = ((posts ?? []) as { id: string; title: string; status: string; hook: string | null; script: string | null; caption: string | null }[]).filter((p) => {
@@ -328,7 +331,7 @@ export async function GET(request: NextRequest) {
       const { enqueue } = await import("@/lib/content/queue");
       await enqueue(admin, brand.id, rewrite.map((p) => p.id));
     }
-    return NextResponse.json({ avoidWords: nextAvoid, preferredWords: nextPrefer, postsUsingThem: using.length, rewritten: params.get("rewrite") === "1" ? rewrite.length : 0, approvedUsingThem: using.filter((p) => p.status === "approved").map((p) => p.title) });
+    return NextResponse.json({ avoidWords: nextAvoid, preferredWords: nextPrefer, wordSwaps: nextSwaps, postsUsingThem: using.length, rewritten: params.get("rewrite") === "1" ? rewrite.length : 0, approvedUsingThem: using.filter((p) => p.status === "approved").map((p) => p.title) });
   }
 
   // ?buildmissing=1: posts waiting for approval or a schedule that have no

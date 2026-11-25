@@ -98,6 +98,7 @@ export async function saveBrandKit(formData: FormData) {
       toneWords: formData.get("id_tone"),
       preferredWords: formData.get("id_prefer"),
       avoidWords: formData.get("id_avoid"),
+      wordSwaps: formData.get("id_swaps"),
       brandHashtags: formData.get("id_hashtags"),
       signOff: formData.get("id_signoff"),
       imageStyle: formData.get("id_image_style"),

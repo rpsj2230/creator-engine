@@ -11,6 +11,7 @@ import { tableReady } from "@/lib/guard";
 import { Flash, type FlashParams } from "@/components/flash";
 import { canEdit, getActiveBrand } from "@/lib/brand";
 import { FORMAT_LABEL, PLATFORMS, STATUS_LABEL, STATUS_TONE, WRITTEN_BY_LABEL } from "@/lib/content/labels";
+import { DetailNav } from "@/components/detail-nav";
 import { RUBRIC, type RubricKey } from "@/lib/content/quality";
 import { createClient } from "@/lib/supabase/server";
 import { isSocialPlatform, normalizePlatform, PLATFORM_LABEL, postLinks, publishedAt, publishingNow, publishSummary, type PublishJobView, type SocialPlatform } from "@/lib/social/core";
@@ -48,7 +49,7 @@ export default async function ContentItemPage({ params, searchParams }: { params
     const full = await supabase.from("publish_jobs").select("platform, status, error, scheduled_at, external_post_id, post_url, published_at, updated_at").eq("content_id", id);
     return ((full.error ? (await supabase.from("publish_jobs").select("platform, status, error, scheduled_at, external_post_id, updated_at").eq("content_id", id)).data : full.data) ?? []) as PublishJobView[];
   };
-  const [reviewsR, versionsR, jobR, publishReady, publishJobs, defaultChannels, autoSchedule, ownerQuestions, coverR, kitR, usedR, footageR, collaboratorList, pillarRow] = await Promise.all([
+  const [reviewsR, versionsR, jobR, publishReady, publishJobs, defaultChannels, autoSchedule, ownerQuestions, coverR, kitR, usedR, footageR, collaboratorList, pillarRow, siblingsR] = await Promise.all([
     supabase.from("content_reviews").select("*").eq("content_id", id).order("attempt", { ascending: false }).order("id"),
     supabase.from("content_versions").select("id, version, author, note, script, created_at").eq("content_id", id).order("version", { ascending: false }).limit(20),
     supabase.from("generation_jobs").select("status, attempts, next_attempt_at, last_error").eq("content_id", id).maybeSingle(),
@@ -65,7 +66,11 @@ export default async function ContentItemPage({ params, searchParams }: { params
     supabase.from("content_assets").select("asset_id").eq("content_id", id).eq("role", "footage").limit(1),
     readCollaborators(supabase, brand.id),
     item.pillar_id ? supabase.from("content_pillars").select("parent_id").eq("id", item.pillar_id).maybeSingle() : Promise.resolve({ data: null }),
+    // Previous / next when the page was not opened from a list: the posts
+    // with the same status, by date.
+    supabase.from("content_items").select("id, title").eq("brand_id", brand.id).eq("status", item.status).order("proposed_date", { ascending: true, nullsFirst: false }).order("created_at", { ascending: true }).limit(400),
   ]);
+  const siblings = ((siblingsR.data ?? []) as { id: string; title: string }[]).map((r) => ({ href: `/content/${r.id}`, title: r.title }));
   // Who shares this post, from Settings → Collaborators.
   const postCollaborators = collaboratorsFor(collaboratorList, (item.pillar_id as string | null) ?? null, ((pillarRow.data as { parent_id?: string | null } | null)?.parent_id as string | null) ?? null);
   const job = jobR.data;
@@ -133,6 +138,9 @@ export default async function ContentItemPage({ params, searchParams }: { params
   return (
     <div>
       <Link href={`/content${month}`} className="hint">← Content</Link>
+      <div className="mt-2">
+        <DetailNav current={`/content/${id}`} fallback={siblings} fallbackName={`Posts: ${STATUS_LABEL[item.status] ?? "all"}`} />
+      </div>
       <div className="mb-4 mt-2 flex flex-wrap items-center justify-between gap-2">
         <h1 className="text-2xl font-bold">{item.title}</h1>
         <span className={`badge ${STATUS_TONE[item.status] ?? ""}`}>{STATUS_LABEL[item.status]}</span>

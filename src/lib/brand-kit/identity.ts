@@ -30,6 +30,9 @@ export type BrandIdentity = {
   toneWords: string[]; // e.g. clear, warm, practical
   preferredWords: string[];
   avoidWords: string[];
+  // Words always said another way, e.g. "AI chatbot" → "AI agent". The old
+  // words are also treated as words to avoid.
+  wordSwaps: WordSwap[];
   // On every post.
   brandHashtags: string[];
   signOff: string; // a closing line added to captions
@@ -48,6 +51,45 @@ export type BrandIdentity = {
   disclaimer: string;
 };
 
+export type WordSwap = { from: string; to: string };
+
+// Reads "old → new" lines (also "->" or "=>"; several old words may be
+// separated by "/" ). Up to 30 rules.
+export function parseWordSwaps(raw: unknown): WordSwap[] {
+  const lines: unknown[] = Array.isArray(raw) ? raw : typeof raw === "string" ? raw.split(/\n+/) : [];
+  const out: WordSwap[] = [];
+  for (const line of lines) {
+    if (line && typeof line === "object" && "from" in line && "to" in line) {
+      const from = String((line as WordSwap).from).trim().slice(0, 60);
+      const to = String((line as WordSwap).to).trim().slice(0, 60);
+      if (from && to && from.toLowerCase() !== to.toLowerCase()) out.push({ from, to });
+      continue;
+    }
+    if (typeof line !== "string") continue;
+    const m = /^(.+?)\s*(?:→|->|=>)\s*(.+)$/.exec(line.trim());
+    if (!m) continue;
+    const to = m[2].trim().slice(0, 60);
+    for (const from of m[1].split("/").map((w) => w.trim().slice(0, 60)).filter(Boolean)) if (to && from.toLowerCase() !== to.toLowerCase()) out.push({ from, to });
+  }
+  const seen = new Set<string>();
+  return out.filter((w) => (seen.has(w.from.toLowerCase()) ? false : (seen.add(w.from.toLowerCase()), true))).slice(0, 30);
+}
+
+export const wordSwapLines = (swaps: WordSwap[]): string => swaps.map((w) => `${w.from} → ${w.to}`).join("\n");
+
+// What every agent is told about the brand's words (planners, writer,
+// reviewers, captions), or "" when nothing is set.
+export function wordRules(identity: Pick<BrandIdentity, "preferredWords" | "avoidWords" | "wordSwaps">): string {
+  const byTarget = new Map<string, string[]>();
+  for (const w of identity.wordSwaps) byTarget.set(w.to, [...(byTarget.get(w.to) ?? []), w.from]);
+  const lines = [
+    ...[...byTarget].map(([to, from]) => `Always say “${to}”, never ${from.map((f) => `“${f}”`).join(" or ")} (titles, hooks, scripts, captions and slides).`),
+    identity.preferredWords.length ? `Words and phrases the brand likes to use: ${identity.preferredWords.join(", ")}.` : "",
+    identity.avoidWords.length ? `Never use these words or phrases: ${identity.avoidWords.join(", ")}.` : "",
+  ].filter(Boolean);
+  return lines.length ? lines.map((l) => `- ${l}`).join("\n") : "";
+}
+
 export const EMPTY_PROFILES: SocialProfiles = { youtube: "", instagram: "", facebook: "", linkedin: "", x: "", whatsapp: "", website: "" };
 export const EMPTY_IDENTITY: BrandIdentity = {
   logoOnDarkAssetId: null,
@@ -60,6 +102,7 @@ export const EMPTY_IDENTITY: BrandIdentity = {
   toneWords: [],
   preferredWords: [],
   avoidWords: [],
+  wordSwaps: [],
   brandHashtags: [],
   signOff: "",
   imageStyle: "",
@@ -119,6 +162,7 @@ export function parseIdentity(raw: unknown): BrandIdentity {
     toneWords: wordList(r.toneWords, 8),
     preferredWords: wordList(r.preferredWords),
     avoidWords: wordList(r.avoidWords),
+    wordSwaps: parseWordSwaps(r.wordSwaps),
     brandHashtags: hashtagList(r.brandHashtags),
     signOff: text(r.signOff, IDENTITY_LIMITS.line),
     imageStyle: text(r.imageStyle, IDENTITY_LIMITS.text),
@@ -180,16 +224,15 @@ export function voiceBrief(identity: BrandIdentity): string {
     identity.mission ? `What the brand is for: ${identity.mission}` : "",
     identity.audience ? `Who it speaks to: ${identity.audience}` : "",
     identity.toneWords.length ? `Tone: ${identity.toneWords.join(", ")}.` : "",
-    identity.preferredWords.length ? `Words and phrases the brand likes to use: ${identity.preferredWords.join(", ")}.` : "",
-    identity.avoidWords.length ? `Never use these words or phrases: ${identity.avoidWords.join(", ")}.` : "",
   ].filter(Boolean);
-  return lines.length ? `Brand voice (from the Brand Kit):\n${lines.map((l) => `- ${l}`).join("\n")}` : "";
+  const words = wordRules(identity);
+  return lines.length || words ? `Brand voice (from the Brand Kit):\n${[...lines.map((l) => `- ${l}`), words].filter(Boolean).join("\n")}` : "";
 }
 
 // The words to avoid that actually appear in a piece of text.
 export function avoidWordsIn(textToCheck: string, identity: BrandIdentity): string[] {
   const lower = textToCheck.toLowerCase();
-  return identity.avoidWords.filter((w) => {
+  return [...new Set([...identity.avoidWords, ...identity.wordSwaps.map((w) => w.from)])].filter((w) => {
     const word = w.toLowerCase();
     // Whole words only for plain ASCII words, so "ace" does not match "space".
     return /^[a-z0-9' -]+$/.test(word) ? new RegExp(`(^|[^a-z0-9])${word.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}([^a-z0-9]|$)`).test(lower) : lower.includes(word);

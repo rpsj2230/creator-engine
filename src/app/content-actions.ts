@@ -916,3 +916,67 @@ async function confirmAnswers(chosen: string[], formData: FormData, noneMessage:
     `Confirmed ${answers} answer${answers === 1 ? "" : "s"} for ${done.length} post${done.length === 1 ? "" : "s"}. They are saved to your Personal knowledge and the post${done.length === 1 ? " is" : "s are"} being rewritten.${problems.length ? ` ${problems.length} could not be saved: ${problems[0]}` : ""}`,
   );
 }
+
+// One post's own buttons in a list (Approve, Reject, Rewrite, Schedule).
+// They sit inside the list's form for ticked posts, so each is bound to its
+// post and reads only that post's own fields; the list's "back" decides
+// where the owner returns.
+const backOf = (formData: FormData): string => {
+  const raw = String(formData.get("back") ?? "/needs-me");
+  return raw.startsWith("/") && !raw.startsWith("//") ? raw : "/needs-me";
+};
+const oneId = (id: string, back: string): string => {
+  if (!/^[0-9a-f-]{36}$/i.test(id)) go(back, "error", "That post was not found.");
+  return id;
+};
+
+export async function approveOne(id: string, formData: FormData) {
+  const back = backOf(formData);
+  const one = new FormData();
+  one.set("back", back);
+  one.append("ids", oneId(id, back));
+  return approveContent(one);
+}
+
+export async function rejectOne(id: string, formData: FormData) {
+  const back = backOf(formData);
+  const one = new FormData();
+  one.set("back", back);
+  one.append("ids", oneId(id, back));
+  // The post's own reason, else the one typed in the list's bar, else a default.
+  const reason = String(formData.get(`reason_${id}`) ?? "").trim() || String(formData.get("reason") ?? "").trim();
+  if (reason) one.set("reason", reason);
+  return bulkPosts("reject", one);
+}
+
+export async function rewriteOne(id: string, formData: FormData) {
+  const back = backOf(formData);
+  oneId(id, back);
+  const brand = await getActiveBrand();
+  if (brand.role !== "owner") go(back, "error", "Only the brand owner can do this.");
+  if (!adminConfigured()) go(back, "error", "The server is missing SUPABASE_SECRET_KEY, so AI production cannot run yet.");
+  const supabase = await createClient();
+  const { data } = await supabase.from("content_items").select("status, title, quality_summary").eq("id", id).eq("brand_id", brand.id).maybeSingle();
+  if (!data) go(back, "error", "That post was not found.");
+  if (data.status === "published") go(back, "error", "A published post cannot be rewritten.");
+  // The owner's own words if they wrote any; otherwise the reviewers' open points.
+  const own = String(formData.get(`note_${id}`) ?? "").trim();
+  const points = String(data.quality_summary ?? "").replace(/^Score \d+\/100 after \d+ attempts?\.\s*(Open points:\s*)?/i, "").trim();
+  const note = own.length >= 3 ? own : `Rewrite it better, keeping what works:\n${points || "Stronger hook, more specific value, more natural voice."}`;
+  await supabase.from("content_items").update({ revision_note: note.slice(0, 2000), render_status: "none" }).eq("id", id).eq("brand_id", brand.id);
+  await enqueue(supabase, brand.id, [id]);
+  revalidatePath("/", "layout");
+  go(back, "notice", `“${String(data.title ?? "").slice(0, 80)}” is being rewritten${own.length >= 3 ? " with your note" : ""}. It comes back for approval, with a new video, when ready.`);
+}
+
+export async function scheduleOne(id: string, formData: FormData) {
+  const back = backOf(formData);
+  const brand = await getActiveBrand();
+  if (brand.role !== "owner") go(back, "error", "Only the brand owner can schedule publishing.");
+  const supabase = await createClient();
+  const result = await queuePublishing(supabase, brand, oneId(id, back), "auto");
+  if (!result.ok) go(back, "error", result.message);
+  if (result.runNow) await publishSoon(id, result.count);
+  revalidatePath("/", "layout");
+  go(back, "notice", result.message);
+}

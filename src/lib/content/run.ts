@@ -144,7 +144,7 @@ export async function produceForItem(contentId: string, ownerId: string, opts: {
     lessons: history.lessons,
     playbook,
     brandVoice: voiceBrief(identity) || undefined,
-    avoidWords: identity.avoidWords,
+    avoidWords: [...identity.avoidWords, ...identity.wordSwaps.map((w) => w.from)],
     narrator: narratorGender(identity, item.language),
     revisionNote: (item as { revision_note?: string | null }).revision_note ?? null,
   };

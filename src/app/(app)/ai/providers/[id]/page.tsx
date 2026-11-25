@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
+import { DetailNav } from "@/components/detail-nav";
 import { deleteProvider, saveProviderKey, syncModels, testModelAction, tidyModelsAction, updateModels, updateProvider } from "@/app/ai-actions";
 import { Flash, type FlashParams } from "@/components/flash";
 import { PROVIDER_PRESETS } from "@/lib/ai/presets";
@@ -29,8 +30,13 @@ export default async function ProviderPage({
   const { id } = await params;
   const flash = await searchParams;
   const supabase = await createClient();
-  const { data: provider } = await supabase.from("ai_providers").select("*").eq("id", id).maybeSingle();
+  const [{ data: provider }, { data: allProviders }] = await Promise.all([
+    supabase.from("ai_providers").select("*").eq("id", id).maybeSingle(),
+    // Previous / next, in the order of the AI Gateway page.
+    supabase.from("ai_providers").select("id, name").order("priority").limit(100),
+  ]);
   if (!provider) notFound();
+  const providerNav = ((allProviders ?? []) as { id: string; name: string }[]).map((p) => ({ href: `/ai/providers/${p.id}`, title: p.name }));
   const { data: modelData } = await supabase.from("ai_models").select("*").eq("provider_id", id).order("model_id");
   const models = ((modelData ?? []) as ModelRow[]).sort(
     (a, b) =>
@@ -44,6 +50,9 @@ export default async function ProviderPage({
   return (
     <div>
       <Link href="/ai" className="hint">← AI Gateway</Link>
+      <div className="mt-2">
+        <DetailNav current={`/ai/providers/${id}`} fallback={providerNav} fallbackName="AI providers" />
+      </div>
       <h1 className="mb-4 mt-2 text-2xl font-bold">{provider.name}</h1>
       <Flash {...flash} />
       {provider.last_error && (

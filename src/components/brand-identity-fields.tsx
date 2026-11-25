@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import type { BrandIdentity } from "@/lib/brand-kit/identity";
+import { wordSwapLines, type BrandIdentity } from "@/lib/brand-kit/identity";
 
 type ImageOption = { id: string; title: string };
 
@@ -71,6 +71,11 @@ export function BrandIdentityFields({ identity, images, ready }: { identity: Bra
         <Line label="Tone, in a few words" name="id_tone" value={identity.toneWords.join(", ")} placeholder="clear, warm, practical, honest" />
         <Line label="Words and phrases you like to use" name="id_prefer" value={identity.preferredWords.join(", ")} placeholder="step by step, in plain words, here is how" />
         <Line label="Words to avoid" name="id_avoid" value={identity.avoidWords.join(", ")} placeholder="hack, guru, secret, guaranteed" />
+        <div>
+          <label className="label" htmlFor="id_swaps">Always say it this way (one per line: old → new)</label>
+          <textarea className="input" id="id_swaps" name="id_swaps" rows={3} maxLength={2000} defaultValue={wordSwapLines(identity.wordSwaps)} placeholder={"AI chatbot / chatbot → AI agent"} />
+          <p className="hint mt-1">Every AI agent follows these: topic planning, writing, reviews and captions. The old words are also treated as words to avoid.</p>
+        </div>
       </section>
 
       <section className="card space-y-3">

@@ -1,4 +1,5 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
+import { parseIdentity, wordRules } from "@/lib/brand-kit/identity";
 import type { BrandDocument, Pillar } from "@/lib/types";
 import { CORE_LIMIT, CORE_TAG, recordedOn, RELEVANT_LIMIT, RETRIEVAL_THRESHOLD, selectFacts, topicsOf, topicTag, type ScoredFact } from "@/lib/knowledge/topics";
 
@@ -42,6 +43,8 @@ export function assembleBrandContext(input: {
   pillars: Pillar[];
   knowledge: KnowledgeRow[];
   includePersonalKnowledge: boolean;
+  // The Brand Kit's word rules ("say X, never Y"), for every agent.
+  wordRules?: string;
   now?: Date;
 }): BrandContext {
   const missing: string[] = [];
@@ -67,6 +70,8 @@ export function assembleBrandContext(input: {
       parts.push(`  - ${child.name}: ${Number(child.target_share)}%`);
     }
   }
+
+  if (input.wordRules) parts.push("## Brand words (from the Brand Kit; they apply to every title, hook, script, caption and slide)", input.wordRules);
 
   const now = input.now ?? new Date();
   const lines = input.includePersonalKnowledge ? input.knowledge.map((k) => knowledgeLine(k, now)).filter((l): l is string => l !== null) : [];
@@ -96,13 +101,14 @@ export async function loadBrandContext(
   includePersonalKnowledge: boolean,
   focus?: string,
 ): Promise<BrandContext> {
-  const [brand, constitution, pillars, knowledge] = await Promise.all([
+  const [brand, constitution, pillars, knowledge, kit] = await Promise.all([
     supabase.from("brands").select("name, primary_language").eq("id", brandId).single(),
     supabase.from("brand_documents").select("*").eq("brand_id", brandId).eq("kind", "constitution").eq("status", "approved").maybeSingle(),
     // A fixed order keeps the context identical from call to call, which is
     // what lets Claude serve it from its prompt cache.
     supabase.from("content_pillars").select("*").eq("brand_id", brandId).order("sort_order", { ascending: true }).order("created_at", { ascending: true }).order("id", { ascending: true }),
     includePersonalKnowledge ? loadKnowledge(supabase, brandId, focus) : Promise.resolve({ data: [], error: null }),
+    supabase.from("brand_kits").select("identity").eq("brand_id", brandId).maybeSingle(),
   ]);
   const failed = brand.error ?? constitution.error ?? pillars.error ?? knowledge.error;
   // A retrieval failure is not the same as missing context, but it has the
@@ -115,6 +121,7 @@ export async function loadBrandContext(
     pillars: (pillars.data ?? []) as Pillar[],
     knowledge: (knowledge.data ?? []) as KnowledgeRow[],
     includePersonalKnowledge,
+    wordRules: wordRules(parseIdentity((kit.data as { identity?: unknown } | null)?.identity)),
   });
 }
 

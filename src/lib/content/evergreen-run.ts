@@ -72,7 +72,7 @@ export async function topUpEvergreen(brandId: string, ownerId: string, opts: { m
     existing.push(topic);
 
     const result = await produceContent(
-      evergreenBrief({ title: topic, pillarName: slot.pillar.name, format: slot.format, language, styleExamples: examples.length > 0 ? examples : undefined, playbook, brandVoice: voiceBrief(identity) || undefined, avoidWords: identity.avoidWords, narrator: narratorGender(identity, language) }),
+      evergreenBrief({ title: topic, pillarName: slot.pillar.name, format: slot.format, language, styleExamples: examples.length > 0 ? examples : undefined, playbook, brandVoice: voiceBrief(identity) || undefined, avoidWords: [...identity.avoidWords, ...identity.wordSwaps.map((w) => w.from)], narrator: narratorGender(identity, language) }),
       run,
       { deadline: opts.hardStop },
     );
