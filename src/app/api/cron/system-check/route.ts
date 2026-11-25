@@ -286,6 +286,12 @@ export async function GET(request: NextRequest) {
     return NextResponse.json({ installed, ...result, facts: total, withFingerprint: done });
   }
 
+  // ?knowledge=1: the brand's facts now (title and the start of each), to check them.
+  if (params.get("knowledge") === "1") {
+    const { data: facts } = await admin.from("personal_knowledge").select("id, title, body, verified, tags, created_at").eq("brand_id", brand.id).order("created_at", { ascending: true }).limit(3000);
+    return NextResponse.json({ count: (facts ?? []).length, facts: ((facts ?? []) as { title: string; body: string; verified: boolean; tags: string[] | null }[]).map((f) => `${f.verified ? "" : "(unconfirmed) "}${f.title} :: ${f.body.slice(0, 400)}`) });
+  }
+
   // ?mergelog=1: every automatic merge of facts recorded, with what went into what.
   if (params.get("mergelog") === "1") {
     const { data: logs } = await admin.from("audit_logs").select("details, created_at").eq("brand_id", brand.id).eq("action", "knowledge.merged").order("id", { ascending: true }).limit(50);
