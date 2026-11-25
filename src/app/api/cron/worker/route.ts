@@ -3,7 +3,8 @@ import { cronAuthorized } from "@/lib/cron-auth";
 import { recordHeartbeat } from "@/lib/heartbeat";
 import { adminConfigured, createAdminClient } from "@/lib/supabase/admin";
 import { probeIfDue } from "@/lib/ai/probe";
-import { processQueue } from "@/lib/content/queue";
+import { dueJobs, processQueue, WRITE_AT_ONCE } from "@/lib/content/queue";
+import { kickApp } from "@/lib/worker-dispatch";
 
 export const maxDuration = 300;
 
@@ -22,6 +23,13 @@ export async function GET(request: NextRequest) {
     // Only a refresh of what the router knows; the work goes on without it.
   }
   // The job is cut off at 300 seconds; work under way must be saved before then.
-  const results = await processQueue(2, started + 255_000);
-  return NextResponse.json({ ran_at: new Date().toISOString(), results, probe });
+  // Several posts at once; when posts are still due afterwards, the next run
+  // starts straight away instead of waiting for the timer.
+  const results = await processQueue(WRITE_AT_ONCE * 3, started + 255_000, { atOnce: WRITE_AT_ONCE });
+  let continued = false;
+  if (results.some((r) => r.outcome === "done" || r.outcome === "failed" || r.outcome.startsWith("waiting"))) {
+    const stillDue = await dueJobs(createAdminClient(), 1);
+    if (stillDue.length > 0) continued = await kickApp("/api/cron/worker");
+  }
+  return NextResponse.json({ ran_at: new Date().toISOString(), results, probe, continued });
 }

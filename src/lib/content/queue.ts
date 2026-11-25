@@ -45,7 +45,34 @@ export async function enqueue(supabase: SupabaseClient, brandId: string, content
 // in time to be saved.
 const NEEDS_MS = 110_000;
 
-export async function processQueue(limit = 2, hardStop?: number) {
+// Posts written at the same time in one run. Each spends most of its time
+// waiting for a model to answer, so several overlap well.
+export const WRITE_AT_ONCE = 4;
+
+type DueJob = {
+  id: string;
+  content_id: string;
+  brand_id: string;
+  attempts: number;
+  brands: { created_by: string; ai_paused: boolean; name: string } | { created_by: string; ai_paused: boolean; name: string }[] | null;
+  content_items: { proposed_date: string | null } | { proposed_date: string | null }[] | null;
+};
+
+// The posts due for writing, the soonest publishing date first (a post with
+// no date after the dated ones), so the next few days are ready first.
+export async function dueJobs(admin: SupabaseClient, limit: number, now = new Date()): Promise<DueJob[]> {
+  const { data } = await admin
+    .from("generation_jobs")
+    .select("id, content_id, brand_id, attempts, brands(created_by, ai_paused, name), content_items(proposed_date)")
+    .in("status", ["queued", "waiting"])
+    .lte("next_attempt_at", now.toISOString())
+    .order("next_attempt_at")
+    .limit(200);
+  const dateOf = (job: DueJob) => (Array.isArray(job.content_items) ? job.content_items[0] : job.content_items)?.proposed_date ?? "9999-12-31";
+  return ((data ?? []) as unknown as DueJob[]).sort((a, b) => dateOf(a).localeCompare(dateOf(b))).slice(0, limit);
+}
+
+export async function processQueue(limit = 2, hardStop?: number, opts: { atOnce?: number } = {}) {
   const admin = createAdminClient();
   const now = new Date();
 
@@ -56,27 +83,16 @@ export async function processQueue(limit = 2, hardStop?: number) {
     .eq("status", "running")
     .lt("updated_at", new Date(now.getTime() - STALE_AFTER_MS).toISOString());
 
-  const { data: jobs } = await admin
-    .from("generation_jobs")
-    .select("id, content_id, brand_id, attempts, brands(created_by, ai_paused, name)")
-    .in("status", ["queued", "waiting"])
-    .lte("next_attempt_at", now.toISOString())
-    .order("next_attempt_at")
-    .limit(limit);
-
+  const jobs = await dueJobs(admin, limit, now);
   const results: { content: string; outcome: string }[] = [];
-  for (const job of (jobs ?? []) as unknown as {
-    id: string;
-    content_id: string;
-    brand_id: string;
-    attempts: number;
-    brands: { created_by: string; ai_paused: boolean; name: string } | { created_by: string; ai_paused: boolean; name: string }[] | null;
-  }[]) {
+
+  // One post, start to finish.
+  const work = async (job: DueJob): Promise<void> => {
     const brand = Array.isArray(job.brands) ? job.brands[0] : job.brands;
     if (!brand) {
       await admin.from("generation_jobs").update({ status: "failed", last_error: "The brand no longer exists." }).eq("id", job.id);
       results.push({ content: job.content_id, outcome: "failed" });
-      continue;
+      return;
     }
     if (brand.ai_paused) {
       await admin
@@ -84,14 +100,19 @@ export async function processQueue(limit = 2, hardStop?: number) {
         .update({ status: "waiting", next_attempt_at: new Date(now.getTime() + ONE_HOUR).toISOString(), last_error: "AI work is paused for this brand." })
         .eq("id", job.id);
       results.push({ content: job.content_id, outcome: "paused" });
-      continue;
+      return;
     }
 
-    // Not enough time left for another post: it is taken up on the next run.
-    if (hardStop !== undefined && hardStop - Date.now() < NEEDS_MS) break;
-
+    // Claimed only if no other run took it first: runs can overlap now.
     const attempts = job.attempts + 1;
-    await admin.from("generation_jobs").update({ status: "running", attempts, updated_at: new Date().toISOString() }).eq("id", job.id);
+    const { data: claimed } = await admin
+      .from("generation_jobs")
+      .update({ status: "running", attempts, updated_at: new Date().toISOString() })
+      .eq("id", job.id)
+      .in("status", ["queued", "waiting"])
+      .select("id")
+      .maybeSingle();
+    if (!claimed) return;
     const outcome = await produceForItem(job.content_id, brand.created_by, { deadline: hardStop });
 
     if (outcome.ok) {
@@ -108,7 +129,7 @@ export async function processQueue(limit = 2, hardStop?: number) {
             .update({ status: "done", last_error: "No AI was available; an evergreen stand-in was prepared.", updated_at: new Date().toISOString() })
             .eq("id", job.id);
           results.push({ content: job.content_id, outcome: "stand-in prepared without AI" });
-          continue;
+          return;
         }
       }
       await admin
@@ -136,6 +157,23 @@ export async function processQueue(limit = 2, hardStop?: number) {
       });
       results.push({ content: job.content_id, outcome: "failed" });
     }
-  }
+  };
+
+  // Up to `atOnce` posts at the same time; a new one is only started while
+  // there is still time to write and review it before the run is cut off.
+  const queue = [...jobs];
+  const lane = async (): Promise<void> => {
+    for (;;) {
+      if (hardStop !== undefined && hardStop - Date.now() < NEEDS_MS) return;
+      const job = queue.shift();
+      if (!job) return;
+      try {
+        await work(job);
+      } catch (error) {
+        results.push({ content: job.content_id, outcome: `error: ${error instanceof Error ? error.message : "failed"}` });
+      }
+    }
+  };
+  await Promise.all(Array.from({ length: Math.max(1, Math.min(opts.atOnce ?? 1, jobs.length)) }, () => lane()));
   return results;
 }
