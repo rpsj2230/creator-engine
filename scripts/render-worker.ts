@@ -83,6 +83,11 @@ const INDUS_DIR = process.env.INDUS_DIR ?? "";
 function indusReady(): boolean {
   return process.env.POCKET_ENABLED === "1" && INDUS_DIR !== "" && existsSync(INDUS_SCRIPT) && existsSync(join(INDUS_DIR, "model.safetensors"));
 }
+// Microsoft "Read Aloud" voices (edge-tts, installed with the built-in voice).
+const EDGE_SCRIPT = process.env.EDGE_SCRIPT || join(dirname(fileURLToPath(import.meta.url)), "edge_voice.py");
+function edgeReady(): boolean {
+  return existsSync(EDGE_SCRIPT);
+}
 function offlineReady(): boolean {
   return kokoroReady() || piperReady() || pocketReady();
 }
@@ -98,6 +103,13 @@ async function synthOffline(job: VoiceJob, outWav: string, lines?: string[]): Pr
   const partsInput = JSON.stringify(parts);
   const text = lines ? parts.join(" ") : piperText(job.script);
   const wanted = job.voice ? voiceEngine(job.voice.spec) : "kokoro";
+  if (wanted === "edge" && edgeReady() && job.voice) {
+    // A Microsoft voice. If the service cannot record it, the built-in voice does.
+    const voice = job.voice.spec.slice("edge:".length);
+    const run = spawnSync(PYTHON_BIN, [EDGE_SCRIPT, "--voice", voice, "--speed", String(job.voice.speed ?? 1), "--segments", "--out", outWav], { input: partsInput, encoding: "utf8", maxBuffer: 64 * 1024 * 1024, timeout: 15 * 60_000 });
+    if (run.status === 0) return { engine: `microsoft, ${voice}`, sceneSeconds: parseSceneSeconds(run.stdout ?? "", parts.length) };
+    console.error(`the Microsoft voice could not record (${(run.stderr ?? "").trim().split(/\r?\n/).pop()?.slice(0, 300) ?? "it exited with an error"}); using the built-in voice`);
+  }
   if (wanted === "indus" && indusReady()) {
     // The Hindi and Hinglish voice. If it cannot record, the built-in Hindi voice does.
     const run = spawnSync(PYTHON_BIN, [INDUS_SCRIPT, "--model-dir", INDUS_DIR, "--segments", "--out", outWav], { input: partsInput, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });

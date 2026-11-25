@@ -34,10 +34,11 @@ export type BuiltInVoice = {
 // TTS, English only); "indus:name" is the Hindi and Hinglish voice built on
 // the same engine (Indus Pocket TTS); anything else is the built-in engine
 // (Kokoro).
-export type VoiceEngine = "kokoro" | "pocket" | "indus";
-export const voiceEngine = (spec: string): VoiceEngine => (spec.startsWith("pocket:") ? "pocket" : spec.startsWith("indus:") ? "indus" : "kokoro");
+export type VoiceEngine = "kokoro" | "pocket" | "indus" | "edge";
+export const voiceEngine = (spec: string): VoiceEngine => (spec.startsWith("pocket:") ? "pocket" : spec.startsWith("indus:") ? "indus" : spec.startsWith("edge:") ? "edge" : "kokoro");
 // Both of these run on the same package, which the worker installs on demand.
-export const needsSecondEngine = (spec: string): boolean => voiceEngine(spec) !== "kokoro";
+// Microsoft voices need only a small package, installed with the built-in voice.
+export const needsSecondEngine = (spec: string): boolean => voiceEngine(spec) === "pocket" || voiceEngine(spec) === "indus";
 
 export const INDUS_VOICE_KEY = "indus_inaya";
 export const INDUS_VOICE_SPEC = "indus:inaya";
@@ -48,6 +49,18 @@ export const OWN_VOICE_KEY = "own_voice";
 export const OWN_VOICE_SPEC = "pocket:own";
 
 export const BUILT_IN_VOICES: BuiltInVoice[] = [
+  // Microsoft "Read Aloud" voices: the most natural free voices, recorded on
+  // the video worker through Microsoft's free online service (no account). It
+  // can change or refuse at any time, so a post whose Microsoft voice cannot
+  // be recorded is read by the built-in voice instead and never waits.
+  { key: "ms_neerja", label: "Microsoft: Neerja (Indian English, female)", note: "Natural and warm. Microsoft Read Aloud; the built-in voice takes over if it cannot record.", language: "English", spec: "edge:en-IN-NeerjaNeural", lang: "en-gb", seconds: 16, gender: "female" },
+  { key: "ms_prabhat", label: "Microsoft: Prabhat (Indian English, male)", note: "Natural and clear. Microsoft Read Aloud; the built-in voice takes over if it cannot record.", language: "English", spec: "edge:en-IN-PrabhatNeural", lang: "en-gb", seconds: 17, gender: "male" },
+  { key: "ms_luna", label: "Microsoft: Luna (Singapore English, female)", note: "A Singaporean voice. Microsoft Read Aloud.", language: "English", spec: "edge:en-SG-LunaNeural", lang: "en-gb", seconds: 16, gender: "female" },
+  { key: "ms_wayne", label: "Microsoft: Wayne (Singapore English, male)", note: "A Singaporean voice. Microsoft Read Aloud.", language: "English", spec: "edge:en-SG-WayneNeural", lang: "en-gb", seconds: 16, gender: "male" },
+  { key: "ms_ava", label: "Microsoft: Ava (American English, female)", note: "Very natural, expressive. Microsoft Read Aloud.", language: "English", spec: "edge:en-US-AvaMultilingualNeural", lang: "en-us", seconds: 13, gender: "female" },
+  { key: "ms_andrew", label: "Microsoft: Andrew (American English, male)", note: "Very natural, relaxed. Microsoft Read Aloud.", language: "English", spec: "edge:en-US-AndrewMultilingualNeural", lang: "en-us", seconds: 13, gender: "male" },
+  { key: "ms_swara", label: "Microsoft: Swara (Hindi, female)", note: "Natural Hindi. Microsoft Read Aloud; the built-in Hindi voice takes over if it cannot record.", language: "Hindi", spec: "edge:hi-IN-SwaraNeural", lang: "hi", seconds: 20, gender: "female" },
+  { key: "ms_madhur", label: "Microsoft: Madhur (Hindi, male)", note: "Natural Hindi. Microsoft Read Aloud; the built-in Hindi voice takes over if it cannot record.", language: "Hindi", spec: "edge:hi-IN-MadhurNeural", lang: "hi", seconds: 20, gender: "male" },
   { key: "indian_male", label: "Indian, male", note: "A Hindi speaker's voice reading English.", language: "English", spec: "hm_omega", lang: "en-gb", seconds: 7, gender: "male" },
   { key: "indian_male_2", label: "Indian, male (second voice)", note: "Another Hindi speaker's voice reading English.", language: "English", spec: "hm_psi", lang: "en-gb", seconds: 7, gender: "male" },
   { key: "indian_male_soft", label: "Indian and British blend, male", note: "The Indian male voice mixed with a British one, for crisper words.", language: "English", spec: "hm_omega:0.6+bm_george:0.4", lang: "en-gb", seconds: 7, gender: "male" },
@@ -80,7 +93,8 @@ export const BUILT_IN_VOICES: BuiltInVoice[] = [
 ];
 
 // Used until the owner chooses: a male voice, Indian for English.
-export const DEFAULT_BUILT_IN_VOICE: Record<VoiceLanguage, string> = { English: "indian_male", Hindi: "hindi_male" };
+// The owner's choice (25 Nov 2026): Microsoft's Neerja for English and Swara for Hindi.
+export const DEFAULT_BUILT_IN_VOICE: Record<VoiceLanguage, string> = { English: "ms_neerja", Hindi: "ms_swara" };
 
 // The engine's most dependable voice for each language. If the chosen voice
 // cannot be recorded for any reason, the worker records with this one rather
@@ -119,7 +133,8 @@ export const voiceSampleText = (voice: BuiltInVoice): string => agreeWithNarrato
 
 // A safe voice description for the script's command line.
 export const isVoiceSpec = (spec: string): boolean =>
-  /^(pocket|indus):[a-z][a-z_]{1,30}$/.test(spec) || /^[a-z]{2}_[a-z0-9]+(:(0?\.\d+|1(\.0+)?))?(\+[a-z]{2}_[a-z0-9]+(:(0?\.\d+|1(\.0+)?))?)*$/.test(spec);
+  /^(pocket|indus):[a-z][a-z_]{1,30}$/.test(spec) ||
+  /^edge:[a-z]{2}-[A-Z]{2}-[A-Za-z]{2,40}Neural$/.test(spec) || /^[a-z]{2}_[a-z0-9]+(:(0?\.\d+|1(\.0+)?))?(\+[a-z]{2}_[a-z0-9]+(:(0?\.\d+|1(\.0+)?))?)*$/.test(spec);
 
 // How fast the voice reads, kept within what still sounds natural.
 export const voiceSpeed = (rate: unknown): number => {

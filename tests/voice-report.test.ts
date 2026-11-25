@@ -30,7 +30,7 @@ describe("the voice entries of the system check", () => {
   it("names the chosen voices and their engines", () => {
     const check = voiceChoiceCheck({ builtInVoice: "", builtInVoiceHindi: "indus_inaya" }, allOk);
     expect(check.state).toBe("ok");
-    expect(check.detail).toContain("Indian, male (the built-in engine)");
+    expect(check.detail).toContain("Microsoft: Neerja (Indian English, female) (Microsoft Read Aloud, with the built-in voice if it cannot record)");
     expect(check.detail).toContain("Hindi and Hinglish, female (Inaya) (Indus Pocket TTS)");
   });
 

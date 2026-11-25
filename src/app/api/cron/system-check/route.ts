@@ -435,6 +435,23 @@ export async function GET(request: NextRequest) {
     return NextResponse.json({ places: [...where.values()].map((w) => ({ ...w, GB: Math.round(w.GB * 1000) / 1000 })) });
   }
 
+  // ?setvoices=<English voice key>,<Hindi voice key>&go=1: saves the voices
+  // chosen for English and Hindi posts (as Settings → Voice does).
+  const setVoices = params.get("setvoices");
+  if (setVoices) {
+    const [en, hi] = setVoices.split(",").map((v) => v.trim());
+    const { isBuiltInVoice } = await import("@/lib/media/builtin-voices");
+    if (!isBuiltInVoice(en, "English") || !isBuiltInVoice(hi, "Hindi")) return NextResponse.json({ error: "Unknown voice key" }, { status: 400 });
+    const { parseIdentity } = await import("@/lib/brand-kit/identity");
+    const { data: kitRow } = await admin.from("brand_kits").select("identity").eq("brand_id", brand.id).maybeSingle();
+    const raw = ((kitRow as { identity?: unknown } | null)?.identity ?? {}) as Record<string, unknown>;
+    if (params.get("go") === "1") {
+      const { error } = await admin.from("brand_kits").update({ identity: parseIdentity({ ...raw, builtInVoice: en, builtInVoiceHindi: hi }) }).eq("brand_id", brand.id);
+      if (error) return NextResponse.json({ error: error.message }, { status: 500 });
+    }
+    return NextResponse.json({ before: { english: raw.builtInVoice ?? null, hindi: raw.builtInVoiceHindi ?? null }, saved: params.get("go") === "1" ? { english: en, hindi: hi } : null });
+  }
+
   // ?visualrules=1: the Brand Kit's strict visual rules as saved; with
   // &rules=<text>&terms=<words, comma-separated>&go=1 they are saved (the
   // same as Brand Kit → Visual rules). &scan=1 lists unpublished posts whose

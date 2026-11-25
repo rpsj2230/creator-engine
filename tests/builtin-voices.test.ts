@@ -33,11 +33,14 @@ describe("the built-in voices", () => {
     expect(isVoiceSpec("")).toBe(false);
   });
 
-  it("uses a male voice until the owner chooses, Indian for English", () => {
-    expect(builtInVoice("", "English").key).toBe("indian_male");
-    expect(builtInVoice(null, "Hindi").key).toBe("hindi_male");
-    expect(DEFAULT_BUILT_IN_VOICE.English).toMatch(/male/);
-    expect(DEFAULT_BUILT_IN_VOICE.English).not.toMatch(/female/);
+  it("uses the owner's chosen Microsoft voices until another is chosen: Neerja for English, Swara for Hindi", () => {
+    expect(builtInVoice("", "English").key).toBe("ms_neerja");
+    expect(builtInVoice(null, "Hindi").key).toBe("ms_swara");
+    expect(DEFAULT_BUILT_IN_VOICE).toEqual({ English: "ms_neerja", Hindi: "ms_swara" });
+    expect(builtInVoice("", "English")).toMatchObject({ spec: "edge:en-IN-NeerjaNeural", gender: "female" });
+    expect(voiceEngine("edge:hi-IN-SwaraNeural")).toBe("edge");
+    expect(isVoiceSpec("edge:hi-IN-SwaraNeural")).toBe(true);
+    expect(isVoiceSpec("edge:hi-IN-Swara; rm -rf")).toBe(false);
   });
 
   it("records a post in the voice chosen for its language", () => {
@@ -45,7 +48,7 @@ describe("the built-in voices", () => {
     expect(builtInVoice("hindi_female", "Hindi")).toMatchObject({ spec: "hf_alpha", lang: "hi" });
     // A Hindi post never gets an English reading, whatever was chosen for English.
     expect(builtInVoice("british_male", "Hindi").lang).toBe("hi");
-    expect(builtInVoice("no_such_voice", "English").key).toBe("indian_male");
+    expect(builtInVoice("no_such_voice", "English").key).toBe("ms_neerja");
   });
 
   it("tells Hindi posts from English ones", () => {
@@ -116,7 +119,7 @@ describe("the Hindi and Hinglish voice", () => {
     expect(voiceEngine("indus:inaya")).toBe("indus");
     expect(builtInVoice(INDUS_VOICE_KEY, "Hindi").key).toBe(INDUS_VOICE_KEY);
     // It never reads an English post: the English choice applies there.
-    expect(builtInVoice(INDUS_VOICE_KEY, "English").key).toBe("indian_male");
+    expect(builtInVoice(INDUS_VOICE_KEY, "English").key).toBe("ms_neerja");
   });
 
   it("needs the second engine's package, as that engine's own voices do", () => {
@@ -144,7 +147,8 @@ describe("who is speaking", () => {
   });
 
   it("follows the voice chosen for the post's language", () => {
-    expect(narratorGender({}, "Hindi")).toBe("male");
+    // The default Hindi voice (Swara) is a woman's.
+    expect(narratorGender({}, "Hindi")).toBe("female");
     expect(narratorGender({ builtInVoiceHindi: "hindi_female" }, "Hindi")).toBe("female");
     expect(narratorGender({ builtInVoiceHindi: INDUS_VOICE_KEY }, "Hindi")).toBe("female");
     expect(narratorGender({ builtInVoice: "british_female", builtInVoiceHindi: "hindi_male" }, "English")).toBe("female");
