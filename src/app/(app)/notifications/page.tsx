@@ -1,5 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
+import { Pager } from "@/components/pager";
+import { pageOf } from "@/lib/paging";
 import { markNotificationsRead } from "@/app/actions";
 import { getActiveBrand } from "@/lib/brand";
 import { createClient } from "@/lib/supabase/server";
@@ -16,18 +18,27 @@ type Notification = {
   created_at: string;
 };
 
-export default async function NotificationsPage() {
+type Params = Record<string, string | string[] | undefined>;
+
+export default async function NotificationsPage({ searchParams }: { searchParams: Promise<Params> }) {
+  const params = await searchParams;
   const brand = await getActiveBrand();
   const supabase = await createClient();
+  // One page at a time from the database, newest first, with the totals.
+  const [{ count: total }, { count: unreadCount }] = await Promise.all([
+    supabase.from("notifications").select("id", { count: "exact", head: true }).eq("brand_id", brand.id),
+    supabase.from("notifications").select("id", { count: "exact", head: true }).eq("brand_id", brand.id).is("read_at", null),
+  ]);
+  const page = pageOf(params.page, total ?? 0);
   const { data, error } = await supabase
     .from("notifications")
     .select("id, severity, title, body, link, read_at, created_at")
     .eq("brand_id", brand.id)
     .order("created_at", { ascending: false })
-    .limit(100);
+    .range(page.from, page.from + page.size - 1);
   if (error) throw new Error(error.message);
   const items = (data ?? []) as Notification[];
-  const unread = items.filter((n) => !n.read_at).length;
+  const unread = unreadCount ?? 0;
 
   return (
     <div>
@@ -62,6 +73,7 @@ export default async function NotificationsPage() {
           ))}
         </ul>
       )}
+      <Pager page={page} path="/notifications" params={params} label="notifications" />
     </div>
   );
 }

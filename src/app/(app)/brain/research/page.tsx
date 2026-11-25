@@ -1,4 +1,6 @@
 import type { Metadata } from "next";
+import { Pager } from "@/components/pager";
+import { slicePage } from "@/lib/paging";
 import { BrainNav } from "@/components/brain-nav";
 import { Flash, type FlashParams } from "@/components/flash";
 import { ResearchPanel, type PanelIdea, type PanelItem, type PanelSource } from "@/components/research-panel";
@@ -9,8 +11,11 @@ import type { Pillar } from "@/lib/types";
 export const metadata: Metadata = { title: "Research" };
 
 // Brand Brain research: the brand-wide pool. Campaign research lives on each campaign.
-export default async function BrandResearchPage({ searchParams }: { searchParams: FlashParams }) {
-  const flash = await searchParams;
+type Params = Record<string, string | string[] | undefined>;
+
+export default async function BrandResearchPage({ searchParams }: { searchParams: Promise<Params> }) {
+  const params = await searchParams;
+  const flash = { error: typeof params.error === "string" ? params.error : undefined, notice: typeof params.notice === "string" ? params.notice : undefined } as Awaited<FlashParams>;
   const brand = await getActiveBrand();
   const supabase = await createClient();
 
@@ -24,7 +29,7 @@ export default async function BrandResearchPage({ searchParams }: { searchParams
       .is("campaign_id", null)
       .neq("status", "rejected")
       .order("created_at", { ascending: false })
-      .limit(100),
+      .limit(500),
   ]);
   const failed = sourcesR.error ?? pillarsR.error ?? ideasR.error;
   if (failed) throw new Error(failed.message);
@@ -40,10 +45,14 @@ export default async function BrandResearchPage({ searchParams }: { searchParams
       .eq("dismissed", false)
       .in("source_id", sourceIds)
       .order("published_at", { ascending: false, nullsFirst: false })
-      .limit(40);
+      .limit(400);
     if (error) throw new Error(error.message);
     items = (data ?? []) as PanelItem[];
   }
+
+  const allIdeas = (ideasR.data ?? []) as PanelIdea[];
+  const ideaPage = slicePage(allIdeas, params.ip);
+  const radar = slicePage(items, params.rp);
 
   return (
     <div>
@@ -55,8 +64,12 @@ export default async function BrandResearchPage({ searchParams }: { searchParams
       </p>
       <ResearchPanel
         sources={sources}
-        items={items}
-        ideas={(ideasR.data ?? []) as PanelIdea[]}
+        items={radar.rows}
+        itemsTotal={items.length}
+        radarPager={<Pager page={radar.page} path="/brain/research" params={params} param="rp" hash="#radar" label="news items" />}
+        ideas={ideaPage.rows}
+        ideasTotal={allIdeas.length}
+        ideasPager={<Pager page={ideaPage.page} path="/brain/research" params={params} param="ip" hash="#ideas" label="ideas" />}
         pillars={(pillarsR.data ?? []) as Pillar[]}
         back="/brain/research"
         campaignId={null}

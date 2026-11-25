@@ -255,16 +255,32 @@ export function SourcesList({ sources, pillars, back, campaignId, editable }: Co
 
 // The research tools for the brand as a whole (Brand Brain → Research):
 // ideas, the news radar and its sources, in that order.
-export function ResearchPanel({ sources, items, ideas, pillars, back, campaignId, editable }: Common & { sources: PanelSource[]; items: PanelItem[]; ideas: PanelIdea[] }) {
+// `ideasPager` and `radarPager` go under their lists when the page shows the
+// lists a page at a time; the counts in the headings are then the totals.
+export function ResearchPanel({
+  sources,
+  items,
+  ideas,
+  pillars,
+  back,
+  campaignId,
+  editable,
+  ideasTotal,
+  itemsTotal,
+  ideasPager,
+  radarPager,
+}: Common & { sources: PanelSource[]; items: PanelItem[]; ideas: PanelIdea[]; ideasTotal?: number; itemsTotal?: number; ideasPager?: ReactNode; radarPager?: ReactNode }) {
   return (
     <div className="space-y-8">
-      <section>
-        <h2 className="mb-2 text-lg font-semibold">Ideas ({ideas.length})</h2>
+      <section id="ideas" className="scroll-mt-4">
+        <h2 className="mb-2 text-lg font-semibold">Ideas ({ideasTotal ?? ideas.length})</h2>
         <IdeasList ideas={ideas} pillars={pillars} back={back} campaignId={campaignId} editable={editable} />
+        {ideasPager}
       </section>
-      <section>
-        <h2 className="mb-2 text-lg font-semibold">News radar ({items.length} new)</h2>
+      <section id="radar" className="scroll-mt-4">
+        <h2 className="mb-2 text-lg font-semibold">News radar ({itemsTotal ?? items.length} new)</h2>
         <RadarList items={items} sources={sources} back={back} editable={editable} />
+        {radarPager}
       </section>
       <section>
         <h2 className="mb-2 text-lg font-semibold">Sources ({sources.length})</h2>

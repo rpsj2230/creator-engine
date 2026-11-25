@@ -1,4 +1,6 @@
 import type { Metadata } from "next";
+import { Pager } from "@/components/pager";
+import { pageOf } from "@/lib/paging";
 import { BrainNav } from "@/components/brain-nav";
 import { getActiveBrand } from "@/lib/brand";
 import { createClient } from "@/lib/supabase/server";
@@ -28,15 +30,19 @@ function show(value: unknown) {
   return String(value);
 }
 
-export default async function HistoryPage() {
+export default async function HistoryPage({ searchParams }: { searchParams: Promise<Record<string, string | string[] | undefined>> }) {
+  const params = await searchParams;
   const brand = await getActiveBrand();
   const supabase = await createClient();
+  // One page at a time from the database, newest first.
+  const { count } = await supabase.from("memory_changes").select("id", { count: "exact", head: true }).eq("brand_id", brand.id);
+  const page = pageOf(params.page, count ?? 0);
   const { data, error } = await supabase
     .from("memory_changes")
     .select("id, entity_type, field, previous_value, new_value, source, reason, approval_status, created_at")
     .eq("brand_id", brand.id)
     .order("created_at", { ascending: false })
-    .limit(100);
+    .range(page.from, page.from + page.size - 1);
   if (error) throw new Error(error.message);
   const changes = (data ?? []) as Change[];
 
@@ -72,6 +78,7 @@ export default async function HistoryPage() {
           ))}
         </ul>
       )}
+      <Pager page={page} path="/brain/history" params={params} label="changes" />
     </div>
   );
 }

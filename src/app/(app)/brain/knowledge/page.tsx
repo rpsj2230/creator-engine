@@ -1,5 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
+import { Pager } from "@/components/pager";
+import { slicePage } from "@/lib/paging";
 import { addKnowledge, confirmAllKnowledge, confirmKnowledge, deleteKnowledge } from "@/app/actions";
 import { KNOWLEDGE_PROMPTS } from "@/lib/knowledge/seed";
 import { BrainNav } from "@/components/brain-nav";
@@ -107,7 +109,7 @@ export default async function KnowledgePage({ searchParams }: { searchParams: Pr
         <p className="hint">Nothing recorded yet.</p>
       ) : (
         <ul className="space-y-3">
-          {items.map((item) => (
+          {slicePage(items, params.page).rows.map((item) => (
             <li key={item.id} className="card">
               <div className="mb-1 flex flex-wrap items-center justify-between gap-2">
                 <h3 className="font-semibold">{item.title}</h3>
@@ -146,6 +148,7 @@ export default async function KnowledgePage({ searchParams }: { searchParams: Pr
           ))}
         </ul>
       )}
+      <Pager page={slicePage(items, params.page).page} path="/brain/knowledge" params={params} label="facts" />
     </div>
   );
 }

@@ -3,6 +3,8 @@ import Link from "next/link";
 import { ChevronLeft, ChevronRight, Download } from "lucide-react";
 import { approveContent, deleteSelectedPosts, planMonthAction, rejectSelectedPosts } from "@/app/content-actions";
 import { BulkPostBar } from "@/components/bulk-post-bar";
+import { Pager } from "@/components/pager";
+import { slicePage } from "@/lib/paging";
 import { CampaignFilter } from "@/components/campaign-filter";
 import { postsAwaitingAnswers } from "@/lib/content/owner-questions";
 import { Flash } from "@/components/flash";
@@ -50,9 +52,10 @@ async function brandSchedule(supabase: Awaited<ReturnType<typeof createClient>>,
 export default async function ContentPage({
   searchParams,
 }: {
-  searchParams: Promise<{ error?: string; notice?: string; month?: string; view?: string; campaign?: string }>;
+  searchParams: Promise<{ error?: string; notice?: string; month?: string; view?: string; campaign?: string; page?: string; wp?: string; pp?: string; up?: string }>;
 }) {
   const params = await searchParams;
+  const pageParams = params as Record<string, string | undefined>;
   const now = new Date();
   const month = /^\d{4}-(0[1-9]|1[0-2])$/.test(params.month ?? "")
     ? params.month!
@@ -74,7 +77,7 @@ export default async function ContentPage({
   const select: string = writtenBy ? `${SELECT}, written_by` : SELECT;
   const [monthR, undatedR, pillarsR, campaignsR] = await Promise.all([
     supabase.from("content_items").select(select).eq("brand_id", brand.id).gte("proposed_date", `${month}-01`).lte("proposed_date", `${month}-${lastDay}`).order("proposed_date"),
-    supabase.from("content_items").select(select).eq("brand_id", brand.id).is("proposed_date", null).order("created_at", { ascending: false }).limit(50),
+    supabase.from("content_items").select(select).eq("brand_id", brand.id).is("proposed_date", null).order("created_at", { ascending: false }).limit(300),
     supabase.from("content_pillars").select("*").eq("brand_id", brand.id).order("sort_order"),
     hasCampaigns
       ? supabase.from("campaigns").select("id, name, color, status, brand_id, brief, objective, pillar_id, starts_on, ends_on, target_count, created_at").eq("brand_id", brand.id).order("created_at")
@@ -336,9 +339,10 @@ export default async function ContentPage({
           <form action={approveContent}>
             <input type="hidden" name="back" value={qs({})} />
             <BulkPostBar reject={rejectSelectedPosts} remove={deleteSelectedPosts} canReject />
-            <ul className="mb-3 space-y-2">{awaiting.map((item) => row(item, true))}</ul>
-            <button className="btn">Approve selected</button>
-            <p className="hint mt-2">Approval locks the wording and schedules each post at its posting time (unless switched off in Settings). Any later change to the words needs approval again.</p>
+            <ul className="mb-3 space-y-2">{slicePage(awaiting, params.wp).rows.map((item) => row(item, true))}</ul>
+            <Pager page={slicePage(awaiting, params.wp).page} path="/content" params={pageParams} param="wp" label="posts" />
+            <button className="btn mt-3">Approve selected</button>
+            <p className="hint mt-2">Approving locks the wording; nothing is published yet. Then watch the finished video and slides and schedule it (on the post, or Needs me → Ready to schedule). Any later change to the words needs approval again.</p>
           </form>
         </section>
       )}
@@ -350,8 +354,9 @@ export default async function ContentPage({
           {publishedRows.length === 0 ? (
             <p className="hint card">Nothing was published in {monthLabel}.</p>
           ) : (
+            <>
             <ul className="space-y-2">
-              {publishedRows.map((row) => (
+              {slicePage(publishedRows, params.pp).rows.map((row) => (
                 <li key={row.item.id} className="card" style={campaignBorder(row.item)}>
                   <div className="flex flex-wrap items-start justify-between gap-2">
                     <div className="min-w-0 flex-1">
@@ -383,6 +388,8 @@ export default async function ContentPage({
                 </li>
               ))}
             </ul>
+            <Pager page={slicePage(publishedRows, params.pp).page} path="/content" params={pageParams} param="pp" label="posts" />
+            </>
           )}
         </section>
       ) : view === "list" ? (
@@ -394,11 +401,12 @@ export default async function ContentPage({
             <form>
               <input type="hidden" name="back" value={qs({})} />
               <BulkPostBar reject={rejectSelectedPosts} remove={deleteSelectedPosts} canReject={brand.role === "owner"} />
-              <ul className="space-y-2">{items.map((item) => row(item, item.status !== "published"))}</ul>
+              <ul className="space-y-2">{slicePage(items, params.page).rows.map((item) => row(item, item.status !== "published"))}</ul>
             </form>
           ) : (
-            <ul className="space-y-2">{items.map((item) => row(item, false))}</ul>
+            <ul className="space-y-2">{slicePage(items, params.page).rows.map((item) => row(item, false))}</ul>
           )}
+          <Pager page={slicePage(items, params.page).page} path="/content" params={pageParams} param="page" label="posts" />
         </section>
       ) : (
         <section className="mb-8">
@@ -450,11 +458,12 @@ export default async function ContentPage({
             <form>
               <input type="hidden" name="back" value={qs({})} />
               <BulkPostBar reject={rejectSelectedPosts} remove={deleteSelectedPosts} canReject={brand.role === "owner"} />
-              <ul className="space-y-2">{undated.map((item) => row(item, item.status !== "published"))}</ul>
+              <ul className="space-y-2">{slicePage(undated, params.up).rows.map((item) => row(item, item.status !== "published"))}</ul>
             </form>
           ) : (
-            <ul className="space-y-2">{undated.map((item) => row(item, false))}</ul>
+            <ul className="space-y-2">{slicePage(undated, params.up).rows.map((item) => row(item, false))}</ul>
           )}
+          <Pager page={slicePage(undated, params.up).page} path="/content" params={pageParams} param="up" label="posts" />
         </section>
       )}
     </div>
