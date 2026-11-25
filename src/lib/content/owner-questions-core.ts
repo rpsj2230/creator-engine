@@ -298,8 +298,18 @@ export function withKnownAnswers(asked: OwnerQuestions, answers: string[], known
 export function answersFromForm(form: { get(name: string): unknown }, postId: string, asked: Pick<OwnerQuestions, "questions" | "suggestions">, legacyNames = false) {
   const pairs: { question: string; answer: string; suggested: boolean }[] = [];
   const unanswered: string[] = [];
+  // Each answer is matched to its question by the question's own words when
+  // the form carries them, so a question removed meanwhile (answered from
+  // Personal knowledge) can never shift an answer onto the wrong question.
+  const byText = new Map<string, string>();
+  for (let n = 0; n < 20; n += 1) {
+    const shown = form.get(legacyNames ? `answerq_${n}` : `aq_${postId}_${n}`);
+    if (typeof shown !== "string" || !shown) continue;
+    byText.set(tidy(shown), String(form.get(legacyNames ? `answer_${n}` : `a_${postId}_${n}`) ?? ""));
+  }
   asked.questions.forEach((question, index) => {
-    const answer = String(form.get(legacyNames ? `answer_${index}` : `a_${postId}_${index}`) ?? "").trim().slice(0, 2000);
+    const raw = byText.size > 0 ? (byText.get(tidy(question)) ?? "") : String(form.get(legacyNames ? `answer_${index}` : `a_${postId}_${index}`) ?? "");
+    const answer = raw.trim().slice(0, 2000);
     if (!answer) unanswered.push(question);
     else pairs.push({ question, answer, suggested: Boolean(asked.suggestions?.[index]) && tidy(answer) === tidy(asked.suggestions?.[index] ?? "") });
   });

@@ -255,3 +255,22 @@ describe("suggested answers hold only the owner's own words", () => {
     expect(cleanSuggestion("I checked the agreement before paying.")).toBe("I checked the agreement before paying.");
   });
 });
+
+describe("answers stay with their own question", () => {
+  it("matches by the question's words when a question was removed meanwhile", () => {
+    // Shown: three questions. Since then the first was answered from Personal knowledge.
+    const form = new Map<string, string>([
+      ["aq_p1_0", "Year you moved?"],
+      ["a_p1_0", "2019"],
+      ["aq_p1_1", "Your commute?"],
+      ["a_p1_1", "MRT"],
+      ["aq_p1_2", "City you came from?"],
+      ["a_p1_2", "Pune"],
+    ]);
+    const now = { questions: ["Your commute?", "City you came from?"] };
+    expect(answersFromForm(form, "p1", now).pairs).toEqual([
+      { question: "Your commute?", answer: "MRT", suggested: false },
+      { question: "City you came from?", answer: "Pune", suggested: false },
+    ]);
+  });
+});

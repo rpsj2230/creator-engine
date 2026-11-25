@@ -122,6 +122,7 @@ export default async function NeedsMePage({ searchParams }: { searchParams: Prom
                       {post.questions.questions.map((question, index) => (
                         <div key={index}>
                           <label className="label" htmlFor={`a_${post.id}_${index}`}>{question}</label>
+                          <input type="hidden" name={`aq_${post.id}_${index}`} value={question} />
                           <textarea className="input" id={`a_${post.id}_${index}`} name={`a_${post.id}_${index}`} rows={2} maxLength={2000} defaultValue={post.questions.suggestions?.[index] ?? ""} />
                           {post.questions.suggestions?.[index] && <p className="hint mt-1">Suggested. Edit it if it is not true for you.</p>}
                         </div>
