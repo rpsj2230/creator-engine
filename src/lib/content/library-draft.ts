@@ -3,7 +3,6 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { lintDraft } from "./lint";
 import { attachMatchingMedia } from "./media-attach";
 import { categoryFor, type Exemplar } from "./templates";
-import { queueSlides } from "@/lib/media/slides-queue";
 import { adminConfigured, createAdminClient } from "@/lib/supabase/admin";
 
 export type LibraryDraft = { ok: true; contentId: string; existed: boolean } | { ok: false; error: string };
@@ -67,8 +66,7 @@ export async function createLibraryPost(client: SupabaseClient, opts: { brandId:
   // Give the video real visuals: the owner's own media that fits this post.
   await attachMatchingMedia(client, { contentId, brandId, post: { title: post.title, hook: post.hook, script: post.script, hashtags: post.hashtags, category: post.category } });
 
-  // A carousel or image post gets its slide images drawn by the worker.
-  await queueSlides(client, contentId, post.format);
+  // Voice, video and slide images are made once the owner approves it.
 
   // The review record and the voiceover are written by the server role, so they
   // are added only when the secret key is configured. Both are best effort.
@@ -84,16 +82,6 @@ export async function createLibraryPost(client: SupabaseClient, opts: { brandId:
       issues: [],
       blocking: false,
     });
-    // A short video is voiced; so is a carousel, whose video is made from its
-    // slides and goes to YouTube and beside the slides on the other channels.
-    if (post.format === "short_video" || post.format === "carousel") {
-      try {
-        const { generateVoiceover } = await import("@/lib/media/voiceover");
-        await generateVoiceover(contentId, userId);
-      } catch {
-        // A voice failure does not undo the post; it can be voiced from its page.
-      }
-    }
   }
   return { ok: true, contentId, existed: false };
 }

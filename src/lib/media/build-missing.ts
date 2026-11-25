@@ -4,10 +4,11 @@ import { AUTO_BUILD_ACTION, MAX_AUTO_BUILDS, planBuild, takesSlides, type BuildP
 import { FOOTAGE_ROLE } from "./footage-queue";
 import { queueSlides } from "./slides-queue";
 
-// Starts (or starts again) the video and slide images of every post waiting
-// for the owner's approval or schedule that has none and is not being built.
-// Run by the worker every few minutes, so the owner never finds a post in
-// "Ready to schedule" or "Approve posts" with nothing to watch.
+// Starts (or starts again) the video and slide images of every approved post
+// that has none (or only one made before its words changed) and is not being
+// built. Run by the worker every few minutes, so an approved post always
+// reaches "Ready to schedule". Posts waiting for approval get nothing built:
+// the video is made only once the script is approved.
 
 type Row = {
   id: string;
@@ -26,19 +27,20 @@ type Row = {
 
 export type MissingPost = { id: string; title: string; status: string; renderStatus: string | null; renderError: string | null; tries: number; plan: BuildPlan };
 
-const WAITING_FOR_OWNER = ["ready_for_approval", "approved"];
+const BUILT_AFTER_APPROVAL = ["approved"];
+const STALE_VIDEO = new Set(["none", "failed", ""]);
 
 // The posts with nothing built, each with what would be started for it.
 export async function postsMissingMedia(admin: SupabaseClient, opts: { brandId?: string; limit?: number } = {}): Promise<MissingPost[]> {
   let query = admin
     .from("content_items")
     .select("id, brand_id, title, status, format, script, render_status, render_error, voiceover_asset_id, video_asset_id, slides_status, slide_asset_ids")
-    .in("status", WAITING_FOR_OWNER)
+    .in("status", BUILT_AFTER_APPROVAL)
     .order("proposed_date", { ascending: true, nullsFirst: false })
     .limit(300);
   if (opts.brandId) query = query.eq("brand_id", opts.brandId);
   const { data } = await query;
-  const rows = ((data ?? []) as Row[]).filter((r) => !r.video_asset_id || ((r.slide_asset_ids ?? []).length === 0 && takesSlides(r.format)));
+  const rows = ((data ?? []) as Row[]).filter((r) => !r.video_asset_id || STALE_VIDEO.has(String(r.render_status ?? "")) || ((r.slide_asset_ids ?? []).length === 0 && takesSlides(r.format)));
   if (rows.length === 0) return [];
 
   const ids = rows.map((r) => r.id);

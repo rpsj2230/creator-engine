@@ -57,7 +57,7 @@ function PreviewBody({ data }: { data: PostPreviewData }) {
           <video controls preload="none" playsInline className="aspect-[9/16] w-full rounded-lg border border-border bg-black object-contain" src={`/api/media/${data.videoId}`} poster={data.coverId ? `/api/media/${data.coverId}` : undefined} />
         ) : data.slideIds.length === 0 ? (
           <div className="flex aspect-[9/16] w-full items-center justify-center rounded-lg border border-dashed border-border p-3 text-center text-xs text-muted">
-            {building ? "The video is being made. It appears here when it is finished." : "No video yet."}
+            {building ? "The video is being made. It appears here when it is finished." : data.status === "approved" ? "No video yet." : "The video is made after you approve the script."}
           </div>
         ) : null}
         {!data.videoId && data.voiceId && <audio controls preload="none" className="mt-2 w-full" src={`/api/media/${data.voiceId}`} />}

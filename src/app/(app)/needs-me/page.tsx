@@ -181,7 +181,7 @@ export default async function NeedsMePage({ searchParams }: { searchParams: Prom
         </form>
       </Group>
 
-      <Group title="Ready to schedule" id="schedule" count={needs.schedule.length} hint="Approved, with the finished video or slides. Open each one to watch it, then schedule it: it goes out at the best free time on its date, or the next free posting time.">
+      <Group title="Ready to schedule" id="schedule" count={needs.schedule.length} hint="Step 2 of 2. Approved, and the video (or slides) has been made from the approved script. Watch it, then schedule it: it goes out at the best free time on its date, or the next free posting time.">
         <ListNavScope name="Needs me · Ready to schedule" items={needs.schedule.map(navItem)}>
         <form action={scheduleSelected}>
           <input type="hidden" name="back" value="/needs-me" />
@@ -233,7 +233,7 @@ export default async function NeedsMePage({ searchParams }: { searchParams: Prom
         </ul>
       </Group>
 
-      <Group title="Approve posts" id="approve" count={needs.approve.length} hint="Written and reviewed; videos and slides are built as well. Approving locks the words only: the post then moves to Ready to schedule, where you watch the finished video and slides before it is scheduled.">
+      <Group title="Approve posts" id="approve" count={needs.approve.length} hint="Step 1 of 2. Written and reviewed: read the script and approve it. The video (or slides) is then made from it, usually within 30 minutes, and the post moves to Ready to schedule (step 2), where you watch it before it is scheduled. Posts approved under the old order may already show a video.">
         <ListNavScope name="Needs me · Approve posts" items={needs.approve.map(navItem)}>
         <form action={approveContent}>
           <input type="hidden" name="back" value="/needs-me" />
@@ -244,7 +244,7 @@ export default async function NeedsMePage({ searchParams }: { searchParams: Prom
                 <input type="checkbox" name="ids" value={post.id} aria-label={`Select ${post.title}`} />
                 <PostLine post={post} from="nm-approve" />
                 <PostRowActions id={post.id} from="nm-approve" approve rewrite reject />
-                <PostPreview id={post.id} label="Preview script and video">
+                <PostPreview id={post.id} label="Read the script">
                   <PostNoteFields id={post.id} rewrite reject />
                 </PostPreview>
               </li>
@@ -267,7 +267,7 @@ export default async function NeedsMePage({ searchParams }: { searchParams: Prom
                 <PostLine post={post} from="nm-edit" />
                 <PostRowActions id={post.id} from="nm-edit" approve approveLabel="Approve as it is" rewrite rewriteLabel="Let AI fix" reject openLabel="Open and edit" />
                 {post.summary && <p className="hint basis-full line-clamp-2">{post.summary}</p>}
-                <PostPreview id={post.id} label="Preview script and video">
+                <PostPreview id={post.id} label="Read the script">
                   <PostNoteFields id={post.id} rewrite reject />
                 </PostPreview>
               </li>

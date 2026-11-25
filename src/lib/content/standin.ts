@@ -1,12 +1,9 @@
 import "server-only";
 import { createAdminClient } from "@/lib/supabase/admin";
-import { generateVoiceover } from "@/lib/media/voiceover";
-import { voiceAvailable } from "@/lib/media/tts";
 import { standIn } from "./fallback";
 import type { BankedPost } from "./evergreen";
 import { loadPlaybook } from "./playbook-load";
 import { attachMatchingMedia } from "./media-attach";
-import { queueSlides } from "@/lib/media/slides-queue";
 import { categoryFor } from "./templates";
 
 // A slot counts as "about to be empty" when its date is this close.
@@ -157,16 +154,6 @@ export async function tryStandIn(contentId: string, ownerId: string, opts: { for
     });
   }
 
-  // Slide images, like voice and video, need no language model.
-  await queueSlides(admin, contentId, item.format);
-
-  // Voice (and then video) need no language model, so the pipeline continues.
-  if (voiceAvailable()) {
-    try {
-      await generateVoiceover(contentId, ownerId);
-    } catch {
-      // Best effort: a voice failure does not undo the stand-in.
-    }
-  }
+  // Voice, video and slide images are made once the owner approves it.
   return { used: true, title: pick.title };
 }

@@ -152,8 +152,11 @@ export async function saveAndApproveContent(formData: FormData) {
   const { error } = await supabase.from("content_items").update({ status: "approved" }).eq("id", id).eq("brand_id", brand.id).neq("status", "published");
   if (error) go(path, "error", `Saved, but not approved: ${error.message}`);
   await supabase.from("audit_logs").insert({ brand_id: brand.id, actor_id: user.id, action: "content.approved", entity_type: "content_item", details: { count: 1, ids: [id], edited: true } });
+  // Step 2: the video (and slides) are made now, from the approved words.
+  const { startBuildOnApproval } = await import("@/lib/media/build-on-approval");
+  const building = await startBuildOnApproval([id]);
   revalidatePath("/", "layout");
-  go(path, "notice", `Saved and approved. Nothing is published yet: watch the finished video and slides, then schedule it.${saved.message.includes("rebuilt") ? " The video is being rebuilt with your changes first." : ""}`);
+  go(path, "notice", `Saved and approved. Nothing is published yet.${building || saved.message.includes("rebuilt") ? " Its video is being made now; it then appears under Ready to schedule for you to watch and schedule." : " Watch the finished video and slides, then schedule it."}`);
 }
 
 // "Let AI fix these points": the post is rewritten with its own review points
@@ -218,10 +221,18 @@ async function saveWords(formData: FormData): Promise<{ id: string; path: string
   }
   const { error: updateError } = await supabase.from("content_items").update(update).eq("id", id);
   if (updateError) go(path, "error", updateError.message);
+  // Video and slide images are made once the script is approved. Before
+  // that, an edit only retires those made for the earlier words (approving
+  // makes new ones); after it, they are made again at once.
+  const approvedNow = current.status === "approved";
   // New words (or a new format) mean the slide images no longer match.
   if (wordsChanged || input.format !== current.format) {
-    const { queueSlides } = await import("@/lib/media/slides-queue");
-    await queueSlides(supabase, id, input.script ? input.format : null);
+    if (approvedNow) {
+      const { queueSlides } = await import("@/lib/media/slides-queue");
+      await queueSlides(supabase, id, input.script ? input.format : null);
+    } else {
+      await supabase.from("content_items").update({ slides_status: "none", slide_asset_ids: [] }).eq("id", id);
+    }
   }
   // The finished video follows the words: new spoken words are recorded
   // again and the video rebuilt; a new title or hook rebuilds the video and
@@ -244,7 +255,15 @@ async function saveWords(formData: FormData): Promise<{ id: string; path: string
   }
   const lookChanged = input.title !== current.title || input.hook !== (current.hook ?? "") || coverChanged;
   let remade = "";
-  if (!languageChanged && (spokenChanged || (lookChanged && current.voiceover_asset_id))) {
+  if (!approvedNow && !languageChanged && (spokenChanged || (lookChanged && current.video_asset_id))) {
+    // Not approved yet: the old voice (for new words) and video no longer
+    // match, so they are set aside; approving makes new ones.
+    await supabase
+      .from("content_items")
+      .update(spokenChanged ? { render_status: "none", render_error: null, voiceover_asset_id: null, voice_seconds: null, scene_plan: null, video_asset_id: null } : { render_status: "none", render_error: null, video_asset_id: null })
+      .eq("id", id);
+    remade = " Its video is made once you approve it.";
+  } else if (!languageChanged && (spokenChanged || (lookChanged && current.voiceover_asset_id))) {
     const { data: footage } = await supabase.from("content_assets").select("asset_id").eq("content_id", id).eq("role", "footage").limit(1);
     if ((footage ?? []).length === 0 && adminConfigured()) {
       if (spokenChanged) {
@@ -334,6 +353,9 @@ export async function approveContent(formData: FormData) {
   if (approved > 0) {
     await supabase.from("audit_logs").insert({ brand_id: brand.id, actor_id: user.id, action: "content.approved", entity_type: "content_item", details: { count: approved, ids } });
   }
+  // Step 2: each approved post's video (and slides) are made now.
+  const { startBuildOnApproval } = await import("@/lib/media/build-on-approval");
+  const building = await startBuildOnApproval(approvedPosts.map((p) => p.id));
 
   // Approval also schedules each post (unless switched off in Settings): the
   // best free time on its date, or the next free posting time.
@@ -355,7 +377,12 @@ export async function approveContent(formData: FormData) {
     notScheduled.length > 0 ? ` Not scheduled yet (press Schedule to publish on the post once it is ready): ${notScheduled.join("; ")}` : "",
   ].join("");
   if (problems.length > 0) go(back, "error", `${approved} approved. ${problems.length} could not be approved: ${[...new Set(problems)].join("; ")}.${scheduleNote}`);
-  const waitNote = scheduled.length === 0 && notScheduled.length === 0 && approved > 0 ? " Nothing is published yet: watch the finished video and slides, then schedule it (on the post, or Needs me → Ready to schedule)." : "";
+  const waitNote =
+    scheduled.length === 0 && notScheduled.length === 0 && approved > 0
+      ? building > 0
+        ? ` Nothing is published yet: ${building === 1 ? "its video is" : `the videos of ${building} posts are`} being made now (usually within 30 minutes), then appear under Needs me → Ready to schedule for you to watch and schedule.`
+        : " Nothing is published yet: watch the finished video and slides, then schedule it (on the post, or Needs me → Ready to schedule)."
+      : "";
   go(back, "notice", `${approved} piece${approved === 1 ? "" : "s"} approved and locked.${scheduleNote}${waitNote}`);
 }
 

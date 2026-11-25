@@ -12,8 +12,15 @@ describe("starting what a post is missing", () => {
   });
   it("leaves alone a post being made, finished, or cut from the owner's footage", () => {
     for (const renderStatus of ["voicing", "voiced", "rendering"]) expect(planBuild({ ...video, renderStatus }, 0)).toEqual({ video: null, slides: false, stuck: null });
-    expect(planBuild({ ...video, hasVideo: true }, 0).video).toBeNull();
+    expect(planBuild({ ...video, hasVideo: true, renderStatus: "ready" }, 0).video).toBeNull();
     expect(planBuild({ ...video, footage: true, renderStatus: "failed" }, 0).video).toBeNull();
+  });
+  it("makes again a video kept from before the words changed", () => {
+    // After an edit or rewrite before approval the old video no longer matches
+    // ("none"); a failed rebuild is tried again.
+    expect(planBuild({ ...video, hasVideo: true, hasVoice: true, renderStatus: "none" }, 0).video).toBe("video");
+    expect(planBuild({ ...video, hasVideo: true, hasVoice: false, renderStatus: "none" }, 0).video).toBe("voice");
+    expect(planBuild({ ...video, hasVideo: true, hasVoice: true, renderStatus: "failed" }, 0).video).toBe("video");
   });
   it("stops after a few tries and says why", () => {
     const plan = planBuild({ ...video, renderStatus: "failed" }, 3);

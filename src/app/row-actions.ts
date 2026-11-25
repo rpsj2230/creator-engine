@@ -56,7 +56,12 @@ export async function approveRow(id: string): Promise<RowResult> {
   if (!data) return { ok: false, message: "That post was not found." };
   const user = await getUser();
   await supabase.from("audit_logs").insert({ brand_id: brand.id, actor_id: user.id, action: "content.approved", entity_type: "content_item", details: { count: 1, ids: [id] } });
-  let note = " Watch the finished video, then schedule it (Needs me → Ready to schedule).";
+  // Step 2: the video (and slides) are made now, from the approved script.
+  const { startBuildOnApproval } = await import("@/lib/media/build-on-approval");
+  const building = await startBuildOnApproval([id]);
+  let note = building
+    ? " Its video is being made now (usually within 30 minutes); it then appears under Ready to schedule for you to watch and schedule."
+    : " Watch the finished video, then schedule it (Needs me → Ready to schedule).";
   if (await readAutoSchedule(supabase, brand.id)) {
     const result = await queuePublishing(supabase, brand, id, "auto");
     note = result.ok ? ` ${result.message}` : ` Not scheduled yet: ${result.message}`;

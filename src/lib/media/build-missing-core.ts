@@ -1,6 +1,7 @@
-// Every post the owner is asked to review or schedule must have its video
-// (and its slide images, for a carousel or image post). This decides, for one
-// post, what still has to be started. Pure: the rules are tested directly.
+// Every approved post must have its video (and its slide images, for a
+// carousel or image post): they are made after the script is approved, never
+// before. This decides, for one post, what still has to be started. Pure:
+// the rules are tested directly.
 //
 // A post can be left with nothing built when:
 // - it was approved straight from "Fix and approve" (the build only starts
@@ -15,6 +16,8 @@ export const MAX_AUTO_BUILDS = 3;
 // Video parts that are being made right now: nothing to start.
 const IN_PROGRESS = new Set(["voicing", "voiced", "rendering"]);
 const SLIDES_IN_PROGRESS = new Set(["pending", "rendering"]);
+// A video that no longer matches its post's words.
+const STALE = new Set(["none", "failed", ""]);
 
 export type BuildState = {
   format: string | null;
@@ -44,7 +47,10 @@ export function planBuild(s: BuildState, tries: number, maxTries = MAX_AUTO_BUIL
   const plan: BuildPlan = { video: null, slides: false, stuck: null };
   const canTry = tries < maxTries;
 
-  const videoMissing = !s.hasVideo && !s.footage && !IN_PROGRESS.has(String(s.renderStatus ?? ""));
+  // A video kept from before the words changed (its status went back to
+  // "none", or its rebuild failed) is not current: it is made again.
+  const videoCurrent = s.hasVideo && !STALE.has(String(s.renderStatus ?? ""));
+  const videoMissing = !videoCurrent && !s.footage && !IN_PROGRESS.has(String(s.renderStatus ?? ""));
   if (videoMissing) {
     if (!s.hasScript) plan.stuck = "It has no script to read aloud.";
     else if (canTry) plan.video = s.hasVoice ? "video" : "voice";

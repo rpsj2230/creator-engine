@@ -3,14 +3,11 @@ import { createAdminClient } from "@/lib/supabase/admin";
 import { runAgent } from "@/lib/ai/gateway";
 import { isRetryable, produceContent, type Brief, type CampaignBrief, type MediaItem } from "./produce";
 import { learn, type PastPost, type PastReview } from "./lessons";
-import { generateVoiceover } from "@/lib/media/voiceover";
 import { loadPlaybook } from "./playbook-load";
-import { queueSlides } from "@/lib/media/slides-queue";
 import { matchMedia } from "./media-match";
 import { parseIdentity, voiceBrief } from "@/lib/brand-kit/identity";
 import { narratorGender } from "@/lib/media/builtin-voices";
 import { categoryFor } from "./templates";
-import { voiceAvailable } from "@/lib/media/tts";
 import { askOwnerForDetails } from "./owner-questions";
 import { parsePersonalQuestionsMode, PERSONAL_QUESTIONS_ACTION } from "./owner-questions-core";
 
@@ -249,16 +246,9 @@ export async function produceForItem(contentId: string, ownerId: string, opts: {
       body: `Scored ${result.score}/100.`,
       link: `/content/${contentId}`,
     });
-    // A carousel or image post that is ready also gets its slide images.
-    if (status === "ready_for_approval") await queueSlides(admin, contentId, item.format);
-    // Make the voiceover now, so the owner reviews script and voice together.
-    if (voiceAvailable()) {
-      try {
-        await generateVoiceover(contentId, ownerId);
-      } catch {
-        // Best effort: a voice failure does not block the written post.
-      }
-    }
+    // Voice, video and slide images are made once the script is approved
+    // (step 2), never before. Any made for earlier words no longer match.
+    await admin.from("content_items").update({ render_status: "none", render_error: null, voiceover_asset_id: null, voice_seconds: null, scene_plan: null, video_asset_id: null, slides_status: "none", slide_asset_ids: [] }).eq("id", contentId).neq("status", "approved");
   }
   // A post that failed because it needs the owner's own experience asks the
   // owner short questions instead; the answers become personal knowledge and
