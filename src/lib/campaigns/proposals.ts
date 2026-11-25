@@ -66,7 +66,12 @@ export async function gatherContext(admin: SupabaseClient, brandId: string, camp
 
   // The owner's standing rule: festivals, holidays and seasons coming up.
   const { data: seasonalRow } = await admin.from("audit_logs").select("details").eq("brand_id", brandId).eq("action", SEASONAL_ACTION).order("id", { ascending: false }).limit(1);
-  const seasonal = parseSeasonalSetting((seasonalRow?.[0] as { details?: unknown } | undefined)?.details ?? null).enabled ? seasonalRule(today, 75) : "";
+  let seasonal = "";
+  if (parseSeasonalSetting((seasonalRow?.[0] as { details?: unknown } | undefined)?.details ?? null).enabled) {
+    const { liveEvents } = await import("./seasonal-server");
+    const { events } = await liveEvents(admin, brandId, today, 75).catch(() => ({ events: undefined }));
+    seasonal = seasonalRule(today, 75, events);
+  }
 
   const ctx: StrategyContext = {
     brandName: brandR.data?.name ?? "Brand",

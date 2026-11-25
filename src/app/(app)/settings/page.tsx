@@ -56,10 +56,11 @@ export default async function SettingsPage({ searchParams }: { searchParams: Fla
   const { HINDI_SETTING_ACTION, parseHindiPerWeek } = await import("@/lib/content/hindi-versions-core");
   const { data: hindiRows } = await supabase.from("audit_logs").select("details").eq("brand_id", active.id).eq("action", HINDI_SETTING_ACTION).order("id", { ascending: false }).limit(1);
   const hindiPerWeek = parseHindiPerWeek((hindiRows?.[0] as { details?: unknown } | undefined)?.details ?? null);
-  const { SEASONAL_ACTION, parseSeasonalSetting, upcomingEvents } = await import("@/lib/campaigns/seasonal");
+  const { SEASONAL_ACTION, parseSeasonalSetting } = await import("@/lib/campaigns/seasonal");
+  const { liveEvents } = await import("@/lib/campaigns/seasonal-server");
   const { data: seasonalRows } = await supabase.from("audit_logs").select("details").eq("brand_id", active.id).eq("action", SEASONAL_ACTION).order("id", { ascending: false }).limit(1);
   const seasonalOn = parseSeasonalSetting((seasonalRows?.[0] as { details?: unknown } | undefined)?.details ?? null).enabled;
-  const comingEvents = upcomingEvents(new Date().toISOString().slice(0, 10), 75);
+  const { events: comingEvents, fromCalendars } = await liveEvents(supabase, active.id, new Date().toISOString().slice(0, 10), 75);
   const { VIDEO_STYLE_ACTION, parseVideoStyle } = await import("@/lib/media/video-style");
   const { data: styleRows } = await supabase.from("audit_logs").select("details").eq("brand_id", active.id).eq("action", VIDEO_STYLE_ACTION).order("id", { ascending: false }).limit(1);
   const videoStyle = parseVideoStyle((styleRows?.[0] as { details?: unknown } | undefined)?.details ?? null);
@@ -329,13 +330,18 @@ export default async function SettingsPage({ searchParams }: { searchParams: Fla
         </p>
         {comingEvents.length > 0 && (
           <ul className="mt-3 space-y-1 text-sm">
-            {comingEvents.map(({ event, when }) => (
-              <li key={event.name}>
-                <span className="font-medium">{event.name}</span> <span className="text-muted">· {when}</span>
+            {comingEvents.map((event) => (
+              <li key={`${event.name}-${event.when}`}>
+                <span className="font-medium">{event.name}</span> <span className="text-muted">· {/^\d{4}-\d{2}-\d{2}$/.test(event.when) ? new Date(`${event.when}T00:00:00Z`).toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short", year: "numeric", timeZone: "UTC" }) : event.when}</span>
               </li>
             ))}
           </ul>
         )}
+        <p className="hint mt-2">
+          {fromCalendars
+            ? "Dates come by themselves from the public holiday calendars for India, Hindu festivals and Singapore, every year (nothing to update). Muslim festivals are left out, as you asked."
+            : "The holiday calendars could not be read just now, so the built-in list is shown; dates are checked when each post is written."}
+        </p>
         <form action={saveSeasonalEvents} className="mt-3 flex flex-wrap items-center gap-3">
           <label className="flex items-center gap-2 text-sm">
             <input type="checkbox" name="enabled" defaultChecked={seasonalOn} disabled={active.role !== "owner"} />
