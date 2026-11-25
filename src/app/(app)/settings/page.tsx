@@ -184,7 +184,7 @@ export default async function SettingsPage({ searchParams }: { searchParams: Fla
           <label className="flex items-start gap-2 text-sm">
             <input type="radio" name="mode" value="never" defaultChecked={questionMode === "never"} disabled={active.role !== "owner"} className="mt-1" />
             <span>
-              <span className="font-medium">Never ask (recommended).</span> Every post is written from your Personal knowledge and public
+              <span className="font-medium">Never ask.</span> Every post is written from your Personal knowledge and public
               facts. A topic that would need your own story or test becomes an honest general post with a fitting title (for example
               “What newcomers miss most at year-end”, “How to test a free AI tool yourself”).
             </span>
@@ -192,8 +192,9 @@ export default async function SettingsPage({ searchParams }: { searchParams: Fla
           <label className="flex items-start gap-2 text-sm">
             <input type="radio" name="mode" value="essential" defaultChecked={questionMode === "essential"} disabled={active.role !== "owner"} className="mt-1" />
             <span>
-              <span className="font-medium">Ask about posts titled as my own story.</span> A post whose title is about you (“My first weeks…”,
-              “I tested…”) may ask a few short questions, once, when the answer is not in your Personal knowledge.
+              <span className="font-medium">Ask only about posts titled as my own story (recommended).</span> A post whose title is about you
+              (“My first weeks…”, “I tested…”) may ask a few short questions, once, when the answer is not in your Personal knowledge.
+              Every other post is general and never asks.
             </span>
           </label>
           {active.role === "owner" && <button className="btn-secondary">Save</button>}

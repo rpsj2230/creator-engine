@@ -155,10 +155,9 @@ describe("when to draft suggestions again", () => {
 });
 
 describe("how often the owner is asked", () => {
-  it("is general by default: asking only when the owner switches it on", () => {
-    expect(parsePersonalQuestionsMode(null)).toBe("never");
+  it("by default lets only posts titled as the owner's story ask; never asks when switched off", () => {
+    expect(parsePersonalQuestionsMode(null)).toBe("essential");
     expect(parsePersonalQuestionsMode({ mode: "never" })).toBe("never");
-    expect(parsePersonalQuestionsMode({ mode: "always" })).toBe("never");
     expect(parsePersonalQuestionsMode({ mode: "essential" })).toBe("essential");
   });
   it("lets blanks through only for posts that promise the owner's own story, unless switched off", () => {

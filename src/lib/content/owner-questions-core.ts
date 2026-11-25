@@ -371,9 +371,10 @@ export function needsSuggestions(asked: OwnerQuestions, knowledgeAt: string | nu
 // "never": nothing is ever asked; every such post is written in general terms.
 export const PERSONAL_QUESTIONS_ACTION = "brand.personal_questions";
 export type PersonalQuestionsMode = "essential" | "never";
-// General by default: no post asks unless the owner switches asking on.
+// By default only posts titled as the owner's own story may ask (once);
+// every other post is general. "Never" switches asking off altogether.
 export function parsePersonalQuestionsMode(raw: unknown): PersonalQuestionsMode {
-  return (raw as { mode?: unknown } | null)?.mode === "essential" ? "essential" : "never";
+  return (raw as { mode?: unknown } | null)?.mode === "never" ? "never" : "essential";
 }
 
 // The writer's rule for details only the owner could give.
