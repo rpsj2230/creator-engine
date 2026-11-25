@@ -19,13 +19,15 @@ import { kokoroArgs, kokoroLangCode, kokoroVoiceFor, parseSceneSeconds } from ".
 import { isVoiceSpec, OWN_VOICE_SPEC, STANDARD_VOICE, voiceEngine, voiceLanguage } from "../src/lib/media/builtin-voices";
 import { generateImage, imagePrompt } from "../src/lib/media/image-gen";
 import { isPictureLimit, type ScenePicture } from "../src/lib/media/pictures";
-import { downloadStock, isStockUrl, pickStock, searchStockDetailed, stockAvailable, stockQueries, stockReportLine, stockWasBusy, type StockOptions, type StockPhoto, type StockSearch } from "../src/lib/media/stock";
+import { downloadStock, isStockUrl, isStockVideoUrl, parsePexelsVideos, pexelsVideoSearchUrl, pickStock, pickStockVideo, searchStockDetailed, stockAvailable, stockQueries, stockReportLine, stockWasBusy, type StockOptions, type StockPhoto, type StockSearch, type StockVideo } from "../src/lib/media/stock";
 import { withImageStyle } from "../src/lib/brand-kit/identity";
 import type { FootageJob, RenderJob, SlidesJob, VoiceJob } from "../src/lib/media/render-job";
 import { canGhost, parseBbox, placeBlock, SLIDE_FRAME, SLIDE_SCALES, slideAlphaArgs, slideAss, slideMeasureArgs, slideRenderArgs } from "../src/lib/media/slides";
 import type { RenderSpec } from "../src/lib/media/render-spec";
 import { buildCaptions, captionsAss, chunkWords, parseSilences, type Silence } from "../src/lib/media/captions";
-import { COVER_MAX_BYTES, coverArgs, coverAss, titleCardEvent, withTitleCard, type CoverTheme } from "../src/lib/media/cover";
+import { COVER_MAX_BYTES, coverArgs, coverAss, TITLE_CARD, titleCardEvent, withTitleCard, type CoverTheme } from "../src/lib/media/cover";
+import { boardEvents } from "../src/lib/media/boards";
+import type { Board } from "../src/lib/media/visual-plan";
 import { clipArgs, clipsFor, cutsFor, editedWords, flagSentences, footageCutArgs, isTalk, keptScript, parseSceneTimes, settlePlan, toSentences, type Flag, type HeardWord } from "../src/lib/media/footage";
 import { chooseEdit, NARRATION_CLIP_SECONDS, narratedClipArgs, narrationScript, type NarrationLine } from "../src/lib/media/footage-narration";
 import { estimateSeconds, fitScenesToAudio, planScenes, VOICE_TAIL_SECONDS } from "../src/lib/media/scenes";
@@ -231,6 +233,51 @@ async function makeStockImage(dir: string, index: number, caption: string, used:
   return null;
 }
 
+// Real stock footage for a scene (Pexels): the app searches with its key when
+// it has one, else the worker with its own. Never a clip already used in this
+// video; the smallest sharp vertical file is downloaded (at most 80 MB).
+const videoFound = new Map<string, StockVideo[]>();
+async function findStockVideos(query: string): Promise<StockVideo[]> {
+  let videos: StockVideo[] = [];
+  try {
+    const res = await fetch(`${APP_URL}/api/render/stock?type=video&q=${encodeURIComponent(query)}`, { headers: { Authorization: `Bearer ${SECRET}` }, signal: AbortSignal.timeout(30_000) });
+    if (res.ok) videos = ((await res.json()) as { videos?: StockVideo[] }).videos ?? [];
+  } catch {
+    // The worker searches itself below.
+  }
+  if (videos.length === 0 && STOCK.pexelsKey) {
+    try {
+      const res = await fetch(pexelsVideoSearchUrl(query), { headers: { Authorization: STOCK.pexelsKey }, signal: AbortSignal.timeout(30_000) });
+      if (res.ok) videos = parsePexelsVideos(await res.json());
+    } catch {
+      videos = [];
+    }
+  }
+  console.log(`stock video search "${query}": ${videos.length} clip(s)`);
+  return videos.filter((v) => isStockVideoUrl(v.url));
+}
+
+async function makeStockVideo(dir: string, index: number, query: string, seconds: number, used: Set<string>): Promise<{ path: string; credit: string } | null> {
+  if (!videoFound.has(query)) videoFound.set(query, await findStockVideos(query));
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const clip = pickStockVideo(videoFound.get(query) ?? [], used, seconds);
+    if (!clip) return null;
+    used.add(clip.id);
+    try {
+      const res = await fetch(clip.url, { signal: AbortSignal.timeout(90_000) });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const size = Number(res.headers.get("content-length") ?? 0);
+      if (size > 80 * 1024 * 1024) throw new Error("clip too large");
+      const path = join(dir, `scene${index}.mp4`);
+      writeFileSync(path, Buffer.from(await res.arrayBuffer()));
+      return { path, credit: clip.credit };
+    } catch (error) {
+      console.error(`stock video scene ${index}: ${error instanceof Error ? error.message : "failed"}`);
+    }
+  }
+  return null;
+}
+
 async function makeSceneImage(dir: string, index: number, caption: string, imageStyle = ""): Promise<string> {
   const ask = (prompt: string) => generateImage({ accountId: CF_ACCOUNT_ID, token: CF_API_TOKEN, model: CF_IMAGE_MODEL, prompt: withImageStyle(prompt, imageStyle) });
   let bytes: Uint8Array;
@@ -388,6 +435,8 @@ async function renderJob(job: RenderJob): Promise<void> {
     // Who made each stock photograph, for the post's page.
     const sceneCredits: string[] = [];
     const usedStock = new Set<string>();
+    // Explainer boards, drawn into the caption file at their scenes' times.
+    const boards: { index: number; board: Board }[] = [];
     stockBusy = false;
     // A job from an older server says nothing about pictures: build anyway, as before.
     const pictureRule = job.pictures ?? "optional";
@@ -404,6 +453,13 @@ async function renderJob(job: RenderJob): Promise<void> {
         sceneKinds.push(scene.mediaKind);
         scenePictures.push("own");
         sceneCredits.push("");
+      } else if (scene.visual?.kind === "board") {
+        // A teacher-style explainer, drawn over the brand's background with the captions.
+        scenePaths.push(null);
+        sceneKinds.push(null);
+        scenePictures.push("board");
+        sceneCredits.push("");
+        boards.push({ index: i, board: scene.visual.board });
       } else if (pictureRule === "skip") {
         scenePaths.push(null);
         sceneKinds.push(null);
@@ -411,14 +467,29 @@ async function renderJob(job: RenderJob): Promise<void> {
         sceneCredits.push("");
         picturesProblem = "built without pictures, as you asked";
       } else {
-        // No media of the owner's: an AI picture, and when that cannot be had
-        // (today's allowance is gone, or it is not set up) a free stock photograph.
+        // No media of the owner's: real stock footage of what the scene shows;
+        // else an AI picture of it; else a free stock photograph.
+        const query = scene.visual?.kind === "footage" ? scene.visual.query : "";
         let path: string | null = null;
         let kind: ScenePicture = "none";
         let credit = "";
-        if (imageGenReady() && !picturesUsedUp) {
+        let isVideo = false;
+        if (query) {
           try {
-            path = await makeSceneImage(dir, i, scene.caption, job.imageStyle ?? "");
+            const clip = await makeStockVideo(dir, i, query, scene.seconds, usedStock);
+            if (clip) {
+              path = clip.path;
+              kind = "footage";
+              credit = clip.credit;
+              isVideo = true;
+            }
+          } catch (error) {
+            console.error(`stock video scene ${i}: ${error instanceof Error ? error.message : "failed"}`);
+          }
+        }
+        if (!path && imageGenReady() && !picturesUsedUp) {
+          try {
+            path = await makeSceneImage(dir, i, query ? `${query}. ${scene.caption}` : scene.caption, job.imageStyle ?? "");
             kind = "ai";
           } catch (error) {
             const message = error instanceof Error ? error.message : "failed";
@@ -426,12 +497,12 @@ async function renderJob(job: RenderJob): Promise<void> {
             if (isPictureLimit(message)) picturesUsedUp = message;
             picturesProblem = message;
           }
-        } else if (!imageGenReady()) {
+        } else if (!path && !imageGenReady()) {
           picturesProblem = "AI pictures are not set up on the worker (the CF_ACCOUNT_ID and CF_API_TOKEN secrets)";
         }
         if (!path) {
           try {
-            const stock = await makeStockImage(dir, i, scene.caption, usedStock);
+            const stock = await makeStockImage(dir, i, query || scene.caption, usedStock);
             if (stock) {
               path = stock.path;
               kind = "stock";
@@ -444,14 +515,14 @@ async function renderJob(job: RenderJob): Promise<void> {
         // With today's allowance gone and no stock photograph either, the
         // video would have plain backgrounds. Unless it has waited long
         // enough already, it waits for the allowance to renew.
-        if (!path && picturesUsedUp && pictureRule === "wait" && !scenePictures.includes("stock")) {
+        if (!path && picturesUsedUp && pictureRule === "wait" && !scenePictures.includes("stock") && !scenePictures.includes("footage")) {
           console.log(`render ${job.contentId}: the free picture allowance is used up and no stock photograph was found; ${stockBusy ? "the photo libraries asked to slow down, so it is tried again within the hour" : "the video waits for the allowance to renew"}`);
           await complete({ contentId: job.contentId, ok: false, waitForPictures: true, stockBusy, waited: job.picturesWaited ?? 0, error: picturesUsedUp });
           videosWaitingForPictures++;
           return;
         }
         scenePaths.push(path);
-        sceneKinds.push(path ? "image" : null);
+        sceneKinds.push(path ? (isVideo ? "video" : "image") : null);
         scenePictures.push(kind);
         sceneCredits.push(credit);
       }
@@ -523,9 +594,20 @@ async function renderJob(job: RenderJob): Promise<void> {
     const coverTheme: CoverTheme = { accent: job.colors.accent, text: job.colors.text, font: CAPTION_FONT, hindiFont: CAPTION_FONT_HINDI };
     // The cover's words also open the video for its first seconds.
     const titleCard = (ass: string) => (job.cover?.line ? withTitleCard(ass, titleCardEvent(job.cover.line, coverTheme, job.frame)) : ass);
+    // Each board over its scene's time span (after the title card on the first scene).
+    const sceneStarts = scenes.reduce<number[]>((acc, s, i) => [...acc, i === 0 ? 0 : acc[i - 1] + scenes[i - 1].seconds], []);
+    const withBoards = (ass: string) => {
+      if (boards.length === 0) return ass;
+      const events = boards.flatMap(({ index, board }) => {
+        const start = index === 0 && job.cover?.line ? Math.max(sceneStarts[0], TITLE_CARD.seconds + 0.1) : sceneStarts[index];
+        const end = sceneStarts[index] + scenes[index].seconds;
+        return end - start > 0.6 ? boardEvents(board, { start, end, frame: job.frame, theme: { accent: job.colors.accent, text: job.colors.text, font: CAPTION_FONT } }) : [];
+      });
+      return `${ass.replace(/\s*$/, "")}\n${events.join("\n")}\n`;
+    };
     if (captionsAssPath) writeFileSync(
       captionsAssPath,
-      titleCard(buildCaptions({
+      withBoards(titleCard(buildCaptions({
         width: job.frame.width,
         height: job.frame.height,
         scenes: scenes.map((s) => ({ text: s.narration?.trim() || s.caption.replace(/\s+/g, " "), seconds: s.seconds })),
@@ -535,7 +617,7 @@ async function renderJob(job: RenderJob): Promise<void> {
         accentColor: job.colors.accent,
         font: CAPTION_FONT,
         hindiFont: CAPTION_FONT_HINDI,
-      })),
+      }))),
     );
 
     const outPath = join(dir, "out.mp4");

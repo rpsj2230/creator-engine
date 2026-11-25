@@ -138,6 +138,11 @@ export function displayWidth(text: string, size: number): number {
   return emWidth(text) * size * EM + spacingOf(text);
 }
 
+// The largest size at which the text fits the width (letter spacing included).
+export function fitDisplay(text: string, width: number): number {
+  return Math.floor((width - spacingOf(text)) / Math.max(0.01, emWidth(text) * EM));
+}
+
 export type CoverRow = { text: string; words: string[]; size: number; box: boolean; small: boolean; accent: number[]; centerY: number; width: number };
 export type CoverLayout = { rows: CoverRow[]; label: { text: string; size: number; centerY: number } | null };
 

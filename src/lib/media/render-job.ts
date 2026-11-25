@@ -1,4 +1,5 @@
 import type { WatermarkPosition } from "@/lib/brand-kit/overlay";
+import type { SceneVisual } from "./visual-plan";
 
 // The job the render worker claims and executes. It carries asset *ids* (the
 // worker fetches their bytes through the authenticated /api/render/asset route)
@@ -17,6 +18,9 @@ export type RenderJobScene = {
   // "contain" shows the whole picture (a slide with words on it), on the
   // brand's background; the default fills the frame.
   fit?: "cover" | "contain";
+  // What the scene shows when it has no media of the owner's: an explainer
+  // board, or stock footage found with a search phrase.
+  visual?: SceneVisual;
 };
 
 export type RenderOutputTarget = {

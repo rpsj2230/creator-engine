@@ -83,8 +83,10 @@ export function videoClaimable(note: unknown, updatedAt: string | Date, now: Dat
 
 // What each scene of a finished video shows: the owner's own photo or clip,
 // an AI picture, a free stock photograph, or nothing (the plain background).
-export type ScenePicture = "own" | "ai" | "stock" | "none";
-export const isScenePicture = (value: unknown): value is ScenePicture => value === "own" || value === "ai" || value === "stock" || value === "none";
+// "board": a teacher-style explainer drawn on the brand's background;
+// "footage": a real stock video clip.
+export type ScenePicture = "own" | "ai" | "stock" | "none" | "board" | "footage";
+export const isScenePicture = (value: unknown): value is ScenePicture => value === "own" || value === "ai" || value === "stock" || value === "none" || value === "board" || value === "footage";
 
 // The credits of the stock photographs in a video, each once.
 export function stockCredits(scenes: { credit?: unknown }[]): string[] {
@@ -136,5 +138,7 @@ export function picturesCheck(opts: { waiting: { id: string; title: string }[]; 
       href: `/content/${latest.id}`,
     };
   }
-  return { id: "pictures", label, state: "ok", detail: `The latest video, “${latest.title}”, has a picture on every one of its ${known.length} scenes (${ai} AI picture${ai === 1 ? "" : "s"}, ${stock} free stock photo${stock === 1 ? "" : "s"}, ${own} of your own).`, href: `/content/${latest.id}` };
+  const boards = known.filter((p) => p === "board").length;
+  const footage = known.filter((p) => p === "footage").length;
+  return { id: "pictures", label, state: "ok", detail: `The latest video, “${latest.title}”, has a visual on every one of its ${known.length} scenes (${footage} stock video clip${footage === 1 ? "" : "s"}, ${boards} explainer board${boards === 1 ? "" : "s"}, ${ai} AI picture${ai === 1 ? "" : "s"}, ${stock} free stock photo${stock === 1 ? "" : "s"}, ${own} of your own).`, href: `/content/${latest.id}` };
 }

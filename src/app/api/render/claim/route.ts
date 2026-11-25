@@ -11,6 +11,8 @@ import { pictureMode, picturesWaits } from "@/lib/media/pictures";
 import { waitingVideos } from "@/lib/media/video-queue";
 import { hasSlides } from "@/lib/media/slides-queue";
 import { coverLine } from "@/lib/media/cover";
+import { ensureVisualPlan } from "@/lib/media/visual-plan-server";
+import { placeMedia, type SceneVisual } from "@/lib/media/visual-plan";
 
 export const maxDuration = 60;
 
@@ -71,6 +73,24 @@ export async function POST(request: NextRequest) {
   // changed since the slides were drawn, the usual pictures are used instead.
   const slideIds = Array.isArray(candidate.slide_asset_ids) ? candidate.slide_asset_ids.filter((id): id is string => typeof id === "string") : [];
   const slides = hasSlides(candidate.format) && candidate.slides_status === "ready" && slideIds.length === scenePlan.length ? slideIds : null;
+
+  // What each scene shows: an explainer board or stock footage, planned once
+  // from the scene's words. The owner's own media go to footage scenes, each
+  // used once (never repeated through the video).
+  let visuals: (SceneVisual | null)[] = scenePlan.map(() => null);
+  if (!slides) {
+    let topic = "";
+    if (candidate.pillar_id) {
+      const { data: pillarRow } = await admin.from("content_pillars").select("name").eq("id", candidate.pillar_id).maybeSingle();
+      topic = typeof pillarRow?.name === "string" ? pillarRow.name : "";
+    }
+    try {
+      visuals = (await ensureVisualPlan(admin, { id: candidate.id, brand_id: candidate.brand_id, title: candidate.title ?? null, pillarName: topic, scene_plan: candidate.scene_plan })) ?? visuals;
+    } catch (error) {
+      console.error(`visual plan ${candidate.id}: ${error instanceof Error ? error.message : "failed"}`);
+    }
+  }
+  const mediaAt = placeMedia(visuals, media.length);
 
   // Background music. A choice made on the post wins; otherwise the Brand Kit
   // applies (an uploaded track first, then its built-in choice). "auto" reads
@@ -148,7 +168,9 @@ export async function POST(request: NextRequest) {
     cover,
     scenes: scenePlan.map((s, i) => {
       const slide = slides ? slides[i] : null;
-      const asset = slide ? null : media.length > 0 ? media[i % media.length] : null;
+      const at = slide ? null : mediaAt[i];
+      const asset = at === null ? null : media[at];
+      const visual = slide || asset ? null : visuals[i];
       return {
         caption: slide ? "" : typeof s.caption === "string" ? s.caption : "",
         narration: typeof s.narration === "string" ? s.narration : undefined,
@@ -156,6 +178,7 @@ export async function POST(request: NextRequest) {
         mediaAssetId: slide ?? asset?.id ?? null,
         mediaKind: slide ? ("image" as const) : (asset?.kind ?? null),
         ...(slide ? { fit: "contain" as const } : {}),
+        ...(visual ? { visual } : {}),
       };
     }),
     output,

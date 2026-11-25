@@ -102,6 +102,43 @@ export function parsePexels(json: unknown): StockPhoto[] {
   return out;
 }
 
+// ------------------------------------------------------------- Pexels video
+// Real stock footage: free to use, no credit required (Pexels licence). A
+// vertical file of 720 to 1080 pixels wide is chosen, so downloads stay small.
+export type StockVideo = { id: string; url: string; width: number; height: number; seconds: number; credit: string };
+
+export function pexelsVideoSearchUrl(query: string): string {
+  const q = new URLSearchParams({ query, orientation: "portrait", size: "medium", per_page: "15" });
+  return `https://api.pexels.com/videos/search?${q.toString()}`;
+}
+
+export const isStockVideoUrl = (url: string): boolean => /^https:\/\/videos\.pexels\.com\//.test(url);
+
+export function parsePexelsVideos(json: unknown): StockVideo[] {
+  const videos = (json as { videos?: unknown[] } | null)?.videos;
+  if (!Array.isArray(videos)) return [];
+  const out: StockVideo[] = [];
+  for (const raw of videos) {
+    const v = (raw ?? {}) as { id?: unknown; duration?: unknown; user?: { name?: unknown }; video_files?: unknown[] };
+    const files = (Array.isArray(v.video_files) ? v.video_files : [])
+      .map((f) => (f ?? {}) as { link?: unknown; width?: unknown; height?: unknown; file_type?: unknown })
+      .filter((f) => typeof f.link === "string" && isStockVideoUrl(f.link) && f.file_type === "video/mp4" && Number(f.height) > Number(f.width))
+      .map((f) => ({ url: String(f.link), width: Number(f.width), height: Number(f.height) }));
+    // The smallest file that is still sharp on a phone (720 wide or more), else the largest.
+    const sharp = files.filter((f) => f.width >= 720 && f.width <= 1440).sort((a, b) => a.width - b.width)[0] ?? files.sort((a, b) => b.width - a.width)[0];
+    if (!sharp) continue;
+    const by = String(v.user?.name ?? "").trim();
+    out.push({ id: `pexels-video:${String(v.id)}`, url: sharp.url, width: sharp.width, height: sharp.height, seconds: Number(v.duration) || 0, credit: `${by ? `Video by ${by.slice(0, 60)}` : "Video"} on Pexels` });
+  }
+  return out;
+}
+
+// A clip long enough for the scene (or the longest there is), never one already used.
+export function pickStockVideo(videos: StockVideo[], used: Set<string>, seconds: number): StockVideo | null {
+  const fresh = videos.filter((v) => !used.has(v.id));
+  return fresh.find((v) => v.seconds >= seconds) ?? fresh.sort((a, b) => b.seconds - a.seconds)[0] ?? null;
+}
+
 // ------------------------------------------------------------------ Pixabay
 // Pixabay's free key allows 100 searches a minute; its answers must be kept
 // for 24 hours, and its pictures downloaded (never linked to), which is what

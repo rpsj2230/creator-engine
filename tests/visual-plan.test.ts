@@ -1,0 +1,89 @@
+import { describe, expect, it } from "vitest";
+import { boardIsFaithful, isTechnical, parseVisualPlan, placeMedia, planKey, visualPrompt } from "@/lib/media/visual-plan";
+import { assTime, boardEvents } from "@/lib/media/boards";
+import { parsePexelsVideos, pickStockVideo } from "@/lib/media/stock";
+
+const scenes = ["Nine in ten first drafts need a human edit.", "A vector database stores meaning as numbers.", "I take the MRT to work every morning."];
+
+describe("planning each scene's visual", () => {
+  it("asks for boards in technical posts and footage in everyday ones, with no invented facts", () => {
+    expect(visualPrompt({ title: "What is RAG", pillar: "AI agents", technical: true, scenes })).toContain("boards for most scenes");
+    expect(visualPrompt({ title: "My commute", pillar: "NRI life", technical: false, scenes })).toContain("footage for most scenes");
+    expect(visualPrompt({ title: "x", pillar: "y", technical: true, scenes })).toContain("Never add a number");
+    expect(isTechnical("AI agents", "")).toBe(true);
+    expect(isTechnical("NRI life", "Renting a room in Singapore")).toBe(false);
+  });
+
+  it("keeps good answers, drops boards with numbers the scene does not say, and fills gaps with footage", () => {
+    const reply = JSON.stringify({
+      scenes: [
+        { kind: "board", board: { type: "stat", value: "73%", label: "of drafts" } },
+        { kind: "board", board: { type: "term", term: "Vector database", meaning: "stores meaning as numbers" } },
+        { kind: "footage", query: "Singapore MRT train morning" },
+      ],
+    });
+    const plan = parseVisualPlan(`Here you go: ${reply}`, scenes, (i) => `fallback ${i}`);
+    expect(plan[0]).toEqual({ kind: "footage", query: "fallback 0" });
+    expect(plan[1]).toEqual({ kind: "board", board: { type: "term", term: "Vector database", meaning: "stores meaning as numbers" } });
+    expect(plan[2]).toEqual({ kind: "footage", query: "singapore mrt train morning" });
+    expect(parseVisualPlan("not json", scenes, () => "q").every((v) => v.kind === "footage")).toBe(true);
+    expect(parseVisualPlan(JSON.stringify({ scenes: [{ kind: "footage", query: "technology" }] }), [scenes[0]], () => "laptop desk")[0]).toEqual({ kind: "footage", query: "laptop desk" });
+  });
+
+  it("checks a board's numbers against the narration", () => {
+    expect(boardIsFaithful({ type: "math", expression: "1,000 tokens ≈ 750 words" }, "About 1,000 tokens make 750 words.")).toBe(true);
+    expect(boardIsFaithful({ type: "stat", value: "40%", label: "faster" }, "It is much faster.")).toBe(false);
+  });
+
+  it("is made again only when the words change", () => {
+    expect(planKey(scenes)).toBe(planKey([...scenes]));
+    expect(planKey(scenes)).not.toBe(planKey([...scenes.slice(0, 2), "Different words"]));
+  });
+
+  it("uses each of the owner's media once, on footage scenes first", () => {
+    const plan = [{ kind: "board" as const, board: { type: "flow" as const, items: ["A", "B"] } }, { kind: "footage" as const, query: "a" }, { kind: "footage" as const, query: "b" }, null];
+    expect(placeMedia(plan, 1)).toEqual([null, 0, null, null]);
+    expect(placeMedia(plan, 3)).toEqual([null, 0, 1, 2]);
+    expect(placeMedia(plan, 0)).toEqual([null, null, null, null]);
+  });
+});
+
+describe("explainer boards", () => {
+  const frame = { width: 1080, height: 1920 };
+  const theme = { accent: "#38bdf8", text: "#ffffff", font: "Inter" };
+  it("appear within their scene, part by part, above the captions", () => {
+    const events = boardEvents({ type: "steps", title: "How RAG answers", items: ["Search", "Pick", "Answer"] }, { start: 10, end: 16, frame, theme });
+    expect(events.length).toBeGreaterThan(6);
+    for (const e of events) expect(e).toMatch(/^Dialogue: \d,0:00:1\d\.\d\d,0:00:16\.00,Cap,/);
+    const starts = events.filter((e) => e.includes("\\an4")).map((e) => e.split(",")[1]);
+    expect(new Set(starts).size).toBe(3);
+    const ys = events.flatMap((e) => [...e.matchAll(/\\pos\(\d+,(\d+)\)/g)].map((m) => Number(m[1]))).filter((y) => y > 0);
+    for (const y of ys) expect(y).toBeLessThan(1920 * 0.6);
+  });
+  it("draw every type without throwing", () => {
+    for (const board of [
+      { type: "stat" as const, value: "90%", label: "of drafts" },
+      { type: "term" as const, term: "RAG", meaning: "answers from your own notes" },
+      { type: "flow" as const, items: ["Ask", "Search", "Answer"] },
+      { type: "compare" as const, left: { title: "Chat", points: ["Replies"] }, right: { title: "Agent", points: ["Acts"] } },
+      { type: "math" as const, expression: "2 + 2 = 4" },
+    ]) expect(boardEvents(board, { start: 0, end: 4, frame, theme }).length).toBeGreaterThan(1);
+    expect(assTime(65.5)).toBe("0:01:05.50");
+  });
+});
+
+describe("stock video clips", () => {
+  it("pick a sharp vertical file, never one already used", () => {
+    const videos = parsePexelsVideos({
+      videos: [
+        { id: 1, duration: 12, user: { name: "Ana" }, video_files: [{ link: "https://videos.pexels.com/video-files/1/a-uhd.mp4", width: 2160, height: 3840, file_type: "video/mp4" }, { link: "https://videos.pexels.com/video-files/1/a-hd.mp4", width: 1080, height: 1920, file_type: "video/mp4" }, { link: "https://videos.pexels.com/video-files/1/a-sd.mp4", width: 540, height: 960, file_type: "video/mp4" }] },
+        { id: 2, duration: 4, user: { name: "Ben" }, video_files: [{ link: "https://example.com/b.mp4", width: 720, height: 1280, file_type: "video/mp4" }] },
+        { id: 3, duration: 3, video_files: [{ link: "https://videos.pexels.com/video-files/3/c.mp4", width: 1920, height: 1080, file_type: "video/mp4" }] },
+      ],
+    });
+    expect(videos).toHaveLength(1);
+    expect(videos[0]).toMatchObject({ id: "pexels-video:1", url: "https://videos.pexels.com/video-files/1/a-hd.mp4", credit: "Video by Ana on Pexels" });
+    expect(pickStockVideo(videos, new Set(), 5)?.id).toBe("pexels-video:1");
+    expect(pickStockVideo(videos, new Set(["pexels-video:1"]), 5)).toBeNull();
+  });
+});
