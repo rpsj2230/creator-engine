@@ -374,6 +374,26 @@ export async function GET(request: NextRequest) {
     return NextResponse.json({ timezone: schedule.timezone, days: schedule.days, weekdayTimes: schedule.weekdayTimes, weekendTimes: schedule.weekendTimes, posts: byPost.size, shared: [...timeUse].filter(([, n]) => n > 1).map(([at, n]) => `${at} × ${n}`), byDay: days });
   }
 
+  // ?rerender=approved|ready&go=1: builds the finished videos of these posts
+  // again (same voice, same media), so they get the current cover and title
+  // card. Approved posts first, as they publish soonest. Carousels (whose
+  // first slide is the cover) and posts cut from the owner's footage are left.
+  const rerender = params.get("rerender");
+  if (rerender === "approved" || rerender === "ready") {
+    const statuses = rerender === "approved" ? ["approved"] : ["ready_for_approval"];
+    const { data: rows } = await admin.from("content_items").select("id, title, format").eq("brand_id", brand.id).in("status", statuses).eq("render_status", "ready").not("video_asset_id", "is", null).not("voiceover_asset_id", "is", null).limit(300);
+    const candidates = ((rows ?? []) as { id: string; title: string; format: string | null }[]).filter((r) => !["carousel", "image"].includes(String(r.format ?? "")));
+    const { data: footage } = candidates.length ? await admin.from("content_assets").select("content_id").in("content_id", candidates.map((c) => c.id)).eq("role", "footage") : { data: [] };
+    const fromFootage = new Set(((footage ?? []) as { content_id: string }[]).map((f) => f.content_id));
+    const pick = candidates.filter((c) => !fromFootage.has(c.id));
+    if (params.get("go") === "1" && pick.length > 0) {
+      for (const c of pick) await admin.from("content_items").update({ render_status: "voiced", render_error: null }).eq("id", c.id).eq("render_status", "ready");
+      const { startRenderWorker } = await import("@/lib/worker-dispatch");
+      await startRenderWorker();
+    }
+    return NextResponse.json({ posts: pick.length, started: params.get("go") === "1", titles: pick.map((c) => c.title) });
+  }
+
   // ?buildmissing=1: posts waiting for approval or a schedule that have no
   // video or slides, with what the worker would start; &go=1 starts it now.
   if (params.get("buildmissing") === "1") {

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { COVER_SAFE, coverArgs, coverAss, coverFontSize, coverHighlights, coverLine, coverText, titleCardEvent } from "@/lib/media/cover";
+import { coverArgs, coverAss, coverEvents, coverFontSize, coverHighlights, coverLine, coverText, displayWidth, layoutCover, onColor, titleCardEvent } from "@/lib/media/cover";
 import { putFirst } from "@/lib/ai/route-view";
 
 const theme = { accent: "#38bdf8", text: "#ffffff", font: "Inter", hindiFont: "Noto Sans Devanagari" };
@@ -43,25 +43,74 @@ describe("the words on a video's cover", () => {
 
   it("sit in the middle square, which every app's crop shows", () => {
     const ass = coverAss("Money habits abroad", theme, { label: "NRI life" });
-    const y = Number(/\\pos\(540,(\d+)\)/.exec(ass)?.[1]);
-    expect(y).toBeGreaterThan(COVER_SAFE.top);
-    expect(y).toBeLessThan(COVER_SAFE.bottom);
-    expect(y).toBeGreaterThan(420);
-    expect(y).toBeLessThan(1500);
+    const ys = [...ass.matchAll(/\\pos\(540,(\d+)\)/g)].map((m) => Number(m[1]));
+    expect(ys.length).toBeGreaterThan(1);
+    for (const y of ys) {
+      expect(y).toBeGreaterThan(420);
+      expect(y).toBeLessThan(1500);
+    }
     expect(ass).toContain("PlayResX: 1080");
     expect(ass).toContain("NRI LIFE");
   });
 
-  it("also open the video for its first seconds, above the captions", () => {
-    const event = titleCardEvent("Money habits abroad", theme, { width: 1080, height: 1920 });
-    expect(event).toMatch(/^Dialogue: 2,0:00:00.00,0:00:02.20,Cap,/);
-    expect(event).toContain("\\pos(540,576)");
-    expect(event).toContain("\\fad(");
+  it("also open the video for its first seconds, over a dimmed frame, above the captions", () => {
+    const events = titleCardEvent("Money habits abroad", theme, { width: 1080, height: 1920 }).split("\n");
+    expect(events[0]).toMatch(/^Dialogue: 1,0:00:00.00,0:00:02.20,Cap,/);
+    expect(events[0]).toContain("\\p1");
+    for (const e of events) expect(e).toContain("\\fad(");
+    const ys = events.slice(1).map((e) => Number(/\\pos\(540,(\d+)\)/.exec(e)?.[1] ?? 0)).filter((y) => y > 0);
+    for (const y of ys) expect(y).toBeLessThan(1920 * 0.5);
+  });
+});
+
+describe("the bold cover layout", () => {
+  it("fills the width line by line, never wider than the frame", () => {
+    for (const line of ["What is a vector database", "Why 90% of Indians fail to get Singapore jobs", "CPF vs EPF", "Five things to do in your first week abroad"]) {
+      const { rows } = layoutCover(line, { label: "NRI life" });
+      expect(rows.length).toBeGreaterThan(0);
+      expect(rows.length).toBeLessThanOrEqual(4);
+      for (const r of rows) expect(displayWidth(r.text, r.size) + (r.box ? r.size * 0.2 : 0)).toBeLessThanOrEqual(1080 - 2 * 70 + 1);
+      expect(rows.map((r) => r.text).join(" ")).toBe(line.toUpperCase().replace("NRIS", "NRIs"));
+    }
+  });
+
+  it("boxes the key word in the accent colour and keeps linking words small", () => {
+    const { rows } = layoutCover("What is a vector database");
+    const boxed = rows.find((r) => r.box);
+    expect(boxed?.text).toBe("DATABASE");
+    const small = rows.find((r) => r.small);
+    expect(small && small.size < Math.max(...rows.filter((r) => !r.small).map((r) => r.size))).toBe(true);
+    // No line ends on a linking word ("… OF", "… TO").
+    for (const r of layoutCover("Why 90% of Indians fail to get Singapore jobs").rows.slice(0, -1)) expect(r.text).not.toMatch(/ (OF|TO)$/);
+  });
+
+  it("stacks the lines from top to bottom without overlapping", () => {
+    const { rows, label } = layoutCover("Tokens and the context window", { label: "AI agents" });
+    expect(label?.text).toBe("AI AGENTS");
+    for (let i = 1; i < rows.length; i += 1) expect(rows[i].centerY).toBeGreaterThan(rows[i - 1].centerY + rows[i - 1].size * 0.25);
+  });
+
+  it("writes dark words on a light accent and white on a dark one", () => {
+    expect(onColor("#38bdf8")).toBe("#0b1220");
+    expect(onColor("#1d4ed8")).toBe("#ffffff");
+  });
+
+  it("draws the box behind its word, and never lets a line wrap again", () => {
+    const events = coverEvents(layoutCover("What is a vector database"), theme, { start: "0:00:00.00", end: "0:01:00.00", style: "Cover", width: 1080 });
+    expect(events.some((e) => e.startsWith("Dialogue: 1,") && e.includes("\\p1"))).toBe(true);
+    for (const e of events.filter((x) => x.startsWith("Dialogue: 2,"))) expect(e).toContain("\\q2");
+    expect(events.join("\n")).toContain("\\fnAnton");
+  });
+
+  it("keeps Hindi in its own font, centred", () => {
+    const ass = coverAss("पहले साल की 3 आदतें", theme);
+    expect(ass).toContain("\\fnNoto Sans Devanagari");
+    expect(ass).not.toContain("\\fnAnton");
   });
 });
 
 describe("drawing the cover", () => {
-  it("fills the frame with the picture, darkens it a little and adds the words and the watermark", () => {
+  it("fills the frame with the picture, blurred and darkened, and adds the words and the watermark", () => {
     const args = coverArgs({
       picture: { path: "/t/p.jpg", kind: "image" },
       assPath: "/t/c.ass",
@@ -73,6 +122,8 @@ describe("drawing the cover", () => {
     const graph = args[args.indexOf("-filter_complex") + 1];
     expect(graph).toContain("scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920");
     expect(graph).toContain("drawbox=x=0:y=0:w=iw:h=ih:color=black@");
+    // Blurred hard, so no words in the picture can be read behind the cover's.
+    expect(graph).toMatch(/scale=108:192,gblur=sigma=\d+/);
     expect(graph).toContain("ass=/t/c.ass:fontsdir=/t/fonts");
     expect(graph).toContain("overlay=main_w-overlay_w-43:main_h-overlay_h-43");
     expect(args.slice(-1)[0]).toBe("/t/cover.jpg");
