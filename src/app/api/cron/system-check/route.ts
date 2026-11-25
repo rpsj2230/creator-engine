@@ -72,12 +72,23 @@ export async function GET(request: NextRequest) {
       perAgent.set(key, entry);
     }
     const statuses = [...new Set(rows.map((c) => c.status))].map((s) => [s, rows.filter((c) => c.status === s).length]);
+    // Where the money goes: per agent and model, calls, average tokens and estimated cost.
+    const spend: Record<string, { calls: number; avgIn: number; avgOut: number; usd: number }> = {};
+    for (const c of ok) {
+      const key = `${c.agent_key ?? "none"} | ${c.provider_name}/${c.model_id}`;
+      const e = (spend[key] ??= { calls: 0, avgIn: 0, avgOut: 0, usd: 0 });
+      e.avgIn = Math.round((e.avgIn * e.calls + (Number(c.input_tokens) || 0)) / (e.calls + 1));
+      e.avgOut = Math.round((e.avgOut * e.calls + (Number(c.output_tokens) || 0)) / (e.calls + 1));
+      e.calls++;
+      e.usd = Math.round((e.usd + Number(c.cost_usd)) * 100) / 100;
+    }
     return NextResponse.json({
       calls: rows.length,
       statuses: Object.fromEntries(statuses),
       spentUsd: rows.reduce((sum, c) => sum + Number(c.cost_usd), 0),
       perDay: Object.fromEntries([...perDay.entries()].sort()),
       perAgent: Object.fromEntries([...perAgent.entries()].map(([k, v]) => [k, { calls: v.calls, avgInput: Math.round(v.input / v.calls), avgOutput: Math.round(v.output / v.calls) }])),
+      spend: Object.fromEntries(Object.entries(spend).sort((a, b) => b[1].usd - a[1].usd)),
       recent: rows.slice(0, 25).map((c) => ({ at: c.created_at, agent: c.agent_key, model: `${c.provider_name}/${c.model_id}`, status: c.status, cost: Number(c.cost_usd), error: c.error?.slice(0, 140) ?? null })),
       providers: ((await admin.from("ai_providers").select("name, enabled, allow_personal_data, requests_per_minute, requests_per_day").eq("owner_id", brand.created_by)).data ?? []),
     });
