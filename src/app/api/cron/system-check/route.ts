@@ -286,6 +286,12 @@ export async function GET(request: NextRequest) {
     return NextResponse.json({ installed, ...result, facts: total, withFingerprint: done });
   }
 
+  // ?mergelog=1: every automatic merge of facts recorded, with what went into what.
+  if (params.get("mergelog") === "1") {
+    const { data: logs } = await admin.from("audit_logs").select("details, created_at").eq("brand_id", brand.id).eq("action", "knowledge.merged").order("id", { ascending: true }).limit(50);
+    return NextResponse.json({ runs: (logs ?? []).length, merges: ((logs ?? []) as { details: { merged?: { into: string; from: string[] }[] } | null; created_at: string }[]).flatMap((l) => (l.details?.merged ?? []).map((m) => ({ at: l.created_at.slice(11, 19), into: m.into, from: m.from }))) });
+  }
+
   // ?mergeknowledge=1: lists facts that say the same thing (one AI pass per
   // topic); with &go=1 merges each group into its newest fact.
   if (params.get("mergeknowledge") === "1") {
