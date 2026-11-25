@@ -78,8 +78,11 @@ export async function askOwnerForDetails(
 // owner confirms.
 export async function suggestAnswers(db: SupabaseClient, post: Post, asked: OwnerQuestions, run: (input: string) => Promise<string | null>): Promise<OwnerQuestions | null> {
   const reply = await run(suggestionPrompt(post, asked)).catch(() => null);
-  const answers = reply ? parseSuggestedAnswers(reply, asked.questions.length) : null;
-  if (!answers) return null;
+  const fresh = reply ? parseSuggestedAnswers(reply, asked.questions.length) : null;
+  if (!fresh) return null;
+  // Suggestions already there are kept; only the empty ones are filled.
+  const answers = fresh.map((answer, i) => asked.suggestions?.[i] || answer);
+  if (asked.suggestions && answers.every((a, i) => a === asked.suggestions?.[i])) return null;
   const next: OwnerQuestions = { ...asked, suggestions: answers };
   await saveOwnerQuestions(db, post, next, { type: "system", id: null });
   return next;
@@ -88,13 +91,15 @@ export async function suggestAnswers(db: SupabaseClient, post: Post, asked: Owne
 // Suggested answers for posts whose open questions have none yet, a few at a
 // time, until `deadline`. Used by the background
 // worker after its writing, so new questions arrive with suggestions.
-export async function fillMissingSuggestions(admin: SupabaseClient, opts: { limit: number; deadline: number; atOnce?: number }): Promise<{ filled: number; remaining: number }> {
+// With `blanks`, posts that have some suggestions but not all are filled in too.
+export async function fillMissingSuggestions(admin: SupabaseClient, opts: { limit: number; deadline: number; atOnce?: number; blanks?: boolean }): Promise<{ filled: number; remaining: number }> {
   const { data } = await admin.from("audit_logs").select("entity_id, brand_id, details").eq("action", OWNER_QUESTIONS_ACTION).order("id", { ascending: false }).limit(2000);
   const latest = new Map<string, { brandId: string; asked: OwnerQuestions | null }>();
   for (const row of (data ?? []) as { entity_id: string; brand_id: string; details: unknown }[]) {
     if (!latest.has(row.entity_id)) latest.set(row.entity_id, { brandId: row.brand_id, asked: parseOwnerQuestions(row.details) });
   }
-  const waiting = [...latest.entries()].filter(([, v]) => v.asked && !v.asked.answered && !(v.asked.suggestions ?? []).some(Boolean));
+  const lacking = (q: OwnerQuestions) => (opts.blanks ? q.questions.some((_, i) => !q.suggestions?.[i]) : !(q.suggestions ?? []).some(Boolean));
+  const waiting = [...latest.entries()].filter(([, v]) => v.asked && !v.asked.answered && lacking(v.asked));
   if (waiting.length === 0) return { filled: 0, remaining: 0 };
   const { data: rows } = await admin.from("content_items").select("id, brand_id, title, hook, script, status").in("id", waiting.map(([id]) => id)).not("status", "in", "(approved,published)");
   const posts = (rows ?? []) as (Post & { status: string })[];
