@@ -189,14 +189,14 @@ export async function readCommonQuestions(db: SupabaseClient, brandId: string, o
 
 // Works out the groups again when the set of waiting questions has changed
 // (one AI call), and stores them.
-export async function refreshCommonQuestions(admin: SupabaseClient, brandId: string, ownerId: string): Promise<{ groups: number; posts: number; refreshed: boolean }> {
+export async function refreshCommonQuestions(admin: SupabaseClient, brandId: string, ownerId: string, force = false): Promise<{ groups: number; posts: number; refreshed: boolean }> {
   const { list } = await openQuestions(admin, brandId);
   const posts = new Set(list.map((q) => q.postId)).size;
   if (posts < 2) return { groups: 0, posts, refreshed: false };
   const key = questionSetKey(list);
   const { data } = await admin.from("audit_logs").select("details").eq("brand_id", brandId).eq("action", COMMON_QUESTIONS_ACTION).order("id", { ascending: false }).limit(1);
   const stored = parseCommonQuestions((data?.[0] as { details?: unknown } | undefined)?.details ?? null);
-  if (stored?.key === key) return { groups: liveGroups(stored.groups, list).length, posts, refreshed: false };
+  if (stored?.key === key && !force) return { groups: liveGroups(stored.groups, list).length, posts, refreshed: false };
   const { runAgent } = await import("@/lib/ai/gateway");
   const reply = await runAgent({ brandId, ownerId, agentKey: "scriptwriter", task: "group_questions", input: commonQuestionsPrompt(list.slice(0, 200)), maxTokens: 3000, budgetMs: 90_000, effort: "low" });
   if (!reply.ok) return { groups: stored ? liveGroups(stored.groups, list).length : 0, posts, refreshed: false };

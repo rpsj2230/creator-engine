@@ -412,6 +412,7 @@ export function commonQuestionsPrompt(list: OpenQuestion[]): string {
   return [
     "Below are questions waiting for one creator, each from a different post. Many ask for the same fact in different words. Group the questions that ask for the same fact about the creator, so they answer it once.",
     "Only make a group when its questions come from at least two different posts and one answer would truly answer every question in it. For each group write one short, neutral question that covers them all.",
+    "Never group questions about a particular test, tool, sample, result, verdict or recording: each post's test is a different one, so its answer belongs to that post only. Group only lasting facts about the creator's own life, habits, history and views.",
     `Questions:\n${list.map((q, i) => `${i + 1}. [${q.postTitle.slice(0, 60)}] ${q.question}`).join("\n")}`,
     'Reply with only a JSON object: {"groups": [{"question": string, "items": [number]}]}',
   ].join("\n\n");
@@ -434,6 +435,8 @@ export function parseCommonGroups(text: string, list: OpenQuestion[]): CommonGro
   const out: CommonGroup[] = [];
   for (const g of groups as { question?: unknown; items?: unknown }[]) {
     if (typeof g?.question !== "string" || !Array.isArray(g.items)) continue;
+    // A question about one post's own test can never be answered for all.
+    if (TEST_SPECIFIC.test(g.question)) continue;
     const idx = [...new Set(g.items.map(Number).filter((n) => Number.isInteger(n) && n >= 1 && n <= list.length && !used.has(n - 1)).map((n) => n - 1))];
     const posts = new Set(idx.map((i) => list[i].postId));
     if (posts.size < 2) continue;
@@ -447,11 +450,15 @@ export function parseCommonGroups(text: string, list: OpenQuestion[]): CommonGro
   return out.slice(0, 20);
 }
 
+// Questions about a particular test, tool or result, which differ per post.
+const TEST_SPECIFIC = /\b(the|this|your|each) test\b|\bin the test\b|\btested\b|\bwhich (free )?(ai )?tool\b|\bthe tool\b|\bsample (task|message|document)\b|\bwhat did the ai\b|\bthe ai (output|result)\b|\bverdict\b|\brecord(ed)? the test\b|\bscreenshots?\b|\bscreen recording\b/i;
+
 // The stored groups, kept only for questions still waiting, and only while a
 // group still spans two posts or more.
 export function liveGroups(groups: CommonGroup[], open: Pick<OpenQuestion, "postId" | "question">[]): CommonGroup[] {
   const waiting = new Set(open.map((q) => `${q.postId}|${tidy(q.question)}`));
   return groups
+    .filter((g) => !TEST_SPECIFIC.test(g.question))
     .map((g) => ({ ...g, items: g.items.filter((it) => waiting.has(`${it.postId}|${tidy(it.question)}`)) }))
     .filter((g) => new Set(g.items.map((it) => it.postId)).size >= 2);
 }

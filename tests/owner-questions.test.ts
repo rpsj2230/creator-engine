@@ -229,6 +229,13 @@ describe("answer once", () => {
     const groups = parseCommonGroups('{"groups": [{"question": "Which year did you move to Singapore?", "items": [1, 2]}, {"question": "Commute", "items": [4]}, {"question": "Dup", "items": [1, 3]}]}', list);
     expect(groups).toEqual([{ question: "Which year did you move to Singapore?", suggestion: "2019", items: [{ postId: "p1", question: list[0].question }, { postId: "p2", question: list[1].question }] }]);
   });
+  it("never groups a question about one post's own test", () => {
+    const tests = [
+      { postId: "t1", postTitle: "Notes to slides: a free AI test", question: "Which free AI tool did you use for the test?", suggestion: "" },
+      { postId: "t2", postTitle: "Photo to text: a free AI test", question: "Which tool did you try?", suggestion: "" },
+    ];
+    expect(parseCommonGroups('{"groups": [{"question": "Which free AI tool did you use for the test?", "items": [1, 2]}]}', tests)).toEqual([]);
+  });
   it("keeps a group only while its questions still wait in two posts", () => {
     const groups = parseCommonGroups('{"groups": [{"question": "Year moved?", "items": [1, 2]}]}', list);
     expect(liveGroups(groups, list)).toHaveLength(1);

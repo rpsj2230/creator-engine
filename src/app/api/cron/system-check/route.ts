@@ -278,7 +278,7 @@ export async function GET(request: NextRequest) {
   // ?commonquestions=1: works out the "Answer once" groups now and lists them.
   if (params.get("commonquestions") === "1") {
     const { refreshCommonQuestions, readCommonQuestions } = await import("@/lib/content/owner-questions");
-    const result = await refreshCommonQuestions(admin, brand.id, brand.created_by);
+    const result = await refreshCommonQuestions(admin, brand.id, brand.created_by, params.get("force") === "1");
     const groups = await readCommonQuestions(admin, brand.id);
     return NextResponse.json({ ...result, groups: groups.map((g) => `${g.question} (${new Set(g.items.map((i) => i.postId)).size} posts)${g.suggestion ? ` => ${g.suggestion.slice(0, 100)}` : ""}`) });
   }
