@@ -10,7 +10,9 @@ import { categoryFor } from "@/lib/content/templates";
 import { tableReady } from "@/lib/guard";
 import { Flash, type FlashParams } from "@/components/flash";
 import { canEdit, getActiveBrand } from "@/lib/brand";
-import { FORMAT_LABEL, PLATFORMS, STATUS_LABEL, STATUS_TONE, WRITTEN_BY_LABEL } from "@/lib/content/labels";
+import { FORMAT_LABEL, PLATFORMS, STATUS_LABEL, WRITTEN_BY_LABEL } from "@/lib/content/labels";
+import { postStage, STAGE_LABEL, STAGE_TONE } from "@/lib/content/stage";
+import { ReserveButton } from "@/components/post-row-actions";
 import { DetailNav } from "@/components/detail-nav";
 import { navList, navQuery } from "@/lib/nav-lists";
 import { RUBRIC, type RubricKey } from "@/lib/content/quality";
@@ -156,7 +158,10 @@ export default async function ContentItemPage({ params, searchParams }: { params
       </div>
       <div className="mb-4 mt-2 flex flex-wrap items-center justify-between gap-2">
         <h1 className="text-2xl font-bold">{item.title}</h1>
-        <span className={`badge ${STATUS_TONE[item.status] ?? ""}`}>{STATUS_LABEL[item.status]}</span>
+        {(() => {
+          const stage = postStage(item, publishReady && (item.status === "approved" || item.status === "published") ? publishJobs : undefined);
+          return <span className={`badge ${STAGE_TONE[stage] ?? ""}`}>{STAGE_LABEL[stage]}</span>;
+        })()}
         {item.written_by && WRITTEN_BY_LABEL[item.written_by] && <span className="badge">{WRITTEN_BY_LABEL[item.written_by]}</span>}
       </div>
       <Flash {...flash} />
@@ -210,6 +215,12 @@ export default async function ContentItemPage({ params, searchParams }: { params
                     <input type="hidden" name="id" value={id} />
                     <button className="btn-secondary min-h-9 px-3">{publishJobs.length ? "Reschedule" : "Schedule to publish"}</button>
                   </form>
+                )}
+                {isOwner && item.status === "approved" && (item.proposed_date || publishJobs.some((j) => j.status === "queued")) && (
+                  <ReserveButton id={id} scheduled={publishJobs.some((j) => j.status === "queued")} />
+                )}
+                {item.status === "approved" && !item.proposed_date && !publishJobs.some((j) => j.status === "queued") && (
+                  <span className="badge">On the reserve shelf</span>
                 )}
                 {postCollaborators.length > 0 && (
                   <span className="hint w-full">

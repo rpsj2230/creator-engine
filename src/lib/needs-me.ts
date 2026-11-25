@@ -23,6 +23,10 @@ export type NeedsMe = {
   // Approved, not yet sent to any channel: the owner watches the finished
   // video and slides, then schedules. `ready` is false while they are built.
   schedule: (NeedPost & { output: string; ready: boolean })[];
+  // The reserve shelf: approved, video (or slides) finished, no date. Not
+  // the owner's job: the keeper uses them for empty posting times. Shown so
+  // the owner can see and schedule them.
+  reserve: (NeedPost & { output: string })[];
   // Approved, with the video or slides still being made (started by
   // themselves): not the owner's job, they move to Ready to schedule.
   building: (NeedPost & { output: string })[];
@@ -85,13 +89,15 @@ export const readNeedsMe = cache(async (db: SupabaseClient, brand: { id: string;
   const triesOf = new Map<string, number>();
   for (const t of (buildTries ?? []) as { entity_id: string }[]) triesOf.set(t.entity_id, (triesOf.get(t.entity_id) ?? 0) + 1);
   const schedule: NeedsMe["schedule"] = [];
+  const reserve: NeedsMe["reserve"] = [];
   const building: NeedsMe["building"] = [];
   const buildFailed: NeedsMe["buildFailed"] = [];
   for (const r of unsent) {
     const idle = !["voicing", "voiced", "rendering"].includes(String(r.render_status ?? "")) && r.slides_status !== "pending" && r.slides_status !== "rendering";
     const stuck = idle && !r.video_asset_id && (r.slide_asset_ids ?? []).length === 0 && (triesOf.get(r.id) ?? 0) >= MAX_AUTO_BUILDS ? (r.render_error ?? "The video could not be made.") : null;
     const state = outputState({ format: r.format, hasVideo: Boolean(r.video_asset_id), renderStatus: r.render_status, slideCount: (r.slide_asset_ids ?? []).length, slidesStatus: r.slides_status, stuck });
-    if (state.ready) schedule.push({ ...post(r), output: state.label, ready: true });
+    if (state.ready && !r.proposed_date) reserve.push({ ...post(r), output: state.label });
+    else if (state.ready) schedule.push({ ...post(r), output: state.label, ready: true });
     else if (stuck) buildFailed.push({ ...post(r), reason: stuck.slice(0, 200) });
     else building.push({ ...post(r), output: state.label });
   }
@@ -164,6 +170,7 @@ export const readNeedsMe = cache(async (db: SupabaseClient, brand: { id: string;
   const result: NeedsMe = {
     approve: owner ? ((approveR.data ?? []) as PostRow[]).map(post) : [],
     schedule: owner ? schedule : [],
+    reserve: owner ? reserve : [],
     building: owner ? building : [],
     buildFailed: owner ? buildFailed : [],
     collabs,

@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState, useTransition } from "react";
-import { amendRow, approveRow, keepBothRow, rejectRow, remakeVideoRow, rewriteRow, scheduleRow, writeGeneralMany, type RowResult } from "@/app/row-actions";
+import { amendRow, approveRow, keepBothRow, rejectRow, remakeVideoRow, reserveRow, rewriteRow, scheduleRow, writeGeneralMany, type RowResult } from "@/app/row-actions";
 import { showActionToast } from "./action-toast";
 
 // One post's own buttons in a list. They work in place: the page does not
@@ -11,7 +11,7 @@ import { showActionToast } from "./action-toast";
 // (the post leaves it when it is done), so the owner carries on down the list.
 // Rewrite and Reject use the post's own note boxes (inside its preview).
 
-type Kind = "schedule" | "approve" | "rewrite" | "reject" | "general" | "amend" | "remake";
+type Kind = "schedule" | "approve" | "rewrite" | "reject" | "general" | "amend" | "remake" | "reserve";
 
 const valueOf = (id: string) => (document.getElementById(id) as HTMLTextAreaElement | null)?.value ?? "";
 
@@ -26,6 +26,8 @@ export function PostRowActions({
   schedule,
   general,
   amend,
+  reserve,
+  scheduleLabel = "Schedule",
   rejectNote = "",
   openLabel = "Open",
 }: {
@@ -42,6 +44,9 @@ export function PostRowActions({
   // Step 2 (Ready to schedule): "Change words" and "Remake video", with the
   // note written in the post's preview.
   amend?: boolean;
+  // "Keep in reserve": no date, not scheduled; waits on the reserve shelf.
+  reserve?: boolean;
+  scheduleLabel?: string;
   // The reason saved by Reject when no reason box is filled in.
   rejectNote?: string;
   openLabel?: string;
@@ -69,14 +74,16 @@ export function PostRowActions({
                     ? await amendRow(id, valueOf(`amend_${id}`))
                     : kind === "remake"
                       ? await remakeVideoRow(id, valueOf(`amend_${id}`))
-                      : await rewriteRow(id, valueOf(`note_${id}`));
+                      : kind === "reserve"
+                        ? await reserveRow(id)
+                        : await rewriteRow(id, valueOf(`note_${id}`));
       } catch {
         result = { ok: false, message: "That did not go through. Check your connection and try again." };
       }
       showActionToast(result.ok, result.message);
       setBusy(null);
       if (result.ok) {
-        setDone({ schedule: "Scheduled ✓", approve: "Approved ✓", reject: "Rejected", rewrite: "Being rewritten ✓", general: "Being rewritten as a general post ✓", amend: "Being changed ✓", remake: "New video being made ✓" }[kind]);
+        setDone({ schedule: "Scheduled ✓", approve: "Approved ✓", reject: "Rejected", rewrite: "Being rewritten ✓", general: "Being rewritten as a general post ✓", amend: "Being changed ✓", remake: "New video being made ✓", reserve: "In reserve ✓" }[kind]);
         // Fresh data without leaving or scrolling the page.
         router.refresh();
       }
@@ -89,7 +96,12 @@ export function PostRowActions({
     <div className="flex flex-wrap items-center gap-2">
       {schedule && (
         <button type="button" className="btn min-h-9 px-3" disabled={pending} onClick={() => run("schedule")}>
-          {label("schedule", "Schedule")}
+          {label("schedule", scheduleLabel)}
+        </button>
+      )}
+      {reserve && (
+        <button type="button" className="btn-secondary min-h-9 px-3" disabled={pending} onClick={() => run("reserve")} title="No date and not scheduled: it waits on the reserve shelf and fills an empty posting time by itself">
+          {label("reserve", "Keep in reserve")}
         </button>
       )}
       {approve && (
@@ -186,6 +198,40 @@ export function KeepBothButton({ a, b }: { a: string; b: string }) {
       }
     >
       {pending ? "Working…" : "Keep both"}
+    </button>
+  );
+}
+
+// On a post's own page: "Keep in reserve" (no date, not scheduled), in place.
+export function ReserveButton({ id, scheduled }: { id: string; scheduled?: boolean }) {
+  const router = useRouter();
+  const [pending, startTransition] = useTransition();
+  const [done, setDone] = useState(false);
+  if (done) return <span className="badge border-ok text-ok">In reserve ✓</span>;
+  return (
+    <button
+      type="button"
+      className="btn-secondary"
+      disabled={pending}
+      title="No date and not scheduled: it waits on the reserve shelf (Needs me) and fills an empty posting time by itself"
+      onClick={() => {
+        if (scheduled && !window.confirm("Take this post off its date and cancel its scheduled publishing? It then waits on the reserve shelf.")) return;
+        startTransition(async () => {
+          let result: RowResult;
+          try {
+            result = await reserveRow(id);
+          } catch {
+            result = { ok: false, message: "That did not go through. Check your connection and try again." };
+          }
+          showActionToast(result.ok, result.message);
+          if (result.ok) {
+            setDone(true);
+            router.refresh();
+          }
+        });
+      }}
+    >
+      {pending ? "Working…" : "Keep in reserve"}
     </button>
   );
 }

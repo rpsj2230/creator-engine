@@ -12,7 +12,8 @@ import { CampaignFilter } from "@/components/campaign-filter";
 import { postsAwaitingAnswers } from "@/lib/content/owner-questions";
 import { Flash } from "@/components/flash";
 import { canEdit, getActiveBrand } from "@/lib/brand";
-import { FORMAT_LABEL, PIPELINE, STATUS_DOT, STATUS_LABEL, STATUS_TONE, WRITTEN_BY_SHORT } from "@/lib/content/labels";
+import { FORMAT_LABEL, WRITTEN_BY_SHORT } from "@/lib/content/labels";
+import { postStage, STAGE_DOT, STAGE_LABEL, STAGE_ORDER, STAGE_TONE, type Stage } from "@/lib/content/stage";
 import { isSocialPlatform, PLATFORM_LABEL, postLinks, publishedAt, publishSummary, type PublishJobView } from "@/lib/social/core";
 import { dateInZone, monthInZone, parseSchedule } from "@/lib/content/posting-schedule";
 import { columnReady, tableReady } from "@/lib/guard";
@@ -34,9 +35,13 @@ type Item = {
   quality_score: number | null;
   quality_blocked: boolean;
   written_by?: string | null;
+  video_asset_id?: string | null;
+  render_status?: string | null;
+  slide_asset_ids?: string[] | null;
+  slides_status?: string | null;
 };
 
-const SELECT = "id, title, status, format, pillar_id, campaign_id, proposed_date, quality_score, quality_blocked";
+const SELECT = "id, title, status, format, pillar_id, campaign_id, proposed_date, quality_score, quality_blocked, video_asset_id, render_status, slide_asset_ids, slides_status";
 
 function shift(month: string, by: number) {
   const [y, m] = month.split("-").map(Number);
@@ -165,10 +170,28 @@ export default async function ContentPage({
   };
   const campaignBorder = (i: Item) => (i.campaign_id && campaignById.has(i.campaign_id) ? { borderLeft: `3px solid ${campaignColor(campaignById.get(i.campaign_id)!)}` } : undefined);
 
-  // Posts waiting for approval count whether or not they have a date yet:
-  // they are the owner's to act on now.
-  const pipelineCount = (key: string) =>
-    key === "planned" ? items.filter((i) => i.status !== "rejected").length : key === "ready_for_approval" ? awaiting.length : items.filter((i) => i.status === key).length;
+  // Each post's stage in the flow: its status, plus what its video and its
+  // channels say (Video being made, Ready to schedule, Scheduled, Reserve).
+  const stageOf = (i: Item): Stage => postStage(i, publishReady && (i.status === "approved" || i.status === "published") ? (channelsOf.get(i.id) ?? []) : undefined);
+  // The pipeline strip: this month's posts by stage. Posts waiting for
+  // approval count whether or not they have a date yet: they are the
+  // owner's to act on now.
+  const PIPELINE: { key: string; label: string; stages: Stage[] }[] = [
+    { key: "planned", label: "Planned", stages: [] },
+    { key: "writing", label: "Being written or in AI review", stages: ["draft", "in_review", "needs_revision"] },
+    { key: "ready_for_approval", label: "Awaiting approval", stages: ["ready_for_approval"] },
+    { key: "building", label: "Video being made", stages: ["building"] },
+    { key: "ready_to_schedule", label: "Ready to schedule", stages: ["ready_to_schedule"] },
+    { key: "scheduled", label: "Scheduled", stages: ["scheduled", "publish_failed"] },
+    { key: "published", label: "Published", stages: ["published"] },
+  ];
+  const pipelineCount = (key: string) => {
+    if (key === "planned") return items.filter((i) => i.status !== "rejected").length;
+    if (key === "ready_for_approval") return awaiting.length;
+    const stages = PIPELINE.find((p) => p.key === key)?.stages ?? [];
+    return items.filter((i) => stages.includes(stageOf(i))).length;
+  };
+  const onShelf = undated.filter((i) => stageOf(i) === "reserve").length;
 
   const row = (item: Item, selectable: boolean, from = "") => (
     <li key={item.id} className="card flex flex-wrap items-center gap-3" style={campaignBorder(item)}>
@@ -187,7 +210,7 @@ export default async function ContentPage({
         {item.quality_blocked && !awaitingAnswers.has(item.id) && <span className="badge border-danger text-danger">Blocking issue</span>}
         {awaitingAnswers.has(item.id) && <Link href={`/content/${item.id}${from ? `?from=${from}` : ""}`} className="badge border-warn text-warn">Needs your answers</Link>}
         {channelBadge(item.id)}
-        <span className={`badge ${STATUS_TONE[item.status] ?? ""}`}>{STATUS_LABEL[item.status]}</span>
+        <span className={`badge ${STAGE_TONE[stageOf(item)] ?? ""}`}>{STAGE_LABEL[stageOf(item)]}</span>
       </span>
       {/* A post waiting for approval gets its own buttons (inside the list's form). */}
       {selectable && isOwner && (item.status === "ready_for_approval" || item.status === "needs_revision") && (
@@ -301,7 +324,11 @@ export default async function ContentPage({
             </li>
           ))}
         </ol>
-        <p className="hint mt-3">A post moves left to right: it is planned on a date, written and reviewed by AI, approved by you, then published on its date (by itself to connected channels, or by you from the post&apos;s download kit).</p>
+        <p className="hint mt-3">
+          A post moves left to right: planned on a date, written and reviewed by AI, its script approved by you (step 1), its video made
+          from that script, watched and scheduled by you (step 2), then published at its time. Approved posts with no date wait on the
+          reserve shelf ({onShelf} now, under Without a date and in Needs me) and fill an empty posting time by themselves.
+        </p>
       </section>
 
       <section className="card mb-6">
@@ -381,7 +408,10 @@ export default async function ContentPage({
                         {publishedWhen(row)} · {pillarName(row.item.pillar_id)} · {FORMAT_LABEL[row.item.format]}
                       </p>
                     </div>
-                    <span className={`badge ${STATUS_TONE[row.item.status] ?? ""}`}>{STATUS_LABEL[row.item.status]}</span>
+                    {(() => {
+                      const stage = postStage(row.item, row.jobs);
+                      return <span className={`badge ${STAGE_TONE[stage] ?? ""}`}>{STAGE_LABEL[stage]}</span>;
+                    })()}
                   </div>
                   {row.jobs.length > 0 && (
                     <ul className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-sm">
@@ -451,8 +481,8 @@ export default async function ContentPage({
                         </div>
                         <div className="space-y-1">
                           {dayItems.slice(0, 4).map((item) => (
-                            <Link key={item.id} href={`/content/${item.id}?from=month-${month}`} title={`${item.title} — ${STATUS_LABEL[item.status]}`} className="flex items-center gap-1 rounded bg-surface-2 px-1 py-0.5 text-[11px] leading-tight hover:bg-border" style={campaignBorder(item)}>
-                              <span className="h-2 w-2 shrink-0 rounded-full" style={{ backgroundColor: STATUS_DOT[item.status] ?? "#94a3b8" }} />
+                            <Link key={item.id} href={`/content/${item.id}?from=month-${month}`} title={`${item.title} — ${STAGE_LABEL[stageOf(item)]}`} className="flex items-center gap-1 rounded bg-surface-2 px-1 py-0.5 text-[11px] leading-tight hover:bg-border" style={campaignBorder(item)}>
+                              <span className="h-2 w-2 shrink-0 rounded-full" style={{ backgroundColor: STAGE_DOT[stageOf(item)] ?? "#94a3b8" }} />
                               <span className="truncate">{item.title}</span>
                             </Link>
                           ))}
@@ -466,8 +496,8 @@ export default async function ContentPage({
             </div>
           </div>
           <div className="mt-3 flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted">
-            {Object.entries(STATUS_LABEL).filter(([key]) => key !== "rejected").map(([key, label]) => (
-              <span key={key} className="flex items-center gap-1.5"><span className="h-2 w-2 rounded-full" style={{ backgroundColor: STATUS_DOT[key] ?? "#94a3b8" }} />{label}</span>
+            {STAGE_ORDER.filter((key) => key !== "reserve").map((key) => (
+              <span key={key} className="flex items-center gap-1.5"><span className="h-2 w-2 rounded-full" style={{ backgroundColor: STAGE_DOT[key] }} />{STAGE_LABEL[key]}</span>
             ))}
           </div>
         </section>

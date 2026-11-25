@@ -61,13 +61,55 @@ export async function updateProvider(formData: FormData) {
     .from("ai_providers")
     .update({
       ...parsed.data,
-      enabled: formData.get("enabled") === "on",
       allow_personal_data: formData.get("allow_personal_data") === "on",
     })
     .eq("id", id);
   if (error) fail(path, error.message);
   revalidatePath("/ai", "layout");
   done(path, "Provider saved.");
+}
+
+// Activates or deactivates a provider as a whole, in place (no reload).
+// Deactivating switches all its models off and remembers which were on;
+// activating switches the same ones back on.
+export async function setProviderActive(id: string, active: boolean): Promise<{ ok: boolean; message: string }> {
+  if (!/^[0-9a-f-]{36}$/i.test(id)) return { ok: false, message: "That provider was not found." };
+  const brand = await getActiveBrand();
+  if (brand.role !== "owner") return { ok: false, message: "Only the brand owner can change providers." };
+  const user = await getUser();
+  const supabase = await createClient();
+  const { data: provider } = await supabase.from("ai_providers").select("id, name, secret_id").eq("id", id).maybeSingle();
+  if (!provider) return { ok: false, message: "That provider was not found." };
+  const { PROVIDER_OFF_ACTION, modelsToRestore, switchMessage } = await import("@/lib/ai/provider-switch");
+  const { data: models, error: modelsError } = await supabase.from("ai_models").select("id, enabled").eq("provider_id", id);
+  if (modelsError) return { ok: false, message: modelsError.message };
+  const rows = (models ?? []) as { id: string; enabled: boolean }[];
+
+  if (!active) {
+    const on = rows.filter((m) => m.enabled).map((m) => m.id);
+    // Remembered first, so the same models can come back on.
+    if (on.length > 0) {
+      await supabase.from("audit_logs").insert({ brand_id: brand.id, actor_id: user.id, action: PROVIDER_OFF_ACTION, entity_type: "ai_provider", entity_id: id, details: { provider: provider.name, model_ids: on } });
+      const { error } = await supabase.from("ai_models").update({ enabled: false }).eq("provider_id", id).eq("enabled", true);
+      if (error) return { ok: false, message: error.message };
+    }
+    const { error } = await supabase.from("ai_providers").update({ enabled: false }).eq("id", id);
+    if (error) return { ok: false, message: error.message };
+    revalidatePath("/ai", "layout");
+    return { ok: true, message: switchMessage(provider.name, false, on.length, Boolean(provider.secret_id)) };
+  }
+
+  const { error } = await supabase.from("ai_providers").update({ enabled: true }).eq("id", id);
+  if (error) return { ok: false, message: error.message };
+  const { data: record } = await supabase.from("audit_logs").select("details").eq("action", PROVIDER_OFF_ACTION).eq("entity_id", id).order("id", { ascending: false }).limit(1);
+  const restore = modelsToRestore(record?.[0]?.details, rows.filter((m) => !m.enabled).map((m) => m.id));
+  if (restore.length > 0) {
+    const { error: restoreError } = await supabase.from("ai_models").update({ enabled: true }).in("id", restore);
+    if (restoreError) return { ok: false, message: restoreError.message };
+  }
+  revalidatePath("/ai", "layout");
+  const on = restore.length + rows.filter((m) => m.enabled).length;
+  return { ok: true, message: switchMessage(provider.name, true, on, Boolean(provider.secret_id)) };
 }
 
 export async function deleteProvider(formData: FormData) {
@@ -291,6 +333,18 @@ export async function saveAgentRoute(formData: FormData) {
     clean = ids.filter((id) => valid.has(id));
   }
 
+  // Models of deactivated providers are not shown on the page; they keep
+  // their place in the saved order, after the shown ones, for when the
+  // provider is activated again.
+  const { data: savedRows } = await supabase.from("agent_routes").select("model_id, position").eq("brand_id", brand.id).eq("agent_key", agentKey).order("position", { ascending: true });
+  const shown = clean.length;
+  const saved = (savedRows ?? []).map((r) => r.model_id as string).filter((id) => !clean.includes(id));
+  if (saved.length > 0) {
+    const { data: hiddenRows } = await supabase.from("ai_models").select("id, ai_providers!inner(enabled)").in("id", saved).eq("ai_providers.enabled", false);
+    const { mergeHiddenRoute } = await import("@/lib/ai/provider-switch");
+    clean = mergeHiddenRoute(clean, saved, new Set((hiddenRows ?? []).map((r) => r.id as string)), MAX_PINNED);
+  }
+
   // Replace the agent's route atomically: clear, then insert the new order.
   const del = await supabase.from("agent_routes").delete().eq("brand_id", brand.id).eq("agent_key", agentKey);
   if (del.error) fail(path, del.error.message);
@@ -302,8 +356,8 @@ export async function saveAgentRoute(formData: FormData) {
   revalidatePath(path);
   done(
     path,
-    clean.length > 0
-      ? `Routing saved: ${clean.length} model${clean.length === 1 ? "" : "s"} in order for this agent.`
+    shown > 0
+      ? `Routing saved: ${shown} model${shown === 1 ? "" : "s"} in order for this agent.`
       : "Routing cleared. This agent will use automatic tier-based routing.",
   );
 }

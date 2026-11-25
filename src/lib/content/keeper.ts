@@ -116,7 +116,13 @@ export async function keepSlots(admin: SupabaseClient, brand: Brand, deadline: n
 
   // 3. Fill the gaps that are close from the shelf (approved posts only).
   const gaps = gapsToFill(state, now, settings.fillHours);
-  const shelf = [...shelfFinished];
+  // A post the owner has just taken off the calendar (Keep in reserve) is
+  // used last, so it is not put straight back on a date.
+  const { RESERVE_ACTION, shelfOrder } = await import("./reserve");
+  const { data: kept } = shelfFinished.length
+    ? await admin.from("audit_logs").select("entity_id").eq("action", RESERVE_ACTION).in("entity_id", shelfFinished.map((r) => r.id)).gte("created_at", new Date(now.getTime() - 3 * 86_400_000).toISOString())
+    : { data: [] };
+  const shelf = shelfOrder(shelfFinished, new Set(((kept ?? []) as { entity_id: string }[]).map((k) => k.entity_id)));
   for (const gap of gaps) {
     for (let n = 0; n < gap.count; n += 1) {
       const post = shelf.shift();

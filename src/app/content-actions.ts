@@ -13,6 +13,7 @@ import { planMonth, type PlannerIdea } from "@/lib/content/planner";
 import { enqueue } from "@/lib/content/queue";
 import { queuePublishing } from "@/lib/social/queue-publishing";
 import { readAutoSchedule } from "@/lib/content/default-channels-server";
+import { approvalProblem } from "@/lib/content/approval-error";
 import type { Pillar } from "@/lib/types";
 
 // The brand's posting schedule. The column arrives with migration 0027; before
@@ -150,7 +151,7 @@ export async function saveAndApproveContent(formData: FormData) {
   const supabase = await createClient();
   const user = await getUser();
   const { error } = await supabase.from("content_items").update({ status: "approved" }).eq("id", id).eq("brand_id", brand.id).neq("status", "published");
-  if (error) go(path, "error", `Saved, but not approved: ${error.message}`);
+  if (error) go(path, "error", `Saved, but not approved: ${approvalProblem(error.message)}`);
   await supabase.from("audit_logs").insert({ brand_id: brand.id, actor_id: user.id, action: "content.approved", entity_type: "content_item", details: { count: 1, ids: [id], edited: true } });
   // Step 2: the video (and slides) are made now, from the approved words.
   const { startBuildOnApproval } = await import("@/lib/media/build-on-approval");
@@ -344,7 +345,7 @@ export async function approveContent(formData: FormData) {
   const approvedPosts: { id: string; title: string }[] = [];
   for (const id of ids) {
     const { data, error } = await supabase.from("content_items").update({ status: "approved" }).eq("id", id).eq("brand_id", brand.id).select("title").maybeSingle();
-    if (error) problems.push(error.message);
+    if (error) problems.push(approvalProblem(error.message));
     else if (data) {
       approved += 1;
       approvedPosts.push({ id, title: String(data.title ?? "") });

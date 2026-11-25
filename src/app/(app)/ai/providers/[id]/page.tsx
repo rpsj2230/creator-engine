@@ -5,6 +5,7 @@ import { DetailNav } from "@/components/detail-nav";
 import { deleteProvider, saveProviderKey, syncModels, testModelAction, tidyModelsAction, updateModels, updateProvider } from "@/app/ai-actions";
 import { Flash, type FlashParams } from "@/components/flash";
 import { PROVIDER_PRESETS } from "@/lib/ai/presets";
+import { ProviderSwitch } from "@/components/provider-switch";
 import { createClient } from "@/lib/supabase/server";
 
 export const metadata: Metadata = { title: "AI provider" };
@@ -53,8 +54,20 @@ export default async function ProviderPage({
       <div className="mt-2">
         <DetailNav current={`/ai/providers/${id}`} items={providerNav} name="AI providers" />
       </div>
-      <h1 className="mb-4 mt-2 text-2xl font-bold">{provider.name}</h1>
+      <div className="mb-4 mt-2 flex flex-wrap items-center justify-between gap-3">
+        <h1 className="text-2xl font-bold">
+          {provider.name}
+          {!provider.enabled && <span className="badge ml-2 border-warn text-warn align-middle text-sm">Deactivated</span>}
+        </h1>
+        <ProviderSwitch id={id} name={provider.name} active={provider.enabled} />
+      </div>
       <Flash {...flash} />
+      {!provider.enabled && (
+        <p className="mb-4 rounded-lg border border-warn px-4 py-3 text-sm">
+          {provider.name} is deactivated: its models are switched off, no agent uses them, and the Agents page does not show them. Activate
+          it to switch the same models back on, in every agent&apos;s order as before.
+        </p>
+      )}
       {provider.last_error && (
         <p className="mb-4 rounded-lg border border-border px-4 py-3 text-sm">
           <span className="font-semibold">Last error:</span> {provider.last_error}
@@ -114,9 +127,6 @@ export default async function ProviderPage({
             </div>
           </div>
           <p className="hint">The gateway stops using this provider when a limit is reached, so free quotas are never exceeded. Leave blank for no limit.</p>
-          <label className="flex items-center gap-2 text-sm">
-            <input type="checkbox" name="enabled" defaultChecked={provider.enabled} /> Enabled
-          </label>
           <label className="flex items-start gap-2 text-sm">
             <input type="checkbox" name="allow_personal_data" defaultChecked={provider.allow_personal_data} className="mt-1" />
             <span>

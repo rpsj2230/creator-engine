@@ -17,14 +17,14 @@ import { readAiTask } from "@/lib/ai-task";
 import { isRunning } from "@/lib/ai-task-core";
 import { AiTaskStatus } from "@/components/ai-task-status";
 import { ASSET_KIND_LABEL, CAMPAIGN_STATUS_LABEL, campaignColor, type Campaign, type MediaAsset } from "@/lib/campaigns/types";
-import { STATUS_LABEL, STATUS_TONE } from "@/lib/content/labels";
+import { postStage, STAGE_LABEL, STAGE_TONE } from "@/lib/content/stage";
 import type { Pillar } from "@/lib/types";
 
 export const metadata: Metadata = { title: "Campaign" };
 // "Generate ideas" keeps working after the page has answered.
 export const maxDuration = 300;
 
-type Post = { id: string; title: string; status: string; proposed_date: string | null };
+type Post = { id: string; title: string; status: string; proposed_date: string | null; format?: string | null; video_asset_id?: string | null; render_status?: string | null; slide_asset_ids?: string[] | null; slides_status?: string | null };
 
 export default async function CampaignPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: FlashParams }) {
   const { id } = await params;
@@ -47,7 +47,7 @@ export default async function CampaignPage({ params, searchParams }: { params: P
 
   const [pillarsR, postsR, attachedR, libraryR, sourcesR, ideasR] = await Promise.all([
     supabase.from("content_pillars").select("*").eq("brand_id", brand.id).order("sort_order"),
-    supabase.from("content_items").select("id, title, status, proposed_date").eq("campaign_id", id).order("proposed_date", { nullsFirst: false }),
+    supabase.from("content_items").select("id, title, status, proposed_date, format, video_asset_id, render_status, slide_asset_ids, slides_status").eq("campaign_id", id).order("proposed_date", { nullsFirst: false }),
     supabase.from("campaign_assets").select("asset_id, media_assets(id, kind, title)").eq("campaign_id", id),
     supabase.from("media_assets").select("id, kind, title").eq("brand_id", brand.id).order("created_at", { ascending: false }).limit(200),
     supabase.from("research_sources").select("*").eq("brand_id", brand.id).eq("campaign_id", id).order("created_at"),
@@ -64,6 +64,12 @@ export default async function CampaignPage({ params, searchParams }: { params: P
 
   const pillars = (pillarsR.data ?? []) as Pillar[];
   const posts = (postsR.data ?? []) as Post[];
+  // Each post's stage (Video being made, Ready to schedule, Scheduled…) needs its channels.
+  const approvedIds = posts.filter((p) => p.status === "approved" || p.status === "published").map((p) => p.id);
+  const { data: jobRows } = approvedIds.length ? await supabase.from("publish_jobs").select("content_id, status").in("content_id", approvedIds) : { data: [] };
+  const jobsOf = new Map<string, { status: string }[]>();
+  for (const j of (jobRows ?? []) as { content_id: string; status: string }[]) jobsOf.set(j.content_id, [...(jobsOf.get(j.content_id) ?? []), j]);
+  const stageOf = (p: Post) => postStage(p, p.status === "approved" || p.status === "published" ? (jobsOf.get(p.id) ?? []) : undefined);
   const sources = (sourcesR.data ?? []) as PanelSource[];
   const ideas = (ideasR.data ?? []) as PanelIdea[];
   const attached = (attachedR.data ?? []).map((r) => (Array.isArray(r.media_assets) ? r.media_assets[0] : r.media_assets)).filter(Boolean) as Pick<MediaAsset, "id" | "kind" | "title">[];
@@ -181,7 +187,7 @@ export default async function CampaignPage({ params, searchParams }: { params: P
                       <Link href={`/content/${p.id}?from=campaign-${id}`} className="min-w-0 flex-1 font-medium hover:underline">{p.title}</Link>
                       <span className="flex items-center gap-2">
                         {p.proposed_date && <span className="hint">{p.proposed_date}</span>}
-                        <span className={`badge ${STATUS_TONE[p.status] ?? ""}`}>{STATUS_LABEL[p.status]}</span>
+                        <span className={`badge ${STAGE_TONE[stageOf(p)] ?? ""}`}>{STAGE_LABEL[stageOf(p)]}</span>
                       </span>
                       {brand.role === "owner" && (p.status === "ready_for_approval" || p.status === "needs_revision") && (
                         <div className="basis-full">

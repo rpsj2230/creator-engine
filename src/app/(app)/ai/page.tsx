@@ -10,6 +10,7 @@ import { createClient } from "@/lib/supabase/server";
 import { readAiTask } from "@/lib/ai-task";
 import { isRunning } from "@/lib/ai-task-core";
 import { AiTaskStatus } from "@/components/ai-task-status";
+import { ProviderSwitch } from "@/components/provider-switch";
 
 export const metadata: Metadata = { title: "AI Gateway" };
 // "Test every model now" asks each model in turn, which can take a minute.
@@ -97,10 +98,11 @@ export default async function AiPage({ searchParams }: { searchParams: FlashPara
               const enabledModels = p.ai_models.filter((m) => m.enabled);
               const ready = p.enabled && p.secret_id && enabledModels.length > 0;
               return (
-                <li key={p.id} className="card flex flex-wrap items-center justify-between gap-3">
+                <li key={p.id} className={`card flex flex-wrap items-center justify-between gap-3 ${p.enabled ? "" : "opacity-70"}`}>
                   <div>
                     <h3 className="font-semibold">
-                      {p.name} <span className="badge ml-1">{ready ? "Ready" : "Not ready"}</span>
+                      {p.name}{" "}
+                      {p.enabled ? <span className="badge ml-1">{ready ? "Ready" : "Not ready"}</span> : <span className="badge ml-1 border-warn text-warn">Deactivated</span>}
                       {p.last_status === "error" && <span className="badge ml-1 border-danger text-danger">Last call failed</span>}
                       {p.last_status === "rate_limited" && <span className="badge ml-1 border-warn text-warn">Rate limited</span>}
                     </h3>
@@ -109,16 +111,20 @@ export default async function AiPage({ searchParams }: { searchParams: FlashPara
                       {enabledModels.filter((m) => m.tier === "strong").length} strong) · {today}
                       {p.requests_per_day ? ` of ${p.requests_per_day}` : ""} requests today
                     </p>
-                    {!ready && (
+                    {!p.enabled && <p className="hint">Its models are off and no agent uses them. Activate to switch the same models back on.</p>}
+                    {p.enabled && !ready && (
                       <p className="hint">
-                        Needs: {[!p.secret_id && "an API key", enabledModels.length === 0 && "at least one model switched on", !p.enabled && "to be enabled"]
+                        Needs: {[!p.secret_id && "an API key", enabledModels.length === 0 && "at least one model switched on"]
                           .filter(Boolean)
                           .join(", ")}
                         .
                       </p>
                     )}
                   </div>
-                  <Link href={`/ai/providers/${p.id}`} className="btn-secondary">Manage</Link>
+                  <div className="flex flex-wrap gap-2">
+                    {brand.role === "owner" && <ProviderSwitch id={p.id} name={p.name} active={p.enabled} />}
+                    <Link href={`/ai/providers/${p.id}`} className="btn-secondary">Manage</Link>
+                  </div>
                 </li>
               );
             })}

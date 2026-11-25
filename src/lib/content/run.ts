@@ -256,17 +256,30 @@ export async function produceForItem(contentId: string, ownerId: string, opts: {
       // A change asked for at Ready to schedule: the script was approved
       // already, so the changed post is approved again by itself, its video
       // is remade, and it comes back to Ready to schedule to be watched.
-      await admin.from("content_items").update({ status: "approved" }).eq("id", contentId).eq("status", "ready_for_approval");
+      const { error: reapproveError } = await admin.from("content_items").update({ status: "approved" }).eq("id", contentId).eq("status", "ready_for_approval");
       await finishAmend(admin, item.brand_id, contentId);
-      const { startBuildOnApproval } = await import("@/lib/media/build-on-approval");
-      await startBuildOnApproval([contentId]).catch(() => 0);
-      await admin.from("notifications").insert({
-        brand_id: item.brand_id,
-        type: "approval",
-        title: `Changed as you asked: ${title}`,
-        body: `Scored ${result.score}/100. Its new video is being made; it appears under Ready to schedule.`,
-        link: `/content/${contentId}`,
-      });
+      if (reapproveError) {
+        // The database did not accept the approval (its one-time update,
+        // migration 0034, is not run yet): the changed post waits under
+        // Approve posts instead.
+        await admin.from("notifications").insert({
+          brand_id: item.brand_id,
+          type: "approval",
+          title: `Changed as you asked: ${title}`,
+          body: `Scored ${result.score}/100. Approve it again (Needs me → Approve posts); its new video is then made.`,
+          link: `/content/${contentId}`,
+        });
+      } else {
+        const { startBuildOnApproval } = await import("@/lib/media/build-on-approval");
+        await startBuildOnApproval([contentId]).catch(() => 0);
+        await admin.from("notifications").insert({
+          brand_id: item.brand_id,
+          type: "approval",
+          title: `Changed as you asked: ${title}`,
+          body: `Scored ${result.score}/100. Its new video is being made; it appears under Ready to schedule.`,
+          link: `/content/${contentId}`,
+        });
+      }
     } else {
       await admin.from("notifications").insert({
         brand_id: item.brand_id,

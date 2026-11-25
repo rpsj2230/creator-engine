@@ -71,6 +71,11 @@ export default async function AgentsPage({ searchParams }: { searchParams: Flash
         a.label.localeCompare(b.label),
     );
 
+  // Deactivated providers: their models are not offered here (the gateway
+  // does not use them either).
+  const { data: offRows } = await supabase.from("ai_providers").select("name").eq("enabled", false).order("name");
+  const offProviders = ((offRows ?? []) as { name: string }[]).map((p) => p.name);
+
   // Existing per-agent routes, if the table has been migrated.
   const routesReady = await tableReady(supabase, "agent_routes");
   const routesByAgent: Record<string, string[]> = {};
@@ -92,6 +97,12 @@ export default async function AgentsPage({ searchParams }: { searchParams: Flash
         Each agent has one responsibility and always receives {brand.name}&apos;s approved Brand Constitution, pillars
         and (where needed) verified personal knowledge. If that context is missing, the agent does not run.
       </p>
+      {offProviders.length > 0 && (
+        <p className="hint mb-4">
+          Not shown: the models of {offProviders.join(", ")} (deactivated under AI Gateway → Providers). They return to each agent&apos;s
+          order when the provider is activated again.
+        </p>
+      )}
       {isOwner && routesReady && routeModels.length > 0 && (
         <form action={putModelFirstEverywhere} className="card mb-4 flex flex-wrap items-end gap-2">
           <div className="min-w-56 flex-1">

@@ -67,6 +67,7 @@ export default async function NeedsMePage({ searchParams }: { searchParams: Prom
   const answers = slicePage(needs.answer, params.aq);
   const factsPage = slicePage(needs.facts, params.fp, 15);
   const toSchedule = slicePage(needs.schedule, params.sp);
+  const onShelf = slicePage(needs.reserve, params.rp);
   const toApprove = slicePage(needs.approve, params.ap);
   const toEdit = slicePage(needs.edit, params.ep);
 
@@ -95,7 +96,9 @@ export default async function NeedsMePage({ searchParams }: { searchParams: Prom
             })}
           </ul>
           <p className="hint mt-2">
-            Reserve shelf: {needs.shelf.approved} approved post{needs.shelf.approved === 1 ? "" : "s"} ready{needs.shelf.waiting > 0 ? `, ${needs.shelf.waiting} waiting for your approval` : ""}. A posting time with no scheduled post is filled from it automatically
+            <a href="#reserve" className="text-accent hover:underline">Reserve shelf</a>: {needs.reserve.length} post{needs.reserve.length === 1 ? "" : "s"} ready
+            {needs.shelf.approved > needs.reserve.length ? `, ${needs.shelf.approved - needs.reserve.length} with the video being made` : ""}
+            {needs.shelf.waiting > 0 ? `, ${needs.shelf.waiting} waiting for your approval` : ""}. A posting time with no scheduled post is filled from it automatically
             (Settings → Never an empty posting time).
           </p>
         </section>
@@ -194,7 +197,7 @@ export default async function NeedsMePage({ searchParams }: { searchParams: Prom
                 <PostLine post={post} from="nm-schedule">
                   <span className="badge border-ok text-ok">{post.output}</span>
                 </PostLine>
-                <PostRowActions id={post.id} from="nm-schedule" schedule amend />
+                <PostRowActions id={post.id} from="nm-schedule" schedule amend reserve />
                 <PostPreview id={post.id} label="Watch the video and read the script">
                   <PostNoteFields id={post.id} amend />
                 </PostPreview>
@@ -205,6 +208,33 @@ export default async function NeedsMePage({ searchParams }: { searchParams: Prom
         </form>
         </ListNavScope>
       </Group>
+
+      {needs.reserve.length > 0 && (
+        <section className="mb-8 scroll-mt-4" id="reserve">
+          <h2 className="text-lg font-semibold">
+            Reserve shelf <span className="badge ml-1">{needs.reserve.length}</span>
+          </h2>
+          <p className="hint mb-3">
+            Nothing to do. Approved posts with a finished video and no date: when a posting time is about to go empty, one of these is
+            scheduled there by itself. Schedule one yourself if you want it out sooner. To add a post, press Keep in reserve on it (under
+            Ready to schedule, or on the post&apos;s page).
+          </p>
+          <ListNavScope name="Needs me · Reserve shelf" items={needs.reserve.map(navItem)}>
+            <ul className="space-y-2">
+              {onShelf.rows.map((post) => (
+                <li key={post.id} className="card flex flex-wrap items-center gap-3">
+                  <PostLine post={post} from="nm-reserve">
+                    <span className="badge border-ok text-ok">{post.output}</span>
+                  </PostLine>
+                  <PostRowActions id={post.id} from="nm-reserve" schedule scheduleLabel="Schedule now" />
+                  <PostPreview id={post.id} label="Watch the video and read the script" />
+                </li>
+              ))}
+            </ul>
+            <Pager page={onShelf.page} path="/needs-me" params={params} param="rp" hash="#reserve" label="posts" />
+          </ListNavScope>
+        </section>
+      )}
 
       {needs.building.length > 0 && (
         <details className="card mb-8 text-sm" id="building">

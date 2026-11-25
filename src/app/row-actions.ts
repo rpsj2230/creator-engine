@@ -52,7 +52,7 @@ export async function approveRow(id: string): Promise<RowResult> {
   if (!ctx) return { ok: false, message: "Only the brand owner can approve posts." };
   const { brand, supabase } = ctx;
   const { data, error } = await supabase.from("content_items").update({ status: "approved" }).eq("id", id).eq("brand_id", brand.id).select("title").maybeSingle();
-  if (error) return { ok: false, message: error.message };
+  if (error) return { ok: false, message: (await import("@/lib/content/approval-error")).approvalProblem(error.message) };
   if (!data) return { ok: false, message: "That post was not found." };
   const user = await getUser();
   await supabase.from("audit_logs").insert({ brand_id: brand.id, actor_id: user.id, action: "content.approved", entity_type: "content_item", details: { count: 1, ids: [id] } });
@@ -249,4 +249,24 @@ export async function keepBothRow(a: string, b: string): Promise<RowResult> {
   if (error) return { ok: false, message: error.message };
   revalidatePath("/", "layout");
   return { ok: true, message: "Both posts kept. This pair is not shown as a repeat again." };
+}
+
+// "Keep in reserve": the post loses its date and any scheduled publishing,
+// and waits on the reserve shelf (Needs me) for an empty posting time.
+export async function reserveRow(id: string): Promise<RowResult> {
+  if (!ID.test(id)) return { ok: false, message: "That post was not found." };
+  const ctx = await owner();
+  if (!ctx) return { ok: false, message: "Only the brand owner can do this." };
+  const { brand, supabase } = ctx;
+  const { data: item } = await supabase.from("content_items").select("title, status").eq("id", id).eq("brand_id", brand.id).maybeSingle();
+  if (!item) return { ok: false, message: "That post was not found." };
+  if (["published", "rejected"].includes(String(item.status))) return { ok: false, message: `A ${item.status} post cannot go to the reserve shelf.` };
+  const { data: cancelled } = await supabase.from("publish_jobs").update({ status: "canceled", error: "Kept in reserve by the owner." }).eq("content_id", id).eq("brand_id", brand.id).eq("status", "queued").select("id");
+  const { error } = await supabase.from("content_items").update({ proposed_date: null }).eq("id", id).eq("brand_id", brand.id);
+  if (error) return { ok: false, message: error.message };
+  const user = await getUser();
+  const { RESERVE_ACTION, reserveMessage } = await import("@/lib/content/reserve");
+  await supabase.from("audit_logs").insert({ brand_id: brand.id, actor_id: user.id, action: RESERVE_ACTION, entity_type: "content_item", entity_id: id, details: { canceled_jobs: (cancelled ?? []).length } });
+  revalidatePath("/", "layout");
+  return { ok: true, message: reserveMessage(short(item.title), String(item.status), (cancelled ?? []).length) };
 }

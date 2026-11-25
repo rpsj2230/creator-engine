@@ -265,7 +265,7 @@ export default async function PlaybookPage({ searchParams }: { searchParams: Fla
         <p className="hint mb-3">
           Checked automatically on every draft, by rules rather than AI, before any AI reviewer sees it. A post starts at 100;
           each must-fix problem takes {LINT_PENALTY.block} points and blocks the post until it is fixed, and each improvement
-          takes {LINT_PENALTY.warn}. A post scoring under 85 cannot be approved. These rules are fixed: they are the floor that
+          takes {LINT_PENALTY.warn}. A post scoring under 85 goes back for another round, and after three rounds waits under Fix and approve, where you can still approve it as it is. These rules are fixed: they are the floor that
           keeps quality from depending on the AI model.
         </p>
         <div className="grid gap-2 lg:grid-cols-3">
