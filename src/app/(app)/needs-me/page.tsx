@@ -99,6 +99,7 @@ export default async function NeedsMePage({ searchParams }: { searchParams: Prom
           <span className="font-semibold">{needs.total} waiting:</span>
           {needs.approve.length > 0 && <a href="#approve" className="text-accent hover:underline">{needs.approve.length} to approve</a>}
           {needs.schedule.length > 0 && <a href="#schedule" className="text-accent hover:underline">{needs.schedule.length} to schedule</a>}
+          {needs.buildFailed.length > 0 && <a href="#build-failed" className="text-accent hover:underline">{needs.buildFailed.length} video{needs.buildFailed.length === 1 ? "" : "s"} could not be made</a>}
           {needs.edit.length > 0 && <a href="#edit" className="text-accent hover:underline">{needs.edit.length} to fix</a>}
           {needs.answer.length > 0 && <a href="#facts" className="text-accent hover:underline">{needs.facts.length} fact{needs.facts.length === 1 ? "" : "s"} for {needs.answer.length} post{needs.answer.length === 1 ? "" : "s"}</a>}
           {needs.suggestions.length > 0 && <span>{needs.suggestions.length} campaign suggestion{needs.suggestions.length === 1 ? "" : "s"}</span>}
@@ -161,15 +162,15 @@ export default async function NeedsMePage({ searchParams }: { searchParams: Prom
         </form>
       </Group>
 
-      <Group title="Ready to schedule" id="schedule" count={needs.schedule.length} hint="Approved, not published yet. Open each one to watch the finished video and slides, then schedule it: it goes out at the best free time on its date, or the next free posting time. Posts still being built can be ticked once they are ready.">
+      <Group title="Ready to schedule" id="schedule" count={needs.schedule.length} hint="Approved, with the finished video or slides. Open each one to watch it, then schedule it: it goes out at the best free time on its date, or the next free posting time.">
         <form action={scheduleSelected}>
           <BulkPostBar canReject={false} canDelete={false} confirm={{ label: "Schedule selected", action: scheduleSelected }} />
           <ul className="space-y-2">
             {toSchedule.rows.map((post) => (
               <li key={post.id} className="card flex flex-wrap items-center gap-3">
-                <input type="checkbox" name="ids" value={post.id} disabled={!post.ready} aria-label={`Select ${post.title}`} />
+                <input type="checkbox" name="ids" value={post.id} aria-label={`Select ${post.title}`} />
                 <PostLine post={post}>
-                  <span className={post.ready ? "badge border-ok text-ok" : "badge"}>{post.output}</span>
+                  <span className="badge border-ok text-ok">{post.output}</span>
                 </PostLine>
                 <Link href={`/content/${post.id}`} className="btn-secondary min-h-9 px-3">Watch and schedule</Link>
               </li>
@@ -177,6 +178,36 @@ export default async function NeedsMePage({ searchParams }: { searchParams: Prom
           </ul>
           <Pager page={toSchedule.page} path="/needs-me" params={params} param="sp" hash="#schedule" label="posts" />
         </form>
+      </Group>
+
+      {needs.building.length > 0 && (
+        <details className="card mb-8 text-sm" id="building">
+          <summary className="cursor-pointer">
+            <span className="font-semibold">Being made: {needs.building.length} approved post{needs.building.length === 1 ? "" : "s"}</span>
+            <span className="text-muted"> — nothing to do. The video or slides are made by themselves (usually within 30 minutes), and each post moves to Ready to schedule when it is finished.</span>
+          </summary>
+          <ul className="mt-3 space-y-1">
+            {needs.building.map((post) => (
+              <li key={post.id} className="flex flex-wrap items-center gap-2">
+                <Link href={`/content/${post.id}`} className="hover:underline">{post.title}</Link>
+                <span className="badge">{post.output}</span>
+              </li>
+            ))}
+          </ul>
+        </details>
+      )}
+
+      <Group title="Video could not be made" id="build-failed" count={needs.buildFailed.length} hint="Approved, but the video or slides failed several times by themselves. Open the post to see why, and press “Generate voiceover” (or change the script) to try again.">
+        <ul className="space-y-2">
+          {needs.buildFailed.map((post) => (
+            <li key={post.id} className="card flex flex-wrap items-center gap-3">
+              <PostLine post={post}>
+                <span className="badge border-warn text-warn">{post.reason}</span>
+              </PostLine>
+              <Link href={`/content/${post.id}`} className="btn-secondary min-h-9 px-3">Open and try again</Link>
+            </li>
+          ))}
+        </ul>
       </Group>
 
       <Group title="Approve posts" id="approve" count={needs.approve.length} hint="Written and reviewed; videos and slides are built as well. Approving locks the words only: the post then moves to Ready to schedule, where you watch the finished video and slides before it is scheduled.">

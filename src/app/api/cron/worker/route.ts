@@ -30,6 +30,18 @@ export async function GET(request: NextRequest) {
   // so they can review and confirm instead of typing from scratch.
   // Never an empty posting time: plan ahead, stock the reserve shelf, fill
   // close gaps from it (at most every 30 minutes).
+  // Every post waiting for approval or a schedule gets its video and slides:
+  // a post approved straight from "Fix and approve", or whose voiceover or
+  // video failed, is started again by itself (a few times at most).
+  let built = null;
+  if (Date.now() < started + 240_000) {
+    try {
+      const { buildMissingMedia } = await import("@/lib/media/build-missing");
+      built = await buildMissingMedia(createAdminClient(), { limit: 8 });
+    } catch {
+      // Tried again on the next pass.
+    }
+  }
   let kept = 0;
   if (Date.now() < started + 150_000) {
     try {
@@ -78,5 +90,5 @@ export async function GET(request: NextRequest) {
     const stillDue = await dueJobs(createAdminClient(), 1);
     if (stillDue.length > 0) continued = await kickApp("/api/cron/worker");
   }
-  return NextResponse.json({ ran_at: new Date().toISOString(), results, probe, suggested, kept, continued });
+  return NextResponse.json({ ran_at: new Date().toISOString(), results, probe, suggested, kept, built, continued });
 }

@@ -328,6 +328,15 @@ export async function GET(request: NextRequest) {
     return NextResponse.json({ avoidWords: nextAvoid, preferredWords: nextPrefer, postsUsingThem: using.length, rewritten: params.get("rewrite") === "1" ? rewrite.length : 0, approvedUsingThem: using.filter((p) => p.status === "approved").map((p) => p.title) });
   }
 
+  // ?buildmissing=1: posts waiting for approval or a schedule that have no
+  // video or slides, with what the worker would start; &go=1 starts it now.
+  if (params.get("buildmissing") === "1") {
+    const { buildMissingMedia, postsMissingMedia } = await import("@/lib/media/build-missing");
+    const posts = await postsMissingMedia(admin, { brandId: brand.id });
+    const started = params.get("go") === "1" ? await buildMissingMedia(admin, { brandId: brand.id, limit: 30 }) : null;
+    return NextResponse.json({ missing: posts.map((p) => ({ title: p.title, status: p.status, render: p.renderStatus, error: p.renderError?.slice(0, 160) ?? null, tries: p.tries, plan: p.plan })), started });
+  }
+
   // ?retryvoices=1: voiceovers that failed for a network reason ("fetch
   // failed") go back to the worker's queue, and the worker is started.
   if (params.get("retryvoices") === "1") {

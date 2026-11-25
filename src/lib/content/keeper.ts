@@ -1,6 +1,7 @@
 import "server-only";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { brandSchedule, queuePublishing } from "@/lib/social/queue-publishing";
+import { outputState } from "@/lib/media/build-missing-core";
 import { dateInZone } from "./posting-schedule";
 import { addDays, dayNeeds, gapsToFill, KEEPER_ACTION, KEEPER_REPORT_ACTION, parseKeeper, slotsOn, type DayState, type KeeperSettings } from "./keeper-core";
 
@@ -87,9 +88,13 @@ export async function keepSlots(admin: SupabaseClient, brand: Brand, deadline: n
   if (toWrite.length > 0) await enqueue(admin, brand.id, toWrite);
 
   // 2. The reserve shelf: approved posts with no date, written and built.
-  const { data: undated } = await admin.from("content_items").select("id, status").eq("brand_id", brand.id).is("proposed_date", null).in("status", ["approved", "ready_for_approval", "in_review", "draft", "needs_revision"]).limit(500);
-  const shelfRows = (undated ?? []) as { id: string; status: string }[];
+  const { data: undated } = await admin.from("content_items").select("id, status, format, video_asset_id, render_status, slide_asset_ids, slides_status").eq("brand_id", brand.id).is("proposed_date", null).in("status", ["approved", "ready_for_approval", "in_review", "draft", "needs_revision"]).limit(500);
+  type ShelfRow = { id: string; status: string; format: string | null; video_asset_id: string | null; render_status: string | null; slide_asset_ids: string[] | null; slides_status: string | null };
+  const shelfRows = (undated ?? []) as ShelfRow[];
   const shelfApproved = shelfRows.filter((r) => r.status === "approved");
+  // Only a shelf post whose video (or slides) is finished fills a gap: a
+  // post is never scheduled with nothing to publish.
+  const shelfFinished = shelfApproved.filter((r) => outputState({ format: r.format, hasVideo: Boolean(r.video_asset_id), renderStatus: r.render_status, slideCount: (r.slide_asset_ids ?? []).length, slidesStatus: r.slides_status }).ready);
   report.shelf.approved = shelfApproved.length;
   report.shelf.waiting = shelfRows.filter((r) => r.status === "ready_for_approval").length;
   const deficit = settings.shelfSize - report.shelf.approved - report.shelf.waiting;
@@ -107,12 +112,12 @@ export async function keepSlots(admin: SupabaseClient, brand: Brand, deadline: n
 
   // 3. Fill the gaps that are close from the shelf (approved posts only).
   const gaps = gapsToFill(state, now, settings.fillHours);
-  const shelf = [...shelfApproved];
+  const shelf = [...shelfFinished];
   for (const gap of gaps) {
     for (let n = 0; n < gap.count; n += 1) {
       const post = shelf.shift();
       if (!post) {
-        report.problems.push(`${gap.date}: a posting time has no scheduled post and the reserve shelf has no approved post. Approve a reserve post, or schedule one of yours.`);
+        report.problems.push(`${gap.date}: a posting time has no scheduled post and the reserve shelf has no approved post with a finished video. Approve a reserve post, or schedule one of yours.`);
         break;
       }
       await admin.from("content_items").update({ proposed_date: gap.date }).eq("id", post.id);

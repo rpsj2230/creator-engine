@@ -5,6 +5,7 @@ import { COMMON_QUESTIONS_ACTION, missingFacts, OWNER_QUESTIONS_ACTION, parseCom
 import { isSocialPlatform, PLATFORM_LABEL } from "@/lib/social/core";
 import { connectionNotice } from "@/lib/social/health-core";
 import { adminConfigured, createAdminClient } from "@/lib/supabase/admin";
+import { AUTO_BUILD_ACTION, MAX_AUTO_BUILDS, outputState } from "@/lib/media/build-missing-core";
 
 // Everything that waits for the owner, in one list: posts to approve, posts
 // that need their answers or edits, campaign suggestions, channels that
@@ -19,6 +20,11 @@ export type NeedsMe = {
   // Approved, not yet sent to any channel: the owner watches the finished
   // video and slides, then schedules. `ready` is false while they are built.
   schedule: (NeedPost & { output: string; ready: boolean })[];
+  // Approved, with the video or slides still being made (started by
+  // themselves): not the owner's job, they move to Ready to schedule.
+  building: (NeedPost & { output: string })[];
+  // Approved, but the video or slides could not be made after several tries.
+  buildFailed: (NeedPost & { reason: string })[];
   answer: (NeedPost & { questions: OwnerQuestions })[];
   // Every fact the waiting posts still need, each shown once.
   facts: MissingFact[];
@@ -52,26 +58,36 @@ export const readNeedsMe = cache(async (db: SupabaseClient, brand: { id: string;
     db.from("brand_documents").select("version, status").eq("brand_id", brand.id).eq("kind", "constitution").in("status", ["draft", "proposed"]).limit(1),
     db.from("social_connections").select("id, platform, enabled").eq("brand_id", brand.id).eq("enabled", true),
     db.from("personal_knowledge").select("id", { count: "exact", head: true }).eq("brand_id", brand.id).eq("verified", true).contains("tags", ["time-sensitive"]).lt("created_at", yearAgo),
-    db.from("content_items").select("id, title, proposed_date, format, quality_score, status, video_asset_id, render_status, slides_status, slide_asset_ids").eq("brand_id", brand.id).eq("status", "approved").order("proposed_date", { ascending: true, nullsFirst: false }).limit(200),
+    db.from("content_items").select("id, title, proposed_date, format, quality_score, status, video_asset_id, render_status, render_error, slides_status, slide_asset_ids").eq("brand_id", brand.id).eq("status", "approved").order("proposed_date", { ascending: true, nullsFirst: false }).limit(200),
   ]);
 
   // Approved posts with no channel job yet: waiting for the owner to schedule.
-  type ApprovedRow = PostRow & { video_asset_id: string | null; render_status: string | null; slides_status: string | null; slide_asset_ids: string[] | null };
+  type ApprovedRow = PostRow & { video_asset_id: string | null; render_status: string | null; render_error: string | null; slides_status: string | null; slide_asset_ids: string[] | null };
   const approvedRows = (approvedR.data ?? []) as ApprovedRow[];
   const { data: jobRows } = approvedRows.length
     ? await db.from("publish_jobs").select("content_id").in("content_id", approvedRows.map((r) => r.id)).in("status", ["queued", "running", "published"])
     : { data: [] };
   const sent = new Set(((jobRows ?? []) as { content_id: string }[]).map((j) => j.content_id));
-  const schedule = approvedRows
-    .filter((r) => !sent.has(r.id))
-    .map((r) => {
-      const slides = (r.slide_asset_ids ?? []).length > 0;
-      const video = Boolean(r.video_asset_id);
-      const videoComing = !video && ["voicing", "voiced", "rendering"].includes(String(r.render_status ?? ""));
-      const slidesComing = r.slides_status === "pending" || r.slides_status === "rendering";
-      const parts = [video ? "video ready" : videoComing ? "video being made" : "", slides ? "slides ready" : slidesComing ? "slides being made" : ""].filter(Boolean);
-      return { ...post(r), output: parts.join(", ") || "no video or slides yet", ready: (video || slides) && !videoComing && !slidesComing };
-    });
+  const unsent = approvedRows.filter((r) => !sent.has(r.id));
+  // How often the worker has already started each unfinished post again: a
+  // post past the limit is shown to the owner instead of "being made".
+  const unfinished = unsent.filter((r) => !r.video_asset_id && (r.slide_asset_ids ?? []).length === 0).map((r) => r.id);
+  const { data: buildTries } = unfinished.length
+    ? await db.from("audit_logs").select("entity_id").eq("action", AUTO_BUILD_ACTION).in("entity_id", unfinished).gte("created_at", new Date(Date.now() - 14 * 86_400_000).toISOString()).limit(2000)
+    : { data: [] };
+  const triesOf = new Map<string, number>();
+  for (const t of (buildTries ?? []) as { entity_id: string }[]) triesOf.set(t.entity_id, (triesOf.get(t.entity_id) ?? 0) + 1);
+  const schedule: NeedsMe["schedule"] = [];
+  const building: NeedsMe["building"] = [];
+  const buildFailed: NeedsMe["buildFailed"] = [];
+  for (const r of unsent) {
+    const idle = !["voicing", "voiced", "rendering"].includes(String(r.render_status ?? "")) && r.slides_status !== "pending" && r.slides_status !== "rendering";
+    const stuck = idle && !r.video_asset_id && (r.slide_asset_ids ?? []).length === 0 && (triesOf.get(r.id) ?? 0) >= MAX_AUTO_BUILDS ? (r.render_error ?? "The video could not be made.") : null;
+    const state = outputState({ format: r.format, hasVideo: Boolean(r.video_asset_id), renderStatus: r.render_status, slideCount: (r.slide_asset_ids ?? []).length, slidesStatus: r.slides_status, stuck });
+    if (state.ready) schedule.push({ ...post(r), output: state.label, ready: true });
+    else if (stuck) buildFailed.push({ ...post(r), reason: stuck.slice(0, 200) });
+    else building.push({ ...post(r), output: state.label });
+  }
 
   // Posts waiting for the owner's answers: the latest questions of each post, not yet answered.
   const latest = new Map<string, OwnerQuestions | null>();
@@ -139,6 +155,8 @@ export const readNeedsMe = cache(async (db: SupabaseClient, brand: { id: string;
   const result: NeedsMe = {
     approve: owner ? ((approveR.data ?? []) as PostRow[]).map(post) : [],
     schedule: owner ? schedule : [],
+    building: owner ? building : [],
+    buildFailed: owner ? buildFailed : [],
     answer: owner ? answer : [],
     facts: owner ? facts : [],
     edit: ((editR.data ?? []) as PostRow[]).filter((r) => !answering.has(r.id)).map((r) => ({ ...post(r), summary: r.quality_summary ?? null })),
@@ -151,7 +169,7 @@ export const readNeedsMe = cache(async (db: SupabaseClient, brand: { id: string;
     constitution: owner && (docsR.data ?? [])[0] ? { version: Number((docsR.data ?? [])[0].version) } : null,
     total: 0,
   };
-  result.total = result.approve.length + result.schedule.length + result.answer.length + result.edit.length + result.suggestions.length + result.channels.length + (result.knowledgeToConfirm > 0 ? 1 : 0) + (result.knowledgeToRefresh > 0 ? 1 : 0) + (result.constitution ? 1 : 0);
+  result.total = result.approve.length + result.schedule.length + result.buildFailed.length + result.answer.length + result.edit.length + result.suggestions.length + result.channels.length + (result.knowledgeToConfirm > 0 ? 1 : 0) + (result.knowledgeToRefresh > 0 ? 1 : 0) + (result.constitution ? 1 : 0);
   return result;
 });
 
