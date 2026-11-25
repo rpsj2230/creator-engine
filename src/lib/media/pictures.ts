@@ -73,10 +73,20 @@ export function lastRenewal(now: Date): Date {
 // Whether a post that began waiting at `since` can be tried again now.
 export const picturesRenewed = (since: string | Date, now: Date): boolean => new Date(since).getTime() < lastRenewal(now).getTime();
 
+// The owner's file storage refused downloads for the day (Backblaze B2's
+// daily download cap): the video waits for the cap to renew at midnight UTC
+// instead of failing, and is built by itself then.
+export const STORAGE_CAP_NOTE = "Waiting for storage: today's download allowance of your file storage (Backblaze B2) is used up. The video is built by itself once it renews (midnight UTC, 8 am in Singapore). To have it sooner, raise the daily cap in Backblaze → Caps & Alerts.";
+export const isStorageCapNote = (note: unknown): note is string => typeof note === "string" && note.startsWith(STORAGE_CAP_NOTE);
+// The storage's own words for it (Backblaze: "download bandwidth or
+// transaction (Class B) cap exceeded"), as passed on by the app.
+export const isStorageCapError = (text: unknown): boolean => typeof text === "string" && /cap exceeded|download cap reached|bandwidth or transaction/i.test(text);
+
 // Whether a post with this note can be handed to the worker now: one that
 // waits for the libraries after BUSY_RETRY_MS, one that waits for the
-// allowance after it has renewed.
+// allowance (or the storage cap) after it has renewed.
 export function videoClaimable(note: unknown, updatedAt: string | Date, now: Date): boolean {
+  if (isStorageCapNote(note)) return picturesRenewed(updatedAt, now);
   if (isPicturesBusyNote(note)) return now.getTime() - new Date(updatedAt).getTime() >= BUSY_RETRY_MS || picturesRenewed(updatedAt, now);
   return !isPicturesNote(note) || picturesRenewed(updatedAt, now);
 }

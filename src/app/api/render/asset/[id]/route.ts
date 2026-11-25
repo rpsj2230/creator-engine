@@ -7,8 +7,17 @@ import { presignRead } from "@/lib/storage/s3";
 import { isSafeDriveId } from "@/lib/storage/drive-core";
 import { downloadBoxFile } from "@/lib/storage/box";
 import { isSafeBoxId } from "@/lib/storage/box-core";
+import { isStorageCapError } from "@/lib/media/pictures";
 
 export const maxDuration = 120;
+
+// The storage's refusal, passed on so the worker can tell a daily download
+// cap (wait for it to renew) from a real failure.
+async function upstreamError(upstream: Response): Promise<NextResponse> {
+  const text = (await upstream.text().catch(() => "")).replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim().slice(0, 200);
+  if (isStorageCapError(text)) return new NextResponse(`storage download cap reached: ${text}`, { status: 503 });
+  return new NextResponse(`Upstream error (HTTP ${upstream.status})${text ? `: ${text}` : ""}`, { status: 502 });
+}
 
 // Streams one media asset's bytes to the render worker, authorized by the cron
 // secret (the worker has no user session). Unlike the member-facing media route
@@ -32,7 +41,7 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
     const { data } = await admin.storage.from("media").createSignedUrl(asset.storage_path, 3600);
     if (!data) return new NextResponse("Not found", { status: 404 });
     const upstream = await fetch(data.signedUrl);
-    if (!upstream.ok || !upstream.body) return new NextResponse("Upstream error", { status: 502 });
+    if (!upstream.ok || !upstream.body) return upstreamError(upstream);
     return new Response(upstream.body, { headers: { "Content-Type": contentType } });
   }
 
@@ -54,6 +63,6 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
 
   const url = await presignRead(await credentialsFor(row), asset.storage_path);
   const upstream = await fetch(url);
-  if (!upstream.ok || !upstream.body) return new NextResponse("Upstream error", { status: 502 });
+  if (!upstream.ok || !upstream.body) return upstreamError(upstream);
   return new Response(upstream.body, { headers: { "Content-Type": contentType } });
 }

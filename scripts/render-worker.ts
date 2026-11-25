@@ -334,7 +334,7 @@ async function claim(): Promise<{ job?: RenderJob; empty?: boolean; error?: stri
 
 async function downloadAsset(id: string, dest: string): Promise<void> {
   const res = await fetch(`${APP_URL}/api/render/asset/${id}`, { headers: auth });
-  if (!res.ok) throw new Error(`asset ${id}: HTTP ${res.status}`);
+  if (!res.ok) throw new Error(`asset ${id}: HTTP ${res.status} ${(await res.text().catch(() => "")).slice(0, 200)}`.trim());
   writeFileSync(dest, Buffer.from(await res.arrayBuffer()));
 }
 

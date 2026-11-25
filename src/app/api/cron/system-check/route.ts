@@ -400,6 +400,18 @@ export async function GET(request: NextRequest) {
     return NextResponse.json({ posts: pick.length, started: params.get("go") === "1", titles: pick.map((c) => c.title) });
   }
 
+  // ?storagewait=1&go=1: videos that failed today because the file storage
+  // refused downloads (an old "asset …: HTTP 502" from before the cap was
+  // recognised) wait for the cap to renew instead, and are built by themselves.
+  if (params.get("storagewait") === "1") {
+    const { STORAGE_CAP_NOTE } = await import("@/lib/media/pictures");
+    const since = new Date(Date.now() - 24 * 3_600_000).toISOString();
+    const { data: failed } = await admin.from("content_items").select("id, title, render_error").eq("brand_id", brand.id).eq("render_status", "failed").gte("updated_at", since).not("voiceover_asset_id", "is", null).limit(200);
+    const rows = ((failed ?? []) as { id: string; title: string; render_error: string | null }[]).filter((r) => /^asset [0-9a-f-]{36}: HTTP (502|503)/.test(r.render_error ?? ""));
+    if (params.get("go") === "1" && rows.length > 0) await admin.from("content_items").update({ render_status: "voiced", render_error: STORAGE_CAP_NOTE }).in("id", rows.map((r) => r.id));
+    return NextResponse.json({ posts: rows.length, moved: params.get("go") === "1", titles: rows.map((r) => r.title) });
+  }
+
   // ?assetprobe=<asset id>: where one media file is kept and what its
   // storage answers (status and the start of any error), to find why a
   // download fails. No file contents are returned.

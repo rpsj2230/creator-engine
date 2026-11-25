@@ -18,6 +18,8 @@ export type TodoSignals = {
   backup: { at: string | null; known: boolean };
   // A natural online voice (Azure) instead of the built-in voice.
   onlineVoice: boolean;
+  // Videos waiting because the file storage's daily download cap was reached.
+  storageCapWaiting?: number;
   now?: Date;
 };
 
@@ -79,6 +81,20 @@ export function ownerTodos(s: TodoSignals): OwnerTodo[] {
       priority: "normal",
     },
   ];
+  if ((s.storageCapWaiting ?? 0) > 0) {
+    todos.unshift({
+      id: "storage-cap",
+      title: "Raise the daily download cap of your Backblaze B2 storage",
+      why: `Your files (videos, voiceovers, covers) are kept in Backblaze B2, whose daily download cap was reached, so ${s.storageCapWaiting} video${s.storageCapWaiting === 1 ? " is" : "s are"} waiting. They are built by themselves when the cap renews (midnight UTC, 8 am in Singapore), but every video build and every preview you watch counts towards it.`,
+      steps: [
+        "Sign in at backblaze.com → My Account → Caps & Alerts.",
+        "Set the daily caps for Download Bandwidth and Class B Transactions to about US$0.50 each (downloads cost about US$0.01 per GB, so this is plenty and costs cents in practice).",
+        "Save. Waiting videos are then built within the hour.",
+      ],
+      state: "todo",
+      priority: "high",
+    });
+  }
   if (s.aiPicturesUsedUp) {
     todos.push({
       id: "ai-pictures",

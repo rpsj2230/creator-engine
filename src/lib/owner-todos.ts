@@ -2,6 +2,7 @@ import "server-only";
 import { cache } from "react";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { ownerTodos, WORKER_CAPABILITIES_ACTION, type OwnerTodo } from "./owner-todos-core";
+import { STORAGE_CAP_NOTE } from "./media/pictures";
 
 // The owner's to-do list, read from what the app can see: the video worker's
 // own report (which keys it has, whether today's AI pictures ran out), the
@@ -19,9 +20,10 @@ async function backupState(): Promise<{ at: string | null; known: boolean }> {
 }
 
 export const readOwnerTodos = cache(async (db: SupabaseClient, brandId: string): Promise<OwnerTodo[]> => {
-  const [{ data }, backup] = await Promise.all([
+  const [{ data }, backup, capWait] = await Promise.all([
     db.from("audit_logs").select("details, created_at").eq("brand_id", brandId).eq("action", WORKER_CAPABILITIES_ACTION).order("id", { ascending: false }).limit(20),
     backupState(),
+    db.from("content_items").select("id", { count: "exact", head: true }).eq("brand_id", brandId).eq("render_status", "voiced").like("render_error", `${STORAGE_CAP_NOTE.slice(0, 40)}%`),
   ]);
   const rows = (data ?? []) as { details: { stockVideoKey?: boolean; aiPictures?: boolean; aiPicturesUsedUp?: boolean } | null; created_at: string }[];
   const latest = rows[0]?.details ?? null;
@@ -34,5 +36,6 @@ export const readOwnerTodos = cache(async (db: SupabaseClient, brandId: string):
     aiPicturesUsedUp: rows.some((r) => r.details?.aiPicturesUsedUp === true && new Date(r.created_at).getTime() > dayAgo),
     backup,
     onlineVoice: azureConfigured(),
+    storageCapWaiting: capWait.count ?? 0,
   });
 });

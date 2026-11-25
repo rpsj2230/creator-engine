@@ -2,7 +2,7 @@ import { NextResponse, type NextRequest } from "next/server";
 import { WORKER_CAPABILITIES_ACTION } from "@/lib/owner-todos-core";
 import { cronAuthorized } from "@/lib/cron-auth";
 import { adminConfigured, createAdminClient } from "@/lib/supabase/admin";
-import { isScenePicture, missingPicturesLine, picturesNote, waitNote } from "@/lib/media/pictures";
+import { isScenePicture, isStorageCapError, missingPicturesLine, picturesNote, STORAGE_CAP_NOTE, waitNote } from "@/lib/media/pictures";
 import { COVER_TAG, coverOf, VIDEO_TAG } from "@/lib/media/system-media";
 import { registerGeneratedAsset, removeStored } from "@/lib/storage";
 
@@ -70,6 +70,13 @@ export async function POST(request: NextRequest) {
       });
     }
     return NextResponse.json({ ok: true, waiting: true, note });
+  }
+
+  // The file storage's daily download cap: not a failure, the video waits
+  // for the cap to renew and is built by itself then.
+  if (!body.ok && isStorageCapError(body.error)) {
+    await admin.from("content_items").update({ render_status: "voiced", render_error: STORAGE_CAP_NOTE }).eq("id", body.contentId);
+    return NextResponse.json({ ok: true, waiting: true, note: STORAGE_CAP_NOTE });
   }
 
   if (!body.ok) {
