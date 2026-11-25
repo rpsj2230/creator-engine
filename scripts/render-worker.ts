@@ -19,7 +19,7 @@ import { kokoroArgs, kokoroLangCode, kokoroVoiceFor, parseSceneSeconds } from ".
 import { isVoiceSpec, OWN_VOICE_SPEC, STANDARD_VOICE, voiceEngine, voiceLanguage } from "../src/lib/media/builtin-voices";
 import { generateImage, imagePrompt } from "../src/lib/media/image-gen";
 import { isPictureLimit, type ScenePicture } from "../src/lib/media/pictures";
-import { downloadStock, isStockUrl, isStockVideoUrl, parsePexelsVideos, pexelsVideoSearchUrl, pickStock, pickStockVideo, searchStockDetailed, stockAvailable, stockQueries, stockReportLine, stockWasBusy, type StockOptions, type StockPhoto, type StockSearch, type StockVideo } from "../src/lib/media/stock";
+import { coverrVideoSearchUrl, downloadStock, isStockUrl, isStockVideoUrl, parseCoverrVideos, parsePexelsVideos, parsePixabayVideos, pexelsVideoSearchUrl, pixabayVideoSearchUrl, pickStock, pickStockVideo, searchStockDetailed, stockAvailable, stockQueries, stockReportLine, stockWasBusy, type StockOptions, type StockPhoto, type StockSearch, type StockVideo } from "../src/lib/media/stock";
 import { withImageStyle } from "../src/lib/brand-kit/identity";
 import type { FootageJob, RenderJob, SlidesJob, VoiceJob } from "../src/lib/media/render-job";
 import { canGhost, parseBbox, placeBlock, SLIDE_FRAME, SLIDE_SCALES, slideAlphaArgs, slideAss, slideMeasureArgs, slideRenderArgs } from "../src/lib/media/slides";
@@ -184,7 +184,8 @@ function imageGenReady(): boolean {
 // searches the libraries (it holds the Pexels and Pixabay keys and keeps each
 // answer for a day); when the app cannot be reached, the worker asks the
 // keyless libraries itself, and Pexels when its key is set here.
-const STOCK: StockOptions = { pexelsKey: process.env.PEXELS_API_KEY || undefined, openverse: process.env.STOCK_PHOTOS !== "off", wikimedia: process.env.STOCK_PHOTOS !== "off" };
+const STOCK: StockOptions = { pexelsKey: process.env.PEXELS_API_KEY || undefined, pixabayKey: process.env.PIXABAY_API_KEY || undefined, openverse: process.env.STOCK_PHOTOS !== "off", wikimedia: process.env.STOCK_PHOTOS !== "off" };
+const COVERR_KEY = process.env.COVERR_API_KEY || undefined;
 // Searches already made in this run, so a subject is looked up once.
 const stockFound = new Map<string, StockPhoto[]>();
 // Whether a library asked to slow down during this video: then the video is
@@ -239,19 +240,32 @@ async function makeStockImage(dir: string, index: number, caption: string, used:
 const videoFound = new Map<string, StockVideo[]>();
 async function findStockVideos(query: string): Promise<StockVideo[]> {
   let videos: StockVideo[] = [];
+  // The app searches with its keys and keeps each answer for a day (as
+  // Pixabay requires). Only when it cannot be reached does the worker ask
+  // the libraries itself, with its own copies of the keys.
+  let appAnswered = false;
   try {
     const res = await fetch(`${APP_URL}/api/render/stock?type=video&q=${encodeURIComponent(query)}`, { headers: { Authorization: `Bearer ${SECRET}` }, signal: AbortSignal.timeout(30_000) });
-    if (res.ok) videos = ((await res.json()) as { videos?: StockVideo[] }).videos ?? [];
+    if (res.ok) {
+      const body = (await res.json()) as { videos?: StockVideo[]; note?: string };
+      videos = body.videos ?? [];
+      appAnswered = !body.note;
+    }
   } catch {
     // The worker searches itself below.
   }
-  if (videos.length === 0 && STOCK.pexelsKey) {
+  const ask = async (url: string, headers: Record<string, string>, parse: (json: unknown) => StockVideo[]) => {
     try {
-      const res = await fetch(pexelsVideoSearchUrl(query), { headers: { Authorization: STOCK.pexelsKey }, signal: AbortSignal.timeout(30_000) });
-      if (res.ok) videos = parsePexelsVideos(await res.json());
+      const res = await fetch(url, { headers, signal: AbortSignal.timeout(30_000) });
+      return res.ok ? parse(await res.json()) : [];
     } catch {
-      videos = [];
+      return [];
     }
+  };
+  if (videos.length === 0 && !appAnswered) {
+    if (STOCK.pexelsKey) videos.push(...(await ask(pexelsVideoSearchUrl(query), { Authorization: STOCK.pexelsKey }, parsePexelsVideos)));
+    if (STOCK.pixabayKey) videos.push(...(await ask(pixabayVideoSearchUrl(query, STOCK.pixabayKey), {}, parsePixabayVideos)));
+    if (COVERR_KEY) videos.push(...(await ask(coverrVideoSearchUrl(query), { "x-api-key": COVERR_KEY }, parseCoverrVideos)));
   }
   console.log(`stock video search "${query}": ${videos.length} clip(s)`);
   return videos.filter((v) => isStockVideoUrl(v.url));
@@ -679,7 +693,7 @@ async function renderJob(job: RenderJob): Promise<void> {
       sceneCredits,
       picturesProblem: without > 0 ? picturesProblem.slice(0, 300) : "",
       // What this worker can use, for the owner's to-do list in the app.
-      capabilities: { stockVideoKey: Boolean(STOCK.pexelsKey), aiPictures: imageGenReady(), aiPicturesUsedUp: Boolean(picturesUsedUp) },
+      capabilities: { stockVideoKey: Boolean(STOCK.pexelsKey || STOCK.pixabayKey || COVERR_KEY), aiPictures: imageGenReady(), aiPicturesUsedUp: Boolean(picturesUsedUp) },
     });
     console.log(`rendered ${job.contentId} (${statSync(outPath).size} bytes; ${scenePictures.filter((p) => p === "ai").length} AI pictures, ${scenePictures.filter((p) => p === "stock").length} stock photographs, ${scenePictures.filter((p) => p === "own").length} of your own, ${scenePictures.filter((p) => p === "board").length} explainer boards, ${scenePictures.filter((p) => p === "footage").length} stock video clips, ${without} scenes without a picture)`);
   } catch (error) {

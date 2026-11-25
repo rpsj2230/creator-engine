@@ -251,5 +251,11 @@ jobs:
           # keyless sources are on unless the repository variable
           # STOCK_PHOTOS is "off".
           PEXELS_API_KEY: ${{ secrets.PEXELS_API_KEY }}
+          # Stock video and photos (Pixabay: free, no credit; Coverr optional).
+          # The app searches with its own copy of these keys and keeps each
+          # answer for a day; the worker uses these only when the app cannot
+          # be reached.
+          PIXABAY_API_KEY: ${{ secrets.PIXABAY_API_KEY }}
+          COVERR_API_KEY: ${{ secrets.COVERR_API_KEY }}
           STOCK_PHOTOS: ${{ vars.STOCK_PHOTOS }}
         run: npx tsx scripts/render-worker.ts
