@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { answersFromForm, answersNote, draftGaps, knowledgeTitle, needsOwnerDetails, ownerInputNeeded, ownerPlaceholders, parseAiQuestions, parseOwnerQuestions, parseSuggestedAnswers, parseSuggestionReply, withKnownAnswers, needsSuggestions, promisesOwnStory, parseCommonGroups, liveGroups, questionSetKey, cleanSuggestion, isLookupQuestion, isTimeSensitive, parsePersonalQuestionsMode, personalDetailsRule, questionsFromDraft, questionsFromTopic, suggestionPrompt } from "@/lib/content/owner-questions-core";
+import { answersFromForm, answersNote, draftGaps, knowledgeTitle, needsOwnerDetails, ownerInputNeeded, ownerPlaceholders, parseAiQuestions, parseOwnerQuestions, parseSuggestedAnswers, parseSuggestionReply, withKnownAnswers, needsSuggestions, promisesOwnStory, parseCommonGroups, liveGroups, questionSetKey, cleanSuggestion, missingFacts, factTitle, isLookupQuestion, isTimeSensitive, parsePersonalQuestionsMode, personalDetailsRule, questionsFromDraft, questionsFromTopic, suggestionPrompt } from "@/lib/content/owner-questions-core";
 
 // A real failed draft: the writer would not invent the owner's life.
 const DRAFT = `In [city you moved from], I never did this. In Singapore, I do it daily.
@@ -272,5 +272,28 @@ describe("answers stay with their own question", () => {
       { question: "Your commute?", answer: "MRT", suggested: false },
       { question: "City you came from?", answer: "Pune", suggested: false },
     ]);
+  });
+});
+
+describe("facts your posts are missing", () => {
+  const open = [
+    { postId: "p1", postTitle: "My first weeks", question: "Which year did you move?", suggestion: "" },
+    { postId: "p2", postTitle: "Job hunting", question: "When did you arrive (year)?", suggestion: "2019" },
+    { postId: "p2", postTitle: "Job hunting", question: "How long did your search take?", suggestion: "About four months. Please confirm or replace with your own example." },
+    { postId: "p3", postTitle: "Notes to slides: a free AI test", question: "Which free AI tool did you use for the test?", suggestion: "" },
+  ];
+  const groups = [{ question: "Which year did you move to Singapore?", suggestion: "2019", items: [{ postId: "p1", question: open[0].question }, { postId: "p2", question: open[1].question }] }];
+  it("lists each fact once: shared ones first, then each post's own", () => {
+    const facts = missingFacts(open, groups);
+    expect(facts.map((f) => [f.question, f.posts, f.shared])).toEqual([
+      ["Which year did you move to Singapore?", ["My first weeks", "Job hunting"], true],
+      ["How long did your search take?", ["Job hunting"], false],
+      ["Which free AI tool did you use for the test?", ["Notes to slides: a free AI test"], false],
+    ]);
+    expect(facts[1].suggestion).toBe("About four months.");
+  });
+  it("names a post's own test fact after the post, so tests never overwrite each other", () => {
+    expect(factTitle("Which free AI tool did you use for the test?", ["Notes to slides: a free AI test"])).toMatch(/^Notes to slides: a free AI test: /);
+    expect(factTitle("Which year did you move to Singapore?", ["A", "B"])).not.toMatch(/^A: /);
   });
 });

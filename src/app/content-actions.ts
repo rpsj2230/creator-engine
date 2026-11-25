@@ -844,13 +844,13 @@ export async function answerCommonQuestions(formData: FormData) {
   const user = await getUser();
   const supabase = await createClient();
   const { openQuestions, applyAnswerToPosts } = await import("@/lib/content/owner-questions");
-  const { isTimeSensitive, knowledgeTitle, OWNER_ANSWER_TAG, SUGGESTED_ANSWER_TAG, TIME_SENSITIVE_TAG } = await import("@/lib/content/owner-questions-core");
+  const { factTitle, isTimeSensitive, OWNER_ANSWER_TAG, SUGGESTED_ANSWER_TAG, TIME_SENSITIVE_TAG } = await import("@/lib/content/owner-questions-core");
   const open = await openQuestions(supabase, brand.id);
   // The form carries each group exactly as it was shown (its question and the
   // posts' questions it covers), so regrouping in the background meanwhile
   // cannot lose the answers. Questions no longer waiting are simply skipped.
   const count = Math.min(30, Number(formData.get("groups")) || 0);
-  const groups: { question: string; suggestion: string; items: { postId: string; question: string }[] }[] = [];
+  const groups: { question: string; suggestion: string; items: { postId: string; question: string }[]; posts: string[] }[] = [];
   for (let i = 0; i < count; i += 1) {
     let items: { postId: string; question: string }[] = [];
     try {
@@ -859,14 +859,21 @@ export async function answerCommonQuestions(formData: FormData) {
     } catch {
       items = [];
     }
-    groups.push({ question: String(formData.get(`cq_${i}`) ?? "").slice(0, 240), suggestion: String(formData.get(`cs_${i}`) ?? ""), items });
+    let posts: string[] = [];
+    try {
+      const raw = JSON.parse(String(formData.get(`cp_${i}`) ?? "[]")) as unknown;
+      posts = (Array.isArray(raw) ? raw : []).filter((t): t is string => typeof t === "string").map((t) => t.slice(0, 200));
+    } catch {
+      posts = [];
+    }
+    groups.push({ question: String(formData.get(`cq_${i}`) ?? "").slice(0, 240), suggestion: String(formData.get(`cs_${i}`) ?? ""), items, posts });
   }
   const finished = new Set<string>();
   let answered = 0;
   for (const [i, group] of groups.entries()) {
     const answer = String(formData.get(`c_${i}`) ?? "").trim().slice(0, 2000);
     if (!answer || !group.question || group.items.length === 0) continue;
-    const title = knowledgeTitle(group.question);
+    const title = factTitle(group.question, group.posts);
     const tags = [OWNER_ANSWER_TAG, ...(answer === group.suggestion ? [SUGGESTED_ANSWER_TAG] : []), ...(isTimeSensitive(group.question, answer) ? [TIME_SENSITIVE_TAG] : [])];
     const { data: same } = await supabase.from("personal_knowledge").select("id").eq("brand_id", brand.id).eq("title", title).limit(1);
     const existingId = (same?.[0] as { id?: string } | undefined)?.id;
@@ -877,7 +884,7 @@ export async function answerCommonQuestions(formData: FormData) {
     for (const id of await applyAnswerToPosts(supabase, brand.id, group.items, answer, open.byPost, user.id)) finished.add(id);
     answered += 1;
   }
-  if (answered === 0) go(path, "error", "Write at least one answer first.");
+  if (answered === 0) go(path, "error", "Nothing was saved: every answer box on this page was empty.");
   if (finished.size > 0) await enqueue(supabase, brand.id, [...finished]);
   recheckOtherPosts();
   revalidatePath("/", "layout");

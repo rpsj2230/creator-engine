@@ -1,7 +1,7 @@
 import "server-only";
 import { cache } from "react";
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { COMMON_QUESTIONS_ACTION, liveGroups, OWNER_QUESTIONS_ACTION, parseCommonQuestions, parseOwnerQuestions, type CommonGroup, type OwnerQuestions } from "@/lib/content/owner-questions-core";
+import { COMMON_QUESTIONS_ACTION, missingFacts, OWNER_QUESTIONS_ACTION, parseCommonQuestions, parseOwnerQuestions, type MissingFact, type OwnerQuestions } from "@/lib/content/owner-questions-core";
 import { isSocialPlatform, PLATFORM_LABEL } from "@/lib/social/core";
 import { connectionNotice } from "@/lib/social/health-core";
 import { adminConfigured, createAdminClient } from "@/lib/supabase/admin";
@@ -20,8 +20,8 @@ export type NeedsMe = {
   // video and slides, then schedules. `ready` is false while they are built.
   schedule: (NeedPost & { output: string; ready: boolean })[];
   answer: (NeedPost & { questions: OwnerQuestions })[];
-  // The same fact asked by several posts, to answer once for all of them.
-  common: CommonGroup[];
+  // Every fact the waiting posts still need, each shown once.
+  facts: MissingFact[];
   edit: (NeedPost & { summary: string | null })[];
   suggestions: { id: string; name: string; objective: string; start: string | null; end: string | null; posts: number }[];
   channels: { key: string; title: string; detail: string; href: string }[];
@@ -81,7 +81,8 @@ export const readNeedsMe = cache(async (db: SupabaseClient, brand: { id: string;
   // "Answer once": the stored groups, limited to the questions still waiting.
   const { data: commonRows } = answer.length > 1 ? await db.from("audit_logs").select("details").eq("brand_id", brand.id).eq("action", COMMON_QUESTIONS_ACTION).order("id", { ascending: false }).limit(1) : { data: [] };
   const storedCommon = parseCommonQuestions((commonRows?.[0] as { details?: unknown } | undefined)?.details ?? null);
-  const common = storedCommon ? liveGroups(storedCommon.groups, answer.flatMap((a) => a.questions.questions.map((question) => ({ postId: a.id, question })))) : [];
+  const openList = answer.flatMap((a) => a.questions.questions.map((question, i) => ({ postId: a.id, postTitle: a.title, question, suggestion: a.questions.suggestions?.[i] ?? "" })));
+  const facts = missingFacts(openList, storedCommon?.groups ?? []);
   const answering = new Set(answer.map((a) => a.id));
 
   // Channels that failed for a post, and connections that ended or end soon.
@@ -119,7 +120,7 @@ export const readNeedsMe = cache(async (db: SupabaseClient, brand: { id: string;
     approve: owner ? ((approveR.data ?? []) as PostRow[]).map(post) : [],
     schedule: owner ? schedule : [],
     answer: owner ? answer : [],
-    common: owner ? common : [],
+    facts: owner ? facts : [],
     edit: ((editR.data ?? []) as PostRow[]).filter((r) => !answering.has(r.id)).map((r) => ({ ...post(r), summary: r.quality_summary ?? null })),
     suggestions: owner ? proposals : [],
     channels: owner ? channels : [],

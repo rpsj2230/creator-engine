@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import type { ReactNode } from "react";
-import { answerCommonQuestions, answerManyOwnerQuestions, answerOnePostQuestions, approveContent, deleteSelectedPosts, rejectSelectedPosts, scheduleSelected, writeManyWithoutDetails, writeWithoutDetails } from "@/app/content-actions";
+import { answerCommonQuestions, approveContent, deleteSelectedPosts, rejectSelectedPosts, scheduleSelected, writeManyWithoutDetails, writeWithoutDetails } from "@/app/content-actions";
 import { acceptProposal, rejectProposal } from "@/app/campaign-proposal-actions";
 import { BulkPostBar } from "@/components/bulk-post-bar";
 import { Pager } from "@/components/pager";
@@ -57,7 +57,8 @@ export default async function NeedsMePage({ searchParams }: { searchParams: Prom
   const supabase = await createClient();
   const needs = await readNeedsMe(supabase, brand);
   // Long lists are shown a page at a time, each list with its own page.
-  const answers = slicePage(needs.answer, params.aq, 10);
+  const answers = slicePage(needs.answer, params.aq);
+  const factsPage = slicePage(needs.facts, params.fp, 15);
   const toSchedule = slicePage(needs.schedule, params.sp);
   const toApprove = slicePage(needs.approve, params.ap);
   const toEdit = slicePage(needs.edit, params.ep);
@@ -71,73 +72,53 @@ export default async function NeedsMePage({ searchParams }: { searchParams: Prom
       {needs.total === 0 && <p className="card text-sm">Nothing needs you right now. New items appear here by themselves, and the menu shows how many are waiting.</p>}
 
       <Group
-        title="Answer once"
-        id="once"
-        count={needs.common.length}
-        hint="These facts are asked by several posts in different words. Answer each once: it is saved once to your Personal knowledge and filled into every post that asked it. Leave any blank to skip it."
+        title="Facts your posts are missing"
+        id="facts"
+        count={needs.facts.length}
+        hint="Each fact is asked once, however many posts need it. Suggested answers come from your Personal knowledge and what is typical for you: change anything that is not true, leave a box empty to skip it. Saved answers go to your Personal knowledge, so no post asks again, and every post that needed them is filled in and rewritten."
       >
-        <form action={answerCommonQuestions} className="card space-y-4">
-          <input type="hidden" name="groups" value={needs.common.length} />
-          {needs.common.map((group, i) => (
-            <div key={i}>
-              <input type="hidden" name={`ci_${i}`} value={JSON.stringify(group.items)} />
-              <input type="hidden" name={`cs_${i}`} value={group.suggestion} />
-              <label className="label" htmlFor={`c_${i}`}>
-                {group.question} <span className="hint font-normal">(asked by {new Set(group.items.map((it) => it.postId)).size} posts)</span>
-              </label>
-              <input type="hidden" name={`cq_${i}`} value={group.question} />
-              <textarea className="input" id={`c_${i}`} name={`c_${i}`} rows={2} maxLength={2000} defaultValue={group.suggestion} />
-              {group.suggestion && <p className="hint mt-1">Suggested. Edit it if it is not true for you.</p>}
+        <form action={answerCommonQuestions} className="card space-y-5">
+          <input type="hidden" name="groups" value={factsPage.rows.length} />
+          {factsPage.rows.map((fact, i) => (
+            <div key={`${factsPage.page.page}-${i}`}>
+              <input type="hidden" name={`cq_${i}`} value={fact.question} />
+              <input type="hidden" name={`ci_${i}`} value={JSON.stringify(fact.items)} />
+              <input type="hidden" name={`cs_${i}`} value={fact.suggestion} />
+              <input type="hidden" name={`cp_${i}`} value={JSON.stringify(fact.posts)} />
+              <label className="label" htmlFor={`c_${i}`}>{fact.question}</label>
+              <p className="hint mb-1">
+                {fact.shared ? `Needed by ${fact.posts.length} posts: ` : "For: "}
+                {fact.posts.slice(0, 3).join(" · ")}
+                {fact.posts.length > 3 ? ` and ${fact.posts.length - 3} more` : ""}
+              </p>
+              <textarea className="input" id={`c_${i}`} name={`c_${i}`} rows={2} maxLength={2000} defaultValue={fact.suggestion} />
             </div>
           ))}
-          <button className="btn">Save these answers for every post</button>
+          <button className="btn">Save to Personal knowledge</button>
+          <Pager page={factsPage.page} path="/needs-me" params={params} param="fp" hash="#facts" label="facts" />
         </form>
       </Group>
 
       <Group
-        title="Answer questions"
+        title="Posts waiting for these facts"
         id="answer"
         count={needs.answer.length}
-        hint="These posts are about your own life. Either confirm the suggested answers (filled in from your Personal knowledge and what is typical for an Indian IT professional in Singapore; change anything that is not true for you), or choose “Write without my details”: the post is then rewritten as an honest general post and never asks again. Confirmed answers are saved to your Personal knowledge, so future posts ask less. To stop these questions altogether: Settings → Questions about your life."
+        hint="Each one is finished as soon as the facts it needs are saved above. If you would rather not give a post's details (for example a tool test you will not run), write it without them: it becomes an honest general post and never asks again."
       >
-        <form action={answerManyOwnerQuestions}>
-          <BulkPostBar canReject={false} canDelete={false} confirm={{ label: "Confirm answers for selected", action: answerManyOwnerQuestions }} secondary={{ label: "Write selected without my details", action: writeManyWithoutDetails }} />
-          <ul className="space-y-3">
-            {answers.rows.map((post) => {
-              const suggested = (post.questions.suggestions ?? []).filter(Boolean).length;
-              return (
-                <li key={post.id} className="card">
-                  <div className="flex flex-wrap items-center gap-3">
-                    <input type="checkbox" name="ids" value={post.id} aria-label={`Select ${post.title}`} />
-                    <PostLine post={post} />
-                  </div>
-                  <details className="mt-2" open={suggested > 0}>
-                    <summary className="cursor-pointer text-sm font-semibold text-accent">
-                      {suggested > 0
-                        ? `Review ${post.questions.questions.length} suggested answer${post.questions.questions.length === 1 ? "" : "s"}`
-                        : `Answer ${post.questions.questions.length} short question${post.questions.questions.length === 1 ? "" : "s"} (suggestions are being drafted)`}
-                    </summary>
-                    {post.questions.note && <p className="mt-2 rounded-lg border border-border px-3 py-2 text-sm"><span className="font-medium">Please leave out:</span> {post.questions.note}.</p>}
-                    <div className="mt-3 space-y-3">
-                      {post.questions.questions.map((question, index) => (
-                        <div key={index}>
-                          <label className="label" htmlFor={`a_${post.id}_${index}`}>{question}</label>
-                          <input type="hidden" name={`aq_${post.id}_${index}`} value={question} />
-                          <textarea className="input" id={`a_${post.id}_${index}`} name={`a_${post.id}_${index}`} rows={2} maxLength={2000} defaultValue={post.questions.suggestions?.[index] ?? ""} />
-                          {post.questions.suggestions?.[index] && <p className="hint mt-1">Suggested. Edit it if it is not true for you.</p>}
-                        </div>
-                      ))}
-                      <button className="btn-secondary min-h-9 px-3" formAction={answerOnePostQuestions.bind(null, post.id)}>
-                        Confirm this post&apos;s answers
-                      </button>{" "}
-                      <button className="btn-secondary min-h-9 px-3" formAction={writeWithoutDetails.bind(null, post.id)}>
-                        Write it without my details
-                      </button>
-                    </div>
-                  </details>
-                </li>
-              );
-            })}
+        <form action={writeManyWithoutDetails}>
+          <BulkPostBar canReject={false} canDelete={false} confirm={{ label: "Write selected without my details", action: writeManyWithoutDetails }} />
+          <ul className="space-y-2">
+            {answers.rows.map((post) => (
+              <li key={post.id} className="card flex flex-wrap items-center gap-3">
+                <input type="checkbox" name="ids" value={post.id} aria-label={`Select ${post.title}`} />
+                <PostLine post={post}>
+                  <span className="badge">needs {post.questions.questions.length} fact{post.questions.questions.length === 1 ? "" : "s"}</span>
+                </PostLine>
+                <button className="btn-secondary min-h-9 px-3" formAction={writeWithoutDetails.bind(null, post.id)}>
+                  Write without my details
+                </button>
+              </li>
+            ))}
           </ul>
           <Pager page={answers.page} path="/needs-me" params={params} param="aq" hash="#answer" label="posts" />
         </form>

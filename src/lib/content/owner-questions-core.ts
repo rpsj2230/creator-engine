@@ -403,7 +403,7 @@ export const TIME_SENSITIVE_TAG = "time-sensitive";
 export const KNOWLEDGE_FRESH_MONTHS = 12;
 export function isTimeSensitive(question: string, answer: string): boolean {
   const text = `${question} ${answer}`;
-  return /S\$|US\$|\$\s?\d|₹|\bRs\.?\s?\d|\bINR\b|\bSGD\b|\bprice|\bcost|\brent\b|\bfee|\bsalary|\bpay\b|\bwage|\brule|\bpolicy|\brequirement|\bquota|\blevy|\bcurrently\b|\bthese days\b|\bright now\b|\bat the moment\b|\bthis year\b|\bper cent\b|\d\s?%|\bversion\b|\bfree (tier|plan)\b/i.test(text);
+  return /S\$|US\$|\$\s?\d|₹|\bRs\.?\s?\d|\bINR\b|\bSGD\b|\bprice|\bcost|\brent\b|\bfee|\bsalary|\bpay\b|\bwage|\brule|\bpolicy|\brequirement|\bquota|\blevy|\bcurrently\b|\bthese days\b|\bright now\b|\bat the moment\b|\bthis year\b|\bper cent\b|\d\s?%|\bversion\b|\bfree (tier|plan)\b|\b(the|this|which) (free )?(ai )?(tool|app|chatbot|model)\b/i.test(text);
 }
 
 // Whether a post promises the creator's own story or test: its title is in
@@ -492,4 +492,32 @@ export function parseCommonQuestions(raw: unknown): { key: string; groups: Commo
   if (!d || typeof d.key !== "string" || !Array.isArray(d.groups)) return null;
   const groups = (d.groups as CommonGroup[]).filter((g) => typeof g?.question === "string" && Array.isArray(g.items));
   return { key: d.key, groups };
+}
+
+// ------------------------------------------------------ facts posts are missing
+// The one list on Needs me: every fact the waiting posts still need, each
+// shown once. A fact asked by several posts (in any wording) is one row
+// naming those posts; a question only one post asks (such as its own test's
+// result) is a row labelled with that post.
+export type MissingFact = { question: string; suggestion: string; items: { postId: string; question: string }[]; posts: string[]; shared: boolean };
+
+export function missingFacts(open: OpenQuestion[], groups: CommonGroup[]): MissingFact[] {
+  const titleOf = new Map(open.map((q) => [q.postId, q.postTitle]));
+  const live = liveGroups(groups, open);
+  const covered = new Set(live.flatMap((g) => g.items.map((it) => `${it.postId}|${tidy(it.question)}`)));
+  const shared: MissingFact[] = live
+    .map((g) => ({ question: g.question, suggestion: g.suggestion, items: g.items, posts: [...new Set(g.items.map((it) => titleOf.get(it.postId) ?? "a post"))], shared: true }))
+    .sort((a, b) => b.posts.length - a.posts.length);
+  const single: MissingFact[] = open
+    .filter((q) => !covered.has(`${q.postId}|${tidy(q.question)}`))
+    .map((q) => ({ question: q.question, suggestion: cleanSuggestion(q.suggestion), items: [{ postId: q.postId, question: q.question }], posts: [q.postTitle], shared: false }));
+  return [...shared, ...single];
+}
+
+// The Personal knowledge title for a fact. A question one post asks about its
+// own test is named after that post, so two posts' tests never overwrite
+// each other's facts.
+export function factTitle(question: string, posts: string[]): string {
+  const base = knowledgeTitle(question);
+  return posts.length === 1 && TEST_SPECIFIC.test(question) ? `${posts[0].slice(0, 60)}: ${base}`.slice(0, 120) : base;
 }
