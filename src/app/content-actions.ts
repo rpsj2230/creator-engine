@@ -502,7 +502,9 @@ export async function schedulePublish(formData: FormData) {
   const supabase = await createClient();
   // "Schedule" never means "now" (that is the Publish now button): a post whose
   // date has passed, or has none, takes the next free posting time.
-  const result = await queuePublishing(supabase, brand, id, formData.get("when") === "now" ? "now" : "auto");
+  // From the post itself: it keeps the date set on it (an extra time that day
+  // if its usual times are taken), rather than moving to another day.
+  const result = await queuePublishing(supabase, brand, id, formData.get("when") === "now" ? "now" : "date");
   if (!result.ok) go(path, "error", result.message);
   revalidatePath(path);
   if (result.runNow) await publishSoon(id, result.count);

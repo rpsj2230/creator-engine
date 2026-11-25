@@ -88,3 +88,22 @@ describe("upcomingSlots", () => {
     expect(upcomingSlots(schedule, 2, from).map((d) => d.toISOString())).toEqual(["2026-11-30T14:30:00.000Z", "2026-12-01T14:30:00.000Z"]);
   });
 });
+
+describe("an extra time on a day the owner chose", () => {
+  it("goes 45 minutes after a usual time when all of that day's times are taken, never at night or twice", async () => {
+    const { extraSlotOn, slotFor } = await import("@/lib/content/posting-schedule");
+    const schedule = { timezone: "Asia/Singapore", days: [0, 1, 2, 3, 4, 5, 6], weekdayTimes: ["20:00", "13:00", "08:00"], weekendTimes: ["11:00", "20:00"] };
+    const date = "2026-11-26"; // a Thursday
+    const key = (d: Date) => d.toISOString().slice(0, 16);
+    const usual = [0, 1, 2].map((i) => key(slotFor(schedule, date, i).at));
+    const now = new Date("2026-11-25T16:00:00Z"); // 00:00 in Singapore on the 26th
+    const first = extraSlotOn(schedule, date, new Set(usual), now);
+    expect(first?.toISOString()).toBe("2026-11-26T12:45:00.000Z"); // 20:45 in Singapore (after the best time)
+    const second = extraSlotOn(schedule, date, new Set([...usual, key(first as Date)]), now);
+    expect(second?.toISOString()).toBe("2026-11-26T05:45:00.000Z"); // 13:45
+    // Late in the day, only what is still ahead and not too late at night.
+    const evening = new Date("2026-11-26T12:30:00Z"); // 20:30 there
+    expect(extraSlotOn(schedule, date, new Set(usual), evening)?.toISOString()).toBe("2026-11-26T12:45:00.000Z");
+    expect(extraSlotOn(schedule, date, new Set(usual), new Date("2026-11-26T15:00:00Z"))).toBeNull();
+  });
+});

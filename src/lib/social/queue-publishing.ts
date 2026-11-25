@@ -1,6 +1,6 @@
 import "server-only";
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { dateInZone, formatInZone, nextFreeSlot, parseSchedule, slotFor, zoneLabel, type PostingSchedule } from "@/lib/content/posting-schedule";
+import { dateInZone, extraSlotOn, formatInZone, nextFreeSlot, parseSchedule, slotFor, zoneLabel, type PostingSchedule } from "@/lib/content/posting-schedule";
 import { normalizePlatform, PLATFORM_LABEL, type SocialPlatform } from "@/lib/social/core";
 import { channelsThatTake, effectiveChannels, partsFor } from "@/lib/content/default-channels";
 import { hasSlides } from "@/lib/media/slides-queue";
@@ -15,7 +15,9 @@ export async function brandSchedule(db: SupabaseClient, brandId: string, timezon
   return parseSchedule((data as { posting_schedule?: unknown } | null)?.posting_schedule ?? null, timezone ?? "Asia/Singapore");
 }
 
-export type QueueMode = "now" | "slot" | "auto";
+// "date": the owner scheduled it from the post itself, so it stays on its
+// date (an extra time that day when the usual times are taken).
+export type QueueMode = "now" | "slot" | "auto" | "date";
 export type QueueResult = { ok: false; message: string } | { ok: true; runNow: boolean; count: number; message: string };
 type ActiveBrand = { id: string; timezone?: string | null };
 
@@ -81,6 +83,8 @@ export async function queuePublishing(supabase: SupabaseClient, brand: ActiveBra
   // A day whose times are all taken never gets a second post at the same
   // time: the post moves to the next free posting time instead.
   let dayFull = false;
+  let extraTime = false;
+  const askedDate = item.proposed_date;
   if (mode !== "now" && item.proposed_date) {
     const { data: sameDay } = await supabase.from("content_items").select("id").eq("brand_id", brand.id).eq("proposed_date", item.proposed_date).neq("id", id);
     const others = ((sameDay ?? []) as { id: string }[]).map((r) => r.id);
@@ -99,8 +103,17 @@ export async function queuePublishing(supabase: SupabaseClient, brand: ActiveBra
       }
     }
     dayFull = anyAhead && !when;
+    // The owner chose this day: an extra time on it, not another day.
+    if (dayFull && mode === "date") {
+      const extra = extraSlotOn(schedule, item.proposed_date, takenTimes, nowAt);
+      if (extra) {
+        when = extra;
+        dayFull = false;
+        extraTime = true;
+      }
+    }
   }
-  if ((mode === "auto" || dayFull) && !when) {
+  if ((mode === "auto" || mode === "date" || dayFull) && !when) {
     // No date, or its date has passed: the next posting time no other post has.
     const today = dateInZone(nowAt, schedule.timezone);
     const { data: upcoming } = await supabase.from("content_items").select("id, proposed_date").eq("brand_id", brand.id).gte("proposed_date", today).neq("id", id).in("status", ["approved", "published", "ready_for_approval", "in_review", "draft", "needs_revision"]).limit(500);
@@ -127,7 +140,12 @@ export async function queuePublishing(supabase: SupabaseClient, brand: ActiveBra
   const waiting = videoComing ? " The video is still being made; it goes out as soon as it is ready." : "";
   const skipped = done.size > 0 ? ` Already published on ${[...done].map((p) => (p in PLATFORM_LABEL ? PLATFORM_LABEL[p as SocialPlatform] : p)).join(", ")}, so not sent again.` : "";
   const channels = owed.map((p) => PLATFORM_LABEL[p]).join(", ");
+  const dayNote = extraTime
+    ? " That day's usual posting times were taken by other posts, so it goes at an extra time the same day."
+    : mode === "date" && askedDate && when && dateInZone(when, schedule.timezone) !== askedDate
+      ? ` ${askedDate} had no posting time left (or has passed), so it takes the next free one.`
+      : "";
   return when
-    ? { ok: true, runNow: false, count: owed.length, message: `Scheduled to publish on ${channels}: ${whenLabel}.${twoPosts}${waiting}${skipped}${leftOutNote}` }
+    ? { ok: true, runNow: false, count: owed.length, message: `Scheduled to publish on ${channels}: ${whenLabel}.${dayNote}${twoPosts}${waiting}${skipped}${leftOutNote}` }
     : { ok: true, runNow: true, count: owed.length, message: `Publishing now to ${channels}.${twoPosts}${waiting} This page shows each channel as it goes out; a video can take a minute or two.${skipped}${leftOutNote}` };
 }

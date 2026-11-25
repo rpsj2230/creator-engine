@@ -141,6 +141,26 @@ export function slotFor(schedule: PostingSchedule, date: string, position = 0): 
   return { time, at: zonedToUtc(date, time, schedule.timezone) };
 }
 
+// An extra posting time on a day whose usual times are all taken, for a post
+// the owner put on that day themselves: 45 minutes after one of the usual
+// times (the best first), else 90, never one already taken, never sooner than
+// ten minutes from now and never late at night (07:00 to 22:59 there).
+// Null when the day has none left.
+export function extraSlotOn(schedule: PostingSchedule, date: string, taken: Set<string>, now: Date): Date | null {
+  const day = weekdayOf(date);
+  const count = (day === 0 || day === 6 ? schedule.weekendTimes : schedule.weekdayTimes).length;
+  const hourThere = (at: Date) => Number(new Intl.DateTimeFormat("en-GB", { timeZone: schedule.timezone, hour: "2-digit", hourCycle: "h23" }).format(at));
+  for (const minutes of [45, 90, -45]) {
+    for (let i = 0; i < count; i += 1) {
+      const at = new Date(slotFor(schedule, date, i).at.getTime() + minutes * 60_000);
+      const hour = hourThere(at);
+      if (at.getTime() < now.getTime() + 10 * 60_000 || hour < 7 || hour > 22 || taken.has(at.toISOString().slice(0, 16))) continue;
+      return at;
+    }
+  }
+  return null;
+}
+
 const addDays = (date: string, n: number): string => {
   const [y, m, d] = date.split("-").map(Number);
   return new Date(Date.UTC(y, m - 1, d + n)).toISOString().slice(0, 10);
