@@ -4,6 +4,7 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import {
   Activity,
+  Archive,
   Bell,
   BookOpen,
   Bot,
@@ -28,6 +29,7 @@ const ITEMS: { href: string; label: string; icon: LucideIcon }[] = [
   { href: "/brain", label: "Brand Brain", icon: BrainCircuit },
   { href: "/campaigns", label: "Campaigns", icon: Megaphone },
   { href: "/content", label: "Posts", icon: CalendarDays },
+  { href: "/content/reserve", label: "Reserve shelf", icon: Archive },
   { href: "/publish", label: "Channels", icon: Send },
   { href: "/ai", label: "AI Gateway", icon: Bot },
   { href: "/notifications", label: "Notifications", icon: Bell },
@@ -36,8 +38,13 @@ const ITEMS: { href: string; label: string; icon: LucideIcon }[] = [
   { href: "/guide", label: "Guide", icon: BookOpen },
 ];
 
-function isActive(pathname: string, href: string) {
+function matches(pathname: string, href: string) {
   return href === "/" ? pathname === "/" : pathname === href || pathname.startsWith(`${href}/`);
+}
+// Only the closest menu item is marked (Reserve shelf, not also Posts).
+function isActive(pathname: string, href: string) {
+  if (!matches(pathname, href)) return false;
+  return !ITEMS.some((item) => item.href.length > href.length && item.href.startsWith(href) && matches(pathname, item.href));
 }
 
 export function SidebarNav({ unread, needsMe = 0, onNavigate }: { unread: number; needsMe?: number; onNavigate?: () => void }) {

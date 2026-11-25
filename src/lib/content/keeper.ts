@@ -49,6 +49,20 @@ export async function keepSlots(admin: SupabaseClient, brand: Brand, deadline: n
   const settings = await readKeeper(admin, brand.id);
   if (!settings.enabled) return null;
   const report: KeeperReport = { at: now.toISOString(), days: [], planned: [], shelf: { approved: 0, waiting: 0, added: [] }, filled: [], problems: [] };
+  // 0. One calendar for every campaign: a crowded day's posts that are not
+  // scheduled yet move to the nearest day with room.
+  const { rebalanceCalendar } = await import("@/lib/campaigns/calendar");
+  const moved = await rebalanceCalendar(admin, brand).catch(() => []);
+  if (moved.length > 0) {
+    const day = (d: string) => new Date(`${d}T00:00:00Z`).toLocaleDateString("en-GB", { day: "numeric", month: "short", timeZone: "UTC" });
+    await admin.from("notifications").insert({
+      brand_id: brand.id,
+      type: "approval",
+      title: `Moved ${moved.length} post${moved.length === 1 ? "" : "s"} off crowded days`,
+      body: moved.map((m) => `“${String(m.title ?? "").slice(0, 60)}” ${day(m.from)} → ${day(m.to)}`).join("; ").slice(0, 900),
+      link: "/content",
+    });
+  }
   const { state } = await comingDays(admin, brand, settings, settings.planDays, now);
   const { tryStandIn } = await import("./standin");
   const { enqueue } = await import("./queue");
@@ -92,8 +106,8 @@ export async function keepSlots(admin: SupabaseClient, brand: Brand, deadline: n
   if (toWrite.length > 0) await enqueue(admin, brand.id, toWrite);
 
   // 2. The reserve shelf: approved posts with no date, written and built.
-  const { data: undated } = await admin.from("content_items").select("id, status, format, video_asset_id, render_status, slide_asset_ids, slides_status").eq("brand_id", brand.id).is("proposed_date", null).in("status", ["approved", "ready_for_approval", "in_review", "draft", "needs_revision"]).limit(500);
-  type ShelfRow = { id: string; status: string; format: string | null; video_asset_id: string | null; render_status: string | null; slide_asset_ids: string[] | null; slides_status: string | null };
+  const { data: undated } = await admin.from("content_items").select("id, title, status, format, video_asset_id, render_status, slide_asset_ids, slides_status").eq("brand_id", brand.id).is("proposed_date", null).in("status", ["approved", "ready_for_approval", "in_review", "draft", "needs_revision"]).limit(500);
+  type ShelfRow = { id: string; title: string; status: string; format: string | null; video_asset_id: string | null; render_status: string | null; slide_asset_ids: string[] | null; slides_status: string | null };
   const shelfRows = (undated ?? []) as ShelfRow[];
   const shelfApproved = shelfRows.filter((r) => r.status === "approved");
   // Only a shelf post whose video (or slides) is finished fills a gap: a
@@ -123,14 +137,25 @@ export async function keepSlots(admin: SupabaseClient, brand: Brand, deadline: n
     ? await admin.from("audit_logs").select("entity_id").eq("action", RESERVE_ACTION).in("entity_id", shelfFinished.map((r) => r.id)).gte("created_at", new Date(now.getTime() - 3 * 86_400_000).toISOString())
     : { data: [] };
   const shelf = shelfOrder(shelfFinished, new Set(((kept ?? []) as { entity_id: string }[]).map((k) => k.entity_id)));
+  // Never a shelf post that repeats a post within two weeks of the gap
+  // (published, scheduled or planned): repeats are only kept apart in time.
+  const { isRepeat, wordWeights } = await import("./repeats");
+  const { data: nearRows } = gaps.length && shelf.length
+    ? await admin.from("content_items").select("title, proposed_date").eq("brand_id", brand.id).gte("proposed_date", addDays(gaps[0].date, -14)).lte("proposed_date", addDays(gaps[gaps.length - 1].date, 14)).neq("status", "rejected").limit(2000)
+    : { data: [] };
+  const near = (nearRows ?? []) as { title: string; proposed_date: string }[];
+  const weights = wordWeights([...near.map((r) => r.title), ...shelf.map((r) => r.title)]);
+  const clashes = (post: ShelfRow, date: string) => near.some((r) => Math.abs(Date.parse(r.proposed_date) - Date.parse(date)) <= 14 * 86_400_000 && isRepeat(post.title, r.title, weights));
   for (const gap of gaps) {
     for (let n = 0; n < gap.count; n += 1) {
-      const post = shelf.shift();
+      const at = shelf.findIndex((p) => !clashes(p, gap.date));
+      const post = at >= 0 ? shelf.splice(at, 1)[0] : undefined;
       if (!post) {
-        report.problems.push(`${gap.date}: a posting time has no scheduled post and the reserve shelf has no approved post with a finished video. Approve a reserve post, or schedule one of yours.`);
+        report.problems.push(`${gap.date}: a posting time has no scheduled post and the reserve shelf has no approved post with a finished video that does not repeat a post near that day. Approve a reserve post, or schedule one of yours.`);
         break;
       }
       await admin.from("content_items").update({ proposed_date: gap.date }).eq("id", post.id);
+      near.push({ title: post.title, proposed_date: gap.date });
       const result = await queuePublishing(admin, brand, post.id, "auto");
       if (result.ok) report.filled.push(`${gap.date}: ${result.message.split(".")[0]}`);
       else {

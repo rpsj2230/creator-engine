@@ -222,6 +222,11 @@ async function saveWords(formData: FormData): Promise<{ id: string; path: string
   }
   const { error: updateError } = await supabase.from("content_items").update(update).eq("id", id);
   if (updateError) go(path, "error", updateError.message);
+  // A date the owner sets is kept: crowded days are evened out around it.
+  if (input.proposed_date && input.proposed_date !== current.proposed_date) {
+    const { OWNER_DATE_ACTION } = await import("@/lib/campaigns/calendar-core");
+    await supabase.from("audit_logs").insert({ brand_id: brand.id, actor_id: user.id, action: OWNER_DATE_ACTION, entity_type: "content_item", entity_id: id, details: { date: input.proposed_date } });
+  }
   // Video and slide images are made once the script is approved. Before
   // that, an edit only retires those made for the earlier words (approving
   // makes new ones); after it, they are made again at once.

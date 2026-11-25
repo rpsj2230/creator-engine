@@ -5,7 +5,7 @@ import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { createClient } from "@/lib/supabase/server";
 import { canEdit, getActiveBrand, getUser } from "@/lib/brand";
-import { defaultWindow, spreadDates } from "@/lib/campaigns/schedule";
+import { defaultWindow } from "@/lib/campaigns/schedule";
 import { enqueue } from "@/lib/content/queue";
 import { distinctColor } from "@/lib/campaigns/types";
 
@@ -167,7 +167,9 @@ export async function planCampaignPosts(formData: FormData) {
   if (pick.length === 0) go(path, "error", "No ideas for this campaign yet. Save ideas from its research, or add your own.");
 
   const window = defaultWindow(new Date(), campaign.starts_on, campaign.ends_on);
-  const dates = spreadDates(window.start, window.end, pick.length);
+  // Dated around every post already on the calendar, from any campaign.
+  const { datesForPosts } = await import("@/lib/campaigns/calendar");
+  const dates = await datesForPosts(supabase, brand, window.start, window.end, pick.length);
   const { data: planned, error } = await supabase.from("content_items").insert(
     pick.map((idea, i) => ({
       brand_id: brand.id,

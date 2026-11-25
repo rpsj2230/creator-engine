@@ -96,7 +96,7 @@ export default async function NeedsMePage({ searchParams }: { searchParams: Prom
             })}
           </ul>
           <p className="hint mt-2">
-            <a href="#reserve" className="text-accent hover:underline">Reserve shelf</a>: {needs.reserve.length} post{needs.reserve.length === 1 ? "" : "s"} ready
+            <Link href="/content/reserve" className="text-accent hover:underline">Reserve shelf</Link>: {needs.reserve.length} post{needs.reserve.length === 1 ? "" : "s"} ready
             {needs.shelf.approved > needs.reserve.length ? `, ${needs.shelf.approved - needs.reserve.length} with the video being made` : ""}
             {needs.shelf.waiting > 0 ? `, ${needs.shelf.waiting} waiting for your approval` : ""}. A posting time with no scheduled post is filled from it automatically
             (Settings → Never an empty posting time).
@@ -217,7 +217,8 @@ export default async function NeedsMePage({ searchParams }: { searchParams: Prom
           <p className="hint mb-3">
             Nothing to do. Approved posts with a finished video and no date: when a posting time is about to go empty, one of these is
             scheduled there by itself. Schedule one yourself if you want it out sooner. To add a post, press Keep in reserve on it (under
-            Ready to schedule, or on the post&apos;s page).
+            Ready to schedule, or on the post&apos;s page). The whole shelf, with posts still on the way:{" "}
+            <Link href="/content/reserve" className="text-accent hover:underline">Posts → Reserve shelf</Link>.
           </p>
           <ListNavScope name="Needs me · Reserve shelf" items={needs.reserve.map(navItem)}>
             <ul className="space-y-2">

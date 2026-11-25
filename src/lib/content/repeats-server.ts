@@ -63,7 +63,10 @@ export async function possibleRepeats(db: SupabaseClient, brandId: string): Prom
   const [all, { data: kept }] = await Promise.all([comparablePosts(db, brandId), db.from("audit_logs").select("details").eq("brand_id", brandId).eq("action", REPEAT_OK_ACTION).limit(2000)]);
   const keptPairs = new Set(((kept ?? []) as { details: { pair?: unknown } | null }[]).map((r) => (Array.isArray(r.details?.pair) && r.details.pair.length === 2 ? pairKey(String(r.details.pair[0]), String(r.details.pair[1])) : "")).filter(Boolean));
   const today = new Date().toISOString().slice(0, 10);
-  const upcoming = all.filter((p) => p.status !== "published" && (!p.proposed_date || p.proposed_date >= today));
+  // Posts on the reserve shelf (no date) are left out: they never share a
+  // day with anything, and the shelf post that fills an empty posting time
+  // is never one that repeats a post near that day (keeper.ts).
+  const upcoming = all.filter((p) => p.status !== "published" && Boolean(p.proposed_date) && String(p.proposed_date) >= today);
   return repeatPairs(upcoming, wordWeights(all.map((p) => p.title)), MAYBE_REPEAT_AT).filter(([a, b]) => !keptPairs.has(pairKey(a.id, b.id)));
 }
 

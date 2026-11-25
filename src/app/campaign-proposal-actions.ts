@@ -4,7 +4,6 @@ import { redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
 import { createClient } from "@/lib/supabase/server";
 import { getActiveBrand, getUser } from "@/lib/brand";
-import { spreadDates } from "@/lib/campaigns/schedule";
 import type { Proposal } from "@/lib/campaigns/strategy";
 import { requestIdeas, requestProposals } from "@/lib/campaigns/proposals";
 import { googleNewsFeedUrl } from "@/lib/research/feed";
@@ -92,7 +91,9 @@ export async function acceptProposal(formData: FormData) {
   // Never a post that repeats one already made or planned (in any campaign).
   const { dropRepeatIdeas } = await import("@/lib/content/repeats-server");
   const available = (await dropRepeatIdeas(supabase, brand.id, (ideas ?? []) as { id: string; title: string }[])).keep;
-  const dates = spreadDates(p.startDate, p.endDate, Math.min(p.targetCount, available.length));
+  // Dated around every post already on the calendar, from any campaign.
+  const { datesForPosts } = await import("@/lib/campaigns/calendar");
+  const dates = await datesForPosts(supabase, brand, p.startDate, p.endDate, Math.min(p.targetCount, available.length));
   const pick = available.slice(0, dates.length);
   if (pick.length > 0) {
     const { data: posts } = await supabase.from("content_items").insert(

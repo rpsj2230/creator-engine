@@ -288,6 +288,7 @@ export default async function ContentPage({
             <Link href={qs({ view: "calendar" })} className={`min-h-9 px-3 leading-9 ${view === "calendar" ? "bg-accent text-accent-text" : "bg-surface hover:bg-surface-2"}`}>Calendar</Link>
             <Link href={qs({ view: "list" })} className={`min-h-9 px-3 leading-9 ${view === "list" ? "bg-accent text-accent-text" : "bg-surface hover:bg-surface-2"}`}>List</Link>
             <Link href={qs({ view: "published" })} className={`min-h-9 px-3 leading-9 ${view === "published" ? "bg-accent text-accent-text" : "bg-surface hover:bg-surface-2"}`}>Published</Link>
+            <Link href="/content/reserve" className="min-h-9 bg-surface px-3 leading-9 hover:bg-surface-2">Reserve shelf</Link>
           </div>
           <a href={`/api/export/schedule?month=${month}`} className="btn-secondary min-h-9 px-3" title="A spreadsheet of this month's posts, for planning or for scheduling in each platform's own tools">
             <Download className="h-4 w-4" /> Month (CSV)
@@ -327,7 +328,7 @@ export default async function ContentPage({
         <p className="hint mt-3">
           A post moves left to right: planned on a date, written and reviewed by AI, its script approved by you (step 1), its video made
           from that script, watched and scheduled by you (step 2), then published at its time. Approved posts with no date wait on the
-          reserve shelf ({onShelf} now, under Without a date and in Needs me) and fill an empty posting time by themselves.
+          reserve shelf ({onShelf} ready now; see the Reserve shelf tab) and fill an empty posting time by themselves.
         </p>
       </section>
 

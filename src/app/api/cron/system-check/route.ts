@@ -147,6 +147,20 @@ export async function GET(request: NextRequest) {
     return NextResponse.json({ campaigns: rows.length, changed });
   }
 
+  // ?rebalance=1 (&go=1 to save): crowded days of the shared calendar, and
+  // the moves that even them out (posts per day before and after).
+  if (params.get("rebalance") === "1") {
+    const { rebalanceCalendar, readCapacity } = await import("@/lib/campaigns/calendar");
+    const go = params.get("go") === "1";
+    const moves = await rebalanceCalendar(admin, brand, 200, !go);
+    const { capacity, today } = await readCapacity(admin, brand);
+    const { data: rows } = await admin.from("content_items").select("proposed_date").eq("brand_id", brand.id).gte("proposed_date", today).neq("status", "rejected").limit(5000);
+    const perDay: Record<string, { posts: number; capacity: number }> = {};
+    for (const r of (rows ?? []) as { proposed_date: string }[]) perDay[r.proposed_date] = { posts: (perDay[r.proposed_date]?.posts ?? 0) + 1, capacity: capacity(r.proposed_date) };
+    const crowded = Object.fromEntries(Object.entries(perDay).filter(([, v]) => v.posts > v.capacity).sort());
+    return NextResponse.json({ saved: go, moves, crowded });
+  }
+
   // ?respread=<campaign id>&start=YYYY-MM-DD&end=YYYY-MM-DD: sets a
   // campaign's dates and moves its posts not approved yet onto them.
   const respread = params.get("respread");
