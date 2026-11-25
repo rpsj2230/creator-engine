@@ -1,0 +1,50 @@
+# One-off voice samples for choosing the narrator: the same English and Hindi
+# lines read by Microsoft "Read Aloud" (Edge) voices, the built-in Kokoro
+# voices and, when a Hugging Face token is set (secret HF_TOKEN), Indic
+# Parler-TTS by AI4Bharat. Runs on a push to the voice-samples branch; the
+# MP3s are saved to the voice-samples-out branch.
+name: Voice samples
+on:
+  push:
+    branches: [voice-samples]
+permissions:
+  contents: write
+jobs:
+  samples:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      HAS_HF: ${{ secrets.HF_TOKEN != '' }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Tools
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg >/dev/null
+          python3 -m pip install --quiet "edge-tts>=6.1" -r scripts/requirements-voice.txt
+          mkdir -p kokoro out
+          curl -fsSL --retry 3 -m 600 -o kokoro/kokoro-v1.0.onnx https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.0/kokoro-v1.0.onnx
+          curl -fsSL --retry 3 -m 300 -o kokoro/voices-v1.0.bin https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.0/voices-v1.0.bin
+      - name: Microsoft Read Aloud (Edge) and built-in voices
+        run: python3 scripts/voice_samples.py edge-kokoro out
+      - name: Indic Parler-TTS (needs HF_TOKEN)
+        if: env.HAS_HF == 'true'
+        env:
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+        run: |
+          python3 -m pip install --quiet torch --index-url https://download.pytorch.org/whl/cpu
+          python3 -m pip install --quiet git+https://github.com/huggingface/parler-tts.git
+          python3 scripts/voice_samples.py parler out || echo '{"engine":"parler","error":"failed, see the log"}' > out/parler-error.json
+      - name: Note when Indic Parler-TTS was skipped
+        if: env.HAS_HF != 'true'
+        run: echo '{"engine":"parler","error":"skipped: no HF_TOKEN secret"}' > out/parler-error.json
+      - name: Save the samples to the voice-samples-out branch
+        run: |
+          cd out
+          git init -q -b voice-samples-out
+          git config user.name "voice-samples"
+          git config user.email "actions@users.noreply.github.com"
+          git add . && git commit -qm "Voice samples (run ${{ github.run_id }})"
+          git push -fq "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}" voice-samples-out
