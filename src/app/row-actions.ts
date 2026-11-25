@@ -270,3 +270,20 @@ export async function reserveRow(id: string): Promise<RowResult> {
   revalidatePath("/", "layout");
   return { ok: true, message: reserveMessage(short(item.title), String(item.status), (cancelled ?? []).length) };
 }
+
+// "Skip" on one of the owner's to-dos (Needs me, To-do page), or "Show
+// again". In place; the latest choice wins.
+export async function skipTodoRow(id: string, skip: boolean): Promise<RowResult> {
+  if (!/^[a-z0-9-]{1,60}$/i.test(id)) return { ok: false, message: "That to-do was not found." };
+  const ctx = await owner();
+  if (!ctx) return { ok: false, message: "Only the brand owner can do this." };
+  const { TODO_SKIP_ACTION } = await import("@/lib/owner-todos-core");
+  const user = await getUser();
+  const { error } = await ctx.supabase.from("audit_logs").insert({ brand_id: ctx.brand.id, actor_id: user.id, action: TODO_SKIP_ACTION, entity_type: "owner_todo", details: { id, skip } });
+  if (error) return { ok: false, message: error.message };
+  revalidatePath("/", "layout");
+  return {
+    ok: true,
+    message: skip ? "Skipped. It no longer shows in Needs me; it stays on the To-do page, where Show again brings it back." : "It shows in Needs me again until it is done.",
+  };
+}

@@ -5,7 +5,27 @@
 
 export const WORKER_CAPABILITIES_ACTION = "worker.capabilities";
 
-export type TodoState = "todo" | "done" | "optional";
+export type TodoState = "todo" | "done" | "optional" | "skipped";
+
+// "Skip" on a to-do: the owner's choice, latest wins per item. A skipped
+// item leaves Needs me and the count; the To-do page keeps it, marked
+// Skipped, with "Show again".
+export const TODO_SKIP_ACTION = "owner_todo.skip";
+export function skippedTodos(rows: { details: { id?: unknown; skip?: unknown } | null }[]): Set<string> {
+  const seen = new Set<string>();
+  const skipped = new Set<string>();
+  // Newest first: the first record of each item is its current choice.
+  for (const r of rows) {
+    const id = typeof r.details?.id === "string" ? r.details.id : "";
+    if (!id || seen.has(id)) continue;
+    seen.add(id);
+    if (r.details?.skip === true) skipped.add(id);
+  }
+  return skipped;
+}
+export function applySkips(todos: OwnerTodo[], skipped: Set<string>): OwnerTodo[] {
+  return todos.map((t) => (t.state === "todo" && skipped.has(t.id) ? { ...t, state: "skipped" as const } : t));
+}
 export type OwnerTodo = { id: string; title: string; why: string; steps: string[]; state: TodoState; detail?: string; priority: "high" | "normal" };
 
 export type TodoSignals = {

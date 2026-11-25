@@ -12,7 +12,7 @@ import { getActiveBrand } from "@/lib/brand";
 import { FORMAT_LABEL } from "@/lib/content/labels";
 import { readNeedsMe, type NeedPost } from "@/lib/needs-me";
 import { PostPreview } from "@/components/post-preview";
-import { KeepBothButton, PostNoteFields, PostRowActions } from "@/components/post-row-actions";
+import { KeepBothButton, PostNoteFields, PostRowActions, SkipTodoButton } from "@/components/post-row-actions";
 import { ListNavScope } from "@/components/detail-nav";
 import { createClient } from "@/lib/supabase/server";
 
@@ -121,7 +121,7 @@ export default async function NeedsMePage({ searchParams }: { searchParams: Prom
         </nav>
       )}
 
-      <Group title="Your to-do" id="setup" count={needs.setup.length} hint="Things only you can set up. Each one ticks itself off once it is done. Full steps and the quality plan are on the To-do page.">
+      <Group title="Your to-do" id="setup" count={needs.setup.length} hint="Things only you can set up. Each one ticks itself off once it is done. Skip hides one you do not want to do now (it stays on the To-do page, where Show again brings it back). Full steps and the quality plan are on the To-do page.">
         <ul className="space-y-2">
           {needs.setup.map((t) => (
             <li key={t.id} className="card flex flex-wrap items-center gap-3">
@@ -129,7 +129,10 @@ export default async function NeedsMePage({ searchParams }: { searchParams: Prom
                 <p className="font-medium">{t.title}</p>
                 <p className="hint mt-0.5">{t.why}</p>
               </div>
-              <Link href={`/todo#${t.id}`} className="btn min-h-9 px-3">See the steps</Link>
+              <div className="flex flex-wrap gap-2">
+                <Link href={`/todo#${t.id}`} className="btn min-h-9 px-3">See the steps</Link>
+                <SkipTodoButton id={t.id} />
+              </div>
             </li>
           ))}
         </ul>

@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import { getActiveBrand } from "@/lib/brand";
 import { createClient } from "@/lib/supabase/server";
 import { readOwnerTodos } from "@/lib/owner-todos";
+import { SkipTodoButton } from "@/components/post-row-actions";
 import { QUALITY_ROADMAP, type OwnerTodo, type RoadmapItem } from "@/lib/owner-todos-core";
 
 export const metadata: Metadata = { title: "To-do and quality plan" };
@@ -14,6 +15,7 @@ const STATE: Record<OwnerTodo["state"], { label: string; tone: string }> = {
   todo: { label: "To do", tone: "border-warn text-warn" },
   done: { label: "Done ✓", tone: "border-ok text-ok" },
   optional: { label: "Optional", tone: "" },
+  skipped: { label: "Skipped", tone: "" },
 };
 
 const STATUS: Record<RoadmapItem["status"], { label: string; tone: string }> = {
@@ -27,7 +29,7 @@ export default async function TodoPage() {
   const brand = await getActiveBrand();
   const supabase = await createClient();
   const todos = brand.role === "owner" ? await readOwnerTodos(supabase, brand.id) : [];
-  const order = { todo: 0, optional: 1, done: 2 } as const;
+  const order = { todo: 0, optional: 1, skipped: 2, done: 3 } as const;
   const sorted = [...todos].sort((a, b) => order[a.state] - order[b.state] || (a.priority === "high" ? -1 : 1));
 
   return (
@@ -44,6 +46,7 @@ export default async function TodoPage() {
               <div className="flex flex-wrap items-center gap-2">
                 <h3 className="min-w-0 flex-1 font-semibold">{t.title}</h3>
                 <span className={`badge ${STATE[t.state].tone}`}>{STATE[t.state].label}</span>
+                {(t.state === "todo" || t.state === "skipped") && <SkipTodoButton id={t.id} skipped={t.state === "skipped"} />}
               </div>
               <p className="hint mt-1">{t.why}</p>
               {t.detail && <p className="mt-1 text-sm">{t.detail}</p>}

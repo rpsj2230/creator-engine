@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState, useTransition } from "react";
-import { amendRow, approveRow, keepBothRow, rejectRow, remakeVideoRow, reserveRow, rewriteRow, scheduleRow, writeGeneralMany, type RowResult } from "@/app/row-actions";
+import { amendRow, approveRow, keepBothRow, rejectRow, remakeVideoRow, reserveRow, rewriteRow, scheduleRow, skipTodoRow, writeGeneralMany, type RowResult } from "@/app/row-actions";
 import { showActionToast } from "./action-toast";
 
 // One post's own buttons in a list. They work in place: the page does not
@@ -232,6 +232,34 @@ export function ReserveButton({ id, scheduled }: { id: string; scheduled?: boole
       }}
     >
       {pending ? "Working…" : "Keep in reserve"}
+    </button>
+  );
+}
+
+// "Skip" (or "Show again") on one of the owner's to-dos, in place.
+export function SkipTodoButton({ id, skipped = false }: { id: string; skipped?: boolean }) {
+  const router = useRouter();
+  const [pending, startTransition] = useTransition();
+  return (
+    <button
+      type="button"
+      className="btn-secondary min-h-9 px-3"
+      disabled={pending}
+      title={skipped ? "Show it in Needs me again" : "Hide it from Needs me; it stays on the To-do page"}
+      onClick={() =>
+        startTransition(async () => {
+          let result: RowResult;
+          try {
+            result = await skipTodoRow(id, !skipped);
+          } catch {
+            result = { ok: false, message: "That did not go through. Check your connection and try again." };
+          }
+          showActionToast(result.ok, result.message);
+          if (result.ok) router.refresh();
+        })
+      }
+    >
+      {pending ? "Working…" : skipped ? "Show again" : "Skip"}
     </button>
   );
 }
