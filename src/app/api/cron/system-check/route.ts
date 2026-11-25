@@ -229,6 +229,9 @@ export async function GET(request: NextRequest) {
             answers: needs.answer.reduce((n, p) => n + p.questions.questions.length, 0),
           }
         : {}),
+      schedule: needs.schedule.map((p) => `${p.title} [${p.output}]`),
+      building: needs.building.map((p) => `${p.title} [${p.output}]`),
+      buildFailed: needs.buildFailed.map((p) => `${p.title} [${p.reason}]`),
       approve: needs.approve.length,
       edit: needs.edit.length,
       suggestions: needs.suggestions.length,
