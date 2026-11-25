@@ -1,7 +1,7 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { cronAuthorized } from "@/lib/cron-auth";
 import { adminConfigured, createAdminClient } from "@/lib/supabase/admin";
-import { isNetworkFailure, voiceTries, WORKER_VOICE_FAILED, WORKER_VOICE_NOTE } from "@/lib/media/voice-note";
+import { isClaimedNote, isNetworkFailure, voiceTries, WORKER_VOICE_FAILED, WORKER_VOICE_NOTE } from "@/lib/media/voice-note";
 import { registerGeneratedAsset } from "@/lib/storage";
 import { totalSeconds, voiceScenes } from "@/lib/media/scenes";
 
@@ -39,11 +39,20 @@ export async function POST(request: NextRequest) {
   const { data: item } = await admin.from("content_items").select("id, brand_id, title, script, format").eq("id", body.contentId).maybeSingle();
   if (!item) return NextResponse.json({ error: "Content not found" }, { status: 404 });
 
+  // The result counts only while the post is still as the worker claimed it.
+  // If its words changed meanwhile (rewritten, edited, voice asked again),
+  // the post is already waiting for a new recording: this one is dropped, so
+  // an old voice never replaces the new words.
+  const { data: current } = await admin.from("content_items").select("render_status, render_error").eq("id", body.contentId).maybeSingle();
+  const state = (current ?? {}) as { render_status?: string | null; render_error?: string | null };
+  if (state.render_status !== "voicing" || !isClaimedNote(state.render_error)) {
+    return NextResponse.json({ ok: true, stale: true });
+  }
+
   if (!body.ok) {
     // A network failure (the upload connection dropped) is tried again, up to
     // three times; anything else, or a third failure, is shown to the owner.
-    const { data: current } = await admin.from("content_items").select("render_error").eq("id", body.contentId).maybeSingle();
-    const tries = voiceTries((current as { render_error?: string | null } | null)?.render_error ?? null);
+    const tries = voiceTries(state.render_error ?? null);
     if (isNetworkFailure(body.error ?? "") && tries < 3) {
       await admin.from("content_items").update({ render_status: "voicing", render_error: `${WORKER_VOICE_NOTE} [try ${tries + 1}]` }).eq("id", body.contentId);
       return NextResponse.json({ ok: true, retry: tries + 1 });

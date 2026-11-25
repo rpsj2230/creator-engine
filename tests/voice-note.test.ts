@@ -15,3 +15,25 @@ describe("voiceovers that fail on the network", () => {
     expect(voiceTries(null)).toBe(0);
   });
 });
+
+describe("a voiceover being recorded", () => {
+  it("keeps its try count while claimed", async () => {
+    const { claimedNote, isClaimedNote } = await import("@/lib/media/voice-note");
+    expect(claimedNote(0)).toBeNull();
+    expect(claimedNote(2)).toBe("[try 2]");
+    expect(voiceTries(claimedNote(2))).toBe(2);
+    expect(isClaimedNote(null)).toBe(true);
+    expect(isClaimedNote("[try 2]")).toBe(true);
+    // Handed back to the queue after the claim (the words changed): not the claimed recording.
+    expect(isClaimedNote(WORKER_VOICE_NOTE)).toBe(false);
+    expect(isClaimedNote(`${WORKER_VOICE_NOTE} [try 1]`)).toBe(false);
+  });
+  it("shows the owner a note, not an error", async () => {
+    const { isWorkerNote, workerNoteText } = await import("@/lib/media/voice-note");
+    expect(isWorkerNote(`${WORKER_VOICE_NOTE} [try 2]`)).toBe(true);
+    expect(isWorkerNote("[try 1]")).toBe(true);
+    expect(isWorkerNote("Render failed: ffmpeg exited")).toBe(false);
+    expect(workerNoteText(`${WORKER_VOICE_NOTE} [try 2]`)).toContain("try 2 of 3");
+    expect(workerNoteText(WORKER_VOICE_NOTE)).toBe(WORKER_VOICE_NOTE);
+  });
+});

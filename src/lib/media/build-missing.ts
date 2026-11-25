@@ -43,16 +43,20 @@ export async function postsMissingMedia(admin: SupabaseClient, opts: { brandId?:
 
   const ids = rows.map((r) => r.id);
   const since = new Date(Date.now() - 14 * 86_400_000).toISOString();
-  const [{ data: footage }, { data: tries }] = await Promise.all([
+  const [{ data: footage }, { data: tries }, { data: writing }] = await Promise.all([
     admin.from("content_assets").select("content_id").in("content_id", ids).eq("role", FOOTAGE_ROLE),
     admin.from("audit_logs").select("entity_id").eq("action", AUTO_BUILD_ACTION).in("entity_id", ids).gte("created_at", since).limit(2000),
+    // A post waiting to be (re)written gets its voice after the new words.
+    admin.from("generation_jobs").select("content_id").in("content_id", ids).in("status", ["queued", "running", "waiting"]),
   ]);
   const fromFootage = new Set(((footage ?? []) as { content_id: string }[]).map((f) => f.content_id));
+  const beingWritten = new Set(((writing ?? []) as { content_id: string }[]).map((w) => w.content_id));
   const count = new Map<string, number>();
   for (const t of (tries ?? []) as { entity_id: string }[]) count.set(t.entity_id, (count.get(t.entity_id) ?? 0) + 1);
 
   const out: MissingPost[] = [];
   for (const r of rows) {
+    if (beingWritten.has(r.id)) continue;
     const n = count.get(r.id) ?? 0;
     const plan = planBuild(
       {

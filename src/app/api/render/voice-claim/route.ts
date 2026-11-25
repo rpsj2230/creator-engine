@@ -6,6 +6,7 @@ import { parseIdentity } from "@/lib/brand-kit/identity";
 import { builtInVoice, OWN_VOICE_SPEC, voiceLanguage, voiceSpeed } from "@/lib/media/builtin-voices";
 import { agreeWithNarrator } from "@/lib/media/hindi-gender";
 import { waitingVoiceovers } from "@/lib/media/voice-queue";
+import { claimedNote, voiceTries } from "@/lib/media/voice-note";
 import { prepareGeneratedUpload } from "@/lib/storage";
 import type { VoiceJob } from "@/lib/media/render-job";
 
@@ -25,7 +26,7 @@ export async function POST(request: NextRequest) {
   // Claim it only if nothing changed since, so two workers never collide.
   const { data: claimed } = await admin
     .from("content_items")
-    .update({ render_status: "voicing", render_error: null })
+    .update({ render_status: "voicing", render_error: claimedNote(voiceTries(candidate.render_error ?? null)) })
     .eq("id", candidate.id)
     .eq("render_status", candidate.render_status)
     .select("id")

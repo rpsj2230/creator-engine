@@ -20,7 +20,7 @@ import { readAutoSchedule, readDefaultChannels } from "@/lib/content/default-cha
 import { readCollaborators } from "@/lib/social/collaborators-server";
 import { collaboratorsFor } from "@/lib/social/collaborators";
 import { readOwnerQuestions } from "@/lib/content/owner-questions";
-import { FOOTAGE_NOTE, WORKER_NOTES } from "@/lib/media/voice-note";
+import { FOOTAGE_NOTE, isWorkerNote, workerNoteText } from "@/lib/media/voice-note";
 import { isPictureInfo, isWaitingForPictures, missingPicturesLine, stockCredits } from "@/lib/media/pictures";
 
 export const metadata: Metadata = { title: "Content" };
@@ -515,8 +515,8 @@ export default async function ContentItemPage({ params, searchParams }: { params
           )}
           {item.render_error &&
             !isWaitingForPictures(item.render_error) &&
-            (WORKER_NOTES.includes(item.render_error) || isPictureInfo(item.render_error) ? (
-              <p className="hint mb-3">{item.render_error}</p>
+            (isWorkerNote(item.render_error) || isPictureInfo(item.render_error) ? (
+              <p className="hint mb-3">{isWorkerNote(item.render_error) ? workerNoteText(item.render_error) : item.render_error}</p>
             ) : (
               <p className="mb-3 rounded-lg border border-danger px-3 py-2 text-sm text-danger">{item.render_error}</p>
             ))}

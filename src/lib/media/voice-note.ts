@@ -23,3 +23,22 @@ export function voiceTries(note: string | null): number {
   const m = /\[try (\d+)\]/.exec(note ?? "");
   return m ? Number(m[1]) : 0;
 }
+
+// While the worker records a voiceover, its note is empty, or "[try n]" when
+// it is being tried again: the count survives the claim, so a voiceover that
+// keeps failing stops after three tries instead of looping.
+export const claimedNote = (tries: number): string | null => (tries > 0 ? `[try ${tries}]` : null);
+export const isClaimedNote = (note: string | null | undefined): boolean => note === null || note === undefined || note === "" || /^\[try \d+\]$/.test(note);
+
+// A worker note is information for the owner, not an error.
+export function isWorkerNote(note: string | null | undefined): boolean {
+  if (!note) return false;
+  return WORKER_NOTES.some((n) => note.startsWith(n)) || /^\[try \d+\]$/.test(note);
+}
+
+// The words shown to the owner for a worker note.
+export function workerNoteText(note: string): string {
+  const tries = voiceTries(note);
+  if (note.startsWith(WORKER_VOICE_NOTE) || /^\[try \d+\]$/.test(note)) return tries > 0 ? `${WORKER_VOICE_NOTE} (Trying again after a network error: try ${tries} of 3.)` : WORKER_VOICE_NOTE;
+  return note;
+}
