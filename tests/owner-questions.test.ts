@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { answersFromForm, answersNote, draftGaps, knowledgeTitle, needsOwnerDetails, ownerInputNeeded, ownerPlaceholders, parseAiQuestions, parseOwnerQuestions, parseSuggestedAnswers, parseSuggestionReply, withKnownAnswers, needsSuggestions, promisesOwnStory, parseCommonGroups, liveGroups, questionSetKey, cleanSuggestion, missingFacts, factTitle, isLookupQuestion, isTimeSensitive, parsePersonalQuestionsMode, personalDetailsRule, questionsFromDraft, questionsFromTopic, suggestionPrompt } from "@/lib/content/owner-questions-core";
+import { answersFromForm, answersNote, draftGaps, knowledgeTitle, needsOwnerDetails, ownerInputNeeded, ownerPlaceholders, parseAiQuestions, parseOwnerQuestions, parseSuggestedAnswers, parseSuggestionReply, withKnownAnswers, needsSuggestions, promisesOwnStory, parseCommonGroups, liveGroups, questionSetKey, cleanSuggestion, missingFacts, factTitle, matchSavedAnswer, isLookupQuestion, isTimeSensitive, parsePersonalQuestionsMode, personalDetailsRule, questionsFromDraft, questionsFromTopic, suggestionPrompt } from "@/lib/content/owner-questions-core";
 
 // A real failed draft: the writer would not invent the owner's life.
 const DRAFT = `In [city you moved from], I never did this. In Singapore, I do it daily.
@@ -302,5 +302,23 @@ describe("a post asks at most once", () => {
   it("keeps a closed record even with no questions left, so the post is known to have asked", () => {
     expect(parseOwnerQuestions({ questions: [], answered: true, source: "ai", note: "" })).toMatchObject({ questions: [], answered: true });
     expect(parseOwnerQuestions({ questions: [], answered: false, source: "ai", note: "" })).toBeNull();
+  });
+});
+
+describe("a question already answered in other words", () => {
+  const saved = [
+    { title: "Roughly which year did you move to Singapore?", body: "2019" },
+    { title: "How do you usually get to work?", body: "MRT and a short walk" },
+    { title: "What do you miss most about home at year-end?", body: "The family dinner" },
+  ];
+  it("is matched to the saved answer when it asks the same thing", () => {
+    expect(matchSavedAnswer("Which year did you move to Singapore?", saved)?.body).toBe("2019");
+    expect(matchSavedAnswer("When did you move to Singapore (year)?", saved)?.body).toBe("2019");
+    expect(matchSavedAnswer("How do you get to work usually?", saved)?.body).toBe("MRT and a short walk");
+  });
+  it("is not matched when it asks something else", () => {
+    expect(matchSavedAnswer("How long did your job search take?", saved)).toBeNull();
+    expect(matchSavedAnswer("What surprised you at work in your first week?", saved)).toBeNull();
+    expect(matchSavedAnswer("Why?", saved)).toBeNull();
   });
 });

@@ -277,9 +277,11 @@ export async function produceForItem(contentId: string, ownerId: string, opts: {
         },
       );
       asked = questions?.questions.length ?? 0;
-      // Suggested answers straight away, when this run has the time; otherwise
-      // the background worker drafts them shortly.
-      if (questions && !questions.answered && !(questions.suggestions ?? []).some(Boolean) && (opts.deadline === undefined || Date.now() + 70_000 < opts.deadline)) {
+      // Checked against Personal knowledge (and suggested answers drafted)
+      // straight away: the owner never sees a question their saved facts
+      // already answer. If this run is out of time, the worker does it next,
+      // and Needs me holds the questions back until then.
+      if (questions && !questions.answered && !questions.suggestedAt && (opts.deadline === undefined || Date.now() + 40_000 < opts.deadline)) {
         const { suggestNow } = await import("./owner-questions");
         await suggestNow(admin, { id: contentId, brand_id: item.brand_id, title: item.title, hook: result.draft.hook, script: result.draft.script }, ownerId, questions).catch(() => undefined);
       }

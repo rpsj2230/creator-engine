@@ -523,3 +523,28 @@ export function factTitle(question: string, posts: string[]): string {
   const base = knowledgeTitle(question);
   return posts.length === 1 && TEST_SPECIFIC.test(question) ? `${posts[0].slice(0, 60)}: ${base}`.slice(0, 120) : base;
 }
+
+// Words that carry the meaning of a question (no "what", "your", "did"...).
+const STOP = new Set("a an the and or of to in on at for with by from about as is are was were be been do does did done have has had you your yours i me my we our what which when where who whom why how how's whats roughly about just one any some this that these those there it its if so than then would could should can will please share tell us more give describe explain enough".split(" "));
+const meaningWords = (text: string) => new Set(tidy(text).toLowerCase().replace(/[^a-z0-9\s]/g, " ").split(/\s+/).filter((w) => w.length > 2 && !STOP.has(w)).map((w) => w.replace(/(ing|ed|es|s)$/, "")));
+
+// A saved answer (its title is the question it answered) that clearly answers
+// this question too, or null. Deliberately strict: most of the question's
+// meaning words must appear in the saved question.
+export function matchSavedAnswer(question: string, saved: { title: string; body: string }[]): { title: string; body: string } | null {
+  const want = meaningWords(question);
+  if (want.size < 2) return null;
+  let best: { title: string; body: string } | null = null;
+  let bestScore = 0;
+  for (const fact of saved) {
+    const have = meaningWords(fact.title);
+    if (have.size === 0) continue;
+    const shared = [...want].filter((w) => have.has(w)).length;
+    const score = shared / Math.max(want.size, have.size);
+    if (score > bestScore) {
+      bestScore = score;
+      best = fact;
+    }
+  }
+  return bestScore >= 0.6 ? best : null;
+}

@@ -1,6 +1,6 @@
 import "server-only";
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { OWNER_QUESTIONS_ACTION, needsOwnerDetails, needsSuggestions, parseAiQuestions, parseOwnerQuestions, parseSuggestionReply, questionsFromDraft, questionsFromTopic, suggestionPrompt, withKnownAnswers, answersNote, COMMON_QUESTIONS_ACTION, commonQuestionsPrompt, liveGroups, parseCommonGroups, parseCommonQuestions, questionSetKey, type CommonGroup, type OpenQuestion, type OwnerQuestions } from "./owner-questions-core";
+import { OWNER_QUESTIONS_ACTION, needsOwnerDetails, needsSuggestions, parseAiQuestions, parseOwnerQuestions, parseSuggestionReply, questionsFromDraft, questionsFromTopic, suggestionPrompt, withKnownAnswers, answersNote, matchSavedAnswer, OWNER_ANSWER_TAG, COMMON_QUESTIONS_ACTION, commonQuestionsPrompt, liveGroups, parseCommonGroups, parseCommonQuestions, questionSetKey, type CommonGroup, type OpenQuestion, type OwnerQuestions } from "./owner-questions-core";
 
 type Post = { id: string; brand_id: string; title: string; hook: string | null; script: string | null };
 
@@ -81,8 +81,20 @@ export async function askOwnerForDetails(
 // owner confirms.
 export async function suggestAnswers(db: SupabaseClient, post: Post, asked: OwnerQuestions, run: (input: string) => Promise<string | null>): Promise<OwnerQuestions | null> {
   const reply = await run(suggestionPrompt(post, asked)).catch(() => null);
-  const parsed = reply ? parseSuggestionReply(reply, asked.questions.length) : null;
-  if (!parsed) return null;
+  // Even when no model answers, the check below still runs and is recorded,
+  // so the questions are never held back for good.
+  const parsed = (reply ? parseSuggestionReply(reply, asked.questions.length) : null) ?? { answers: asked.questions.map(() => ""), known: [] as number[] };
+  // Backstop for the AI's own check: a question that clearly asks what one of
+  // the owner's saved answers already says is treated as answered by it.
+  const { data: saved } = await db.from("personal_knowledge").select("title, body").eq("brand_id", post.brand_id).eq("verified", true).contains("tags", [OWNER_ANSWER_TAG]).limit(500);
+  for (const [i, question] of asked.questions.entries()) {
+    if (parsed.known.includes(i)) continue;
+    const match = matchSavedAnswer(question, (saved ?? []) as { title: string; body: string }[]);
+    if (match) {
+      parsed.known.push(i);
+      parsed.answers[i] = match.body;
+    }
+  }
   // Suggestions already there are kept; only the empty ones are filled.
   const suggestions = parsed.answers.map((answer, i) => asked.suggestions?.[i] || answer);
   const changed = !asked.suggestions || suggestions.some((a, i) => a !== asked.suggestions?.[i]) || parsed.known.length > 0;
@@ -156,7 +168,7 @@ export async function fillMissingSuggestions(admin: SupabaseClient, opts: { limi
 export async function suggestNow(admin: SupabaseClient, post: Post, ownerId: string, asked: OwnerQuestions): Promise<void> {
   const { runAgent } = await import("@/lib/ai/gateway");
   await suggestAnswers(admin, post, asked, async (input) => {
-    const reply = await runAgent({ brandId: post.brand_id, ownerId, agentKey: "scriptwriter", task: "suggest_answers", input, maxTokens: 1500, budgetMs: 50_000, effort: "low" });
+    const reply = await runAgent({ brandId: post.brand_id, ownerId, agentKey: "scriptwriter", task: "suggest_answers", input, maxTokens: 1500, budgetMs: 35_000, effort: "low" });
     return reply.ok ? reply.text : null;
   });
 }

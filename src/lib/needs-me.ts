@@ -73,7 +73,9 @@ export const readNeedsMe = cache(async (db: SupabaseClient, brand: { id: string;
   // Posts waiting for the owner's answers: the latest questions of each post, not yet answered.
   const latest = new Map<string, OwnerQuestions | null>();
   for (const row of (questionsR.data ?? []) as { entity_id: string; details: unknown }[]) if (!latest.has(row.entity_id)) latest.set(row.entity_id, parseOwnerQuestions(row.details));
-  const openIds = [...latest.entries()].filter(([, q]) => q && !q.answered).map(([id]) => id);
+  // A question is shown only once it has been checked against Personal
+  // knowledge (suggestedAt), so nothing the owner already answered appears.
+  const openIds = [...latest.entries()].filter(([, q]) => q && !q.answered && Boolean(q.suggestedAt)).map(([id]) => id);
   const { data: openPosts } = openIds.length
     ? await db.from("content_items").select("id, title, proposed_date, format, quality_score, status").eq("brand_id", brand.id).in("id", openIds).not("status", "in", "(approved,published,in_review)")
     : { data: [] };

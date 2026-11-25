@@ -32,7 +32,7 @@ export async function GET(request: NextRequest) {
   if (Date.now() < started + 190_000) {
     try {
       const { fillMissingSuggestions } = await import("@/lib/content/owner-questions");
-      suggested = await fillMissingSuggestions(createAdminClient(), { limit: 6, deadline: started + 250_000, atOnce: 3 });
+      suggested = await fillMissingSuggestions(createAdminClient(), { limit: 24, deadline: started + 250_000, atOnce: 4 });
       // "Answer once" groups, worked out again only when the waiting questions changed.
       if (Date.now() < started + 230_000) {
         const { refreshCommonQuestions } = await import("@/lib/content/owner-questions");
