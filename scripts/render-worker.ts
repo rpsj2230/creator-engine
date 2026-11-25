@@ -341,9 +341,20 @@ async function claim(): Promise<{ job?: RenderJob; empty?: boolean; error?: stri
   return (await res.json()) as { job?: RenderJob; empty?: boolean; error?: string };
 }
 
+// The app answers with a short-lived signed link to the file in storage
+// (Backblaze B2 or Supabase), followed here without the app's secret, so the
+// file comes straight from the storage; Drive and Box files come through the
+// app itself.
 async function downloadAsset(id: string, dest: string): Promise<void> {
-  const res = await fetch(`${APP_URL}/api/render/asset/${id}`, { headers: auth });
-  if (!res.ok) throw new Error(`asset ${id}: HTTP ${res.status} ${(await res.text().catch(() => "")).slice(0, 200)}`.trim());
+  let res = await fetch(`${APP_URL}/api/render/asset/${id}`, { headers: auth, redirect: "manual" });
+  const location = res.headers.get("location");
+  if (res.status >= 300 && res.status < 400 && location) res = await fetch(location);
+  if (!res.ok) {
+    // The storage's own words (e.g. Backblaze's "download bandwidth or
+    // transaction cap exceeded"), so a daily cap is told from a failure.
+    const said = (await res.text().catch(() => "")).replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim().slice(0, 300);
+    throw new Error(`asset ${id}: HTTP ${res.status} ${said}`.trim());
+  }
   writeFileSync(dest, Buffer.from(await res.arrayBuffer()));
 }
 

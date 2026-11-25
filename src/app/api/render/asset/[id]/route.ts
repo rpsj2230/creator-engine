@@ -7,22 +7,16 @@ import { presignRead } from "@/lib/storage/s3";
 import { isSafeDriveId } from "@/lib/storage/drive-core";
 import { downloadBoxFile } from "@/lib/storage/box";
 import { isSafeBoxId } from "@/lib/storage/box-core";
-import { isStorageCapError } from "@/lib/media/pictures";
 
 export const maxDuration = 120;
 
-// The storage's refusal, passed on so the worker can tell a daily download
-// cap (wait for it to renew) from a real failure.
-async function upstreamError(upstream: Response): Promise<NextResponse> {
-  const text = (await upstream.text().catch(() => "")).replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim().slice(0, 200);
-  if (isStorageCapError(text)) return new NextResponse(`storage download cap reached: ${text}`, { status: 503 });
-  return new NextResponse(`Upstream error (HTTP ${upstream.status})${text ? `: ${text}` : ""}`, { status: 502 });
-}
 
-// Streams one media asset's bytes to the render worker, authorized by the cron
-// secret (the worker has no user session). Unlike the member-facing media route
-// it always returns the bytes, so the worker needs a single authenticated GET
-// and never has to follow a signed-URL redirect.
+// Gives the render worker one media asset, authorized by the cron secret (the
+// worker has no user session). Files in S3-compatible storage (Backblaze B2)
+// and Supabase Storage: a redirect to a short-lived signed link, so the
+// worker downloads straight from the storage and nothing passes through or
+// stays in the app. Google Drive and Box need the app's own sign-in, so
+// those bytes are streamed through (never stored).
 export async function GET(request: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   if (!cronAuthorized(request)) return new NextResponse("Unauthorized", { status: 401 });
   if (!adminConfigured()) return new NextResponse("SUPABASE_SECRET_KEY is not set", { status: 503 });
@@ -40,9 +34,7 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
   if (!asset.storage_target_id) {
     const { data } = await admin.storage.from("media").createSignedUrl(asset.storage_path, 3600);
     if (!data) return new NextResponse("Not found", { status: 404 });
-    const upstream = await fetch(data.signedUrl);
-    if (!upstream.ok || !upstream.body) return upstreamError(upstream);
-    return new Response(upstream.body, { headers: { "Content-Type": contentType } });
+    return NextResponse.redirect(data.signedUrl, { status: 302, headers: { "Cache-Control": "no-store" } });
   }
 
   const { data: target } = await admin.from("storage_targets").select(TARGET_COLUMNS).eq("id", asset.storage_target_id).maybeSingle();
@@ -61,8 +53,9 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
     return new Response(upstream.body, { headers: { "Content-Type": contentType } });
   }
 
+  // S3-compatible storage (Backblaze B2): the worker is sent straight to the
+  // file with a short-lived signed link, so the bytes never pass through
+  // the app (no app bandwidth, nothing kept anywhere but the storage).
   const url = await presignRead(await credentialsFor(row), asset.storage_path);
-  const upstream = await fetch(url);
-  if (!upstream.ok || !upstream.body) return upstreamError(upstream);
-  return new Response(upstream.body, { headers: { "Content-Type": contentType } });
+  return NextResponse.redirect(url, { status: 302, headers: { "Cache-Control": "no-store" } });
 }

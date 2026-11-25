@@ -400,6 +400,29 @@ export async function GET(request: NextRequest) {
     return NextResponse.json({ posts: pick.length, started: params.get("go") === "1", titles: pick.map((c) => c.title) });
   }
 
+  // ?storagemap=1: where the brand's files are kept: per storage target
+  // (and Supabase Storage), how many files of each kind and how much space.
+  if (params.get("storagemap") === "1") {
+    const { data: targets } = await admin.from("storage_targets").select("id, provider, name, enabled, capacity_bytes, priority").eq("brand_id", brand.id);
+    const where = new Map<string, { place: string; enabled: boolean | null; capacityGB: number | null; files: number; GB: number; kinds: Record<string, number> }>();
+    where.set("supabase", { place: "Supabase Storage", enabled: null, capacityGB: null, files: 0, GB: 0, kinds: {} });
+    for (const t of (targets ?? []) as { id: string; provider: string; name: string; enabled: boolean; capacity_bytes: number }[]) {
+      where.set(t.id, { place: `${t.provider}: ${t.name}`, enabled: t.enabled, capacityGB: Math.round((Number(t.capacity_bytes) / 1e9) * 100) / 100, files: 0, GB: 0, kinds: {} });
+    }
+    for (let from = 0; from < 20_000; from += 1000) {
+      const { data: rows } = await admin.from("media_assets").select("storage_target_id, kind, size_bytes, created_at").eq("brand_id", brand.id).order("created_at", { ascending: true }).range(from, from + 999);
+      const list = (rows ?? []) as { storage_target_id: string | null; kind: string; size_bytes: number | null }[];
+      for (const r of list) {
+        const slot = where.get(r.storage_target_id ?? "supabase") ?? where.get("supabase")!;
+        slot.files += 1;
+        slot.GB += Number(r.size_bytes ?? 0) / 1e9;
+        slot.kinds[r.kind] = (slot.kinds[r.kind] ?? 0) + 1;
+      }
+      if (list.length < 1000) break;
+    }
+    return NextResponse.json({ places: [...where.values()].map((w) => ({ ...w, GB: Math.round(w.GB * 1000) / 1000 })) });
+  }
+
   // ?visualrules=1: the Brand Kit's strict visual rules as saved; with
   // &rules=<text>&terms=<words, comma-separated>&go=1 they are saved (the
   // same as Brand Kit → Visual rules). &scan=1 lists unpublished posts whose

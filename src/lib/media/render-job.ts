@@ -2,7 +2,7 @@ import type { WatermarkPosition } from "@/lib/brand-kit/overlay";
 import type { SceneVisual } from "./visual-plan";
 
 // The job the render worker claims and executes. It carries asset *ids* (the
-// worker fetches their bytes through the authenticated /api/render/asset route)
+// worker downloads them straight from storage through the authenticated /api/render/asset route)
 // and a direct upload destination for the finished MP4 — no secrets, no
 // provider details. Pure types, shared by the claim route and the worker.
 
