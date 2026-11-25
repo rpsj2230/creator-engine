@@ -118,7 +118,9 @@ export async function suggestAnswers(db: SupabaseClient, post: Post, asked: Owne
 // until `deadline`. Used by the background
 // worker after its writing, so new questions arrive with suggestions.
 // With `blanks`, posts that have some suggestions but not all are filled in too.
-export async function fillMissingSuggestions(admin: SupabaseClient, opts: { limit: number; deadline: number; atOnce?: number; blanks?: boolean }): Promise<{ filled: number; remaining: number }> {
+// With `all`, every waiting post is checked again (after a change to how the
+// check works).
+export async function fillMissingSuggestions(admin: SupabaseClient, opts: { limit: number; deadline: number; atOnce?: number; blanks?: boolean; all?: boolean; skip?: Set<string> }): Promise<{ filled: number; remaining: number }> {
   const { data } = await admin.from("audit_logs").select("entity_id, brand_id, details").eq("action", OWNER_QUESTIONS_ACTION).order("id", { ascending: false }).limit(2000);
   const latest = new Map<string, { brandId: string; asked: OwnerQuestions | null }>();
   for (const row of (data ?? []) as { entity_id: string; brand_id: string; details: unknown }[]) {
@@ -133,7 +135,7 @@ export async function fillMissingSuggestions(admin: SupabaseClient, opts: { limi
       knowledgeAt.set(brandId, ((k ?? [])[0] as { created_at?: string } | undefined)?.created_at ?? null);
     }),
   );
-  const waiting = [...latest.entries()].filter(([, v]) => v.asked && needsSuggestions(v.asked, knowledgeAt.get(v.brandId) ?? null, opts.blanks));
+  const waiting = [...latest.entries()].filter(([id, v]) => v.asked && !opts.skip?.has(id) && (opts.all ? !v.asked.answered : needsSuggestions(v.asked, knowledgeAt.get(v.brandId) ?? null, opts.blanks)));
   if (waiting.length === 0) return { filled: 0, remaining: 0 };
   const { data: rows } = await admin.from("content_items").select("id, brand_id, title, hook, script, status").in("id", waiting.map(([id]) => id)).not("status", "in", "(approved,published)");
   const posts = (rows ?? []) as (Post & { status: string })[];

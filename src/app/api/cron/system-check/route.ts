@@ -242,7 +242,7 @@ export async function GET(request: NextRequest) {
   // question that has none (a few at a time, within this request's time).
   if (params.get("suggestanswers") === "1") {
     const { fillMissingSuggestions } = await import("@/lib/content/owner-questions");
-    const result = await fillMissingSuggestions(admin, { limit: 40, deadline: Date.now() + 230_000, atOnce: 4, blanks: params.get("blanks") === "1" });
+    const result = await fillMissingSuggestions(admin, { limit: 40, deadline: Date.now() + 230_000, atOnce: 4, blanks: params.get("blanks") === "1", all: params.get("all") === "1", skip: new Set((params.get("skip") ?? "").split(",").filter(Boolean)) });
     return NextResponse.json(result);
   }
 
