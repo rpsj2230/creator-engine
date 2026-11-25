@@ -1,0 +1,82 @@
+[
+  {
+    "engine": "edge",
+    "voice": "en-IN-PrabhatNeural",
+    "language": "English",
+    "file": "edge__en-IN-PrabhatNeural__English.mp3",
+    "seconds": 0.5
+  },
+  {
+    "engine": "edge",
+    "voice": "en-IN-NeerjaNeural",
+    "language": "English",
+    "file": "edge__en-IN-NeerjaNeural__English.mp3",
+    "seconds": 0.7
+  },
+  {
+    "engine": "edge",
+    "voice": "en-SG-WayneNeural",
+    "language": "English",
+    "file": "edge__en-SG-WayneNeural__English.mp3",
+    "seconds": 0.5
+  },
+  {
+    "engine": "edge",
+    "voice": "en-SG-LunaNeural",
+    "language": "English",
+    "file": "edge__en-SG-LunaNeural__English.mp3",
+    "seconds": 0.5
+  },
+  {
+    "engine": "edge",
+    "voice": "en-US-AndrewMultilingualNeural",
+    "language": "English",
+    "file": "edge__en-US-AndrewMultilingualNeural__English.mp3",
+    "seconds": 0.6
+  },
+  {
+    "engine": "edge",
+    "voice": "en-US-AvaMultilingualNeural",
+    "language": "English",
+    "file": "edge__en-US-AvaMultilingualNeural__English.mp3",
+    "seconds": 0.7
+  },
+  {
+    "engine": "edge",
+    "voice": "hi-IN-MadhurNeural",
+    "language": "Hindi",
+    "file": "edge__hi-IN-MadhurNeural__Hindi.mp3",
+    "seconds": 0.7
+  },
+  {
+    "engine": "edge",
+    "voice": "hi-IN-SwaraNeural",
+    "language": "Hindi",
+    "file": "edge__hi-IN-SwaraNeural__Hindi.mp3",
+    "seconds": 0.5
+  },
+  {
+    "engine": "kokoro",
+    "voice": "hm_omega (en-gb)",
+    "language": "English",
+    "file": "kokoro__hm_omega-en-gb__English.mp3"
+  },
+  {
+    "engine": "kokoro",
+    "voice": "hf_alpha (en-gb)",
+    "language": "English",
+    "file": "kokoro__hf_alpha-en-gb__English.mp3"
+  },
+  {
+    "engine": "kokoro",
+    "voice": "hm_omega (hi)",
+    "language": "Hindi",
+    "file": "kokoro__hm_omega-hi__Hindi.mp3"
+  },
+  {
+    "engine": "kokoro",
+    "voice": "hf_alpha (hi)",
+    "language": "Hindi",
+    "file": "kokoro__hf_alpha-hi__Hindi.mp3"
+  }
+]

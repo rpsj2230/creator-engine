@@ -1,0 +1,30 @@
+[
+  {
+    "engine": "parler",
+    "voice": "Thoma",
+    "language": "English",
+    "file": "parler__Thoma__English.mp3",
+    "seconds": 103.5
+  },
+  {
+    "engine": "parler",
+    "voice": "Mary",
+    "language": "English",
+    "file": "parler__Mary__English.mp3",
+    "seconds": 116.9
+  },
+  {
+    "engine": "parler",
+    "voice": "Rohit",
+    "language": "Hindi",
+    "file": "parler__Rohit__Hindi.mp3",
+    "seconds": 174.6
+  },
+  {
+    "engine": "parler",
+    "voice": "Divya",
+    "language": "Hindi",
+    "file": "parler__Divya__Hindi.mp3",
+    "seconds": 163.1
+  }
+]
