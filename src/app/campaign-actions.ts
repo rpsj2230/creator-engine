@@ -160,7 +160,10 @@ export async function planCampaignPosts(formData: FormData) {
     .in("status", ["shortlisted", "new"]);
   if (ideasError) go(path, "error", ideasError.message);
   const ordered = [...(ideas ?? [])].sort((a, b) => Number(b.status === "shortlisted") - Number(a.status === "shortlisted"));
-  const pick = ordered.slice(0, count);
+  // Never a post that repeats one already made or planned (in any campaign).
+  const { dropRepeatIdeas } = await import("@/lib/content/repeats-server");
+  const { keep, dropped } = await dropRepeatIdeas(supabase, brand.id, ordered);
+  const pick = keep.slice(0, count);
   if (pick.length === 0) go(path, "error", "No ideas for this campaign yet. Save ideas from its research, or add your own.");
 
   const window = defaultWindow(new Date(), campaign.starts_on, campaign.ends_on);
@@ -186,6 +189,6 @@ export async function planCampaignPosts(formData: FormData) {
   go(
     path,
     "notice",
-    `Made ${pick.length} post${pick.length === 1 ? "" : "s"} from ideas, spread over the campaign's dates. They are being written now; you are notified as each is ready for review.${short > 0 ? ` Only ${pick.length} ideas were waiting, so ${short} more need ideas first (step 2).` : ""}`,
+    `Made ${pick.length} post${pick.length === 1 ? "" : "s"} from ideas, spread over the campaign's dates. They are being written now; you are notified as each is ready for review.${dropped.length > 0 ? ` ${dropped.length} idea${dropped.length === 1 ? " was" : "s were"} left out as repeating a post you already have (for example “${dropped[0].title.slice(0, 60)}” ≈ “${dropped[0].like.slice(0, 60)}”).` : ""}${short > 0 ? ` Only ${pick.length} ideas were waiting, so ${short} more need ideas first (step 2).` : ""}`,
   );
 }

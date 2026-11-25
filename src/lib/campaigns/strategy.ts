@@ -18,6 +18,8 @@ export type StrategyContext = {
   direction?: string;
   // Recent technical news, for the technical campaign.
   techResearch?: string[];
+  // Festivals, holidays and seasons coming up (the owner's standing rule).
+  seasonal?: string;
 };
 
 export type Proposal = {
@@ -124,8 +126,8 @@ Research for this campaign:
 ${f.research.length ? f.research.map((r) => `- ${r}`).join("\n") : "None yet."}
 Media attached to this campaign (ids): ${f.mediaIds.join(", ") || "none"}
 
-Generate 8 to 15 distinct post ideas for this campaign.
-${PERSONAL_TOPICS_RULE}
+Generate 8 to 15 distinct post ideas for this campaign. Each must be clearly different from every post listed above (not the same point in other words).
+${ctx.seasonal ? `${ctx.seasonal}\nWhere one of these events falls within this campaign's dates and fits its subject, include an idea for it.\n` : ""}${PERSONAL_TOPICS_RULE}
 Reply with only a JSON object:
 {"ideas": [{"title": string, "angle": string, "pillar": string}]}
 "pillar" must be the exact name of one approved pillar.`;
@@ -135,7 +137,7 @@ Reply with only a JSON object:
 
 Plan for next month. Propose up to 3 campaigns whose dates fall within ${nextMonthWindow(ctx.today).start} to ${nextMonthWindow(ctx.today).end}. Each must fit the approved pillar shares overall, build on the research above, avoid repeating recent posts, and use owner media only where it fits. Make the brief detailed: who it is for, what must be covered, concrete examples and local details to use, what to avoid, and the call to action.
 ${PERSONAL_TOPICS_RULE}
-${ctx.direction ? `\nThe owner's direction (follow it closely; it takes priority over the usual mix): ${ctx.direction}\nAt least one campaign must do exactly what the owner asked, with idea titles that match it. If the owner gives dates, use exactly those dates (any date from today, ${ctx.today}, is allowed), and set target_count to what fits them at no more than 3 posts a day.\n` : ""}${ctx.techTopics && ctx.techTopics.length > 0 && !ctx.direction ? `\n${techTrackRuleWithResearch(ctx.techTopics, ctx.techResearch ?? [])}\n` : ""}
+${ctx.direction ? `\nThe owner's direction (follow it closely; it takes priority over the usual mix): ${ctx.direction}\nAt least one campaign must do exactly what the owner asked, with idea titles that match it. If the owner gives dates, use exactly those dates (any date from today, ${ctx.today}, is allowed), and set target_count to what fits them at no more than 3 posts a day.\n` : ""}${ctx.techTopics && ctx.techTopics.length > 0 && !ctx.direction ? `\n${techTrackRuleWithResearch(ctx.techTopics, ctx.techResearch ?? [])}\n` : ""}${ctx.seasonal ? `\n${ctx.seasonal}\nWhen these events fall in next month, at least one campaign (or a share of a campaign's ideas) covers them, dated before each event.\n` : ""}
 Reply with only a JSON object:
 {"campaigns": [{"name": string, "objective": string, "brief": string, "audience": string, "key_points": string, "examples": string, "avoid": string, "call_to_action": string, "pillar": string, "start_date": "YYYY-MM-DD", "end_date": "YYYY-MM-DD", "target_count": number, "rationale": string, "idea_titles": string[], "media_ids": string[], "research_topics": string[]}]}
 "pillar" must be an exact approved pillar name. "media_ids" only from the library list. "research_topics" are short news search topics to follow for this campaign.`;

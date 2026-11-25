@@ -5,6 +5,7 @@ import { extractJson } from "@/lib/content/quality";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { buildStrategyPrompt, nextMonthWindow, parseIdeas, parseProposals, type GeneratedIdea, type Proposal, type StrategyContext } from "./strategy";
 import { parseTechTopics, TECH_NEWS_TOPICS, TECH_SOURCE_PREFIX, TECH_TOPICS_ACTION, techTopicsFor } from "./tech-track";
+import { parseSeasonalSetting, SEASONAL_ACTION, seasonalRule } from "./seasonal";
 import { googleNewsFeedUrl } from "@/lib/research/feed";
 
 const SIX_MONTHS_MS = 183 * 86_400_000;
@@ -63,9 +64,14 @@ export async function gatherContext(admin: SupabaseClient, brandId: string, camp
   const { data: techRow } = await admin.from("audit_logs").select("details").eq("brand_id", brandId).eq("action", TECH_TOPICS_ACTION).order("id", { ascending: false }).limit(1);
   const techTopics = techTopicsFor(nextMonthWindow(today).start.slice(0, 7), parseTechTopics((techRow?.[0] as { details?: unknown } | undefined)?.details ?? null));
 
+  // The owner's standing rule: festivals, holidays and seasons coming up.
+  const { data: seasonalRow } = await admin.from("audit_logs").select("details").eq("brand_id", brandId).eq("action", SEASONAL_ACTION).order("id", { ascending: false }).limit(1);
+  const seasonal = parseSeasonalSetting((seasonalRow?.[0] as { details?: unknown } | undefined)?.details ?? null).enabled ? seasonalRule(today, 75) : "";
+
   const ctx: StrategyContext = {
     brandName: brandR.data?.name ?? "Brand",
     today,
+    seasonal,
     techTopics,
     techResearch,
     constitutionSummary,

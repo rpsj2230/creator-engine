@@ -61,7 +61,8 @@ export default async function NeedsMePage({ searchParams }: { searchParams: Prom
   const flash = { error: typeof params.error === "string" ? params.error : undefined, notice: typeof params.notice === "string" ? params.notice : undefined };
   const brand = await getActiveBrand();
   const supabase = await createClient();
-  const needs = await readNeedsMe(supabase, brand);
+  const { possibleRepeats } = await import("@/lib/content/repeats-server");
+  const [needs, repeats] = await Promise.all([readNeedsMe(supabase, brand), possibleRepeats(supabase, brand.id).catch(() => [])]);
   // Long lists are shown a page at a time, each list with its own page.
   const answers = slicePage(needs.answer, params.aq);
   const factsPage = slicePage(needs.facts, params.fp, 15);
@@ -230,6 +231,31 @@ export default async function NeedsMePage({ searchParams }: { searchParams: Prom
                 <span className="badge border-warn text-warn">{post.reason}</span>
               </PostLine>
               <Link href={`/content/${post.id}`} className="btn-secondary min-h-9 px-3">Open and try again</Link>
+            </li>
+          ))}
+        </ul>
+      </Group>
+
+      <Group
+        title="Possible repeats"
+        id="repeats"
+        count={repeats.length}
+        hint="Upcoming posts that look like the same post in other words (from different campaigns or rewrites). Keep the better one and reject the other; the reason is saved so future ideas avoid it. New ideas that repeat a post are already left out by themselves."
+      >
+        <ul className="space-y-3">
+          {repeats.slice(0, 20).map(([a, b]) => (
+            <li key={`${a.id}-${b.id}`} className="card space-y-3">
+              {[a, b].map((post) => (
+                <div key={post.id} className="flex flex-wrap items-center gap-3">
+                  <span className="min-w-0 flex-1 text-sm">
+                    <span className="font-medium">{post.title}</span>{" "}
+                    <span className="text-muted">
+                      · {post.proposed_date ?? "no date"} · {post.status === "approved" ? "approved" : post.status === "ready_for_approval" ? "waiting for approval" : post.status.replace(/_/g, " ")}
+                    </span>
+                  </span>
+                  <PostRowActions id={post.id} reject rejectNote={`Repeats another post: “${(post.id === a.id ? b : a).title.slice(0, 120)}”`} />
+                </div>
+              ))}
             </li>
           ))}
         </ul>

@@ -89,7 +89,9 @@ export async function acceptProposal(formData: FormData) {
     )
     .select("id, title");
 
-  const available = ideas ?? [];
+  // Never a post that repeats one already made or planned (in any campaign).
+  const { dropRepeatIdeas } = await import("@/lib/content/repeats-server");
+  const available = (await dropRepeatIdeas(supabase, brand.id, (ideas ?? []) as { id: string; title: string }[])).keep;
   const dates = spreadDates(p.startDate, p.endDate, Math.min(p.targetCount, available.length));
   const pick = available.slice(0, dates.length);
   if (pick.length > 0) {

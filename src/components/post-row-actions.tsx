@@ -26,6 +26,7 @@ export function PostRowActions({
   schedule,
   general,
   amend,
+  rejectNote = "",
   openLabel = "Open",
 }: {
   id: string;
@@ -41,6 +42,8 @@ export function PostRowActions({
   // Step 2 (Ready to schedule): "Change words" and "Remake video", with the
   // note written in the post's preview.
   amend?: boolean;
+  // The reason saved by Reject when no reason box is filled in.
+  rejectNote?: string;
   openLabel?: string;
 }) {
   const router = useRouter();
@@ -59,7 +62,7 @@ export function PostRowActions({
             : kind === "approve"
               ? await approveRow(id)
               : kind === "reject"
-                ? await rejectRow(id, valueOf(`reason_${id}`))
+                ? await rejectRow(id, valueOf(`reason_${id}`) || rejectNote)
                 : kind === "general"
                   ? await writeGeneralMany([id])
                   : kind === "amend"

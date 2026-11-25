@@ -55,7 +55,9 @@ export async function keepSlots(admin: SupabaseClient, brand: Brand, deadline: n
 
   // 1. Plan: every posting time in the coming days gets a post, written early.
   const { data: ideaRows } = await admin.from("ideas").select("id, title, pillar_id, campaign_id, status").eq("brand_id", brand.id).in("status", ["shortlisted", "new"]).order("status", { ascending: false }).order("created_at", { ascending: true }).limit(100);
-  const ideas = (ideaRows ?? []) as { id: string; title: string; pillar_id: string | null; campaign_id: string | null }[];
+  // Never a post that repeats one already made or planned (in any campaign).
+  const { dropRepeatIdeas } = await import("./repeats-server");
+  const ideas = (await dropRepeatIdeas(admin, brand.id, (ideaRows ?? []) as { id: string; title: string; pillar_id: string | null; campaign_id: string | null }[])).keep;
   let made = 0;
   const toWrite: string[] = [];
   for (const day of state) {

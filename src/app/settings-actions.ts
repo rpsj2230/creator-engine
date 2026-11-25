@@ -348,3 +348,17 @@ export async function saveVideoStyle(formData: FormData) {
   revalidatePath("/settings");
   go("notice", `Saved. New videos follow these styles${captionsOnBoards ? ", with captions over whiteboard scenes" : "; whiteboard scenes show no running captions"}.`);
 }
+
+// Festivals, holidays and seasons in the monthly plan (on unless switched off).
+export async function saveSeasonalEvents(formData: FormData) {
+  const user = await getUser();
+  const brand = await getActiveBrand();
+  if (brand.role !== "owner") go("error", "Only the brand owner can change this.");
+  const { SEASONAL_ACTION } = await import("@/lib/campaigns/seasonal");
+  const enabled = formData.get("enabled") === "on";
+  const supabase = await createClient();
+  const { error } = await supabase.from("audit_logs").insert({ brand_id: brand.id, actor_id: user.id, actor_type: "user", action: SEASONAL_ACTION, entity_type: "brand", entity_id: brand.id, details: { enabled } });
+  if (error) go("error", error.message);
+  revalidatePath("/settings");
+  go("notice", enabled ? "Saved. Each month's plan includes posts for the festivals, holidays and seasons coming up." : "Saved. Festivals and events are no longer added to the monthly plan by themselves.");
+}

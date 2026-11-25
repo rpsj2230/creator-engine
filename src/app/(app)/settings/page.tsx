@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import { headers } from "next/headers";
-import { checkCollaboratorsAction, saveAppUrl, saveKeeper, saveBackupUrl, saveCollaborators, savePersonalQuestions, saveHindiVersions, saveVideoStyle, saveVectorMode, saveDefaultChannels, savePostingSchedule, savePublicPages, saveTechTopics, saveVoiceChoice, updateBrandSettings } from "@/app/settings-actions";
+import { checkCollaboratorsAction, saveAppUrl, saveKeeper, saveBackupUrl, saveCollaborators, savePersonalQuestions, saveHindiVersions, saveSeasonalEvents, saveVideoStyle, saveVectorMode, saveDefaultChannels, savePostingSchedule, savePublicPages, saveTechTopics, saveVoiceChoice, updateBrandSettings } from "@/app/settings-actions";
 import { readCollaborators } from "@/lib/social/collaborators-server";
 import { MAX_COLLABORATORS } from "@/lib/social/collaborators";
 import { CollaboratorRows } from "@/components/collaborator-rows";
@@ -56,6 +56,10 @@ export default async function SettingsPage({ searchParams }: { searchParams: Fla
   const { HINDI_SETTING_ACTION, parseHindiPerWeek } = await import("@/lib/content/hindi-versions-core");
   const { data: hindiRows } = await supabase.from("audit_logs").select("details").eq("brand_id", active.id).eq("action", HINDI_SETTING_ACTION).order("id", { ascending: false }).limit(1);
   const hindiPerWeek = parseHindiPerWeek((hindiRows?.[0] as { details?: unknown } | undefined)?.details ?? null);
+  const { SEASONAL_ACTION, parseSeasonalSetting, upcomingEvents } = await import("@/lib/campaigns/seasonal");
+  const { data: seasonalRows } = await supabase.from("audit_logs").select("details").eq("brand_id", active.id).eq("action", SEASONAL_ACTION).order("id", { ascending: false }).limit(1);
+  const seasonalOn = parseSeasonalSetting((seasonalRows?.[0] as { details?: unknown } | undefined)?.details ?? null).enabled;
+  const comingEvents = upcomingEvents(new Date().toISOString().slice(0, 10), 75);
   const { VIDEO_STYLE_ACTION, parseVideoStyle } = await import("@/lib/media/video-style");
   const { data: styleRows } = await supabase.from("audit_logs").select("details").eq("brand_id", active.id).eq("action", VIDEO_STYLE_ACTION).order("id", { ascending: false }).limit(1);
   const videoStyle = parseVideoStyle((styleRows?.[0] as { details?: unknown } | undefined)?.details ?? null);
@@ -118,6 +122,7 @@ export default async function SettingsPage({ searchParams }: { searchParams: Fla
             ["posting", "Posting schedule"],
             ["voice", "Voice (hear and choose)"],
             ["video-style", "Video style and scene rules"],
+            ["events", "Festivals and events"],
             ["hindi", "Hindi videos"],
             ["keeper", "Empty posting times"],
             ["questions", "Questions about your life"],
@@ -309,6 +314,32 @@ export default async function SettingsPage({ searchParams }: { searchParams: Fla
               Show running captions over whiteboard scenes <span className="text-muted">(off recommended: the board already shows the key words, and
               two moving texts pull attention apart; captions stay on every other scene, and YouTube also gets a caption track).</span>
             </span>
+          </label>
+          {active.role === "owner" && <button className="btn-secondary">Save</button>}
+        </form>
+      </section>
+
+      <section className="card mb-6" id="events">
+        <h2 className="text-lg font-semibold">Festivals and events</h2>
+        <p className="hint mt-1">
+          A standing rule: each month&apos;s plan adds timely posts for the festivals, holidays and seasons coming up, from your angle as an Indian in Singapore
+          (for example &ldquo;How we celebrate Deepavali in Singapore&rdquo;, Chinese New Year etiquette for colleagues, National Day for new PRs, year-end away from
+          home, the ITR deadline for NRIs). Posts go out 3 to 10 days before each event, plus one on the day for the biggest. Festival dates that move each year are
+          checked, never guessed, and your visual rules apply.
+        </p>
+        {comingEvents.length > 0 && (
+          <ul className="mt-3 space-y-1 text-sm">
+            {comingEvents.map(({ event, when }) => (
+              <li key={event.name}>
+                <span className="font-medium">{event.name}</span> <span className="text-muted">· {when}</span>
+              </li>
+            ))}
+          </ul>
+        )}
+        <form action={saveSeasonalEvents} className="mt-3 flex flex-wrap items-center gap-3">
+          <label className="flex items-center gap-2 text-sm">
+            <input type="checkbox" name="enabled" defaultChecked={seasonalOn} disabled={active.role !== "owner"} />
+            Add festival and event posts to each month&apos;s plan
           </label>
           {active.role === "owner" && <button className="btn-secondary">Save</button>}
         </form>
