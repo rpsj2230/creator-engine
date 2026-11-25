@@ -153,6 +153,55 @@ export async function GET(request: NextRequest) {
     return NextResponse.json({ campaign: campaign.name, moved, perDay });
   }
 
+  // ?queue=1: the writing queue: how many posts wait and why, what the last
+  // hours of AI calls looked like, and how long a written post took.
+  if (params.get("queue") === "1") {
+    const since = new Date(Date.now() - 12 * 3_600_000).toISOString();
+    const [jobsR, callsR, beatsR, providersR] = await Promise.all([
+      admin.from("generation_jobs").select("status, attempts, next_attempt_at, last_error, updated_at, content_id").eq("brand_id", brand.id).limit(1000),
+      admin.from("ai_calls").select("provider_name, model_id, agent_key, status, latency_ms, error, created_at").eq("brand_id", brand.id).gte("created_at", since).order("created_at", { ascending: false }).limit(3000),
+      admin.from("audit_logs").select("details, created_at").eq("action", "system.heartbeat").order("id", { ascending: false }).limit(20),
+      admin.from("ai_providers").select("name, enabled, requests_per_minute, requests_per_day").eq("owner_id", brand.created_by),
+    ]);
+    type Job = { status: string; attempts: number; next_attempt_at: string; last_error: string | null; updated_at: string };
+    const jobs = (jobsR.data ?? []) as Job[];
+    const byStatus: Record<string, number> = {};
+    for (const j of jobs) byStatus[j.status] = (byStatus[j.status] ?? 0) + 1;
+    const reasons: Record<string, number> = {};
+    for (const j of jobs.filter((x) => x.status === "waiting" || x.status === "failed")) {
+      const reason = (j.last_error ?? "none").replace(/[0-9a-f-]{36}/g, "…").slice(0, 160);
+      reasons[reason] = (reasons[reason] ?? 0) + 1;
+    }
+    const due = jobs.filter((j) => (j.status === "queued" || j.status === "waiting") && j.next_attempt_at <= new Date().toISOString()).length;
+    type Call = { provider_name: string; model_id: string; agent_key: string; status: string; latency_ms: number | null; error: string | null; created_at: string };
+    const calls = (callsR.data ?? []) as Call[];
+    const perModel: Record<string, { ok: number; error: number; rate_limited: number; avgMs: number }> = {};
+    for (const c of calls) {
+      const key = `${c.provider_name}/${c.model_id}`;
+      const m = (perModel[key] ??= { ok: 0, error: 0, rate_limited: 0, avgMs: 0 });
+      if (c.status === "ok") {
+        m.avgMs = Math.round((m.avgMs * m.ok + (c.latency_ms ?? 0)) / (m.ok + 1));
+        m.ok++;
+      } else if (c.status === "rate_limited") m.rate_limited++;
+      else m.error++;
+    }
+    const perHour: Record<string, number> = {};
+    for (const c of calls) if (c.status === "ok") perHour[c.created_at.slice(0, 13)] = (perHour[c.created_at.slice(0, 13)] ?? 0) + 1;
+    const doneHours: Record<string, number> = {};
+    for (const j of jobs.filter((x) => x.status === "done" && x.updated_at >= since)) doneHours[j.updated_at.slice(0, 13)] = (doneHours[j.updated_at.slice(0, 13)] ?? 0) + 1;
+    return NextResponse.json({
+      jobs: byStatus,
+      dueNow: due,
+      reasons,
+      postsFinishedPerHour: doneHours,
+      okCallsPerHour: perHour,
+      perModel,
+      lastErrors: calls.filter((c) => c.status !== "ok").slice(0, 8).map((c) => `${c.created_at.slice(11, 19)} ${c.provider_name}/${c.model_id}: ${(c.error ?? "").slice(0, 120)}`),
+      providers: providersR.data,
+      heartbeats: ((beatsR.data ?? []) as { details: unknown; created_at: string }[]).slice(0, 8).map((b) => `${b.created_at.slice(5, 16)} ${JSON.stringify(b.details).slice(0, 80)}`),
+    });
+  }
+
   // ?needsme=1: what the owner's "Needs me" page lists, in numbers.
   if (params.get("needsme") === "1") {
     const { readNeedsMe } = await import("@/lib/needs-me");
