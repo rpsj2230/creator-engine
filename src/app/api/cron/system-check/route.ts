@@ -400,6 +400,15 @@ export async function GET(request: NextRequest) {
     return NextResponse.json({ posts: pick.length, started: params.get("go") === "1", titles: pick.map((c) => c.title) });
   }
 
+  // ?movetob2=1: the files still kept in Supabase Storage, and the storage
+  // target they would move to; &go=1 moves them (copied, record updated, then
+  // removed from Supabase; a file that fails stays where it was).
+  if (params.get("movetob2") === "1") {
+    const { moveSupabaseFilesToTarget } = await import("@/lib/storage/move-to-target");
+    const result = await moveSupabaseFilesToTarget(admin, brand.id, { go: params.get("go") === "1", limit: 100, deadlineMs: 240_000 });
+    return NextResponse.json({ target: result.target, moved: result.moved.length, movedMB: Math.round(result.moved.reduce((s, m) => s + m.bytes, 0) / 1e4) / 100, failed: result.failed, stillInSupabase: result.left });
+  }
+
   // ?storagemap=1: where the brand's files are kept: per storage target
   // (and Supabase Storage), how many files of each kind and how much space.
   if (params.get("storagemap") === "1") {

@@ -72,16 +72,10 @@ export async function setupBrandKit(admin: SupabaseClient, brandId: string, opts
           let assetId = logoId;
           if (action === "make") {
             const png = await make[kind]();
-            const path = `${brandId}/brand-kit/logo-${kind}-${Date.now()}.png`;
-            const { error: uploadError } = await admin.storage.from("media").upload(path, png, { contentType: "image/png", upsert: false });
-            if (uploadError) throw new Error(uploadError.message);
-            const { data: created, error: insertError } = await admin
-              .from("media_assets")
-              .insert({ brand_id: brandId, kind: "image", title: `${TITLE[kind]} (made from your logo)`, storage_path: path, storage_target_id: null, mime_type: "image/png", size_bytes: png.length, tags: ["brand-kit", "logo"], uploaded_by: brand?.created_by ?? null })
-              .select("id")
-              .single();
-            if (insertError || !created) throw new Error(insertError?.message ?? "Could not record the logo version.");
-            assetId = created.id as string;
+            // Kept where every other file goes (the storage pool, e.g. Backblaze B2).
+            const { uploadGenerated } = await import("@/lib/storage");
+            assetId = await uploadGenerated(admin, brandId, `logo-${kind}.png`, "image/png", png.buffer.slice(png.byteOffset, png.byteOffset + png.byteLength) as ArrayBuffer, brand?.created_by ?? null);
+            await admin.from("media_assets").update({ title: `${TITLE[kind]} (made from your logo)`, tags: ["brand-kit", "logo"] }).eq("id", assetId);
             if (opts.preview) previews[`made_${kind}`] = await previewOn(png, kind === "onLight" ? "#f8fafc" : "#04050c");
           }
           identity = { ...identity, [FIELD[kind]]: assetId };

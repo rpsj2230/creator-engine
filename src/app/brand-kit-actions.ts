@@ -202,16 +202,14 @@ export async function saveLogoVariant(input: { kind: keyof typeof VARIANT_FIELD;
     if (!match) return { ok: false, error: "The logo version could not be read." };
     const bytes = Buffer.from(match[1], "base64");
     if (bytes.length < 200 || bytes.length > 900_000) return { ok: false, error: "The logo version is too large to save." };
-    const path = `${brand.id}/brand-kit/logo-${input.kind}-${Date.now()}.png`;
-    const { error: uploadError } = await supabase.storage.from("media").upload(path, bytes, { contentType: "image/png", upsert: false });
-    if (uploadError) return { ok: false, error: uploadError.message };
-    const { data: created, error: insertError } = await supabase
-      .from("media_assets")
-      .insert({ brand_id: brand.id, kind: "image", title: `${VARIANT_TITLE[input.kind]} (made from your logo)`, storage_path: path, storage_target_id: null, mime_type: "image/png", size_bytes: bytes.length, tags: ["brand-kit", "logo"], uploaded_by: user.id })
-      .select("id")
-      .single();
-    if (insertError || !created) return { ok: false, error: insertError?.message ?? "Could not save the logo version." };
-    assetId = created.id as string;
+    // Kept where every other file goes (the storage pool, e.g. Backblaze B2).
+    const { uploadGenerated } = await import("@/lib/storage");
+    try {
+      assetId = await uploadGenerated(supabase, brand.id, `logo-${input.kind}.png`, "image/png", bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer, user.id);
+    } catch (error) {
+      return { ok: false, error: error instanceof Error ? error.message : "Could not save the logo version." };
+    }
+    await supabase.from("media_assets").update({ title: `${VARIANT_TITLE[input.kind]} (made from your logo)`, tags: ["brand-kit", "logo"] }).eq("id", assetId);
   }
 
   const { data: kit } = await supabase.from("brand_kits").select("identity").eq("brand_id", brand.id).maybeSingle();
