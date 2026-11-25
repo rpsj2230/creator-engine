@@ -18,12 +18,15 @@ export function BulkPostBar({
   canReject,
   canDelete = true,
   confirm,
+  secondary,
 }: {
   reject?: FormAction;
   remove?: FormAction;
   canReject: boolean;
   canDelete?: boolean;
   confirm?: { label: string; action: FormAction };
+  // A second action for the ticked posts, shown beside the main one.
+  secondary?: { label: string; action: FormAction };
 }) {
   const ref = useRef<HTMLDivElement>(null);
   const [count, setCount] = useState(0);
@@ -51,6 +54,11 @@ export function BulkPostBar({
       {confirm && (
         <button className="btn min-h-9 px-3" formAction={confirm.action} disabled={count === 0}>
           {confirm.label}
+        </button>
+      )}
+      {secondary && (
+        <button className="btn-secondary min-h-9 px-3" formAction={secondary.action} disabled={count === 0}>
+          {secondary.label}
         </button>
       )}
       {reject && canReject && (

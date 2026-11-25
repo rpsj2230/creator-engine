@@ -11,11 +11,13 @@ import {
   type CriticReview,
 } from "./quality";
 import { lintDraft, lintFeedback, type LintResult } from "./lint";
-import { ownerInputNeeded, ownerPlaceholders } from "./owner-questions-core";
+import { ownerInputNeeded, ownerPlaceholders, personalDetailsRule, type PersonalQuestionsMode } from "./owner-questions-core";
 import { exemplarsFor, exemplarText, normalizeFormat, scaffoldText } from "./templates";
 import type { Playbook } from "./playbook";
 
-export type Draft = { hook: string; script: string; caption: string; hashtags: string[]; mediaIds: string[] };
+// `title` is set only when the writer retitled the post (for example to drop
+// "I" from a topic written as a general guide).
+export type Draft = { hook: string; script: string; caption: string; hashtags: string[]; mediaIds: string[]; title?: string };
 export type MediaItem = { id: string; kind: string; title: string; description: string | null; tags: string[] };
 export type Brief = {
   title: string;
@@ -42,6 +44,8 @@ export type Brief = {
   // matched to the voice afterwards as well.
   narrator?: "male" | "female" | null;
   revisionNote?: string | null;
+  // Whether a post that needs the owner's own life may ask them (Settings).
+  personalQuestions?: PersonalQuestionsMode;
 };
 
 export type CampaignBrief = {
@@ -186,7 +190,9 @@ ${scaffoldText(fmt, brief.title, brief.playbook)}
 
 ${style}${lessons}${brief.brandVoice ? `\n\n${brief.brandVoice}` : ""}
 
-Quality rules: use specific, verifiable details rather than generic phrases; never invent personal experiences, prices or statistics; avoid filler such as "in today's fast-paced world" or "unlock the power of"; every point must help the viewer act or understand something new.`;
+Quality rules: use specific, verifiable details rather than generic phrases; never invent personal experiences, prices or statistics; avoid filler such as "in today's fast-paced world" or "unlock the power of"; every point must help the viewer act or understand something new.
+
+${personalDetailsRule(brief.personalQuestions ?? "essential")}`;
 }
 
 export function parseDraft(text: string): Draft | null {
@@ -201,10 +207,11 @@ export function parseDraft(text: string): Draft | null {
     caption: typeof data.caption === "string" ? data.caption.trim() : "",
     hashtags: rawTags.filter((h): h is string => typeof h === "string").map((h) => h.replace(/^#/, "").trim()).filter(Boolean).slice(0, 15),
     mediaIds: rawMedia.filter((m): m is string => typeof m === "string").slice(0, 10),
+    ...(typeof data.title === "string" && data.title.trim().length >= 4 ? { title: data.title.replace(/\s+/g, " ").trim().slice(0, 150) } : {}),
   };
 }
 
-const draftText = (d: Draft) => `HOOK: ${d.hook}\n\nSCRIPT:\n${d.script}\n\nCAPTION:\n${d.caption}\n\nHASHTAGS: ${d.hashtags.map((h) => `#${h}`).join(" ")}`;
+const draftText = (d: Draft) => `${d.title ? `TITLE: ${d.title}\n\n` : ""}HOOK: ${d.hook}\n\nSCRIPT:\n${d.script}\n\nCAPTION:\n${d.caption}\n\nHASHTAGS: ${d.hashtags.map((h) => `#${h}`).join(" ")}`;
 
 const repairPrompt = (reply: string) =>
   `The reply below was meant to be a single JSON object but could not be read. Return ONLY the corrected JSON object with the same content — no commentary, no code fences.\n\nReply:\n${reply.slice(0, 6000)}`;
@@ -273,6 +280,9 @@ export async function produceContent(brief: Brief, run: RunAgent, options: Produ
   // The brief opens every writer and reviewer request for this post, so it is
   // the part Claude keeps cached between them.
   const shared = briefText(brief);
+  const neverAsk = brief.personalQuestions === "never";
+  // A new title from the writer (a personal topic written as a general guide).
+  let title = brief.title;
 
   for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt += 1) {
     const attemptStarted = Date.now();
@@ -280,7 +290,7 @@ export async function produceContent(brief: Brief, run: RunAgent, options: Produ
       `${shared}\n\n` +
       (attempt === 1 && brief.revisionNote ? `The owner asked for this to be redone. Their feedback:\n${brief.revisionNote}\n\n` : "") +
       (drafts.length > 0 ? `Previous draft:\n${draftText(drafts[drafts.length - 1])}\n\nFix every one of these review points:\n${feedback}\n\n` : "") +
-      'Reply with only a JSON object: {"hook": string, "script": string, "caption": string, "hashtags": string[], "media": string[]}. "media" lists the ids of the library items you used, chosen only from the list provided; use an empty list if none fit.';
+      'Reply with only a JSON object: {"hook": string, "script": string, "caption": string, "hashtags": string[], "media": string[], "title"?: string}. "media" lists the ids of the library items you used, chosen only from the list provided; use an empty list if none fit. Add "title" only when you give the post a new title.';
 
     const first = await writeOnce(run, attempt, input, brief, shared);
     if (!first.ok) return { ok: false, stage: "scriptwriter", detail: first.detail, drafts, reviews };
@@ -291,6 +301,12 @@ export async function produceContent(brief: Brief, run: RunAgent, options: Produ
     // CONFIRM: ...]") cannot pass review until the owner fills them, so no
     // reviewer, second candidate or rewrite is paid for: the owner is asked.
     const blanks = ownerPlaceholders(`${first.draft.hook}\n${first.draft.script}`);
+    // With questions switched off, the blanks go back to the writer instead.
+    if (blanks.length > 0 && neverAsk && attempt < MAX_ATTEMPTS) {
+      drafts.push(first.draft);
+      feedback = `- Remove every blank and bracket (${blanks.slice(0, 4).join("; ")}): write those points in general terms, never as the creator's own experience, and retitle the post if its title promises their own story.`;
+      continue;
+    }
     if (blanks.length > 0) {
       drafts.push(first.draft);
       if (lint) reviews.push({ attempt, reviewer: "linter", model: "rules", score: lint.score, breakdown: {}, issues: lint.issues.map((i) => i.message), blocking: lint.blocking });
@@ -323,7 +339,9 @@ export async function produceContent(brief: Brief, run: RunAgent, options: Produ
       }
     }
 
-    const draft = lint ? lint.fixed : chosen.draft;
+    // A title the writer gave in an earlier round stays unless it gives another.
+    const written = lint ? lint.fixed : chosen.draft;
+    const draft = !written.title && title !== brief.title ? { ...written, title } : written;
     drafts.push(draft);
     const lintPoints = lint ? lintFeedback(lint) : [];
     if (lint) {
@@ -337,9 +355,12 @@ export async function produceContent(brief: Brief, run: RunAgent, options: Produ
       continue;
     }
 
-    const material = `${shared}\n\nContent to review:\n${draftText(draft)}`;
+    // A retitled post is reviewed under its new title, as the general post it now is.
+    if (draft.title && draft.title !== title) title = draft.title;
+    const reviewShared = title === brief.title ? shared : briefText({ ...brief, title });
+    const material = `${reviewShared}\n\nContent to review:\n${draftText(draft)}`;
     // Reviewers run on a different model family from the writer.
-    const independent = { excludeFamilies: chosen.family === "unknown" ? [] : [chosen.family], maxTokens: 1200, cachePrefix: shared };
+    const independent = { excludeFamilies: chosen.family === "unknown" ? [] : [chosen.family], maxTokens: 1200, cachePrefix: reviewShared };
 
     // The three reviewers do not depend on one another, so they are asked at
     // the same time: a review takes as long as the slowest of them, not the
@@ -377,7 +398,7 @@ export async function produceContent(brief: Brief, run: RunAgent, options: Produ
           task: "brand_check",
           maxTokens: 800,
           effort: "low",
-          cachePrefix: shared,
+          cachePrefix: reviewShared,
           input: `${material}\n\nCheck the content against the Brand Constitution and voice rules. Set "blocking": true only for a problem that must stop publication: a forbidden claim, topic or word, an unsafe or offensive line, private personal data, or invented personal experience. Length, wording, rhythm and call-to-action details are never blocking; list them so the next draft can fix them. Reply with only a JSON object: {"deviations": [{"issue": string, "blocking": boolean}]}. Use an empty list if the content fits the brand.`,
         },
         "brand editor",
@@ -413,7 +434,9 @@ export async function produceContent(brief: Brief, run: RunAgent, options: Produ
     }
     // The reviewers want the owner's own test, story or details: a rewrite
     // without them fails again, so stop and ask the owner now.
-    if (ownerInputNeeded(brief.title, points, critic.critical)) {
+    const wantsOwner = ownerInputNeeded(title, points, critic.critical);
+    if (wantsOwner && neverAsk) points.push("The creator's own test or story is not available and will not be: make it an honest, useful general post instead (how to do it, what people usually find, what to check), never claiming it happened to the creator, with a title that fits.");
+    else if (wantsOwner) {
       return { ok: true, outcome: "needs_owner", draft, drafts, score: critic.score, blocking, attempts: attempt, reviews, summary: `Waiting for your own details. ${summaryFor(current, attempt)}`.slice(0, 1500) };
     }
     // Another round takes about as long as this one did. If that would run

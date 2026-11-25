@@ -775,6 +775,39 @@ export async function answerOnePostQuestions(postId: string, formData: FormData)
   return confirmAnswers([postId], formData, "This post could not be found.");
 }
 
+// "Write without my details": the post's questions are closed and it is
+// rewritten as an honest general post (retitled if its title promised the
+// owner's own story). For one post (its own button) or the ticked ones.
+export async function writeWithoutDetails(postId: string) {
+  return skipQuestions([postId], "This post could not be found.");
+}
+export async function writeManyWithoutDetails(formData: FormData) {
+  return skipQuestions(formData.getAll("ids").map(String), "Tick at least one post first.");
+}
+
+async function skipQuestions(chosen: string[], noneMessage: string) {
+  const path = "/needs-me";
+  const brand = await getActiveBrand();
+  if (brand.role !== "owner") go(path, "error", "Only the brand owner can decide this.");
+  const ids = [...new Set(chosen.filter((v) => /^[0-9a-f-]{36}$/i.test(v)))];
+  if (ids.length === 0) go(path, "error", noneMessage);
+  const user = await getUser();
+  const supabase = await createClient();
+  const { readOwnerQuestions, saveOwnerQuestions } = await import("@/lib/content/owner-questions");
+  const { WITHOUT_DETAILS_NOTE } = await import("@/lib/content/owner-questions-core");
+  const { data: rows } = await supabase.from("content_items").select("id, status").eq("brand_id", brand.id).in("id", ids);
+  const posts = ((rows ?? []) as { id: string; status: string }[]).filter((r) => !["approved", "published"].includes(r.status));
+  if (posts.length === 0) go(path, "error", "Those posts are already approved or published.");
+  for (const post of posts) {
+    const asked = await readOwnerQuestions(supabase, brand.id, post.id);
+    if (asked && !asked.answered) await saveOwnerQuestions(supabase, { id: post.id, brand_id: brand.id }, { ...asked, answered: true, skipped: true }, { type: "user", id: user.id });
+    await supabase.from("content_items").update({ revision_note: WITHOUT_DETAILS_NOTE, render_status: "none" }).eq("id", post.id).eq("brand_id", brand.id);
+  }
+  await enqueue(supabase, brand.id, posts.map((p) => p.id));
+  revalidatePath("/", "layout");
+  go(path, "notice", `${posts.length} post${posts.length === 1 ? " is" : "s are"} being rewritten as general posts, without your own details. ${posts.length === 1 ? "It comes" : "They come"} back here for approval when ready.`);
+}
+
 async function confirmAnswers(chosen: string[], formData: FormData, noneMessage: string) {
   const path = "/needs-me";
   const brand = await getActiveBrand();

@@ -232,3 +232,21 @@ export async function saveCollaborators(formData: FormData) {
       : `Saved ${list.length} collaborator${list.length === 1 ? "" : "s"}. They are added to matching posts from the next one published.`,
   );
 }
+
+export async function savePersonalQuestions(formData: FormData) {
+  const user = await getUser();
+  const brand = await getActiveBrand();
+  if (brand.role !== "owner") go("error", "Only the brand owner can change this.");
+  const { PERSONAL_QUESTIONS_ACTION } = await import("@/lib/content/owner-questions-core");
+  const mode = formData.get("mode") === "never" ? "never" : "essential";
+  const supabase = await createClient();
+  const { error } = await supabase.from("audit_logs").insert({ brand_id: brand.id, actor_id: user.id, actor_type: "user", action: PERSONAL_QUESTIONS_ACTION, entity_type: "brand", entity_id: brand.id, details: { mode } });
+  if (error) go("error", error.message);
+  revalidatePath("/settings");
+  go(
+    "notice",
+    mode === "never"
+      ? "Saved. Posts never ask about your life: when your own story is not in Personal knowledge, they are written as honest general posts. Questions already waiting stay on Needs me until you answer or skip them."
+      : "Saved. Posts ask only when they promise your own test or story, with at most four short questions.",
+  );
+}

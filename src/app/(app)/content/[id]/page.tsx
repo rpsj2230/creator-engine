@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { Download } from "lucide-react";
-import { answerOwnerQuestions, approveContent, buildWithoutPictures, cancelPublish, deleteContent, generateContent, generateVoiceoverAction, markPublished, recreateWithFeedback, rejectContent, renderSlidesAction, renderVideoAction, reopenContent, saveContent, schedulePublish, setPostMusic, fillFromLibraryAction } from "@/app/content-actions";
+import { answerOwnerQuestions, writeWithoutDetails, approveContent, buildWithoutPictures, cancelPublish, deleteContent, generateContent, generateVoiceoverAction, markPublished, recreateWithFeedback, rejectContent, renderSlidesAction, renderVideoAction, reopenContent, saveContent, schedulePublish, setPostMusic, fillFromLibraryAction } from "@/app/content-actions";
 import { hasSlides } from "@/lib/media/slides-queue";
 import { coverOf } from "@/lib/media/system-media";
 import { MUSIC_AUTO, MUSIC_NONE, MUSIC_TRACKS, resolveMusic } from "@/lib/media/music";
@@ -265,7 +265,10 @@ export default async function ContentItemPage({ params, searchParams }: { params
                 {ownerQuestions.suggestions?.[index] && <p className="hint mt-1">Suggested from your Personal knowledge and what is typical for you. Edit it if it is not true; clear it to skip.</p>}
               </div>
             ))}
-            <button className="btn">Confirm my answers and rewrite the post</button>
+            <button className="btn">Confirm my answers and rewrite the post</button>{" "}
+            <button className="btn-secondary" formAction={writeWithoutDetails.bind(null, id)}>
+              Write it without my details
+            </button>
           </form>
         </section>
       )}

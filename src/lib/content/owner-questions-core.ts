@@ -8,7 +8,9 @@
 
 export const OWNER_QUESTIONS_ACTION = "content.owner_questions";
 export const OWNER_ANSWER_TAG = "answered-for-a-post";
-export const MAX_QUESTIONS = 8;
+// Few questions per post: the owner answers in seconds, the rest is written
+// in general terms.
+export const MAX_QUESTIONS = 4;
 // Tag on a confirmed fact whose wording began as a suggested answer.
 export const SUGGESTED_ANSWER_TAG = "suggested-answer";
 
@@ -26,6 +28,8 @@ export type OwnerQuestions = {
   // When the suggestions were last drafted, so they can be drafted again once
   // the owner's Personal knowledge has grown (an answer given on another post).
   suggestedAt?: string;
+  // Closed without answers: the owner chose "Write without my details".
+  skipped?: boolean;
 };
 
 const tidy = (text: string) => text.replace(/\s+/g, " ").trim();
@@ -179,6 +183,7 @@ export function parseOwnerQuestions(raw: unknown): OwnerQuestions | null {
     source: d.source === "ai" || d.source === "topic" ? d.source : "draft",
     ...(offered ? { suggestions: questions.map((_, i) => (typeof offered[i] === "string" ? tidy(offered[i] as string).slice(0, MAX_SUGGESTION) : "")) } : {}),
     ...(typeof d.suggestedAt === "string" ? { suggestedAt: d.suggestedAt } : {}),
+    ...(d.skipped === true ? { skipped: true } : {}),
   };
 }
 
@@ -273,6 +278,7 @@ export function answersNote(pairs: { question: string; answer: string }[], unans
     ...pairs.map((p) => `Q: ${p.question}\nA: ${p.answer}`),
   ];
   if (unanswered.length > 0) lines.push(`Not answered (leave these parts out rather than invent anything): ${unanswered.join("; ")}`);
+  lines.push("Any other blank or bracket: write that part in general terms or leave it out, never as the creator's own experience.");
   return lines.join("\n\n").slice(0, 2000);
 }
 
@@ -289,3 +295,27 @@ export function needsSuggestions(asked: OwnerQuestions, knowledgeAt: string | nu
   if (force || !asked.suggestedAt) return true;
   return knowledgeAt !== null && knowledgeAt > asked.suggestedAt;
 }
+
+// How the app treats posts that need the owner's own life:
+// "essential": the writer turns such a post into an honest general guide when
+//   the facts are not on record, and only a post that promises the owner's
+//   own test or story asks them (a few short questions);
+// "never": nothing is ever asked; every such post is written in general terms.
+export const PERSONAL_QUESTIONS_ACTION = "brand.personal_questions";
+export type PersonalQuestionsMode = "essential" | "never";
+export function parsePersonalQuestionsMode(raw: unknown): PersonalQuestionsMode {
+  return (raw as { mode?: unknown } | null)?.mode === "never" ? "never" : "essential";
+}
+
+// The writer's rule for details only the owner could give.
+export function personalDetailsRule(mode: PersonalQuestionsMode): string {
+  const general =
+    "If the topic needs the creator's own memory, test, numbers or opinion and it is not in their verified personal knowledge, do not invent it and do not leave blanks or questions: write the post honestly in general terms (what people in their position usually find, how to do it, what to check), never claiming it happened to the creator, and give it a fitting title in a \"title\" field when the given one promises their own story (for example “What newcomers miss most at year-end” instead of “What I miss most”).";
+  return mode === "never"
+    ? `Personal details: ${general} This applies to every post.`
+    : `Personal details: ${general} Only when the campaign or angle explicitly promises the creator's own test or story may you leave a short blank in square brackets for each missing detail (at most ${MAX_QUESTIONS}), such as [TOOL NAME] or [OWNER TO CONFIRM: the year you moved].`;
+}
+
+// The note for a post the owner chose to have written without their details.
+export const WITHOUT_DETAILS_NOTE =
+  "Write this without the creator's own details: they chose not to add them. Remove every blank, bracket and [Owner: ...] note. Make it an honest, useful general post for the audience (what people in their position usually find, how to do it, what to check), never claiming any of it happened to the creator, and give it a fitting title in a \"title\" field if the current one promises their own story or test.";

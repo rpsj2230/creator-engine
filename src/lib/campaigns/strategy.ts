@@ -72,6 +72,11 @@ function pillarIdByName(name: unknown, ctx: StrategyContext): string | null {
   return match ? match.id : null;
 }
 
+// Posts that need the creator's own memories or tests can only be finished by
+// asking them, so few are planned: the app should run without the owner.
+export const PERSONAL_TOPICS_RULE =
+  "Personal topics: the creator rarely has time to answer questions, and the writer never invents their experience. Write idea titles as guides, explainers, checklists, myths, comparisons and \"what newcomers usually find\" posts that can be written honestly from sources and general knowledge, not in the first person (no \"I\", \"my\", \"what I learned\", \"I tested\"). At most one idea per campaign may be the creator's own story or test, and only when the campaign is clearly about their life.";
+
 export function buildStrategyPrompt(ctx: StrategyContext, task: "propose" | "ideas"): string {
   const pillars = ctx.pillars
     .map((p) => `- ${p.parentName ? `${p.parentName} > ` : ""}${p.name}: ${p.share}% of content (id ${p.id})`)
@@ -119,7 +124,9 @@ Research for this campaign:
 ${f.research.length ? f.research.map((r) => `- ${r}`).join("\n") : "None yet."}
 Media attached to this campaign (ids): ${f.mediaIds.join(", ") || "none"}
 
-Generate 8 to 15 distinct post ideas for this campaign. Reply with only a JSON object:
+Generate 8 to 15 distinct post ideas for this campaign.
+${PERSONAL_TOPICS_RULE}
+Reply with only a JSON object:
 {"ideas": [{"title": string, "angle": string, "pillar": string}]}
 "pillar" must be the exact name of one approved pillar.`;
   }
@@ -127,6 +134,7 @@ Generate 8 to 15 distinct post ideas for this campaign. Reply with only a JSON o
   return `${shared}
 
 Plan for next month. Propose up to 3 campaigns whose dates fall within ${nextMonthWindow(ctx.today).start} to ${nextMonthWindow(ctx.today).end}. Each must fit the approved pillar shares overall, build on the research above, avoid repeating recent posts, and use owner media only where it fits. Make the brief detailed: who it is for, what must be covered, concrete examples and local details to use, what to avoid, and the call to action.
+${PERSONAL_TOPICS_RULE}
 ${ctx.direction ? `\nThe owner's direction (follow it closely; it takes priority over the usual mix): ${ctx.direction}\nAt least one campaign must do exactly what the owner asked, with idea titles that match it. If the owner gives dates, use exactly those dates (any date from today, ${ctx.today}, is allowed), and set target_count to what fits them at no more than 3 posts a day.\n` : ""}${ctx.techTopics && ctx.techTopics.length > 0 && !ctx.direction ? `\n${techTrackRuleWithResearch(ctx.techTopics, ctx.techResearch ?? [])}\n` : ""}
 Reply with only a JSON object:
 {"campaigns": [{"name": string, "objective": string, "brief": string, "audience": string, "key_points": string, "examples": string, "avoid": string, "call_to_action": string, "pillar": string, "start_date": "YYYY-MM-DD", "end_date": "YYYY-MM-DD", "target_count": number, "rationale": string, "idea_titles": string[], "media_ids": string[], "research_topics": string[]}]}

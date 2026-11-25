@@ -1,8 +1,9 @@
 import type { Metadata } from "next";
 import { headers } from "next/headers";
-import { saveAppUrl, saveBackupUrl, saveCollaborators, saveDefaultChannels, savePostingSchedule, savePublicPages, saveTechTopics, saveVoiceChoice, updateBrandSettings } from "@/app/settings-actions";
+import { saveAppUrl, saveBackupUrl, saveCollaborators, savePersonalQuestions, saveDefaultChannels, savePostingSchedule, savePublicPages, saveTechTopics, saveVoiceChoice, updateBrandSettings } from "@/app/settings-actions";
 import { readCollaborators } from "@/lib/social/collaborators-server";
 import { MAX_COLLABORATORS } from "@/lib/social/collaborators";
+import { parsePersonalQuestionsMode, PERSONAL_QUESTIONS_ACTION } from "@/lib/content/owner-questions-core";
 import { CHANNEL_FORMATS, PUBLISHABLE_LABELS } from "@/lib/content/default-channels";
 import { readAutoSchedule, readCarouselVideo, readDefaultChannels } from "@/lib/content/default-channels-server";
 import { parseTechTopics, TECH_TOPICS_ACTION, techTopicsFor } from "@/lib/campaigns/tech-track";
@@ -39,14 +40,16 @@ export default async function SettingsPage({ searchParams }: { searchParams: Fla
   const host = h.get("x-forwarded-host") ?? h.get("host") ?? "";
   const here = host ? `https://${host}` : "";
   const saved = data?.app_url ?? null;
-  const [defaultChannels, carouselVideo, autoSchedule, techRows, collaborators, pillarRows] = await Promise.all([
+  const [defaultChannels, carouselVideo, autoSchedule, techRows, collaborators, pillarRows, questionModeRows] = await Promise.all([
     readDefaultChannels(supabase, active.id),
     readCarouselVideo(supabase, active.id),
     readAutoSchedule(supabase, active.id),
     supabase.from("audit_logs").select("details").eq("brand_id", active.id).eq("action", TECH_TOPICS_ACTION).order("id", { ascending: false }).limit(1),
     readCollaborators(supabase, active.id),
     supabase.from("content_pillars").select("id, name, parent_id, status, sort_order").eq("brand_id", active.id).order("sort_order", { ascending: true }),
+    supabase.from("audit_logs").select("details").eq("brand_id", active.id).eq("action", PERSONAL_QUESTIONS_ACTION).order("id", { ascending: false }).limit(1),
   ]);
+  const questionMode = parsePersonalQuestionsMode((questionModeRows.data?.[0] as { details?: unknown } | undefined)?.details ?? null);
   const pillars = ((pillarRows.data ?? []) as { id: string; name: string; parent_id: string | null; status: string }[]).filter((p) => p.status === "approved" && !p.parent_id);
   // The saved collaborators, then empty rows to add more.
   const collaboratorRows = [...collaborators, ...Array.from({ length: Math.min(2, MAX_COLLABORATORS - collaborators.length) }, () => null)];
@@ -168,6 +171,31 @@ export default async function SettingsPage({ searchParams }: { searchParams: Fla
             </span>
           </label>
           {active.role === "owner" && <button className="btn-secondary">Save the default channels</button>}
+        </form>
+      </section>
+
+      <section className="card mb-6" id="questions">
+        <h2 className="text-lg font-semibold">Questions about your life</h2>
+        <p className="hint mt-1">
+          The AI never invents your experiences. When a post would need your own story and it is not in your Personal knowledge, it can
+          either ask you a few short questions (with suggested answers) or write the post as an honest general guide instead.
+        </p>
+        <form action={savePersonalQuestions} className="mt-3 space-y-2">
+          <label className="flex items-start gap-2 text-sm">
+            <input type="radio" name="mode" value="essential" defaultChecked={questionMode === "essential"} disabled={active.role !== "owner"} className="mt-1" />
+            <span>
+              <span className="font-medium">Ask only when it is essential.</span> Only posts that promise your own test or story ask, with at
+              most four short questions. Everything else is written as a general post.
+            </span>
+          </label>
+          <label className="flex items-start gap-2 text-sm">
+            <input type="radio" name="mode" value="never" defaultChecked={questionMode === "never"} disabled={active.role !== "owner"} className="mt-1" />
+            <span>
+              <span className="font-medium">Never ask.</span> Every post is written from your Personal knowledge and general facts only.
+              Posts about your own life become general guides (for example “What newcomers miss most at year-end”).
+            </span>
+          </label>
+          {active.role === "owner" && <button className="btn-secondary">Save</button>}
         </form>
       </section>
 

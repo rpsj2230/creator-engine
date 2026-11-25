@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { answersFromForm, answersNote, draftGaps, knowledgeTitle, needsOwnerDetails, ownerInputNeeded, ownerPlaceholders, parseAiQuestions, parseOwnerQuestions, parseSuggestedAnswers, needsSuggestions, questionsFromDraft, questionsFromTopic, suggestionPrompt } from "@/lib/content/owner-questions-core";
+import { answersFromForm, answersNote, draftGaps, knowledgeTitle, needsOwnerDetails, ownerInputNeeded, ownerPlaceholders, parseAiQuestions, parseOwnerQuestions, parseSuggestedAnswers, needsSuggestions, parsePersonalQuestionsMode, personalDetailsRule, questionsFromDraft, questionsFromTopic, suggestionPrompt } from "@/lib/content/owner-questions-core";
 
 // A real failed draft: the writer would not invent the owner's life.
 const DRAFT = `In [city you moved from], I never did this. In Singapore, I do it daily.
@@ -15,7 +15,6 @@ describe("questions for the owner", () => {
       "Your commute: the transport mode plus one real step",
       "One weekday food habit and what changed from India",
       "One errand habit. Leave out bills, money and transfers",
-      "Any surprise from your first weeks",
     ]);
     expect(note).toBe("No address, area, employer or prices, unless a price is your own range");
   });
@@ -149,5 +148,18 @@ describe("when to draft suggestions again", () => {
     expect(needsSuggestions(some, null, true)).toBe(true);
     expect(needsSuggestions({ ...some, suggestedAt: undefined }, null)).toBe(true);
     expect(needsSuggestions({ ...some, suggestions: ["Pune", "MRT"] }, "2026-11-25T04:00:00Z")).toBe(false);
+  });
+});
+
+describe("how often the owner is asked", () => {
+  it("defaults to asking only when essential", () => {
+    expect(parsePersonalQuestionsMode(null)).toBe("essential");
+    expect(parsePersonalQuestionsMode({ mode: "never" })).toBe("never");
+    expect(parsePersonalQuestionsMode({ mode: "always" })).toBe("essential");
+  });
+  it("lets blanks through only for posts that promise the owner's own story, unless switched off", () => {
+    expect(personalDetailsRule("essential")).toContain("at most 4");
+    expect(personalDetailsRule("never")).not.toContain("square brackets");
+    expect(personalDetailsRule("never")).toContain("every post");
   });
 });

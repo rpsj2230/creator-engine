@@ -181,6 +181,32 @@ describe("produceContent review loop", () => {
     expect(calls.find((c) => c.agentKey === "brand_editor")?.effort).toBe("low");
   });
 
+  it("with questions switched off, sends blanks back to the writer instead of asking", async () => {
+    const calls: Parameters<RunAgent>[0][] = [];
+    const withBlanks = JSON.stringify({ hook: "I tested a free AI tool", script: "I used [TOOL NAME] on a notice.", caption: "c", hashtags: [], media: [] });
+    const general = JSON.stringify({ hook: "How to test a free AI tool", script: "Pick one task and compare.", caption: "c", hashtags: ["ai"], media: [], title: "How to test a free AI tool on your own notices" });
+    const result = await produce({ ...brief, personalQuestions: "never" }, script({ scriptwriter: [withBlanks, general], critic: [critic()], fact_checker: [clean.fact_checker], brand_editor: [clean.brand_editor] }, calls));
+    expect(result.ok && result.outcome).toBe("eligible");
+    expect(result.ok && result.draft.title).toBe("How to test a free AI tool on your own notices");
+    expect(calls.filter((c) => c.agentKey === "scriptwriter")[1].input).toContain("Remove every blank");
+    // The reviewers judge the post under its new title.
+    expect(calls.find((c) => c.agentKey === "critic")?.input).toContain("Topic: How to test a free AI tool on your own notices");
+  });
+
+  it("with questions switched off, keeps rewriting instead of stopping for the owner's story", async () => {
+    const wantsTest = critic(scores({ audience_value: 8 }), {}, ["No test result is reported; it should not run until a real test has been recorded."]);
+    const result = await produce({ ...brief, personalQuestions: "never" }, script({ scriptwriter: [draft("v1"), draft("v2")], critic: [wantsTest, critic()], fact_checker: [clean.fact_checker, clean.fact_checker], brand_editor: [clean.brand_editor, clean.brand_editor] }));
+    expect(result.ok && result.outcome).toBe("eligible");
+    expect(result.ok && result.attempts).toBe(2);
+  });
+
+  it("tells the writer how to handle details only the owner could give", async () => {
+    const calls: Parameters<RunAgent>[0][] = [];
+    await produce(brief, script({ scriptwriter: [draft()], critic: [critic()], fact_checker: [clean.fact_checker], brand_editor: [clean.brand_editor] }, calls));
+    expect(calls[0].input).toContain("do not leave blanks or questions");
+    expect(calls[0].input).toContain("Only when the campaign or angle explicitly promises");
+  });
+
   it("rejects content flagged for a fabricated experience regardless of score", async () => {
     const flagged = critic(scores(), { fabricated_experience: true });
     const result = await produce(brief, script({ scriptwriter: [draft(), draft(), draft()], critic: [flagged, flagged, flagged], fact_checker: Array(3).fill(clean.fact_checker), brand_editor: Array(3).fill(clean.brand_editor) }));

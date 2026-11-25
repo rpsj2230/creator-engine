@@ -40,6 +40,8 @@ export async function askOwnerForDetails(
   if (!needsOwnerDetails(text, issues, post.title)) return null;
   const existing = await readOwnerQuestions(admin, post.brand_id, post.id);
   if (existing && !existing.answered && !opts.redo) return existing;
+  // The owner chose to have this post written without their details.
+  if (existing?.skipped) return null;
 
   const fromDraft = questionsFromDraft(text);
   let questions: OwnerQuestions = { questions: fromDraft.questions, note: fromDraft.note, answered: false, source: "draft" };

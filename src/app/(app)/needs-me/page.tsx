@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import type { ReactNode } from "react";
-import { answerManyOwnerQuestions, answerOnePostQuestions, approveContent, deleteSelectedPosts, rejectSelectedPosts } from "@/app/content-actions";
+import { answerManyOwnerQuestions, answerOnePostQuestions, approveContent, deleteSelectedPosts, rejectSelectedPosts, writeManyWithoutDetails, writeWithoutDetails } from "@/app/content-actions";
 import { acceptProposal, rejectProposal } from "@/app/campaign-proposal-actions";
 import { BulkPostBar } from "@/components/bulk-post-bar";
 import { Flash, type FlashParams } from "@/components/flash";
@@ -63,10 +63,10 @@ export default async function NeedsMePage({ searchParams }: { searchParams: Flas
       <Group
         title="Answer questions"
         count={needs.answer.length}
-        hint="These posts are about your own life. Suggested answers are filled in from your Personal knowledge and what is typical for an Indian IT professional in Singapore: read each one, change anything that is not true for you (for a tool test, make it match what you saw), clear any you prefer not to share, then confirm. Confirmed answers are saved to your Personal knowledge for future posts, and the posts are rewritten with them."
+        hint="These posts are about your own life. Either confirm the suggested answers (filled in from your Personal knowledge and what is typical for an Indian IT professional in Singapore; change anything that is not true for you), or choose “Write without my details”: the post is then rewritten as an honest general post and never asks again. Confirmed answers are saved to your Personal knowledge, so future posts ask less. To stop these questions altogether: Settings → Questions about your life."
       >
         <form action={answerManyOwnerQuestions}>
-          <BulkPostBar canReject={false} canDelete={false} confirm={{ label: "Confirm answers for selected", action: answerManyOwnerQuestions }} />
+          <BulkPostBar canReject={false} canDelete={false} confirm={{ label: "Confirm answers for selected", action: answerManyOwnerQuestions }} secondary={{ label: "Write selected without my details", action: writeManyWithoutDetails }} />
           <ul className="space-y-3">
             {needs.answer.map((post) => {
               const suggested = (post.questions.suggestions ?? []).filter(Boolean).length;
@@ -93,6 +93,9 @@ export default async function NeedsMePage({ searchParams }: { searchParams: Flas
                       ))}
                       <button className="btn-secondary min-h-9 px-3" formAction={answerOnePostQuestions.bind(null, post.id)}>
                         Confirm this post&apos;s answers
+                      </button>{" "}
+                      <button className="btn-secondary min-h-9 px-3" formAction={writeWithoutDetails.bind(null, post.id)}>
+                        Write it without my details
                       </button>
                     </div>
                   </details>

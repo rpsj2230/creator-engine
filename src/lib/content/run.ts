@@ -12,6 +12,7 @@ import { narratorGender } from "@/lib/media/builtin-voices";
 import { categoryFor } from "./templates";
 import { voiceAvailable } from "@/lib/media/tts";
 import { askOwnerForDetails } from "./owner-questions";
+import { parsePersonalQuestionsMode, PERSONAL_QUESTIONS_ACTION } from "./owner-questions-core";
 
 export type ProductionOutcome = { ok: boolean; message: string; retryable?: boolean };
 
@@ -121,7 +122,15 @@ export async function produceForItem(contentId: string, ownerId: string, opts: {
   const { data: kitIdentity } = await admin.from("brand_kits").select("identity").eq("brand_id", item.brand_id).maybeSingle();
   const identity = parseIdentity((kitIdentity as { identity?: unknown } | null)?.identity);
 
+  // Whether this brand's posts may ask the owner about their own life (Settings).
+  const { data: modeRow } = await admin.from("audit_logs").select("details").eq("brand_id", item.brand_id).eq("action", PERSONAL_QUESTIONS_ACTION).order("id", { ascending: false }).limit(1);
+  // A post the owner chose to have written without their details never asks again.
+  const { readOwnerQuestions } = await import("./owner-questions");
+  const skipped = (await readOwnerQuestions(admin, item.brand_id, contentId))?.skipped === true;
+  const personalQuestions = skipped ? "never" : parsePersonalQuestionsMode((modeRow?.[0] as { details?: unknown } | undefined)?.details ?? null);
+
   const brief: Brief = {
+    personalQuestions,
     title: item.title,
     pillar: (one(item.content_pillars as unknown) as { name: string } | null)?.name ?? "General",
     format: item.format.replace("_", " "),
@@ -216,6 +225,9 @@ export async function produceForItem(contentId: string, ownerId: string, opts: {
     // Recorded so the owner can always tell how a post was produced.
     written_by: "ai",
   };
+  // A personal topic written as a general guide gets the writer's new title.
+  const newTitle = result.draft.title?.trim();
+  if (newTitle && newTitle !== item.title) values.title = newTitle.slice(0, 200);
   let { error } = await admin.from("content_items").update(values).eq("id", contentId);
   // The written_by column needs migration 0022; save the rest if it is not applied yet.
   if (error && (error.code === "PGRST204" || /written_by/.test(error.message))) {
@@ -229,7 +241,7 @@ export async function produceForItem(contentId: string, ownerId: string, opts: {
     await admin.from("notifications").insert({
       brand_id: item.brand_id,
       type: "approval",
-      title: `Ready for approval: ${item.title}`,
+      title: `Ready for approval: ${(values.title as string | undefined) ?? item.title}`,
       body: `Scored ${result.score}/100.`,
       link: `/content/${contentId}`,
     });
@@ -248,7 +260,7 @@ export async function produceForItem(contentId: string, ownerId: string, opts: {
   // owner short questions instead; the answers become personal knowledge and
   // the post is rewritten with them.
   let asked = 0;
-  if (status !== "ready_for_approval") {
+  if (status !== "ready_for_approval" && personalQuestions !== "never") {
     try {
       const lastAttempt = Math.max(0, ...result.reviews.map((r) => r.attempt));
       const issues = result.reviews.filter((r) => r.attempt === lastAttempt).flatMap((r) => r.issues);
