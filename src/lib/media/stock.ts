@@ -105,14 +105,15 @@ export function parsePexels(json: unknown): StockPhoto[] {
 // ------------------------------------------------------------- Pexels video
 // Real stock footage: free to use, no credit required (Pexels licence). A
 // vertical file of 720 to 1080 pixels wide is chosen, so downloads stay small.
-export type StockVideo = { id: string; url: string; width: number; height: number; seconds: number; credit: string };
+export type StockVideo = { id: string; url: string; width: number; height: number; seconds: number; credit: string; source?: "pexels" | "pixabay" | "coverr" };
 
 export function pexelsVideoSearchUrl(query: string): string {
   const q = new URLSearchParams({ query, orientation: "portrait", size: "medium", per_page: "15" });
   return `https://api.pexels.com/videos/search?${q.toString()}`;
 }
 
-export const isStockVideoUrl = (url: string): boolean => /^https:\/\/videos\.pexels\.com\//.test(url);
+// Only the libraries' own video addresses are downloaded.
+export const isStockVideoUrl = (url: string): boolean => /^https:\/\/(videos\.pexels\.com|cdn\.pixabay\.com|([a-z0-9-]+\.)*coverr\.co)\//.test(url);
 
 export function parsePexelsVideos(json: unknown): StockVideo[] {
   const videos = (json as { videos?: unknown[] } | null)?.videos;
@@ -128,9 +129,58 @@ export function parsePexelsVideos(json: unknown): StockVideo[] {
     const sharp = files.filter((f) => f.width >= 720 && f.width <= 1440).sort((a, b) => a.width - b.width)[0] ?? files.sort((a, b) => b.width - a.width)[0];
     if (!sharp) continue;
     const by = String(v.user?.name ?? "").trim();
-    out.push({ id: `pexels-video:${String(v.id)}`, url: sharp.url, width: sharp.width, height: sharp.height, seconds: Number(v.duration) || 0, credit: `${by ? `Video by ${by.slice(0, 60)}` : "Video"} on Pexels` });
+    out.push({ id: `pexels-video:${String(v.id)}`, url: sharp.url, width: sharp.width, height: sharp.height, seconds: Number(v.duration) || 0, credit: `${by ? `Video by ${by.slice(0, 60)}` : "Video"} on Pexels`, source: "pexels" });
   }
   return out;
+}
+
+// --------------------------------------------------------------- Pixabay video
+// Free to use, also commercially, with no credit required (Pixabay licence).
+// Answers must be kept for 24 hours (the app's search does). Most clips are
+// landscape; the video maker crops the middle to vertical, so the sharpest
+// file that is not huge is chosen.
+export function pixabayVideoSearchUrl(query: string, key: string): string {
+  const q = new URLSearchParams({ key, q: query.slice(0, 100), video_type: "film", safesearch: "true", per_page: "20" });
+  return `https://pixabay.com/api/videos/?${q.toString()}`;
+}
+
+export function parsePixabayVideos(json: unknown): StockVideo[] {
+  const hits = (json as { hits?: unknown[] } | null)?.hits;
+  if (!Array.isArray(hits)) return [];
+  const out: StockVideo[] = [];
+  for (const raw of hits) {
+    const h = (raw ?? {}) as { id?: unknown; duration?: unknown; user?: unknown; videos?: Record<string, { url?: unknown; width?: unknown; height?: unknown; size?: unknown } | undefined> };
+    const sizes = ["large", "medium", "small"].map((k) => h.videos?.[k]).filter((f): f is { url: string; width: number; height: number; size: number } => Boolean(f && typeof f.url === "string" && f.url && isStockVideoUrl(f.url))).map((f) => ({ url: String(f.url), width: Number(f.width), height: Number(f.height), size: Number(f.size) || 0 }));
+    // 4K only when it is not too heavy to download; else full HD; else 720p.
+    const pick = sizes.find((f) => f.size > 0 && f.size <= 60 * 1024 * 1024 && f.width >= 1920) ?? sizes.find((f) => f.width >= 1280 && (f.size === 0 || f.size <= 80 * 1024 * 1024)) ?? sizes[sizes.length - 1];
+    if (!pick) continue;
+    const by = String(h.user ?? "").trim();
+    out.push({ id: `pixabay-video:${String(h.id)}`, url: pick.url, width: pick.width, height: pick.height, seconds: Number(h.duration) || 0, credit: `${by ? `Video by ${by.slice(0, 60)}` : "Video"} on Pixabay`, source: "pixabay" });
+  }
+  // Vertical clips first: they need no cropping.
+  return out.sort((a, b) => Number(b.height > b.width) - Number(a.height > a.width));
+}
+
+// ---------------------------------------------------------------- Coverr video
+// Optional second source. Its free (Demo) tier asks for a credit, which the
+// publisher adds to the post when a Coverr clip is used.
+export function coverrVideoSearchUrl(query: string): string {
+  const q = new URLSearchParams({ query: query.slice(0, 100), urls: "true", page_size: "20", sort: "popular" });
+  return `https://api.coverr.co/videos?${q.toString()}`;
+}
+
+export function parseCoverrVideos(json: unknown): StockVideo[] {
+  const data = (json ?? {}) as { hits?: unknown[]; videos?: unknown[]; data?: unknown[] };
+  const list = Array.isArray(data.hits) ? data.hits : Array.isArray(data.videos) ? data.videos : Array.isArray(data.data) ? data.data : [];
+  const out: StockVideo[] = [];
+  for (const raw of list) {
+    const v = (raw ?? {}) as { id?: unknown; duration?: unknown; is_vertical?: unknown; max_width?: unknown; max_height?: unknown; urls?: { mp4?: unknown; mp4_download?: unknown } };
+    const url = typeof v.urls?.mp4_download === "string" ? v.urls.mp4_download : typeof v.urls?.mp4 === "string" ? v.urls.mp4 : "";
+    if (!url || !isStockVideoUrl(url)) continue;
+    const vertical = v.is_vertical === true;
+    out.push({ id: `coverr-video:${String(v.id)}`, url, width: Number(v.max_width) || (vertical ? 1080 : 1920), height: Number(v.max_height) || (vertical ? 1920 : 1080), seconds: Number(v.duration) || 0, credit: "Video from Coverr (coverr.co)", source: "coverr" });
+  }
+  return out.sort((a, b) => Number(b.height > b.width) - Number(a.height > a.width));
 }
 
 // A clip long enough for the scene (or the longest there is), never one already used.

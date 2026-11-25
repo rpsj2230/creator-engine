@@ -1,0 +1,38 @@
+import "server-only";
+import { cache } from "react";
+import type { SupabaseClient } from "@supabase/supabase-js";
+import { ownerTodos, WORKER_CAPABILITIES_ACTION, type OwnerTodo } from "./owner-todos-core";
+
+// The owner's to-do list, read from what the app can see: the video worker's
+// own report (which keys it has, whether today's AI pictures ran out), the
+// app's settings, and GitHub (when the last backup was saved; asked at most
+// every 30 minutes, so pages stay fast).
+
+let backupMemo: { checkedAt: number; value: { at: string | null; known: boolean } } | null = null;
+
+async function backupState(): Promise<{ at: string | null; known: boolean }> {
+  if (backupMemo && Date.now() - backupMemo.checkedAt < 30 * 60_000) return backupMemo.value;
+  const { lastBackup } = await import("./system-check");
+  const value = await lastBackup().catch(() => ({ at: null, known: false }));
+  backupMemo = { checkedAt: Date.now(), value };
+  return value;
+}
+
+export const readOwnerTodos = cache(async (db: SupabaseClient, brandId: string): Promise<OwnerTodo[]> => {
+  const [{ data }, backup] = await Promise.all([
+    db.from("audit_logs").select("details, created_at").eq("brand_id", brandId).eq("action", WORKER_CAPABILITIES_ACTION).order("id", { ascending: false }).limit(20),
+    backupState(),
+  ]);
+  const rows = (data ?? []) as { details: { stockVideoKey?: boolean; aiPictures?: boolean; aiPicturesUsedUp?: boolean } | null; created_at: string }[];
+  const latest = rows[0]?.details ?? null;
+  const dayAgo = Date.now() - 24 * 3_600_000;
+  const { azureConfigured } = await import("./media/azure-tts");
+  return ownerTodos({
+    stockVideoKey: Boolean(process.env.PIXABAY_API_KEY || process.env.PEXELS_API_KEY || process.env.COVERR_API_KEY) || (latest ? latest.stockVideoKey === true : null),
+    coverrKey: Boolean(process.env.COVERR_API_KEY),
+    aiPictures: latest ? latest.aiPictures === true : null,
+    aiPicturesUsedUp: rows.some((r) => r.details?.aiPicturesUsedUp === true && new Date(r.created_at).getTime() > dayAgo),
+    backup,
+    onlineVoice: azureConfigured(),
+  });
+});

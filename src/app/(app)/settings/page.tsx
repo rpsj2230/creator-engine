@@ -606,7 +606,7 @@ export default async function SettingsPage({ searchParams }: { searchParams: Fla
         )}
         <p className="hint mt-2">Each address is saved only once the app answers there, so a mistake cannot break jobs or links.</p>
 
-        <details className="mt-6" open>
+        <details className="mt-6">
           <summary className="cursor-pointer font-semibold">Where these addresses are entered outside the app</summary>
           <p className="hint mt-2">
             Enter each value exactly as shown. Where two values are listed, add both: then signing in works on either address. Do not

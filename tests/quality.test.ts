@@ -74,8 +74,10 @@ describe("produceContent review loop", () => {
   // These tests exercise the reviewer loop with tiny synthetic drafts, so the
   // deterministic linter and extra candidates are switched off here; the
   // quality system has its own tests below.
-  const produce = (b: Brief, run: RunAgent) => produceContent(b, run, { lint: false, candidates: 1 });
+  const produce = (b: Brief, run: RunAgent) => produceContent(b, run, { lint: false, candidates: 1, hookContest: false });
   const script = (replies: Record<string, string[]>, calls: Parameters<RunAgent>[0][] = []): RunAgent => async (request) => {
+    // The hook contest has its own tests; here it never takes a scripted reply.
+    if (request.task === "hook_contest") return { ok: false, reason: "no_model_available", detail: "not in this test", skipped: [] };
     calls.push(request);
     const next = replies[request.agentKey]?.shift();
     return next === undefined ? { ok: false, reason: "no_model_available", detail: `No model for ${request.agentKey}`, skipped: [] } : ok(next, request.agentKey === "scriptwriter" ? "google" : "meta");
@@ -255,6 +257,8 @@ describe("produceContent quality system", () => {
     JSON.stringify({ hook: "Most people set up an AI agent wrong.", script, caption: "Three steps to a useful agent. Save this.", hashtags: ["ai", "automation", "productivity", "aitips"] });
   const clean = { fact_checker: JSON.stringify({ claims: [] }), brand_editor: JSON.stringify({ deviations: [] }) };
   const script = (replies: Record<string, string[]>, calls: Parameters<RunAgent>[0][] = []): RunAgent => async (request) => {
+    // The hook contest has its own tests; here it never takes a scripted reply.
+    if (request.task === "hook_contest") return { ok: false, reason: "no_model_available", detail: "not in this test", skipped: [] };
     calls.push(request);
     const next = replies[request.agentKey]?.shift();
     return next === undefined ? { ok: false, reason: "no_model_available", detail: `No model for ${request.agentKey}`, skipped: [] } : ok(next, request.agentKey === "scriptwriter" ? "google" : "meta");

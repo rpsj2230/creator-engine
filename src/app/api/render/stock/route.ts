@@ -1,6 +1,6 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { cronAuthorized } from "@/lib/cron-auth";
-import { parsePexelsVideos, pexelsVideoSearchUrl, searchStockDetailed, stockReportLine } from "@/lib/media/stock";
+import { coverrVideoSearchUrl, parseCoverrVideos, parsePexelsVideos, parsePixabayVideos, pexelsVideoSearchUrl, pixabayVideoSearchUrl, searchStockDetailed, stockReportLine, type StockVideo } from "@/lib/media/stock";
 
 export const maxDuration = 60;
 
@@ -13,13 +13,22 @@ export async function GET(request: NextRequest) {
   if (!cronAuthorized(request)) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   const query = (request.nextUrl.searchParams.get("q") ?? "").replace(/\s+/g, " ").trim().slice(0, 80);
   if (query.length < 2) return NextResponse.json({ error: "Missing q" }, { status: 400 });
-  // Stock video clips (Pexels), for scenes that show something real.
+  // Stock video clips for scenes that show something real, from every library
+  // with a key here: Pexels (keys already issued), Pixabay, then Coverr.
+  // Each answer is kept for a day, as Pixabay requires.
   if (request.nextUrl.searchParams.get("type") === "video") {
-    const key = process.env.PEXELS_API_KEY;
-    if (!key) return NextResponse.json({ videos: [], note: "No PEXELS_API_KEY on the server" });
-    const res = await fetch(pexelsVideoSearchUrl(query), { headers: { Authorization: key }, next: { revalidate: 86_400 } }).catch(() => null);
-    const videos = res?.ok ? parsePexelsVideos(await res.json().catch(() => null)) : [];
-    console.log(`stock video search "${query}": ${videos.length} clip(s)${res && !res.ok ? ` (HTTP ${res.status})` : ""}`);
+    const asks: Promise<StockVideo[]>[] = [];
+    const get = async (url: string, headers: Record<string, string>, parse: (json: unknown) => StockVideo[], name: string) => {
+      const res = await fetch(url, { headers, next: { revalidate: 86_400 } }).catch(() => null);
+      const found = res?.ok ? parse(await res.json().catch(() => null)) : [];
+      console.log(`stock video search "${query}" on ${name}: ${found.length} clip(s)${res && !res.ok ? ` (HTTP ${res.status})` : ""}`);
+      return found;
+    };
+    if (process.env.PEXELS_API_KEY) asks.push(get(pexelsVideoSearchUrl(query), { Authorization: process.env.PEXELS_API_KEY }, parsePexelsVideos, "Pexels"));
+    if (process.env.PIXABAY_API_KEY) asks.push(get(pixabayVideoSearchUrl(query, process.env.PIXABAY_API_KEY), {}, parsePixabayVideos, "Pixabay"));
+    if (process.env.COVERR_API_KEY) asks.push(get(coverrVideoSearchUrl(query), { "x-api-key": process.env.COVERR_API_KEY }, parseCoverrVideos, "Coverr"));
+    if (asks.length === 0) return NextResponse.json({ videos: [], note: "No stock video key on the server (PIXABAY_API_KEY, COVERR_API_KEY or PEXELS_API_KEY)" });
+    const videos = (await Promise.all(asks)).flat();
     return NextResponse.json({ videos }, { headers: { "Cache-Control": "no-store" } });
   }
   const result = await searchStockDetailed(query, {

@@ -22,6 +22,6 @@ describe("isRetryable", () => {
 });
 
 describe("formatTarget", () => {
-  it("gives short videos a length and structure", () => expect(formatTarget("short_video")).toMatch(/110 to 160 words/));
+  it("gives short videos a length and structure", () => expect(formatTarget("short_video")).toMatch(/95 to 135 words/));
   it("falls back to a general target for unknown formats", () => expect(formatTarget("other")).toMatch(/150 words/));
 });

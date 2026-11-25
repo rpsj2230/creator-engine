@@ -5,6 +5,7 @@ import { adminConfigured, createAdminClient } from "@/lib/supabase/admin";
 import type { Metadata } from "next";
 import { BrainNav } from "@/components/brain-nav";
 import { BrandKitEditor } from "@/components/brand-kit-editor";
+import { VideoStylePreview } from "@/components/video-style-preview";
 import { Flash, type FlashParams } from "@/components/flash";
 import { getActiveBrand } from "@/lib/brand";
 import { columnReady, tableReady } from "@/lib/guard";
@@ -97,6 +98,16 @@ export default async function BrandKitPage({ searchParams }: { searchParams: Fla
             <img src={`/api/brand/cover/facebook?v=${coverVersion}`} alt={`Facebook cover for ${brand.name}`} width={1640} height={624} loading="lazy" className="h-auto w-full rounded-lg border border-border" />
           </Link>
         )}
+      </section>
+      <section className="card mb-6">
+        <h2 className="font-semibold">Video style</h2>
+        <p className="hint mt-1 mb-4">
+          Every video uses this style, drawn in this kit&apos;s colours: the cover (also the title that opens each video) with the key word
+          boxed in your accent colour, and teacher-style explainer boards for technical points: a number, steps, a flow, a comparison,
+          a term and its meaning. Change the accent, text or background colour below and new videos follow. Fonts: Anton for big words,
+          Inter for the rest (both free to use).
+        </p>
+        <VideoStylePreview accent={kit.accent_color} text={kit.text_color} background={kit.background_color} />
       </section>
       <BrandKitEditor kit={kit} images={images} audio={audio} musicReady={musicReady} identityReady={identityReady} canEdit={brand.role === "owner"} />
     </div>

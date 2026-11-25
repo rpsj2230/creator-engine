@@ -100,7 +100,7 @@ export async function produceForItem(contentId: string, ownerId: string, opts: {
       .neq("script", "")
       .order("approved_at", { ascending: false })
       .limit(12),
-    admin.from("content_reviews").select("reviewer, issues").eq("brand_id", item.brand_id).order("created_at", { ascending: false }).limit(80),
+    admin.from("content_reviews").select("reviewer, issues").eq("brand_id", item.brand_id).neq("reviewer", "hook_contest").order("created_at", { ascending: false }).limit(80),
     admin
       .from("content_items")
       .select("rejection_reason")
@@ -269,7 +269,7 @@ export async function produceForItem(contentId: string, ownerId: string, opts: {
   if (result.outcome === "needs_owner" && personalQuestions !== "never") {
     try {
       const lastAttempt = Math.max(0, ...result.reviews.map((r) => r.attempt));
-      const issues = result.reviews.filter((r) => r.attempt === lastAttempt).flatMap((r) => r.issues);
+      const issues = result.reviews.filter((r) => r.attempt === lastAttempt && r.reviewer !== "hook_contest").flatMap((r) => r.issues);
       const questions = await askOwnerForDetails(
         admin,
         { id: contentId, brand_id: item.brand_id, title: item.title, hook: result.draft.hook, script: result.draft.script },

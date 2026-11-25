@@ -678,6 +678,8 @@ async function renderJob(job: RenderJob): Promise<void> {
       scenePictures,
       sceneCredits,
       picturesProblem: without > 0 ? picturesProblem.slice(0, 300) : "",
+      // What this worker can use, for the owner's to-do list in the app.
+      capabilities: { stockVideoKey: Boolean(STOCK.pexelsKey), aiPictures: imageGenReady(), aiPicturesUsedUp: Boolean(picturesUsedUp) },
     });
     console.log(`rendered ${job.contentId} (${statSync(outPath).size} bytes; ${scenePictures.filter((p) => p === "ai").length} AI pictures, ${scenePictures.filter((p) => p === "stock").length} stock photographs, ${scenePictures.filter((p) => p === "own").length} of your own, ${scenePictures.filter((p) => p === "board").length} explainer boards, ${scenePictures.filter((p) => p === "footage").length} stock video clips, ${without} scenes without a picture)`);
   } catch (error) {

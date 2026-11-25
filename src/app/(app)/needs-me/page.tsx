@@ -104,6 +104,7 @@ export default async function NeedsMePage({ searchParams }: { searchParams: Prom
           <span className="font-semibold">{needs.total} waiting:</span>
           {needs.approve.length > 0 && <a href="#approve" className="text-accent hover:underline">{needs.approve.length} to approve</a>}
           {needs.schedule.length > 0 && <a href="#schedule" className="text-accent hover:underline">{needs.schedule.length} to schedule</a>}
+          {needs.setup.length > 0 && <a href="#setup" className="text-accent hover:underline">{needs.setup.length} setup to-do{needs.setup.length === 1 ? "" : "s"}</a>}
           {needs.collabs.length > 0 && <a href="#collabs" className="text-accent hover:underline">{needs.collabs.length} YouTube Collab{needs.collabs.length === 1 ? "" : "s"} to add</a>}
           {needs.buildFailed.length > 0 && <a href="#build-failed" className="text-accent hover:underline">{needs.buildFailed.length} video{needs.buildFailed.length === 1 ? "" : "s"} could not be made</a>}
           {needs.edit.length > 0 && <a href="#edit" className="text-accent hover:underline">{needs.edit.length} to fix</a>}
@@ -114,6 +115,20 @@ export default async function NeedsMePage({ searchParams }: { searchParams: Prom
           {needs.constitution && <span>Brand Constitution</span>}
         </nav>
       )}
+
+      <Group title="Your to-do" id="setup" count={needs.setup.length} hint="Things only you can set up. Each one ticks itself off once it is done. Full steps and the quality plan are on the To-do page.">
+        <ul className="space-y-2">
+          {needs.setup.map((t) => (
+            <li key={t.id} className="card flex flex-wrap items-center gap-3">
+              <div className="min-w-0 flex-1">
+                <p className="font-medium">{t.title}</p>
+                <p className="hint mt-0.5">{t.why}</p>
+              </div>
+              <Link href={`/todo#${t.id}`} className="btn min-h-9 px-3">See the steps</Link>
+            </li>
+          ))}
+        </ul>
+      </Group>
 
       <Group
         title="Facts your posts are missing"

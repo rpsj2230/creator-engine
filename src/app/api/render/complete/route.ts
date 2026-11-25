@@ -1,4 +1,5 @@
 import { NextResponse, type NextRequest } from "next/server";
+import { WORKER_CAPABILITIES_ACTION } from "@/lib/owner-todos-core";
 import { cronAuthorized } from "@/lib/cron-auth";
 import { adminConfigured, createAdminClient } from "@/lib/supabase/admin";
 import { isScenePicture, missingPicturesLine, picturesNote, waitNote } from "@/lib/media/pictures";
@@ -27,6 +28,8 @@ type CompleteBody = {
   // Who made each stock photograph ("" for scenes without one).
   sceneCredits?: unknown[];
   picturesProblem?: string;
+  // What the worker can use (a stock-video key, AI pictures, today's allowance).
+  capabilities?: { stockVideoKey?: boolean; aiPictures?: boolean; aiPicturesUsedUp?: boolean };
   cover?: { storage_path?: string; storage_target_id?: string | null; size?: number } | null;
 };
 
@@ -143,6 +146,10 @@ export async function POST(request: NextRequest) {
     });
   }
   await admin.from("content_items").update(values).eq("id", body.contentId);
+  if (body.capabilities && typeof body.capabilities === "object") {
+    const c = body.capabilities;
+    await admin.from("audit_logs").insert({ brand_id: item.brand_id, actor_type: "system", action: WORKER_CAPABILITIES_ACTION, entity_type: "brand", entity_id: item.brand_id, details: { stockVideoKey: c.stockVideoKey === true, aiPictures: c.aiPictures === true, aiPicturesUsedUp: c.aiPicturesUsedUp === true, at: new Date().toISOString() } }).then(() => undefined, () => undefined);
+  }
   const missing = missingPicturesLine(pictures);
   await admin.from("notifications").insert({
     brand_id: item.brand_id,

@@ -14,6 +14,8 @@ import { lintDraft, lintFeedback, type LintResult } from "./lint";
 import { ownerInputNeeded, ownerPlaceholders, personalDetailsRule, promisesOwnStory, type PersonalQuestionsMode } from "./owner-questions-core";
 import { exemplarsFor, exemplarText, normalizeFormat, scaffoldText } from "./templates";
 import type { Playbook } from "./playbook";
+import { applyContest, hookContestPrompt, parseContest } from "./hook-contest";
+import { isTechnical } from "@/lib/media/visual-plan";
 
 // `title` is set only when the writer retitled the post (for example to drop
 // "I" from a topic written as a general guide).
@@ -61,11 +63,17 @@ export type CampaignBrief = {
   callToAction: string | null;
 };
 
+// Technical posts are taught, not described: the structure good teachers and
+// the best explainer channels use. The video draws its numbers, steps and
+// comparisons on screen, so they are said plainly.
+export const TEACHING =
+  "Teach it like a good teacher, in this order: (1) the hook: the problem or a surprising fact; (2) why it matters to the viewer, in one line; (3) an everyday analogy (a kitchen, a library, a phone's contact list); (4) two or three short steps, with one concrete worked example; (5) the most common mistake people make; (6) a one-line recap they could repeat to a friend; then the call to action. Say numbers, steps and comparisons plainly (\"three steps\", \"A versus B\"), because they are drawn on screen as you say them. Use simple words; explain any technical term the first time.";
+
 // How long and how structured each format should be, so even small models aim right.
 export function formatTarget(format: string): string {
   switch (format) {
     case "short_video":
-      return "A spoken script of 110 to 160 words (about 60 to 75 seconds). Open with a hook under 15 words. Include two or three concrete details (a real place, a price with its unit and date, a practical step, or a common mistake). Finish with the call to action.";
+      return "A spoken script of 95 to 135 words (about 40 to 55 seconds): short videos that hold attention to the end do best. The first sentence is the hook (under 14 words), with no warm-up before it. Every sentence earns its place: a new point or a new picture every sentence or two, no filler, no repeating the hook. Include two or three concrete details (a real place, a price with its unit and date, a practical step, or a common mistake). Finish with the call to action.";
     case "carousel":
       return "6 to 8 slides. Each slide is one short point, written on its own line and separated by a line containing only ---. Slide one is the hook; the last slide is the call to action.";
     case "image":
@@ -85,7 +93,8 @@ export function isRetryable(detail: string): boolean {
 export type ReviewRecord = {
   attempt: number;
   // "linter" is the deterministic, no-AI quality check.
-  reviewer: "critic" | "fact_checker" | "brand_editor" | "linter";
+  // "hook_contest" records which opening won; it carries no score.
+  reviewer: "critic" | "fact_checker" | "brand_editor" | "linter" | "hook_contest";
   model: string;
   score: number | null;
   breakdown: Record<string, number>;
@@ -130,11 +139,13 @@ export type ProduceOptions = {
   // would be lost. With this, a revision is only started if there is time to
   // finish it; otherwise the best reviewed draft so far is returned.
   deadline?: number;
+  // The hook contest on the first draft (default on).
+  hookContest?: boolean;
 };
 
 const rubricText = (Object.keys(RUBRIC) as (keyof typeof RUBRIC)[]).map((k) => `"${k}" (0-${RUBRIC[k].max}, ${RUBRIC[k].label})`).join(", ");
 
-function briefText(brief: Brief) {
+export function briefText(brief: Brief) {
   const sources = brief.sources.length
     ? brief.sources.map((s) => `- ${s.title} | ${s.url}${s.date ? ` | ${s.date}` : ""}`).join("\n")
     : "None supplied. Make no factual claims that would need a source; keep to explanation and the owner's recorded experience.";
@@ -183,7 +194,7 @@ Pillar: ${brief.pillar}
 Format: ${brief.format}
 Language: ${brief.language}
 Today: ${brief.today ?? new Date().toISOString().slice(0, 10)}
-${narratorNote(brief.narrator, brief.language) ? `${narratorNote(brief.narrator, brief.language)}\n` : ""}Format target: ${formatTarget(fmt)}
+${narratorNote(brief.narrator, brief.language) ? `${narratorNote(brief.narrator, brief.language)}\n` : ""}Format target: ${formatTarget(fmt)}${isTechnical(brief.pillar, brief.title) && fmt !== "image" ? `\n${TEACHING}` : ""}
 ${brief.angle ? `Angle: ${brief.angle}\n` : ""}${campaign}Sources:
 ${sources}
 
@@ -300,8 +311,18 @@ export async function produceContent(brief: Brief, run: RunAgent, options: Produ
       (drafts.length > 0 ? `Previous draft:\n${draftText(drafts[drafts.length - 1])}\n\nFix every one of these review points:\n${feedback}\n\n` : "") +
       'Reply with only a JSON object: {"hook": string, "script": string, "caption": string, "hashtags": string[], "media": string[], "title"?: string}. "media" lists the ids of the library items you used, chosen only from the list provided; use an empty list if none fit. Add "title" only when you give the post a new title.';
 
-    const first = await writeOnce(run, attempt, input, brief, shared);
+    let first = await writeOnce(run, attempt, input, brief, shared);
     if (!first.ok) return { ok: false, stage: "scriptwriter", detail: first.detail, drafts, reviews };
+    // The opening decides whether anyone watches: on the first draft, an
+    // independent reviewer pits the writer's hook against five others.
+    if (options.hookContest !== false && attempt === 1 && ownerPlaceholders(`${first.draft.hook}\n${first.draft.script}`).length === 0) {
+      const contest = await run({ agentKey: "critic", task: "hook_contest", maxTokens: 900, effort: "low", excludeFamilies: first.family === "unknown" ? [] : [first.family], input: hookContestPrompt(first.draft, { formulas: brief.playbook?.hooks?.map((h) => `${h.pattern}${h.example ? ` (e.g. ${h.example})` : ""}`), language: brief.language }), cachePrefix: shared }).catch(() => null);
+      if (contest?.ok) {
+        const applied = applyContest(first.draft, parseContest(contest.text));
+        if (applied.changed) first = { ...first, draft: applied.draft };
+        reviews.push({ attempt, reviewer: "hook_contest", model: contest.model ?? "", score: null, breakdown: {}, issues: [applied.changed ? `New hook chosen: “${applied.draft.hook}”. ${applied.why}` : `The writer's hook was kept. ${applied.why}`.trim()], blocking: false });
+      }
+    }
     let chosen = first;
     let lint: LintResult | null = useLint ? lintDraft(first.draft, lintOpts) : null;
 

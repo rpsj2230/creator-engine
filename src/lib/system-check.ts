@@ -408,7 +408,7 @@ export async function runSystemCheck(admin: SupabaseClient, brand: Brand, opts: 
 
 // When the "backup" branch was last written, asked of GitHub (the repository
 // is public; the dispatch token is used when there is one).
-async function lastBackup(): Promise<{ at: string | null; known: boolean }> {
+export async function lastBackup(): Promise<{ at: string | null; known: boolean }> {
   const repo = process.env.GITHUB_REPO?.trim() || (process.env.VERCEL_GIT_REPO_OWNER && process.env.VERCEL_GIT_REPO_SLUG ? `${process.env.VERCEL_GIT_REPO_OWNER}/${process.env.VERCEL_GIT_REPO_SLUG}` : "");
   if (!/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repo)) return { at: null, known: false };
   const token = process.env.GITHUB_DISPATCH_TOKEN?.trim();

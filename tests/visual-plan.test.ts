@@ -87,3 +87,26 @@ describe("stock video clips", () => {
     expect(pickStockVideo(videos, new Set(["pexels-video:1"]), 5)).toBeNull();
   });
 });
+
+describe("more stock video libraries", () => {
+  it("reads Pixabay clips, choosing a sharp file that is not too heavy, vertical first", async () => {
+    const { parsePixabayVideos } = await import("@/lib/media/stock");
+    const videos = parsePixabayVideos({
+      hits: [
+        { id: 7, duration: 10, user: "Mia", videos: { large: { url: "https://cdn.pixabay.com/video/7/large.mp4", width: 3840, height: 2160, size: 150_000_000 }, medium: { url: "https://cdn.pixabay.com/video/7/medium.mp4", width: 1920, height: 1080, size: 20_000_000 }, small: { url: "https://cdn.pixabay.com/video/7/small.mp4", width: 1280, height: 720, size: 8_000_000 } } },
+        { id: 8, duration: 6, user: "Raj", videos: { large: { url: "", width: 0, height: 0, size: 0 }, medium: { url: "https://cdn.pixabay.com/video/8/medium.mp4", width: 1080, height: 1920, size: 15_000_000 } } },
+        { id: 9, duration: 6, videos: { medium: { url: "https://evil.example.com/x.mp4", width: 1920, height: 1080, size: 1 } } },
+      ],
+    });
+    expect(videos.map((v) => v.id)).toEqual(["pixabay-video:8", "pixabay-video:7"]);
+    expect(videos[1].url).toBe("https://cdn.pixabay.com/video/7/medium.mp4");
+    expect(videos[1].credit).toBe("Video by Mia on Pixabay");
+  });
+
+  it("reads Coverr clips and keeps only Coverr's own addresses", async () => {
+    const { parseCoverrVideos } = await import("@/lib/media/stock");
+    const videos = parseCoverrVideos({ hits: [{ id: "a", duration: 9, is_vertical: true, max_width: 1080, max_height: 1920, urls: { mp4: "https://storage.coverr.co/videos/a?token=x" } }, { id: "b", urls: { mp4: "https://other.example.com/b.mp4" } }] });
+    expect(videos).toHaveLength(1);
+    expect(videos[0]).toMatchObject({ id: "coverr-video:a", source: "coverr", height: 1920 });
+  });
+});

@@ -118,7 +118,9 @@ async function publishWith(admin: Admin, job: JobRow, noteConnection: (id: strin
   const { data: kitRow } = await admin.from("brand_kits").select("identity").eq("brand_id", job.brand_id).maybeSingle();
   const identity = parseIdentity((kitRow as { identity?: unknown } | null)?.identity);
   const hashtags = withBrandHashtags((item.hashtags ?? []) as string[], identity);
-  const caption = socialCaption(withSignOff(item.caption ?? "", identity), hashtags);
+  // Clips from Coverr's free tier must be credited: one line, only when used.
+  const footageCredit = Array.isArray(item.scene_plan) && (item.scene_plan as { credit?: unknown }[]).some((scene) => typeof scene.credit === "string" && /coverr/i.test(scene.credit)) ? "Stock footage: Coverr (coverr.co)" : "";
+  const caption = socialCaption(withLine(withSignOff(item.caption ?? "", identity), footageCredit), hashtags);
 
   // Collaborators who join posts in this pillar (set in Settings). A channel
   // that refuses them never stops the post; the owner is told.
@@ -179,7 +181,7 @@ async function publishWith(admin: Admin, job: JobRow, noteConnection: (id: strin
     if (!video) throw new Error("Could not read the video file.");
     // YouTube Collabs are added in YouTube Studio only, so the collaborator's
     // channel is named in the description, where its @handle links to it.
-    const { snippet, status } = youtubeSnippet({ title: item.title, caption: withLine(item.caption ?? "", collaborators.youtubeLine), hashtags });
+    const { snippet, status } = youtubeSnippet({ title: item.title, caption: withLine(withLine(item.caption ?? "", footageCredit), collaborators.youtubeLine), hashtags });
     // YouTube Collabs are added per video in YouTube Studio (no API); the
     // link opens this video's page there, so only the posts that have a
     // collaborator ever get one.
@@ -217,7 +219,7 @@ async function publishWith(admin: Admin, job: JobRow, noteConnection: (id: strin
 
   if (!conn.external_id) throw new Error(`The ${job.platform} connection is missing its account id; reconnect it.`);
   const externalId = conn.external_id as string;
-  const commentary = linkedinCommentary(withLine(withSignOff(item.caption ?? "", identity), collaborators.linkedinLine), hashtags);
+  const commentary = linkedinCommentary(withLine(withLine(withSignOff(item.caption ?? "", identity), footageCredit), collaborators.linkedinLine), hashtags);
 
   // The slide images as one post.
   const sendSlides = async (): Promise<Published> => {

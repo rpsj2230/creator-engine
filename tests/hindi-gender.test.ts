@@ -84,7 +84,7 @@ describe("the writer and the narrator", () => {
       request.agentKey === "scriptwriter"
         ? { ok: true, text: JSON.stringify(draft), model: "m", family: "f", provider: "p", attempts: 1, degraded: false, constitutionVersion: 1 }
         : { ok: false, reason: "no_model_available", detail: "No reviewer", skipped: [] };
-    const result = await produceContent({ ...base, language: "Hindi", narrator: "female" }, run, { lint: false, candidates: 1 });
+    const result = await produceContent({ ...base, language: "Hindi", narrator: "female" }, run, { lint: false, candidates: 1, hookContest: false });
     const written = result.drafts[0];
     expect(written.hook).toBe("आज मैं आपको एक तरीका दिखाऊँगी।");
     expect(written.script).toContain("दिखाऊँगी");

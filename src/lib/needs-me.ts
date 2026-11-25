@@ -7,6 +7,8 @@ import { connectionNotice } from "@/lib/social/health-core";
 import { adminConfigured, createAdminClient } from "@/lib/supabase/admin";
 import { AUTO_BUILD_ACTION, MAX_AUTO_BUILDS, outputState } from "@/lib/media/build-missing-core";
 import { openCollabTodos, type CollabTodo } from "@/lib/social/collab-todo";
+import { readOwnerTodos } from "@/lib/owner-todos";
+import type { OwnerTodo } from "@/lib/owner-todos-core";
 
 // Everything that waits for the owner, in one list: posts to approve, posts
 // that need their answers or edits, campaign suggestions, channels that
@@ -28,6 +30,8 @@ export type NeedsMe = {
   buildFailed: (NeedPost & { reason: string })[];
   // Collaborator videos out on YouTube whose Collab is still to be added in Studio.
   collabs: CollabTodo[];
+  // Setup only the owner can do (a key, a password), checked by the app itself.
+  setup: OwnerTodo[];
   answer: (NeedPost & { questions: OwnerQuestions })[];
   // Every fact the waiting posts still need, each shown once.
   facts: MissingFact[];
@@ -156,12 +160,14 @@ export const readNeedsMe = cache(async (db: SupabaseClient, brand: { id: string;
   }
 
   const collabs = owner ? await openCollabTodos(db, brand.id).catch(() => []) : [];
+  const setup = owner ? (await readOwnerTodos(db, brand.id).catch(() => [])).filter((t) => t.state === "todo") : [];
   const result: NeedsMe = {
     approve: owner ? ((approveR.data ?? []) as PostRow[]).map(post) : [],
     schedule: owner ? schedule : [],
     building: owner ? building : [],
     buildFailed: owner ? buildFailed : [],
     collabs,
+    setup,
     answer: owner ? answer : [],
     facts: owner ? facts : [],
     edit: ((editR.data ?? []) as PostRow[]).filter((r) => !answering.has(r.id)).map((r) => ({ ...post(r), summary: r.quality_summary ?? null })),
@@ -174,7 +180,7 @@ export const readNeedsMe = cache(async (db: SupabaseClient, brand: { id: string;
     constitution: owner && (docsR.data ?? [])[0] ? { version: Number((docsR.data ?? [])[0].version) } : null,
     total: 0,
   };
-  result.total = result.approve.length + result.schedule.length + result.buildFailed.length + result.collabs.length + result.answer.length + result.edit.length + result.suggestions.length + result.channels.length + (result.knowledgeToConfirm > 0 ? 1 : 0) + (result.knowledgeToRefresh > 0 ? 1 : 0) + (result.constitution ? 1 : 0);
+  result.total = result.approve.length + result.schedule.length + result.buildFailed.length + result.collabs.length + result.setup.length + result.answer.length + result.edit.length + result.suggestions.length + result.channels.length + (result.knowledgeToConfirm > 0 ? 1 : 0) + (result.knowledgeToRefresh > 0 ? 1 : 0) + (result.constitution ? 1 : 0);
   return result;
 });
 
