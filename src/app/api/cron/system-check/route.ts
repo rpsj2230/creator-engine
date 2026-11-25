@@ -400,6 +400,34 @@ export async function GET(request: NextRequest) {
     return NextResponse.json({ posts: pick.length, started: params.get("go") === "1", titles: pick.map((c) => c.title) });
   }
 
+  // ?assetprobe=<asset id>: where one media file is kept and what its
+  // storage answers (status and the start of any error), to find why a
+  // download fails. No file contents are returned.
+  const assetProbe = params.get("assetprobe");
+  if (assetProbe && /^[0-9a-f-]{36}$/i.test(assetProbe)) {
+    const { data: asset } = await admin.from("media_assets").select("storage_path, storage_target_id, external_id, mime_type, size_bytes, created_at").eq("id", assetProbe).maybeSingle();
+    if (!asset) return NextResponse.json({ error: "No such asset" }, { status: 404 });
+    const a = asset as { storage_path: string; storage_target_id: string | null; mime_type: string | null; size_bytes: number | null; created_at: string };
+    let provider = "supabase";
+    let url: string | null = null;
+    if (!a.storage_target_id) {
+      const { data, error } = await admin.storage.from("media").createSignedUrl(a.storage_path, 300);
+      if (!data) return NextResponse.json({ provider, signError: error?.message ?? "no signed url" });
+      url = data.signedUrl;
+    } else {
+      const { data: target } = await admin.from("storage_targets").select("provider, name").eq("id", a.storage_target_id).maybeSingle();
+      provider = String((target as { provider?: string } | null)?.provider ?? "unknown");
+      if (!["google_drive", "box"].includes(provider)) {
+        const { signedAssetUrl } = await import("@/lib/storage/fetch");
+        url = await signedAssetUrl(admin, assetProbe, 300).catch((e: unknown) => { throw new Error(`sign: ${e instanceof Error ? e.message : e}`); });
+      }
+    }
+    if (!url) return NextResponse.json({ provider, note: "read through the provider's API" });
+    const res = await fetch(url, { headers: { Range: "bytes=0-15" } }).catch((e: unknown) => ({ ok: false, status: 0, text: async () => (e instanceof Error ? e.message : String(e)) }) as unknown as Response);
+    const body = res.ok ? "" : (await res.text()).slice(0, 400);
+    return NextResponse.json({ provider, mime: a.mime_type, size: a.size_bytes, created: a.created_at, status: res.status, error: body, host: new URL(url).host });
+  }
+
   // ?coverof=<post id>: a short-lived link to that post's latest cover, to
   // look at it (files kept in the app's own storage only).
   const coverOf = params.get("coverof");
