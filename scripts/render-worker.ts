@@ -679,7 +679,7 @@ async function renderJob(job: RenderJob): Promise<void> {
       sceneCredits,
       picturesProblem: without > 0 ? picturesProblem.slice(0, 300) : "",
     });
-    console.log(`rendered ${job.contentId} (${statSync(outPath).size} bytes; ${scenePictures.filter((p) => p === "ai").length} AI pictures, ${scenePictures.filter((p) => p === "stock").length} stock photographs, ${scenePictures.filter((p) => p === "own").length} of your own, ${without} scenes without a picture)`);
+    console.log(`rendered ${job.contentId} (${statSync(outPath).size} bytes; ${scenePictures.filter((p) => p === "ai").length} AI pictures, ${scenePictures.filter((p) => p === "stock").length} stock photographs, ${scenePictures.filter((p) => p === "own").length} of your own, ${scenePictures.filter((p) => p === "board").length} explainer boards, ${scenePictures.filter((p) => p === "footage").length} stock video clips, ${without} scenes without a picture)`);
   } catch (error) {
     const message = error instanceof Error ? error.message : "render failed";
     console.error(`render ${job.contentId} failed: ${message}`);
