@@ -184,7 +184,9 @@ export function parseOwnerQuestions(raw: unknown): OwnerQuestions | null {
     .filter((p): p is { q: string; s: unknown } => typeof p.q === "string" && p.q.trim().length > 0 && !isLookupQuestion(p.q))
     .slice(0, MAX_QUESTIONS);
   const questions = kept.map((p) => tidy(p.q));
-  if (questions.length === 0) return null;
+  // A closed record (answered, skipped, or answered from Personal knowledge)
+  // is kept even with no questions left: it is what stops a post asking twice.
+  if (questions.length === 0 && d.answered !== true) return null;
   const offered = given ? kept.map((p) => p.s) : null;
   return {
     questions,

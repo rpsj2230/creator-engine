@@ -124,10 +124,11 @@ export async function produceForItem(contentId: string, ownerId: string, opts: {
 
   // Whether this brand's posts may ask the owner about their own life (Settings).
   const { data: modeRow } = await admin.from("audit_logs").select("details").eq("brand_id", item.brand_id).eq("action", PERSONAL_QUESTIONS_ACTION).order("id", { ascending: false }).limit(1);
-  // A post the owner chose to have written without their details never asks again.
+  // A post asks the owner at most once: after its questions were answered or
+  // skipped, it is written with what is known and never asks again.
   const { readOwnerQuestions } = await import("./owner-questions");
-  const skipped = (await readOwnerQuestions(admin, item.brand_id, contentId))?.skipped === true;
-  const personalQuestions = skipped ? "never" : parsePersonalQuestionsMode((modeRow?.[0] as { details?: unknown } | undefined)?.details ?? null);
+  const askedBefore = (await readOwnerQuestions(admin, item.brand_id, contentId))?.answered === true;
+  const personalQuestions = askedBefore ? "never" : parsePersonalQuestionsMode((modeRow?.[0] as { details?: unknown } | undefined)?.details ?? null);
 
   const brief: Brief = {
     personalQuestions,

@@ -297,3 +297,10 @@ describe("facts your posts are missing", () => {
     expect(factTitle("Which year did you move to Singapore?", ["A", "B"])).not.toMatch(/^A: /);
   });
 });
+
+describe("a post asks at most once", () => {
+  it("keeps a closed record even with no questions left, so the post is known to have asked", () => {
+    expect(parseOwnerQuestions({ questions: [], answered: true, source: "ai", note: "" })).toMatchObject({ questions: [], answered: true });
+    expect(parseOwnerQuestions({ questions: [], answered: false, source: "ai", note: "" })).toBeNull();
+  });
+});

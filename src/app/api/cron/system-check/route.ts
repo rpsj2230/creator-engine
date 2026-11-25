@@ -275,6 +275,38 @@ export async function GET(request: NextRequest) {
     return NextResponse.json({ queued: params.get("go") === "1", posts: pick.map((r) => `${r.quality_score} ${r.status} ${r.title}`), waitingForOwner: rows.length - pick.length });
   }
 
+  // ?questionlog=1: where the owner's questions come from: every question
+  // record of the last hours, per post, in order (created, suggested,
+  // answered, skipped), to see posts asked more than once.
+  if (params.get("questionlog") === "1") {
+    const since = new Date(Date.now() - Number(params.get("hours") ?? 6) * 3_600_000).toISOString();
+    const { data: rows } = await admin.from("audit_logs").select("entity_id, actor_type, details, created_at").eq("brand_id", brand.id).eq("action", "content.owner_questions").gte("created_at", since).order("id", { ascending: true }).limit(3000);
+    type Row = { entity_id: string; actor_type: string; details: { questions?: string[]; answered?: boolean; skipped?: boolean; source?: string; suggestedAt?: string } | null; created_at: string };
+    const byPost = new Map<string, Row[]>();
+    for (const r of (rows ?? []) as Row[]) byPost.set(r.entity_id, [...(byPost.get(r.entity_id) ?? []), r]);
+    const ids = [...byPost.keys()];
+    const { data: posts } = ids.length ? await admin.from("content_items").select("id, title, status").in("id", ids) : { data: [] };
+    const info = new Map(((posts ?? []) as { id: string; title: string; status: string }[]).map((p) => [p.id, p]));
+    // A new question set after an answered or skipped one: the post asked again.
+    const askedAgain: string[] = [];
+    let newSets = 0;
+    for (const [id, list] of byPost) {
+      let closed = false;
+      let prev = "";
+      for (const r of list) {
+        const qs = JSON.stringify(r.details?.questions ?? []);
+        const isNew = r.actor_type === "system" && !r.details?.answered && !r.details?.suggestedAt && qs !== prev;
+        if (isNew) {
+          newSets += 1;
+          if (closed) askedAgain.push(`${info.get(id)?.title ?? id} (${info.get(id)?.status}) at ${r.created_at.slice(11, 16)}`);
+        }
+        if (r.details?.answered) closed = true;
+        prev = qs;
+      }
+    }
+    return NextResponse.json({ posts: byPost.size, newQuestionSets: newSets, askedAgainAfterAnswerOrSkip: askedAgain.length, askedAgain: askedAgain.slice(0, 40) });
+  }
+
   // ?commonquestions=1: works out the "Answer once" groups now and lists them.
   if (params.get("commonquestions") === "1") {
     const { refreshCommonQuestions, readCommonQuestions } = await import("@/lib/content/owner-questions");
