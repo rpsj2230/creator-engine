@@ -305,13 +305,13 @@ export async function GET(request: NextRequest) {
     const split = (v: string | null) => (v ?? "").split(",").map((w) => w.trim()).filter((w) => w.length >= 2 && w.length <= 60);
     const avoid = split(params.get("avoid"));
     const prefer = split(params.get("prefer"));
-    const { data: kit } = await admin.from("brand_kits").select("id, identity").eq("brand_id", brand.id).maybeSingle();
+    const { data: kit } = await admin.from("brand_kits").select("brand_id, identity").eq("brand_id", brand.id).maybeSingle();
     if (!kit) return NextResponse.json({ error: "No Brand Kit" }, { status: 404 });
     const identity = ((kit as { identity?: Record<string, unknown> | null }).identity ?? {}) as Record<string, unknown>;
     const list = (v: unknown) => (Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : []);
     const nextAvoid = [...new Set([...list(identity.avoidWords), ...avoid])];
     const nextPrefer = [...new Set([...list(identity.preferredWords), ...prefer])];
-    await admin.from("brand_kits").update({ identity: { ...identity, avoidWords: nextAvoid, preferredWords: nextPrefer } }).eq("id", (kit as { id: string }).id);
+    await admin.from("brand_kits").update({ identity: { ...identity, avoidWords: nextAvoid, preferredWords: nextPrefer } }).eq("brand_id", brand.id);
     const { data: posts } = await admin.from("content_items").select("id, title, status, hook, script, caption").eq("brand_id", brand.id).neq("status", "published").limit(1000);
     const words = nextAvoid.map((w) => w.toLowerCase());
     const using = ((posts ?? []) as { id: string; title: string; status: string; hook: string | null; script: string | null; caption: string | null }[]).filter((p) => {
