@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { answersFromForm, answersNote, draftGaps, knowledgeTitle, needsOwnerDetails, ownerInputNeeded, ownerPlaceholders, parseAiQuestions, parseOwnerQuestions, parseSuggestedAnswers, questionsFromDraft, questionsFromTopic, suggestionPrompt } from "@/lib/content/owner-questions-core";
+import { answersFromForm, answersNote, draftGaps, knowledgeTitle, needsOwnerDetails, ownerInputNeeded, ownerPlaceholders, parseAiQuestions, parseOwnerQuestions, parseSuggestedAnswers, needsSuggestions, questionsFromDraft, questionsFromTopic, suggestionPrompt } from "@/lib/content/owner-questions-core";
 
 // A real failed draft: the writer would not invent the owner's life.
 const DRAFT = `In [city you moved from], I never did this. In Singapore, I do it daily.
@@ -133,5 +133,21 @@ describe("suggested answers", () => {
     expect(result.unanswered).toEqual(["Your exact salary?"]);
     // The post page's own field names.
     expect(answersFromForm(new Map([["answer_0", "Bus"]]), "p1", { questions: ["How do you get to work?"] }, true).pairs).toEqual([{ question: "How do you get to work?", answer: "Bus", suggested: false }]);
+  });
+});
+
+describe("when to draft suggestions again", () => {
+  const q = { questions: ["City you moved from?", "Your commute?"], note: "", answered: false, source: "ai" as const };
+  it("drafts for a post with none, and never for an answered one", () => {
+    expect(needsSuggestions(q, null)).toBe(true);
+    expect(needsSuggestions({ ...q, answered: true }, null)).toBe(false);
+  });
+  it("tries the empty ones again only once Personal knowledge has grown", () => {
+    const some = { ...q, suggestions: ["", "MRT"], suggestedAt: "2026-11-25T03:00:00Z" };
+    expect(needsSuggestions(some, "2026-11-25T02:00:00Z")).toBe(false);
+    expect(needsSuggestions(some, "2026-11-25T04:00:00Z")).toBe(true);
+    expect(needsSuggestions(some, null, true)).toBe(true);
+    expect(needsSuggestions({ ...some, suggestedAt: undefined }, null)).toBe(true);
+    expect(needsSuggestions({ ...some, suggestions: ["Pune", "MRT"] }, "2026-11-25T04:00:00Z")).toBe(false);
   });
 });

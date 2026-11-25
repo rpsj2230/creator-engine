@@ -23,6 +23,9 @@ export type OwnerQuestions = {
   // life. Only a suggestion: nothing is saved or used until the owner
   // confirms it, edited or not.
   suggestions?: string[];
+  // When the suggestions were last drafted, so they can be drafted again once
+  // the owner's Personal knowledge has grown (an answer given on another post).
+  suggestedAt?: string;
 };
 
 const tidy = (text: string) => text.replace(/\s+/g, " ").trim();
@@ -175,6 +178,7 @@ export function parseOwnerQuestions(raw: unknown): OwnerQuestions | null {
     answered: d.answered === true,
     source: d.source === "ai" || d.source === "topic" ? d.source : "draft",
     ...(offered ? { suggestions: questions.map((_, i) => (typeof offered[i] === "string" ? tidy(offered[i] as string).slice(0, MAX_SUGGESTION) : "")) } : {}),
+    ...(typeof d.suggestedAt === "string" ? { suggestedAt: d.suggestedAt } : {}),
   };
 }
 
@@ -260,4 +264,18 @@ export function answersNote(pairs: { question: string; answer: string }[], unans
   ];
   if (unanswered.length > 0) lines.push(`Not answered (leave these parts out rather than invent anything): ${unanswered.join("; ")}`);
   return lines.join("\n\n").slice(0, 2000);
+}
+
+// Whether a post's suggested answers should be drafted (again): it has none,
+// or some are empty and Personal knowledge has grown since they were drafted
+// (for example the owner gave their home city on another post), or the caller
+// asks for every empty one to be tried again.
+export function needsSuggestions(asked: OwnerQuestions, knowledgeAt: string | null, force = false): boolean {
+  if (asked.answered) return false;
+  const given = asked.suggestions ?? [];
+  if (!given.some(Boolean)) return true;
+  const blanks = asked.questions.some((_, i) => !given[i]);
+  if (!blanks) return false;
+  if (force || !asked.suggestedAt) return true;
+  return knowledgeAt !== null && knowledgeAt > asked.suggestedAt;
 }

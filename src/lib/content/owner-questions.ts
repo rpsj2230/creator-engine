@@ -1,6 +1,6 @@
 import "server-only";
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { OWNER_QUESTIONS_ACTION, needsOwnerDetails, parseAiQuestions, parseOwnerQuestions, parseSuggestedAnswers, questionsFromDraft, questionsFromTopic, suggestionPrompt, type OwnerQuestions } from "./owner-questions-core";
+import { OWNER_QUESTIONS_ACTION, needsOwnerDetails, needsSuggestions, parseAiQuestions, parseOwnerQuestions, parseSuggestedAnswers, questionsFromDraft, questionsFromTopic, suggestionPrompt, type OwnerQuestions } from "./owner-questions-core";
 
 type Post = { id: string; brand_id: string; title: string; hook: string | null; script: string | null };
 
@@ -82,14 +82,17 @@ export async function suggestAnswers(db: SupabaseClient, post: Post, asked: Owne
   if (!fresh) return null;
   // Suggestions already there are kept; only the empty ones are filled.
   const answers = fresh.map((answer, i) => asked.suggestions?.[i] || answer);
-  if (asked.suggestions && answers.every((a, i) => a === asked.suggestions?.[i])) return null;
-  const next: OwnerQuestions = { ...asked, suggestions: answers };
+  const changed = !asked.suggestions || answers.some((a, i) => a !== asked.suggestions?.[i]);
+  // The attempt is recorded even when nothing new came of it, so the same
+  // blanks are not asked about again until Personal knowledge grows.
+  const next: OwnerQuestions = { ...asked, suggestions: answers, suggestedAt: new Date().toISOString() };
   await saveOwnerQuestions(db, post, next, { type: "system", id: null });
-  return next;
+  return changed ? next : null;
 }
 
-// Suggested answers for posts whose open questions have none yet, a few at a
-// time, until `deadline`. Used by the background
+// Suggested answers for posts whose open questions have none yet, or have
+// empty ones that newer Personal knowledge may now fill, a few at a time,
+// until `deadline`. Used by the background
 // worker after its writing, so new questions arrive with suggestions.
 // With `blanks`, posts that have some suggestions but not all are filled in too.
 export async function fillMissingSuggestions(admin: SupabaseClient, opts: { limit: number; deadline: number; atOnce?: number; blanks?: boolean }): Promise<{ filled: number; remaining: number }> {
@@ -98,8 +101,16 @@ export async function fillMissingSuggestions(admin: SupabaseClient, opts: { limi
   for (const row of (data ?? []) as { entity_id: string; brand_id: string; details: unknown }[]) {
     if (!latest.has(row.entity_id)) latest.set(row.entity_id, { brandId: row.brand_id, asked: parseOwnerQuestions(row.details) });
   }
-  const lacking = (q: OwnerQuestions) => (opts.blanks ? q.questions.some((_, i) => !q.suggestions?.[i]) : !(q.suggestions ?? []).some(Boolean));
-  const waiting = [...latest.entries()].filter(([, v]) => v.asked && !v.asked.answered && lacking(v.asked));
+  // When each brand's verified Personal knowledge last grew.
+  const brandIdsAsked = [...new Set([...latest.values()].map((v) => v.brandId))];
+  const knowledgeAt = new Map<string, string | null>();
+  await Promise.all(
+    brandIdsAsked.map(async (brandId) => {
+      const { data: k } = await admin.from("personal_knowledge").select("created_at").eq("brand_id", brandId).eq("verified", true).order("created_at", { ascending: false }).limit(1);
+      knowledgeAt.set(brandId, ((k ?? [])[0] as { created_at?: string } | undefined)?.created_at ?? null);
+    }),
+  );
+  const waiting = [...latest.entries()].filter(([, v]) => v.asked && needsSuggestions(v.asked, knowledgeAt.get(v.brandId) ?? null, opts.blanks));
   if (waiting.length === 0) return { filled: 0, remaining: 0 };
   const { data: rows } = await admin.from("content_items").select("id, brand_id, title, hook, script, status").in("id", waiting.map(([id]) => id)).not("status", "in", "(approved,published)");
   const posts = (rows ?? []) as (Post & { status: string })[];
@@ -127,4 +138,14 @@ export async function fillMissingSuggestions(admin: SupabaseClient, opts: { limi
   };
   await Promise.all(Array.from({ length: Math.max(1, opts.atOnce ?? 3) }, lane));
   return { filled, remaining: posts.length - filled };
+}
+
+// Drafts suggestions for one post's questions straight away (used when the
+// post has just been written and its questions made).
+export async function suggestNow(admin: SupabaseClient, post: Post, ownerId: string, asked: OwnerQuestions): Promise<void> {
+  const { runAgent } = await import("@/lib/ai/gateway");
+  await suggestAnswers(admin, post, asked, async (input) => {
+    const reply = await runAgent({ brandId: post.brand_id, ownerId, agentKey: "scriptwriter", task: "suggest_answers", input, maxTokens: 1500, budgetMs: 50_000, effort: "low" });
+    return reply.ok ? reply.text : null;
+  });
 }

@@ -221,7 +221,14 @@ export async function GET(request: NextRequest) {
       total: needs.total,
       answer: needs.answer.map((p) => `${p.title} (${p.questions.questions.length} questions)`),
       // &detail=1: a few posts' questions with their suggested answers, to check them.
-      ...(params.get("detail") === "1" ? { sample: needs.answer.slice(0, 8).map((p) => ({ title: p.title, qa: p.questions.questions.map((q, i) => `${q} => ${p.questions.suggestions?.[i] ?? ""}`) })) } : {}),
+      ...(params.get("detail") === "1"
+        ? {
+            sample: needs.answer.slice(0, 8).map((p) => ({ title: p.title, qa: p.questions.questions.map((q, i) => `${q} => ${p.questions.suggestions?.[i] ?? ""}`) })),
+            // Every question still without a suggestion, across all posts.
+            blanks: needs.answer.flatMap((p) => p.questions.questions.filter((_, i) => !p.questions.suggestions?.[i]).map((q) => `${p.title.slice(0, 50)} | ${q.slice(0, 140)}`)),
+            answers: needs.answer.reduce((n, p) => n + p.questions.questions.length, 0),
+          }
+        : {}),
       approve: needs.approve.length,
       edit: needs.edit.length,
       suggestions: needs.suggestions.length,

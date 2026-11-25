@@ -262,6 +262,12 @@ export async function produceForItem(contentId: string, ownerId: string, opts: {
         },
       );
       asked = questions?.questions.length ?? 0;
+      // Suggested answers straight away, when this run has the time; otherwise
+      // the background worker drafts them shortly.
+      if (questions && !questions.answered && !(questions.suggestions ?? []).some(Boolean) && (opts.deadline === undefined || Date.now() + 70_000 < opts.deadline)) {
+        const { suggestNow } = await import("./owner-questions");
+        await suggestNow(admin, { id: contentId, brand_id: item.brand_id, title: item.title, hook: result.draft.hook, script: result.draft.script }, ownerId, questions).catch(() => undefined);
+      }
     } catch (error) {
       console.error(`owner questions for ${contentId}: ${error instanceof Error ? error.message : "failed"}`);
     }
