@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { answersFromForm, answersNote, draftGaps, knowledgeTitle, needsOwnerDetails, ownerInputNeeded, ownerPlaceholders, parseAiQuestions, parseOwnerQuestions, parseSuggestedAnswers, parseSuggestionReply, withKnownAnswers, needsSuggestions, isLookupQuestion, isTimeSensitive, parsePersonalQuestionsMode, personalDetailsRule, questionsFromDraft, questionsFromTopic, suggestionPrompt } from "@/lib/content/owner-questions-core";
+import { answersFromForm, answersNote, draftGaps, knowledgeTitle, needsOwnerDetails, ownerInputNeeded, ownerPlaceholders, parseAiQuestions, parseOwnerQuestions, parseSuggestedAnswers, parseSuggestionReply, withKnownAnswers, needsSuggestions, promisesOwnStory, isLookupQuestion, isTimeSensitive, parsePersonalQuestionsMode, personalDetailsRule, questionsFromDraft, questionsFromTopic, suggestionPrompt } from "@/lib/content/owner-questions-core";
 
 // A real failed draft: the writer would not invent the owner's life.
 const DRAFT = `In [city you moved from], I never did this. In Singapore, I do it daily.
@@ -204,5 +204,16 @@ describe("questions Personal knowledge already answers", () => {
     expect(next.answered).toBe(true);
     // Stored and read back, known answers survive.
     expect(parseOwnerQuestions({ ...asked, known: next.known })?.known).toHaveLength(3);
+  });
+});
+
+describe("which posts may ask the owner at all", () => {
+  it("only posts that promise the owner's own story or test", () => {
+    expect(promisesOwnStory("My first weeks at work in Singapore")).toBe(true);
+    expect(promisesOwnStory("Photo of a printed notice to editable text", ["One everyday task, honestly tested"])).toBe(true);
+    expect(promisesOwnStory("What I miss most about home at year-end")).toBe(true);
+    expect(promisesOwnStory("What is a vector database and why do AI agents need one?", ["AI agents crash course", "Explain each idea plainly"])).toBe(false);
+    expect(promisesOwnStory("RAG explained: the open-book exam for AI")).toBe(false);
+    expect(promisesOwnStory("Work pass basics in plain words", ["Singapore job hunting guide for Indian professionals"])).toBe(false);
   });
 });

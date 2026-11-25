@@ -149,7 +149,8 @@ describe("produceContent review loop", () => {
   it("asks the owner instead of reviewing a draft with blanks only they can fill", async () => {
     const calls: Parameters<RunAgent>[0][] = [];
     const withBlanks = JSON.stringify({ hook: "I tested a free AI tool", script: "I used [TOOL NAME] on a notice. It got [OBSERVED RESULT] right.", caption: "c", hashtags: [], media: [] });
-    const result = await produce(brief, script({ scriptwriter: [withBlanks], critic: [critic()], fact_checker: [clean.fact_checker], brand_editor: [clean.brand_editor] }, calls));
+    const tested = { ...brief, title: "Photo to text: I tested a free AI tool" };
+    const result = await produce(tested, script({ scriptwriter: [withBlanks], critic: [critic()], fact_checker: [clean.fact_checker], brand_editor: [clean.brand_editor] }, calls));
     expect(result.ok && result.outcome).toBe("needs_owner");
     expect(result.ok && result.score).toBeNull();
     expect(result.ok && result.summary).toContain("TOOL NAME");
@@ -160,10 +161,20 @@ describe("produceContent review loop", () => {
   it("stops after the first review when the reviewers ask for the owner's real test", async () => {
     const calls: Parameters<RunAgent>[0][] = [];
     const wantsTest = critic(scores({ audience_value: 8 }), {}, ["The script never reports an observed test result; it should not run until a real test has been recorded."]);
-    const result = await produce(brief, script({ scriptwriter: [draft(), draft(), draft()], critic: [wantsTest, wantsTest, wantsTest], fact_checker: Array(3).fill(clean.fact_checker), brand_editor: Array(3).fill(clean.brand_editor) }, calls));
+    const tested = { ...brief, title: "Notes to slides", campaign: { name: "One everyday task, honestly tested", brief: null, objective: null, audience: null, keyPoints: null, examples: null, avoidNotes: null, callToAction: null } };
+    const result = await produce(tested, script({ scriptwriter: [draft(), draft(), draft()], critic: [wantsTest, wantsTest, wantsTest], fact_checker: Array(3).fill(clean.fact_checker), brand_editor: Array(3).fill(clean.brand_editor) }, calls));
     expect(result.ok && result.outcome).toBe("needs_owner");
     expect(result.ok && result.attempts).toBe(1);
     expect(calls.filter((c) => c.agentKey === "scriptwriter")).toHaveLength(1);
+  });
+
+  it("never asks the owner about a general topic: blanks and 'needs a real test' go back to the writer", async () => {
+    const calls: Parameters<RunAgent>[0][] = [];
+    const withBlanks = JSON.stringify({ hook: "Vector databases", script: "In my test, [TOOL NAME] found it.", caption: "c", hashtags: [], media: [] });
+    const wantsTest = critic(scores({ audience_value: 8 }), {}, ["No real test result is reported."]);
+    const result = await produce(brief, script({ scriptwriter: [withBlanks, draft("v2"), draft("v3")], critic: [wantsTest, critic()], fact_checker: [clean.fact_checker, clean.fact_checker], brand_editor: [clean.brand_editor, clean.brand_editor] }, calls));
+    expect(result.ok && result.outcome).toBe("eligible");
+    expect(calls.filter((c) => c.agentKey === "scriptwriter")[1].input).toContain("Remove every blank");
   });
 
   it("sends the brief for caching and asks the checkers to think less than the writer", async () => {

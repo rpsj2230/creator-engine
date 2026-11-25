@@ -260,7 +260,9 @@ export async function produceForItem(contentId: string, ownerId: string, opts: {
   // owner short questions instead; the answers become personal knowledge and
   // the post is rewritten with them.
   let asked = 0;
-  if (status !== "ready_for_approval" && personalQuestions !== "never") {
+  // Only a post that stopped because it needs the owner's own story asks
+  // them; a post that merely scored low goes to "Fix and approve" instead.
+  if (result.outcome === "needs_owner" && personalQuestions !== "never") {
     try {
       const lastAttempt = Math.max(0, ...result.reviews.map((r) => r.attempt));
       const issues = result.reviews.filter((r) => r.attempt === lastAttempt).flatMap((r) => r.issues);

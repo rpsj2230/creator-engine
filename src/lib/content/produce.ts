@@ -11,7 +11,7 @@ import {
   type CriticReview,
 } from "./quality";
 import { lintDraft, lintFeedback, type LintResult } from "./lint";
-import { ownerInputNeeded, ownerPlaceholders, personalDetailsRule, type PersonalQuestionsMode } from "./owner-questions-core";
+import { ownerInputNeeded, ownerPlaceholders, personalDetailsRule, promisesOwnStory, type PersonalQuestionsMode } from "./owner-questions-core";
 import { exemplarsFor, exemplarText, normalizeFormat, scaffoldText } from "./templates";
 import type { Playbook } from "./playbook";
 
@@ -283,7 +283,12 @@ export async function produceContent(brief: Brief, run: RunAgent, options: Produ
   // The brief opens every writer and reviewer request for this post, so it is
   // the part Claude keeps cached between them.
   const shared = briefText(brief);
-  const neverAsk = brief.personalQuestions === "never";
+  // The owner is asked only about a post that promises their own story or
+  // test, and only when questions are not switched off. Any other post that
+  // leaves blanks, or that the reviewers say needs a real example, goes back
+  // to the writer to be written in general terms instead.
+  const c = brief.campaign;
+  const neverAsk = brief.personalQuestions === "never" || !promisesOwnStory(brief.title, [brief.angle, c?.name, c?.objective, c?.brief, c?.keyPoints]);
   // A new title from the writer (a personal topic written as a general guide).
   let title = brief.title;
 

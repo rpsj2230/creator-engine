@@ -381,3 +381,13 @@ export function isTimeSensitive(question: string, answer: string): boolean {
   const text = `${question} ${answer}`;
   return /S\$|US\$|\$\s?\d|₹|\bRs\.?\s?\d|\bINR\b|\bSGD\b|\bprice|\bcost|\brent\b|\bfee|\bsalary|\bpay\b|\bwage|\brule|\bpolicy|\brequirement|\bquota|\blevy|\bcurrently\b|\bthese days\b|\bright now\b|\bat the moment\b|\bthis year\b|\bper cent\b|\d\s?%|\bversion\b|\bfree (tier|plan)\b/i.test(text);
 }
+
+// Whether a post promises the creator's own story or test: its title is in
+// the first person ("My first weeks at work"), or its angle or campaign says
+// so ("one everyday task, honestly tested"). Only such posts may ever ask the
+// owner; every other post is written from Personal knowledge and general
+// facts, however the reviewers word their comments.
+const OWN_STORY = /\b(I|we) (tested|tried|test|try|learned|moved|miss|wish|use|built|made)\b|\bmy (own )?(test|tests|experience|story|journey|first|commute|life|year|mistake|routine|habit|move|switch)\b|honestly tested|own (test|tests|experience|story|stories)|first-hand|personal (story|stories|experience)|lived experience/i;
+export function promisesOwnStory(title: string, context: (string | null | undefined)[] = []): boolean {
+  return firstPersonTitle(title) || OWN_STORY.test(context.filter(Boolean).join(" \n "));
+}

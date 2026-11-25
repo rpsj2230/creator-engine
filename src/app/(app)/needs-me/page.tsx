@@ -4,6 +4,8 @@ import type { ReactNode } from "react";
 import { answerManyOwnerQuestions, answerOnePostQuestions, approveContent, deleteSelectedPosts, rejectSelectedPosts, scheduleSelected, writeManyWithoutDetails, writeWithoutDetails } from "@/app/content-actions";
 import { acceptProposal, rejectProposal } from "@/app/campaign-proposal-actions";
 import { BulkPostBar } from "@/components/bulk-post-bar";
+import { Pager } from "@/components/pager";
+import { slicePage } from "@/lib/paging";
 import { Flash, type FlashParams } from "@/components/flash";
 import { getActiveBrand } from "@/lib/brand";
 import { FORMAT_LABEL } from "@/lib/content/labels";
@@ -16,10 +18,10 @@ export const maxDuration = 300;
 
 const day = (d: string | null) => (d ? new Date(`${d}T00:00:00Z`).toLocaleDateString("en-IN", { weekday: "short", day: "numeric", month: "short", timeZone: "UTC" }) : "no date yet");
 
-function Group({ title, count, hint, children }: { title: string; count: number; hint: string; children: ReactNode }) {
+function Group({ title, count, hint, children, id }: { title: string; count: number; hint: string; children: ReactNode; id?: string }) {
   if (count === 0) return null;
   return (
-    <section className="mb-8">
+    <section className="mb-8 scroll-mt-4" id={id}>
       <h2 className="text-lg font-semibold">
         {title} <span className="badge ml-1 border-warn text-warn">{count}</span>
       </h2>
@@ -46,29 +48,38 @@ function PostLine({ post, children }: { post: NeedPost; children?: ReactNode }) 
 
 // Only what is waiting for you. Each item leaves this page as soon as it is
 // dealt with: answered, approved, accepted, dismissed or fixed.
-export default async function NeedsMePage({ searchParams }: { searchParams: FlashParams }) {
-  const flash = await searchParams;
+type Params = Record<string, string | string[] | undefined>;
+
+export default async function NeedsMePage({ searchParams }: { searchParams: Promise<Params> }) {
+  const params = await searchParams;
+  const flash = { error: typeof params.error === "string" ? params.error : undefined, notice: typeof params.notice === "string" ? params.notice : undefined };
   const brand = await getActiveBrand();
   const supabase = await createClient();
   const needs = await readNeedsMe(supabase, brand);
+  // Long lists are shown a page at a time, each list with its own page.
+  const answers = slicePage(needs.answer, params.aq, 10);
+  const toSchedule = slicePage(needs.schedule, params.sp);
+  const toApprove = slicePage(needs.approve, params.ap);
+  const toEdit = slicePage(needs.edit, params.ep);
 
   return (
     <div>
       <h1 className="mb-1 text-2xl font-bold">Needs me</h1>
       <p className="hint mb-4">Only what is waiting for you. Each item leaves this page once it is done.</p>
-      <Flash {...flash} />
+      <Flash {...(flash as Awaited<FlashParams>)} />
 
       {needs.total === 0 && <p className="card text-sm">Nothing needs you right now. New items appear here by themselves, and the menu shows how many are waiting.</p>}
 
       <Group
         title="Answer questions"
+        id="answer"
         count={needs.answer.length}
         hint="These posts are about your own life. Either confirm the suggested answers (filled in from your Personal knowledge and what is typical for an Indian IT professional in Singapore; change anything that is not true for you), or choose “Write without my details”: the post is then rewritten as an honest general post and never asks again. Confirmed answers are saved to your Personal knowledge, so future posts ask less. To stop these questions altogether: Settings → Questions about your life."
       >
         <form action={answerManyOwnerQuestions}>
           <BulkPostBar canReject={false} canDelete={false} confirm={{ label: "Confirm answers for selected", action: answerManyOwnerQuestions }} secondary={{ label: "Write selected without my details", action: writeManyWithoutDetails }} />
           <ul className="space-y-3">
-            {needs.answer.map((post) => {
+            {answers.rows.map((post) => {
               const suggested = (post.questions.suggestions ?? []).filter(Boolean).length;
               return (
                 <li key={post.id} className="card">
@@ -103,14 +114,15 @@ export default async function NeedsMePage({ searchParams }: { searchParams: Flas
               );
             })}
           </ul>
+          <Pager page={answers.page} path="/needs-me" params={params} param="aq" hash="#answer" label="posts" />
         </form>
       </Group>
 
-      <Group title="Ready to schedule" count={needs.schedule.length} hint="Approved, not published yet. Open each one to watch the finished video and slides, then schedule it: it goes out at the best free time on its date, or the next free posting time. Posts still being built can be ticked once they are ready.">
+      <Group title="Ready to schedule" id="schedule" count={needs.schedule.length} hint="Approved, not published yet. Open each one to watch the finished video and slides, then schedule it: it goes out at the best free time on its date, or the next free posting time. Posts still being built can be ticked once they are ready.">
         <form action={scheduleSelected}>
           <BulkPostBar canReject={false} canDelete={false} confirm={{ label: "Schedule selected", action: scheduleSelected }} />
           <ul className="space-y-2">
-            {needs.schedule.map((post) => (
+            {toSchedule.rows.map((post) => (
               <li key={post.id} className="card flex flex-wrap items-center gap-3">
                 <input type="checkbox" name="ids" value={post.id} disabled={!post.ready} aria-label={`Select ${post.title}`} />
                 <PostLine post={post}>
@@ -120,15 +132,16 @@ export default async function NeedsMePage({ searchParams }: { searchParams: Flas
               </li>
             ))}
           </ul>
+          <Pager page={toSchedule.page} path="/needs-me" params={params} param="sp" hash="#schedule" label="posts" />
         </form>
       </Group>
 
-      <Group title="Approve posts" count={needs.approve.length} hint="Written and reviewed; videos and slides are built as well. Approving locks the words only: the post then moves to Ready to schedule, where you watch the finished video and slides before it is scheduled.">
+      <Group title="Approve posts" id="approve" count={needs.approve.length} hint="Written and reviewed; videos and slides are built as well. Approving locks the words only: the post then moves to Ready to schedule, where you watch the finished video and slides before it is scheduled.">
         <form action={approveContent}>
           <input type="hidden" name="back" value="/needs-me" />
           <BulkPostBar reject={rejectSelectedPosts} remove={deleteSelectedPosts} canReject />
           <ul className="mb-3 space-y-2">
-            {needs.approve.map((post) => (
+            {toApprove.rows.map((post) => (
               <li key={post.id} className="card flex flex-wrap items-center gap-3">
                 <input type="checkbox" name="ids" value={post.id} aria-label={`Select ${post.title}`} />
                 <PostLine post={post} />
@@ -136,13 +149,14 @@ export default async function NeedsMePage({ searchParams }: { searchParams: Flas
               </li>
             ))}
           </ul>
+          <Pager page={toApprove.page} path="/needs-me" params={params} param="ap" hash="#approve" label="posts" />
           <button className="btn">Approve selected</button>
         </form>
       </Group>
 
-      <Group title="Fix and approve" count={needs.edit.length} hint="Scored 70–84 after three rounds: close, but below the 85 needed. Open one, make the small change the review asks for, save, then approve.">
+      <Group title="Fix and approve" id="edit" count={needs.edit.length} hint="Scored 70–84 after three rounds: close, but below the 85 needed. Open one, make the small change the review asks for, save, then approve.">
         <ul className="space-y-2">
-          {needs.edit.map((post) => (
+          {toEdit.rows.map((post) => (
             <li key={post.id} className="card">
               <div className="flex flex-wrap items-center gap-3">
                 <PostLine post={post} />
@@ -152,6 +166,7 @@ export default async function NeedsMePage({ searchParams }: { searchParams: Flas
             </li>
           ))}
         </ul>
+        <Pager page={toEdit.page} path="/needs-me" params={params} param="ep" hash="#edit" label="posts" />
       </Group>
 
       <Group title="Campaign suggestions" count={needs.suggestions.length} hint="Accepting one creates the campaign, plans its posts on dates and starts writing them.">

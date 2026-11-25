@@ -275,6 +275,37 @@ export async function GET(request: NextRequest) {
     return NextResponse.json({ queued: params.get("go") === "1", posts: pick.map((r) => `${r.quality_score} ${r.status} ${r.title}`), waitingForOwner: rows.length - pick.length });
   }
 
+  // ?unaskgeneral=1: posts waiting for the owner's answers that never promised
+  // the owner's own story or test (a general topic the reviewers sent their
+  // way). Lists them; with &go=1 closes their questions and rewrites them as
+  // general posts, as "Write it without my details" does.
+  if (params.get("unaskgeneral") === "1") {
+    const { postsAwaitingAnswers, readOwnerQuestions, saveOwnerQuestions } = await import("@/lib/content/owner-questions");
+    const { promisesOwnStory, WITHOUT_DETAILS_NOTE } = await import("@/lib/content/owner-questions-core");
+    const { data: open } = await admin.from("content_items").select("id, title, status, campaign_id, ideas(angle)").eq("brand_id", brand.id).not("status", "in", "(approved,published)").limit(1000);
+    const rows = (open ?? []) as unknown as { id: string; title: string; status: string; campaign_id: string | null; ideas: { angle: string | null } | { angle: string | null }[] | null }[];
+    const waiting = await postsAwaitingAnswers(admin, brand.id, rows.map((r) => r.id));
+    const campaignIds = [...new Set(rows.map((r) => r.campaign_id).filter((c): c is string => Boolean(c)))];
+    const { data: camps } = campaignIds.length ? await admin.from("campaigns").select("id, name, objective, brief, key_points").in("id", campaignIds) : { data: [] };
+    const campaignOf = new Map(((camps ?? []) as { id: string; name: string; objective: string | null; brief: string | null; key_points: string | null }[]).map((c) => [c.id, c]));
+    const general = rows.filter((r) => {
+      if (!waiting.has(r.id)) return false;
+      const c = r.campaign_id ? campaignOf.get(r.campaign_id) : undefined;
+      const idea = Array.isArray(r.ideas) ? r.ideas[0] : r.ideas;
+      return !promisesOwnStory(r.title, [idea?.angle, c?.name, c?.objective, c?.brief, c?.key_points]);
+    });
+    if (params.get("go") === "1" && general.length > 0) {
+      for (const post of general) {
+        const asked = await readOwnerQuestions(admin, brand.id, post.id);
+        if (asked && !asked.answered) await saveOwnerQuestions(admin, { id: post.id, brand_id: brand.id }, { ...asked, answered: true, skipped: true }, { type: "system", id: null });
+        await admin.from("content_items").update({ revision_note: WITHOUT_DETAILS_NOTE, render_status: "none" }).eq("id", post.id);
+      }
+      const { enqueue } = await import("@/lib/content/queue");
+      await enqueue(admin, brand.id, general.map((p) => p.id));
+    }
+    return NextResponse.json({ waiting: waiting.size, general: general.length, keptAsking: waiting.size - general.length, done: params.get("go") === "1", titles: general.map((p) => p.title) });
+  }
+
   // ?dedupeknowledge=1: lists Personal knowledge facts stored more than once
   // (same title and wording); with &go=1 keeps the newest copy of each and
   // removes the rest. Same title with different wording is only listed.
