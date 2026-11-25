@@ -269,6 +269,21 @@ export async function GET(request: NextRequest) {
     return NextResponse.json({ queued: params.get("go") === "1", posts: pick.map((r) => `${r.quality_score} ${r.status} ${r.title}`), waitingForOwner: rows.length - pick.length });
   }
 
+  // ?written=1: where every post the writing queue finished stands now.
+  if (params.get("written") === "1") {
+    const { data: jobs } = await admin.from("generation_jobs").select("content_id, status").eq("brand_id", brand.id).limit(2000);
+    const ids = ((jobs ?? []) as { content_id: string; status: string }[]).filter((j) => j.status === "done").map((j) => j.content_id);
+    const { data: posts } = ids.length ? await admin.from("content_items").select("id, status, render_status").in("id", ids) : { data: [] };
+    const { postsAwaitingAnswers } = await import("@/lib/content/owner-questions");
+    const waiting = await postsAwaitingAnswers(admin, brand.id, ids);
+    const counts: Record<string, number> = {};
+    for (const p of (posts ?? []) as { id: string; status: string; render_status: string | null }[]) {
+      const key = waiting.has(p.id) && !["approved", "published"].includes(p.status) ? `${p.status} (waiting for your answers)` : p.status;
+      counts[key] = (counts[key] ?? 0) + 1;
+    }
+    return NextResponse.json({ jobsDone: ids.length, postsFound: (posts ?? []).length, deleted: ids.length - (posts ?? []).length, counts });
+  }
+
   // ?posts=1: the latest posts with their state, to pick one to check.
   if (params.get("posts") === "1") {
     const { data: posts } = await admin.from("content_items").select("id, title, format, status, proposed_date, render_status, slides_status, video_asset_id, campaign_id, updated_at").eq("brand_id", brand.id).order("updated_at", { ascending: false }).limit(30);
