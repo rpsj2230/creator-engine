@@ -169,3 +169,9 @@ export async function deleteMany(list: string[]): Promise<RowResult> {
   const n = (data ?? []).length;
   return { ok: n > 0, message: `Deleted ${n} post${n === 1 ? "" : "s"}. Published posts are always kept.` };
 }
+
+// "Write without my details" for one post or several, answered in place.
+export async function writeGeneralMany(list: string[]): Promise<RowResult> {
+  const { writeWithoutDetailsInPlace } = await import("@/app/content-actions");
+  return writeWithoutDetailsInPlace(ids(list));
+}

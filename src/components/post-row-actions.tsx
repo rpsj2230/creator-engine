@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState, useTransition } from "react";
-import { approveRow, rejectRow, rewriteRow, scheduleRow, type RowResult } from "@/app/row-actions";
+import { approveRow, rejectRow, rewriteRow, scheduleRow, writeGeneralMany, type RowResult } from "@/app/row-actions";
 import { showActionToast } from "./action-toast";
 
 // One post's own buttons in a list. They work in place: the page does not
@@ -11,7 +11,7 @@ import { showActionToast } from "./action-toast";
 // (the post leaves it when it is done), so the owner carries on down the list.
 // Rewrite and Reject use the post's own note boxes (inside its preview).
 
-type Kind = "schedule" | "approve" | "rewrite" | "reject";
+type Kind = "schedule" | "approve" | "rewrite" | "reject" | "general";
 
 const valueOf = (id: string) => (document.getElementById(id) as HTMLTextAreaElement | null)?.value ?? "";
 
@@ -24,6 +24,7 @@ export function PostRowActions({
   rewriteLabel = "Rewrite",
   reject,
   schedule,
+  general,
   openLabel = "Open",
 }: {
   id: string;
@@ -34,6 +35,8 @@ export function PostRowActions({
   rewriteLabel?: string;
   reject?: boolean;
   schedule?: boolean;
+  // "Write without my details" (a post waiting for the owner's facts).
+  general?: boolean;
   openLabel?: string;
 }) {
   const router = useRouter();
@@ -53,14 +56,16 @@ export function PostRowActions({
               ? await approveRow(id)
               : kind === "reject"
                 ? await rejectRow(id, valueOf(`reason_${id}`))
-                : await rewriteRow(id, valueOf(`note_${id}`));
+                : kind === "general"
+                  ? await writeGeneralMany([id])
+                  : await rewriteRow(id, valueOf(`note_${id}`));
       } catch {
         result = { ok: false, message: "That did not go through. Check your connection and try again." };
       }
       showActionToast(result.ok, result.message);
       setBusy(null);
       if (result.ok) {
-        setDone({ schedule: "Scheduled ✓", approve: "Approved ✓", reject: "Rejected", rewrite: "Being rewritten ✓" }[kind]);
+        setDone({ schedule: "Scheduled ✓", approve: "Approved ✓", reject: "Rejected", rewrite: "Being rewritten ✓", general: "Being rewritten as a general post ✓" }[kind]);
         // Fresh data without leaving or scrolling the page.
         router.refresh();
       }
@@ -84,6 +89,11 @@ export function PostRowActions({
       {rewrite && (
         <button type="button" className="btn-secondary min-h-9 px-3" disabled={pending} onClick={() => run("rewrite")} title="Rewrites it with your note (in Preview), or with the reviewers' points">
           {label("rewrite", rewriteLabel)}
+        </button>
+      )}
+      {general && (
+        <button type="button" className="btn-secondary min-h-9 px-3" disabled={pending} onClick={() => run("general")} title="Closes its questions and rewrites it as an honest general post">
+          {label("general", "Write without my details")}
         </button>
       )}
       {reject && (

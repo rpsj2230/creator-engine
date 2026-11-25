@@ -821,11 +821,15 @@ function recheckOtherPosts() {
 
 // "Answer once": one answer per common question, saved once to Personal
 // knowledge and filled into every post that asked it. Posts left with no
-// questions are rewritten with what they now know.
-export async function answerCommonQuestions(formData: FormData) {
-  const path = "/needs-me";
+// questions are rewritten with what they now know. Answered in place: Needs
+// me does not reload.
+export async function answerCommonQuestionsInPlace(formData: FormData): Promise<{ ok: boolean; message: string }> {
+  return answerCommonCore(formData);
+}
+
+async function answerCommonCore(formData: FormData): Promise<{ ok: boolean; message: string }> {
   const brand = await getActiveBrand();
-  if (brand.role !== "owner") go(path, "error", "Only the brand owner can answer for their own experience.");
+  if (brand.role !== "owner") return { ok: false, message: "Only the brand owner can answer for their own experience." };
   const user = await getUser();
   const supabase = await createClient();
   const { openQuestions, applyAnswerToPosts } = await import("@/lib/content/owner-questions");
@@ -877,15 +881,15 @@ export async function answerCommonQuestions(formData: FormData) {
       const { clearFingerprint } = await import("@/lib/knowledge/facts");
       await clearFingerprint(supabase, [existingId]);
     }
-    if (saved.error) go(path, "error", saved.error.message);
+    if (saved.error) return { ok: false, message: saved.error.message };
     for (const id of await applyAnswerToPosts(supabase, brand.id, group.items, answer, open.byPost, user.id)) finished.add(id);
     answered += 1;
   }
-  if (answered === 0) go(path, "error", "Nothing was saved: every answer box on this page was empty.");
+  if (answered === 0) return { ok: false, message: "Nothing was saved: every answer box on this page was empty." };
   if (finished.size > 0) await enqueue(supabase, brand.id, [...finished]);
   recheckOtherPosts();
   revalidatePath("/", "layout");
-  go(path, "notice", `Saved ${answered} answer${answered === 1 ? "" : "s"} once each to your Personal knowledge and filled them into every post that asked.${finished.size ? ` ${finished.size} post${finished.size === 1 ? " needs" : "s need"} nothing more and ${finished.size === 1 ? "is" : "are"} being rewritten.` : ""}`);
+  return { ok: true, message: `Saved ${answered} answer${answered === 1 ? "" : "s"} once each to your Personal knowledge and filled them into every post that asked.${finished.size ? ` ${finished.size} post${finished.size === 1 ? " needs" : "s need"} nothing more and ${finished.size === 1 ? "is" : "are"} being rewritten.` : ""}` };
 }
 
 // "Write without my details": the post's questions are closed and it is
@@ -899,18 +903,27 @@ export async function writeManyWithoutDetails(formData: FormData) {
 }
 
 async function skipQuestions(chosen: string[], noneMessage: string) {
-  const path = "/needs-me";
+  const result = await skipQuestionsCore(chosen, noneMessage);
+  go("/needs-me", result.ok ? "notice" : "error", result.message);
+}
+
+// "Write without my details", answered in place (Needs me does not reload).
+export async function writeWithoutDetailsInPlace(ids: string[]): Promise<{ ok: boolean; message: string }> {
+  return skipQuestionsCore(ids, "Tick at least one post first.");
+}
+
+async function skipQuestionsCore(chosen: string[], noneMessage: string): Promise<{ ok: boolean; message: string }> {
   const brand = await getActiveBrand();
-  if (brand.role !== "owner") go(path, "error", "Only the brand owner can decide this.");
+  if (brand.role !== "owner") return { ok: false, message: "Only the brand owner can decide this." };
   const ids = [...new Set(chosen.filter((v) => /^[0-9a-f-]{36}$/i.test(v)))];
-  if (ids.length === 0) go(path, "error", noneMessage);
+  if (ids.length === 0) return { ok: false, message: noneMessage };
   const user = await getUser();
   const supabase = await createClient();
   const { readOwnerQuestions, saveOwnerQuestions } = await import("@/lib/content/owner-questions");
   const { WITHOUT_DETAILS_NOTE } = await import("@/lib/content/owner-questions-core");
   const { data: rows } = await supabase.from("content_items").select("id, status").eq("brand_id", brand.id).in("id", ids);
   const posts = ((rows ?? []) as { id: string; status: string }[]).filter((r) => !["approved", "published"].includes(r.status));
-  if (posts.length === 0) go(path, "error", "Those posts are already approved or published.");
+  if (posts.length === 0) return { ok: false, message: "Those posts are already approved or published." };
   for (const post of posts) {
     const asked = await readOwnerQuestions(supabase, brand.id, post.id);
     if (asked && !asked.answered) await saveOwnerQuestions(supabase, { id: post.id, brand_id: brand.id }, { ...asked, answered: true, skipped: true }, { type: "user", id: user.id });
@@ -918,7 +931,7 @@ async function skipQuestions(chosen: string[], noneMessage: string) {
   }
   await enqueue(supabase, brand.id, posts.map((p) => p.id));
   revalidatePath("/", "layout");
-  go(path, "notice", `${posts.length} post${posts.length === 1 ? " is" : "s are"} being rewritten as general posts, without your own details. ${posts.length === 1 ? "It comes" : "They come"} back here for approval when ready.`);
+  return { ok: true, message: `${posts.length} post${posts.length === 1 ? " is" : "s are"} being rewritten as general posts, without your own details. ${posts.length === 1 ? "It comes" : "They come"} back here for approval when ready.` };
 }
 
 async function confirmAnswers(chosen: string[], formData: FormData, noneMessage: string) {

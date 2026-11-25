@@ -2,7 +2,7 @@
 
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState, useTransition } from "react";
-import { approveMany, deleteMany, rejectMany, rewriteMany, scheduleMany, type RowResult } from "@/app/row-actions";
+import { approveMany, deleteMany, rejectMany, rewriteMany, scheduleMany, writeGeneralMany, type RowResult } from "@/app/row-actions";
 import { showActionToast } from "./action-toast";
 
 // A bar for acting on several ticked posts at once, working in place: the
@@ -10,7 +10,7 @@ import { showActionToast } from "./action-toast";
 // list updates (done posts leave it). It sits inside the list's <form>, whose
 // rows have checkboxes named "ids".
 
-export type BulkKind = "schedule" | "approve" | "approve_as_is" | "rewrite" | "reject" | "delete";
+export type BulkKind = "schedule" | "approve" | "approve_as_is" | "rewrite" | "reject" | "delete" | "general";
 
 const LABEL: Record<BulkKind, string> = {
   schedule: "Schedule selected",
@@ -19,6 +19,7 @@ const LABEL: Record<BulkKind, string> = {
   rewrite: "Let AI fix selected",
   reject: "Reject selected",
   delete: "Delete selected",
+  general: "Write selected without my details",
 };
 
 export function InPlaceBulkBar({ actions, primary }: { actions: BulkKind[]; primary?: BulkKind }) {
@@ -59,7 +60,9 @@ export function InPlaceBulkBar({ actions, primary }: { actions: BulkKind[]; prim
                 ? await rewriteMany(ticked)
                 : kind === "reject"
                   ? await rejectMany(ticked, reason)
-                  : await deleteMany(ticked);
+                  : kind === "general"
+                    ? await writeGeneralMany(ticked)
+                    : await deleteMany(ticked);
       } catch {
         result = { ok: false, message: "That did not go through. Check your connection and try again." };
       }

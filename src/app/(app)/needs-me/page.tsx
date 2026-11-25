@@ -1,10 +1,10 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import type { ReactNode } from "react";
-import { answerCommonQuestions, approveContent, markCollabDone, fixSelectedWithAI, scheduleSelected, writeManyWithoutDetails, writeWithoutDetails } from "@/app/content-actions";
+import { answerCommonQuestionsInPlace, approveContent, markCollabDone, fixSelectedWithAI, scheduleSelected, writeManyWithoutDetails } from "@/app/content-actions";
 import { acceptProposal, rejectProposal } from "@/app/campaign-proposal-actions";
-import { BulkPostBar } from "@/components/bulk-post-bar";
 import { InPlaceBulkBar } from "@/components/in-place-bulk-bar";
+import { InPlaceForm } from "@/components/in-place-form";
 import { Pager } from "@/components/pager";
 import { slicePage } from "@/lib/paging";
 import { Flash, type FlashParams } from "@/components/flash";
@@ -137,10 +137,10 @@ export default async function NeedsMePage({ searchParams }: { searchParams: Prom
         count={needs.facts.length}
         hint="Each fact is asked once, however many posts need it. Suggested answers come from your Personal knowledge and what is typical for you: change anything that is not true, leave a box empty to skip it. Saved answers go to your Personal knowledge, so no post asks again, and every post that needed them is filled in and rewritten."
       >
-        <form action={answerCommonQuestions} className="card space-y-5">
+        <InPlaceForm action={answerCommonQuestionsInPlace} className="card space-y-5" submitLabel="Save to Personal knowledge">
           <input type="hidden" name="groups" value={factsPage.rows.length} />
           {factsPage.rows.map((fact, i) => (
-            <div key={`${factsPage.page.page}-${i}`}>
+            <div key={fact.question}>
               <input type="hidden" name={`cq_${i}`} value={fact.question} />
               <input type="hidden" name={`ci_${i}`} value={JSON.stringify(fact.items)} />
               <input type="hidden" name={`cs_${i}`} value={fact.suggestion} />
@@ -154,9 +154,8 @@ export default async function NeedsMePage({ searchParams }: { searchParams: Prom
               <textarea className="input" id={`c_${i}`} name={`c_${i}`} rows={2} maxLength={2000} defaultValue={fact.suggestion} />
             </div>
           ))}
-          <button className="btn">Save to Personal knowledge</button>
-          <Pager page={factsPage.page} path="/needs-me" params={params} param="fp" hash="#facts" label="facts" />
-        </form>
+        </InPlaceForm>
+        <Pager page={factsPage.page} path="/needs-me" params={params} param="fp" hash="#facts" label="facts" />
       </Group>
 
       <Group
@@ -166,7 +165,7 @@ export default async function NeedsMePage({ searchParams }: { searchParams: Prom
         hint="Each one is finished as soon as the facts it needs are saved above. If you would rather not give a post's details (for example a tool test you will not run), write it without them: it becomes an honest general post and never asks again."
       >
         <form action={writeManyWithoutDetails}>
-          <BulkPostBar canReject={false} canDelete={false} confirm={{ label: "Write selected without my details", action: writeManyWithoutDetails }} />
+          <InPlaceBulkBar actions={["general"]} primary="general" />
           <ul className="space-y-2">
             {answers.rows.map((post) => (
               <li key={post.id} className="card flex flex-wrap items-center gap-3">
@@ -174,9 +173,7 @@ export default async function NeedsMePage({ searchParams }: { searchParams: Prom
                 <PostLine post={post}>
                   <span className="badge">needs {post.questions.questions.length} fact{post.questions.questions.length === 1 ? "" : "s"}</span>
                 </PostLine>
-                <button className="btn-secondary min-h-9 px-3" formAction={writeWithoutDetails.bind(null, post.id)}>
-                  Write without my details
-                </button>
+                <PostRowActions id={post.id} general />
               </li>
             ))}
           </ul>
