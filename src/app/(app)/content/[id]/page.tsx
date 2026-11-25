@@ -17,6 +17,8 @@ import { isSocialPlatform, normalizePlatform, PLATFORM_LABEL, postLinks, publish
 import { AutoRefresh } from "@/components/auto-refresh";
 import { effectiveChannels } from "@/lib/content/default-channels";
 import { readAutoSchedule, readDefaultChannels } from "@/lib/content/default-channels-server";
+import { readCollaborators } from "@/lib/social/collaborators-server";
+import { collaboratorsFor } from "@/lib/social/collaborators";
 import { readOwnerQuestions } from "@/lib/content/owner-questions";
 import { FOOTAGE_NOTE, WORKER_NOTES } from "@/lib/media/voice-note";
 import { isPictureInfo, isWaitingForPictures, missingPicturesLine, stockCredits } from "@/lib/media/pictures";
@@ -46,7 +48,7 @@ export default async function ContentItemPage({ params, searchParams }: { params
     const full = await supabase.from("publish_jobs").select("platform, status, error, scheduled_at, external_post_id, post_url, published_at, updated_at").eq("content_id", id);
     return ((full.error ? (await supabase.from("publish_jobs").select("platform, status, error, scheduled_at, external_post_id, updated_at").eq("content_id", id)).data : full.data) ?? []) as PublishJobView[];
   };
-  const [reviewsR, versionsR, jobR, publishReady, publishJobs, defaultChannels, autoSchedule, ownerQuestions, coverR, kitR, usedR, footageR] = await Promise.all([
+  const [reviewsR, versionsR, jobR, publishReady, publishJobs, defaultChannels, autoSchedule, ownerQuestions, coverR, kitR, usedR, footageR, collaboratorList, pillarRow] = await Promise.all([
     supabase.from("content_reviews").select("*").eq("content_id", id).order("attempt", { ascending: false }).order("id"),
     supabase.from("content_versions").select("id, version, author, note, script, created_at").eq("content_id", id).order("version", { ascending: false }).limit(20),
     supabase.from("generation_jobs").select("status, attempts, next_attempt_at, last_error").eq("content_id", id).maybeSingle(),
@@ -61,7 +63,11 @@ export default async function ContentItemPage({ params, searchParams }: { params
     supabase.from("brand_kits").select("*").eq("brand_id", brand.id).maybeSingle(),
     supabase.from("content_assets").select("media_assets(id, kind, title)").eq("content_id", id).order("sort_order"),
     supabase.from("content_assets").select("asset_id").eq("content_id", id).eq("role", "footage").limit(1),
+    readCollaborators(supabase, brand.id),
+    item.pillar_id ? supabase.from("content_pillars").select("parent_id").eq("id", item.pillar_id).maybeSingle() : Promise.resolve({ data: null }),
   ]);
+  // Who shares this post, from Settings → Collaborators.
+  const postCollaborators = collaboratorsFor(collaboratorList, (item.pillar_id as string | null) ?? null, ((pillarRow.data as { parent_id?: string | null } | null)?.parent_id as string | null) ?? null);
   const job = jobR.data;
   const kitRow = kitR.data;
   const usedRows = usedR.data;
@@ -171,6 +177,15 @@ export default async function ContentItemPage({ params, searchParams }: { params
                     <input type="hidden" name="id" value={id} />
                     <button className="btn-secondary min-h-9 px-3">{publishJobs.length ? "Reschedule" : "Schedule to publish"}</button>
                   </form>
+                )}
+                {postCollaborators.length > 0 && (
+                  <span className="hint w-full">
+                    With{" "}
+                    {postCollaborators
+                      .map((c) => `${c.name} (${[c.instagram && `Instagram @${c.instagram}`, c.facebookPageId && "Facebook Page invite", c.youtube && `YouTube ${c.youtube}`, c.linkedin && "LinkedIn mention"].filter(Boolean).join(", ") || "no channel set"})`)
+                      .join("; ")}
+                    . <Link href="/settings#collaborators" className="font-medium text-accent">Change</Link>
+                  </span>
                 )}
                 {isOwner && item.status === "published" && rest.length > 0 && (
                   <form action={schedulePublish}>

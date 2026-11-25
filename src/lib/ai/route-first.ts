@@ -7,10 +7,12 @@ import { putFirst } from "./route-view";
 // just this model; the gateway still adds the automatic models after it, so
 // the work goes on when that model cannot answer. Works with the owner's own
 // client (the table lets the owner write) or the server's.
-export async function putModelFirstForAll(db: SupabaseClient, brandId: string, modelId: string): Promise<{ agents: string[]; failed: string[] }> {
+// With `onlyAgents`, just those agents are changed (for example the writer
+// on one model and the brand check on a cheaper one).
+export async function putModelFirstForAll(db: SupabaseClient, brandId: string, modelId: string, onlyAgents?: string[]): Promise<{ agents: string[]; failed: string[] }> {
   const { data: agentRows, error } = await db.from("ai_agents").select("key").or(`brand_id.is.null,brand_id.eq.${brandId}`);
   if (error) throw new Error(error.message);
-  const keys = [...new Set((agentRows ?? []).map((row) => row.key as string))];
+  const keys = [...new Set((agentRows ?? []).map((row) => row.key as string))].filter((key) => !onlyAgents || onlyAgents.includes(key));
   const { data: routeRows, error: routeError } = await db.from("agent_routes").select("agent_key, model_id, position").eq("brand_id", brandId).order("position", { ascending: true });
   if (routeError) throw new Error(routeError.message);
   const current = new Map<string, string[]>();

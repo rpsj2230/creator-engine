@@ -47,12 +47,14 @@ export async function publishInstagramReel(opts: {
   graph?: string;
   // A public JPEG shown as the reel's cover (Instagram shows its middle square in the feed).
   coverUrl?: string | null;
+  // Up to 3 Instagram usernames invited as collaborators ("Collab" post).
+  collaborators?: string[];
 }): Promise<string> {
   const host = opts.graph ?? GRAPH;
   const create = await fetch(`${host}/${opts.igUserId}/media`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ media_type: "REELS", video_url: opts.videoUrl, caption: opts.caption, ...(opts.coverUrl ? { cover_url: opts.coverUrl } : {}), access_token: opts.token }),
+    body: JSON.stringify({ media_type: "REELS", video_url: opts.videoUrl, caption: opts.caption, ...(opts.coverUrl ? { cover_url: opts.coverUrl } : {}), ...collab(opts.collaborators), access_token: opts.token }),
   });
   const cj = (await create.json()) as { id?: string; error?: { message?: string } };
   if (!create.ok || !cj.id) throw new Error(`Instagram container failed: ${cj.error?.message ?? `HTTP ${create.status}`}`);
@@ -77,6 +79,32 @@ export async function publishInstagramReel(opts: {
   const pj = (await pub.json()) as { id?: string; error?: { message?: string } };
   if (!pub.ok || !pj.id) throw new Error(`Instagram publish failed: ${pj.error?.message ?? `HTTP ${pub.status}`}`);
   return pj.id;
+}
+
+// The collaborators field of an Instagram container: a list of up to three
+// usernames, left out entirely when there are none.
+function collab(usernames: string[] | undefined): { collaborators?: string[] } {
+  const list = (usernames ?? []).filter(Boolean).slice(0, 3);
+  return list.length > 0 ? { collaborators: list } : {};
+}
+
+// An Instagram error from making the container, before anything was posted:
+// safe to try again without collaborators.
+export function isInstagramContainerError(message: string): boolean {
+  return /^Instagram (container|image|carousel) failed/.test(message);
+}
+
+// Invites another Facebook Page to share a video posted on this Page. The
+// other Page accepts it in its own notifications; until then only this Page
+// shows the video. Facebook allows 10 invitations a day per Page.
+export async function inviteFacebookCollaborator(opts: { videoId: string; pageToken: string; targetPageId: string; fetchImpl?: typeof fetch }): Promise<void> {
+  const res = await (opts.fetchImpl ?? fetch)(`${GRAPH}/${opts.videoId}/collaborators`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ target_id: opts.targetPageId, access_token: opts.pageToken }),
+  });
+  const data = (await res.json().catch(() => ({}))) as { success?: boolean; error?: { message?: string } };
+  if (!res.ok || data.success === false) throw new Error(data.error?.message ?? `HTTP ${res.status}`);
 }
 
 // ------------------------------------------------------------------ images
@@ -109,7 +137,7 @@ async function waitForContainer(containerId: string, token: string, opts: { poll
 
 // Publishes one image, or several as a carousel, to Instagram from public
 // (signed) URLs. Returns the media id.
-export async function publishInstagramImages(opts: { igUserId: string; token: string; imageUrls: string[]; caption: string; pollMs?: number; timeoutMs?: number; graph?: string }): Promise<string> {
+export async function publishInstagramImages(opts: { igUserId: string; token: string; imageUrls: string[]; caption: string; pollMs?: number; timeoutMs?: number; graph?: string; collaborators?: string[] }): Promise<string> {
   const host = opts.graph ?? GRAPH;
   const urls = opts.imageUrls;
   if (urls.length === 0) throw new Error("There are no images to publish.");
@@ -117,13 +145,14 @@ export async function publishInstagramImages(opts: { igUserId: string; token: st
 
   let containerId: string;
   if (urls.length === 1) {
-    containerId = (await graphPost(`${opts.igUserId}/media`, { image_url: urls[0], caption: opts.caption, access_token: opts.token }, "Instagram image", host)).id;
+    containerId = (await graphPost(`${opts.igUserId}/media`, { image_url: urls[0], caption: opts.caption, ...collab(opts.collaborators), access_token: opts.token }, "Instagram image", host)).id;
   } else {
     const children: string[] = [];
     for (const [index, url] of urls.entries()) {
       children.push((await graphPost(`${opts.igUserId}/media`, { image_url: url, is_carousel_item: true, access_token: opts.token }, `Instagram slide ${index + 1}`, host)).id);
     }
-    containerId = (await graphPost(`${opts.igUserId}/media`, { media_type: "CAROUSEL", children: children.join(","), caption: opts.caption, access_token: opts.token }, "Instagram carousel", host)).id;
+    // Collaborators go on the carousel itself, not on its slides.
+    containerId = (await graphPost(`${opts.igUserId}/media`, { media_type: "CAROUSEL", children: children.join(","), caption: opts.caption, ...collab(opts.collaborators), access_token: opts.token }, "Instagram carousel", host)).id;
   }
   await waitForContainer(containerId, opts.token, opts);
   return (await graphPost(`${opts.igUserId}/media_publish`, { creation_id: containerId, access_token: opts.token }, "Instagram publish", host)).id;

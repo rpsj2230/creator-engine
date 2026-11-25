@@ -212,3 +212,23 @@ export async function saveTechTopics(formData: FormData) {
   revalidatePath("/settings");
   go("notice", topics.length > 0 ? `Saved ${topics.length} technical topics. Each month's suggestions include one technical campaign, three topics at a time.` : "Saved. The built-in list of technical topics is used.");
 }
+
+export async function saveCollaborators(formData: FormData) {
+  const user = await getUser();
+  const brand = await getActiveBrand();
+  if (brand.role !== "owner") go("error", "Only the brand owner can change collaborators.");
+  const { COLLABORATORS_ACTION, collaboratorsFromForm } = await import("@/lib/social/collaborators");
+  const rows = Math.max(0, Math.min(20, Number(formData.get("rows")) || 0));
+  const { list, problems } = collaboratorsFromForm(formData, rows);
+  if (problems.length > 0) go("error", `Not saved. ${problems.join(" ")}`);
+  const supabase = await createClient();
+  const { error } = await supabase.from("audit_logs").insert({ brand_id: brand.id, actor_id: user.id, actor_type: "user", action: COLLABORATORS_ACTION, entity_type: "brand", entity_id: brand.id, details: { collaborators: list } });
+  if (error) go("error", error.message);
+  revalidatePath("/settings");
+  go(
+    "notice",
+    list.length === 0
+      ? "Saved. No collaborators are added to posts."
+      : `Saved ${list.length} collaborator${list.length === 1 ? "" : "s"}. They are added to matching posts from the next one published.`,
+  );
+}

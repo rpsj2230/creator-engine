@@ -8,7 +8,9 @@ import { isEndedMessage, isMetaReconnectError, LINKEDIN_RECONNECT_MESSAGE, META_
 import { publishLinkedInImages, publishLinkedInVideo } from "./linkedin";
 import { refreshIfNeeded } from "./oauth";
 import { setYouTubeThumbnail, uploadYouTubeCaption, uploadYouTubeVideo, waitForYouTubeProcessing } from "./youtube";
-import { instagramHost, instagramPermalink, publishFacebookPhotos, publishFacebookVideo, publishInstagramImages, publishInstagramReel, setFacebookThumbnail } from "./meta";
+import { instagramHost, instagramPermalink, inviteFacebookCollaborator, isInstagramContainerError, publishFacebookPhotos, publishFacebookVideo, publishInstagramImages, publishInstagramReel, setFacebookThumbnail } from "./meta";
+import { collaboratorPlan, collaboratorsFor, withLine } from "./collaborators";
+import { readCollaborators } from "./collaborators-server";
 import { coverOf } from "@/lib/media/system-media";
 import { hasSlides } from "@/lib/media/slides-queue";
 import { partsFor } from "@/lib/content/default-channels";
@@ -52,7 +54,7 @@ async function publishOne(admin: Admin, job: JobRow): Promise<Published> {
 async function publishWith(admin: Admin, job: JobRow, noteConnection: (id: string) => void): Promise<Published> {
   const { data: item } = await admin
     .from("content_items")
-    .select("id, title, caption, hashtags, status, format, video_asset_id, render_status, scene_plan, language")
+    .select("id, title, caption, hashtags, status, format, video_asset_id, render_status, scene_plan, language, pillar_id")
     .eq("id", job.content_id)
     .maybeSingle();
   if (!item) throw new Error("Post not found.");
@@ -116,6 +118,29 @@ async function publishWith(admin: Admin, job: JobRow, noteConnection: (id: strin
   const hashtags = withBrandHashtags((item.hashtags ?? []) as string[], identity);
   const caption = socialCaption(withSignOff(item.caption ?? "", identity), hashtags);
 
+  // Collaborators who join posts in this pillar (set in Settings). A channel
+  // that refuses them never stops the post; the owner is told.
+  const collaborators = await postCollaborators(admin, job.brand_id, (item as { pillar_id?: string | null }).pillar_id ?? null);
+  const notes: string[] = [];
+  const withNotes = (published: Published): Published => {
+    const all = [published.note, ...notes].filter(Boolean);
+    return all.length > 0 ? { ...published, note: all.join(" ") } : published;
+  };
+  if (collaborators.instagramLeftOut.length > 0 && job.platform === "instagram") notes.push(`Instagram takes at most 3 collaborators, so ${collaborators.instagramLeftOut.map((u) => `@${u}`).join(", ")} ${collaborators.instagramLeftOut.length === 1 ? "was" : "were"} left out.`);
+  // Instagram: tries with the collaborators, and once more without them if
+  // Instagram refuses them before anything is posted.
+  const toInstagram = async (send: (usernames: string[]) => Promise<string>): Promise<string> => {
+    if (collaborators.instagram.length === 0) return send([]);
+    try {
+      return await send(collaborators.instagram);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "";
+      if (!isInstagramContainerError(message)) throw error;
+      notes.push(`Instagram did not accept the collaborators (${message.replace(/^Instagram \w+ failed: /, "")}), so it was posted without them.`);
+      return send([]);
+    }
+  };
+
   // The video's cover (drawn with the video), sent as its thumbnail. A cover
   // a channel refuses never stops the post; the owner is told why.
   const coverId = parts.video ? await coverAssetOf(admin, job.brand_id, job.content_id) : null;
@@ -124,7 +149,10 @@ async function publishWith(admin: Admin, job: JobRow, noteConnection: (id: strin
   if (job.platform === "youtube") {
     const video = await fetchAssetBytes(admin, item.video_asset_id);
     if (!video) throw new Error("Could not read the video file.");
-    const { snippet, status } = youtubeSnippet({ title: item.title, caption: item.caption ?? "", hashtags });
+    // YouTube Collabs are added in YouTube Studio only, so the collaborator's
+    // channel is named in the description, where its @handle links to it.
+    const { snippet, status } = youtubeSnippet({ title: item.title, caption: withLine(item.caption ?? "", collaborators.youtubeLine), hashtags });
+    if (collaborators.youtubeLine) notes.push(`${collaborators.youtubeLine} is in the description; to show it on their channel too, add them as a Collab in YouTube Studio.`);
     const videoId = await uploadYouTubeVideo({ accessToken: tokens.accessToken, video: video.bytes, snippet, status });
     // Best-effort caption track so viewers can switch/auto-translate (e.g. Hindi).
     try {
@@ -148,12 +176,12 @@ async function publishWith(admin: Admin, job: JobRow, noteConnection: (id: strin
         note = error instanceof Error ? error.message : "YouTube did not take the cover.";
       }
     }
-    return { ...(await done(videoId)), note };
+    return withNotes({ ...(await done(videoId)), note });
   }
 
   if (!conn.external_id) throw new Error(`The ${job.platform} connection is missing its account id; reconnect it.`);
   const externalId = conn.external_id as string;
-  const commentary = linkedinCommentary(withSignOff(item.caption ?? "", identity), hashtags);
+  const commentary = linkedinCommentary(withLine(withSignOff(item.caption ?? "", identity), collaborators.linkedinLine), hashtags);
 
   // The slide images as one post.
   const sendSlides = async (): Promise<Published> => {
@@ -177,7 +205,7 @@ async function publishWith(admin: Admin, job: JobRow, noteConnection: (id: strin
     return done(
       job.platform === "facebook"
         ? await publishFacebookPhotos({ pageId: externalId, pageToken: accessToken, imageUrls: urls, caption })
-        : await publishInstagramImages({ igUserId: externalId, token: accessToken, imageUrls: urls, caption, graph: igHost }),
+        : await toInstagram((usernames) => publishInstagramImages({ igUserId: externalId, token: accessToken, imageUrls: urls, caption, graph: igHost, collaborators: usernames })),
     );
   };
 
@@ -194,6 +222,15 @@ async function publishWith(admin: Admin, job: JobRow, noteConnection: (id: strin
     if (!url) throw new Error("This platform needs the video on Supabase or S3-compatible storage (a public URL); Drive/Box are not supported here.");
     if (job.platform === "facebook") {
       const videoId = await publishFacebookVideo({ pageId: externalId, pageToken: accessToken, videoUrl: url, caption });
+      // Each collaborator Page is invited to share the video; it accepts on its own Page.
+      for (const pageId of collaborators.facebookPages) {
+        try {
+          await inviteFacebookCollaborator({ videoId, pageToken: accessToken, targetPageId: pageId });
+          notes.push(`Facebook Page ${pageId} was invited as a collaborator; it shows the video once they accept.`);
+        } catch (error) {
+          notes.push(`Facebook did not invite Page ${pageId} as a collaborator: ${error instanceof Error ? error.message : "refused"}.`);
+        }
+      }
       let note: string | undefined;
       const image = await coverBytes();
       if (image) {
@@ -207,7 +244,7 @@ async function publishWith(admin: Admin, job: JobRow, noteConnection: (id: strin
     }
     // Instagram fetches the cover from its address, like the video.
     const coverUrl = coverId ? await signedAssetUrl(admin, coverId) : null;
-    return done(await publishInstagramReel({ igUserId: externalId, token: accessToken, videoUrl: url, caption, graph: igHost, coverUrl }));
+    return done(await toInstagram((usernames) => publishInstagramReel({ igUserId: externalId, token: accessToken, videoUrl: url, caption, graph: igHost, coverUrl, collaborators: usernames })));
   };
 
   if (parts.slides && parts.video) {
@@ -230,9 +267,22 @@ async function publishWith(admin: Admin, job: JobRow, noteConnection: (id: strin
       const reason = error instanceof Error ? error.message : "failed";
       throw new Error(`The carousel is published; the video was not: ${reason}`);
     }
-    return { note: second.note, id: `${first.id} ${second.id}`, url: [first.url ?? "", second.url ?? ""].join("\n").trim() ? `${first.url ?? ""}\n${second.url ?? ""}` : null };
+    return withNotes({ note: second.note, id: `${first.id} ${second.id}`, url: [first.url ?? "", second.url ?? ""].join("\n").trim() ? `${first.url ?? ""}\n${second.url ?? ""}` : null });
   }
-  return parts.slides ? sendSlides() : sendVideo();
+  if (parts.slides && job.platform === "facebook" && collaborators.facebookPages.length > 0) notes.push("Facebook adds collaborators to videos only, so this photo post went out without them.");
+  return withNotes(await (parts.slides ? sendSlides() : sendVideo()));
+}
+
+// What each channel gets from the collaborators of a post in this pillar.
+async function postCollaborators(admin: Admin, brandId: string, pillarId: string | null) {
+  const list = await readCollaborators(admin, brandId);
+  if (list.length === 0) return collaboratorPlan([]);
+  let parentId: string | null = null;
+  if (pillarId) {
+    const { data } = await admin.from("content_pillars").select("parent_id").eq("id", pillarId).maybeSingle();
+    parentId = ((data as { parent_id?: string | null } | null)?.parent_id as string | null) ?? null;
+  }
+  return collaboratorPlan(collaboratorsFor(list, pillarId, parentId));
 }
 
 // The newest cover drawn for a post's video, if any.

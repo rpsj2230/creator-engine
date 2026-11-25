@@ -220,6 +220,8 @@ export async function GET(request: NextRequest) {
     return NextResponse.json({
       total: needs.total,
       answer: needs.answer.map((p) => `${p.title} (${p.questions.questions.length} questions)`),
+      // &detail=1: a few posts' questions with their suggested answers, to check them.
+      ...(params.get("detail") === "1" ? { sample: needs.answer.slice(0, 8).map((p) => ({ title: p.title, qa: p.questions.questions.map((q, i) => `${q} => ${p.questions.suggestions?.[i] ?? ""}`) })) } : {}),
       approve: needs.approve.length,
       edit: needs.edit.length,
       suggestions: needs.suggestions.length,
@@ -273,6 +275,44 @@ export async function GET(request: NextRequest) {
     const problems: string[] = [];
     const dated = await datePublishedPosts(admin, problems);
     return NextResponse.json({ dated, problems });
+  }
+
+  // ?routeagents=<model name>&agents=a,b[&enable=1]: puts that model first in
+  // the order of just those agents (the owner's choice of model per agent),
+  // loading the provider's model list first when the model is not in it yet,
+  // and switching the model on when asked.
+  const routeAgents = params.get("routeagents");
+  if (routeAgents && /^[\w.:/-]{2,120}$/.test(routeAgents)) {
+    const agents = (params.get("agents") ?? "").split(",").map((a) => a.trim()).filter((a) => /^[a-z_]{2,40}$/.test(a));
+    if (agents.length === 0) return NextResponse.json({ error: "Name the agents: &agents=scriptwriter,critic" }, { status: 400 });
+    const { data: providers } = await admin.from("ai_providers").select("id, name, base_url, enabled").eq("owner_id", brand.created_by);
+    const findModel = async () => {
+      const ids = (providers ?? []).map((p) => p.id as string);
+      const { data: models } = ids.length > 0 ? await admin.from("ai_models").select("id, model_id, enabled, provider_id").in("provider_id", ids).eq("model_id", routeAgents) : { data: [] };
+      return (models ?? [])[0] as { id: string; model_id: string; enabled: boolean; provider_id: string } | undefined;
+    };
+    let model = await findModel();
+    let synced: unknown = null;
+    if (!model) {
+      const { isAnthropic } = await import("@/lib/ai/anthropic-core");
+      const claude = (providers ?? []).find((p) => isAnthropic(p.base_url as string));
+      if (claude && /^claude-/.test(routeAgents)) {
+        const { syncProviderModels } = await import("@/lib/ai/gateway");
+        synced = await syncProviderModels(claude.id as string, brand.created_by).catch((error: unknown) => (error instanceof Error ? error.message : "sync failed"));
+        model = await findModel();
+      }
+    }
+    if (!model) return NextResponse.json({ error: `No model named ${routeAgents} among the owner's providers.`, synced }, { status: 404 });
+    if (params.get("enable") === "1" && !model.enabled) await admin.from("ai_models").update({ enabled: true }).eq("id", model.id);
+    const { putModelFirstForAll } = await import("@/lib/ai/route-first");
+    const result = await putModelFirstForAll(admin, brand.id, model.id, agents);
+    const { data: order } = await admin.from("agent_routes").select("agent_key, position, ai_models(model_id)").eq("brand_id", brand.id).in("agent_key", agents).order("position", { ascending: true });
+    const view: Record<string, string[]> = {};
+    for (const row of (order ?? []) as unknown as { agent_key: string; ai_models: { model_id: string } | { model_id: string }[] | null }[]) {
+      const m = Array.isArray(row.ai_models) ? row.ai_models[0] : row.ai_models;
+      (view[row.agent_key] ??= []).push(m?.model_id ?? "?");
+    }
+    return NextResponse.json({ model: model.model_id, enabled: params.get("enable") === "1" || model.enabled, synced, ...result, order: view });
   }
 
   // ?routefirst=<model name>: puts that model first in every agent's order

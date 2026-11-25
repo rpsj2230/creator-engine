@@ -1,6 +1,8 @@
 import type { Metadata } from "next";
 import { headers } from "next/headers";
-import { saveAppUrl, saveBackupUrl, saveDefaultChannels, savePostingSchedule, savePublicPages, saveTechTopics, saveVoiceChoice, updateBrandSettings } from "@/app/settings-actions";
+import { saveAppUrl, saveBackupUrl, saveCollaborators, saveDefaultChannels, savePostingSchedule, savePublicPages, saveTechTopics, saveVoiceChoice, updateBrandSettings } from "@/app/settings-actions";
+import { readCollaborators } from "@/lib/social/collaborators-server";
+import { MAX_COLLABORATORS } from "@/lib/social/collaborators";
 import { CHANNEL_FORMATS, PUBLISHABLE_LABELS } from "@/lib/content/default-channels";
 import { readAutoSchedule, readCarouselVideo, readDefaultChannels } from "@/lib/content/default-channels-server";
 import { parseTechTopics, TECH_TOPICS_ACTION, techTopicsFor } from "@/lib/campaigns/tech-track";
@@ -37,12 +39,17 @@ export default async function SettingsPage({ searchParams }: { searchParams: Fla
   const host = h.get("x-forwarded-host") ?? h.get("host") ?? "";
   const here = host ? `https://${host}` : "";
   const saved = data?.app_url ?? null;
-  const [defaultChannels, carouselVideo, autoSchedule, techRows] = await Promise.all([
+  const [defaultChannels, carouselVideo, autoSchedule, techRows, collaborators, pillarRows] = await Promise.all([
     readDefaultChannels(supabase, active.id),
     readCarouselVideo(supabase, active.id),
     readAutoSchedule(supabase, active.id),
     supabase.from("audit_logs").select("details").eq("brand_id", active.id).eq("action", TECH_TOPICS_ACTION).order("id", { ascending: false }).limit(1),
+    readCollaborators(supabase, active.id),
+    supabase.from("content_pillars").select("id, name, parent_id, status, sort_order").eq("brand_id", active.id).order("sort_order", { ascending: true }),
   ]);
+  const pillars = ((pillarRows.data ?? []) as { id: string; name: string; parent_id: string | null; status: string }[]).filter((p) => p.status === "approved" && !p.parent_id);
+  // The saved collaborators, then empty rows to add more.
+  const collaboratorRows = [...collaborators, ...Array.from({ length: Math.min(2, MAX_COLLABORATORS - collaborators.length) }, () => null)];
   const techTopics = parseTechTopics((techRows.data?.[0] as { details?: unknown } | undefined)?.details ?? null);
   const nextTechTopics = techTopicsFor(nextMonthWindow(new Date().toISOString().slice(0, 10)).start.slice(0, 7), techTopics);
   // The backup address, and whether each address answers right now.
@@ -161,6 +168,71 @@ export default async function SettingsPage({ searchParams }: { searchParams: Fla
             </span>
           </label>
           {active.role === "owner" && <button className="btn-secondary">Save the default channels</button>}
+        </form>
+      </section>
+
+      <section className="card mb-6" id="collaborators">
+        <h2 className="text-lg font-semibold">Collaborators</h2>
+        <p className="hint mt-1">
+          Another creator or account that shares chosen posts, for example only the posts in your NRI life and Singapore pillars. Fill in
+          only the channels you want; the rest are left alone. What each channel allows:
+        </p>
+        <ul className="hint mt-1 list-disc space-y-1 pl-5">
+          <li><span className="font-medium">Instagram</span>: a “Collab” post on reels, carousels and image posts, up to 3 accounts. They accept the invite in Instagram and the post then shows on both profiles.</li>
+          <li><span className="font-medium">Facebook</span>: their Page is invited to share the video. It needs the Page ID (on the Page: About → Page transparency). They accept on their Page. Videos only; at most 10 invitations a day.</li>
+          <li><span className="font-medium">YouTube</span>: “Collabs” can only be added in YouTube Studio, so their @handle is named in the description and you are reminded to add the Collab there.</li>
+          <li><span className="font-medium">LinkedIn</span>: has no collaborator posts; their name is added at the end of the text.</li>
+        </ul>
+        <form action={saveCollaborators} className="mt-4 space-y-4">
+          <input type="hidden" name="rows" value={collaboratorRows.length} />
+          {collaboratorRows.map((c, n) => (
+            <fieldset key={n} className="rounded-xl border border-border p-4" disabled={active.role !== "owner"}>
+              <legend className="px-1 text-sm font-semibold">{c ? c.name : "Add a collaborator"}</legend>
+              <div className="grid gap-3 sm:grid-cols-2">
+                <div>
+                  <label className="label" htmlFor={`name_${n}`}>Name</label>
+                  <input className="input" id={`name_${n}`} name={`name_${n}`} maxLength={80} defaultValue={c?.name ?? ""} placeholder="Their name or channel name" />
+                </div>
+                <label className="flex items-end gap-2 pb-2 text-sm">
+                  <input type="checkbox" name={`enabled_${n}`} defaultChecked={c ? c.enabled : true} /> Add them to new posts
+                </label>
+                <div>
+                  <label className="label" htmlFor={`instagram_${n}`}>Instagram username</label>
+                  <input className="input" id={`instagram_${n}`} name={`instagram_${n}`} maxLength={120} defaultValue={c?.instagram ? `@${c.instagram}` : ""} placeholder="@username" />
+                </div>
+                <div>
+                  <label className="label" htmlFor={`facebook_${n}`}>Facebook Page ID</label>
+                  <input className="input" id={`facebook_${n}`} name={`facebook_${n}`} maxLength={200} defaultValue={c?.facebookPageId ?? ""} placeholder="e.g. 102345678901234" />
+                </div>
+                <div>
+                  <label className="label" htmlFor={`youtube_${n}`}>YouTube @handle</label>
+                  <input className="input" id={`youtube_${n}`} name={`youtube_${n}`} maxLength={200} defaultValue={c?.youtube ?? ""} placeholder="@channel" />
+                </div>
+                <div>
+                  <label className="label" htmlFor={`linkedin_${n}`}>Name to mention on LinkedIn</label>
+                  <input className="input" id={`linkedin_${n}`} name={`linkedin_${n}`} maxLength={80} defaultValue={c?.linkedin ?? ""} placeholder="Their name as on LinkedIn" />
+                </div>
+              </div>
+              <div className="mt-3">
+                <p className="label">Which posts</p>
+                <label className="mr-4 inline-flex items-center gap-2 text-sm">
+                  <input type="radio" name={`scope_${n}`} value="pillars" defaultChecked={c ? c.scope === "pillars" : true} /> Only posts in these pillars
+                </label>
+                <label className="inline-flex items-center gap-2 text-sm">
+                  <input type="radio" name={`scope_${n}`} value="all" defaultChecked={c?.scope === "all"} /> Every post
+                </label>
+                <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1">
+                  {pillars.map((p) => (
+                    <label key={p.id} className="inline-flex items-center gap-2 text-sm">
+                      <input type="checkbox" name={`pillars_${n}`} value={p.id} defaultChecked={c?.pillarIds.includes(p.id) ?? false} /> {p.name}
+                    </label>
+                  ))}
+                </div>
+                <p className="hint mt-1">A sub-pillar counts with its main pillar. To remove a collaborator, clear the row and save.</p>
+              </div>
+            </fieldset>
+          ))}
+          {active.role === "owner" && <button className="btn-secondary">Save collaborators</button>}
         </form>
       </section>
 
