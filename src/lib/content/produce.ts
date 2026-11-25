@@ -366,7 +366,10 @@ export async function produceContent(brief: Brief, run: RunAgent, options: Produ
     // A retitled post is reviewed under its new title, as the general post it now is.
     if (draft.title && draft.title !== title) title = draft.title;
     const reviewShared = title === brief.title ? shared : briefText({ ...brief, title });
-    const material = `${reviewShared}\n\nContent to review:\n${draftText(draft)}`;
+    // A general post is judged as one: the creator's own test or story is
+    // deliberately not part of it, whatever the campaign brief says.
+    const generalNote = neverAsk ? "\n\nNote for reviewers: this post is written as a general post on purpose. The creator's own test, story or results are not part of it; do not count their absence, or a mismatch with a campaign brief that asks for them, as a problem. Personal details that are in the creator's verified personal knowledge are real and allowed." : "";
+    const material = `${reviewShared}${generalNote}\n\nContent to review:\n${draftText(draft)}`;
     // Reviewers run on a different model family from the writer.
     const independent = { excludeFamilies: chosen.family === "unknown" ? [] : [chosen.family], maxTokens: 1200, cachePrefix: reviewShared };
 
@@ -394,7 +397,7 @@ export async function produceContent(brief: Brief, run: RunAgent, options: Produ
           ...independent,
           // A checklist against the sources: thorough thinking adds cost, not catches.
           effort: "low",
-          input: `${material}\n\nList every important factual claim and give each one status:\n- "supported": the sources above back it.\n- "common_knowledge": a well-established, widely documented general fact or plain explanation that an expert would accept without a citation (for example how a technology works in general terms, or what a term means), with no specific number, price, date, statistic, rule, ranking, quote or claim about a named product's current features.\n- "unsupported": it needs a source and the sources above do not back it, including any specific number, price, date, statistic, rule or recent event, and any personal experience of the creator that is not in their verified personal knowledge.\n- "outdated": the sources show it is no longer true.\nBe strict with specifics and fair with explanations. Reply with only a JSON object: {"claims": [{"claim": string, "status": "supported" | "common_knowledge" | "unsupported" | "outdated", "source": string}]}.`,
+          input: `${material}\n\nList every important factual claim and give each one status:\n- "supported": the sources above back it.\n- "common_knowledge": a well-established, widely documented general fact or plain explanation that an expert would accept without a citation (for example how a technology works in general terms, or what a term means), with no specific number, price, date, statistic, rule, ranking, quote or claim about a named product's current features.\n- "supported" also covers a personal experience or detail of the creator that their verified personal knowledge (in your context) states.\n- "unsupported": it needs a source and the sources above do not back it, including any specific number, price, date, statistic, rule or recent event, and any personal experience of the creator that is not in their verified personal knowledge.\n- "outdated": the sources show it is no longer true.\nBe strict with specifics and fair with explanations. Reply with only a JSON object: {"claims": [{"claim": string, "status": "supported" | "common_knowledge" | "unsupported" | "outdated", "source": string}]}.`,
         },
         "fact checker",
         parseFactCheck,

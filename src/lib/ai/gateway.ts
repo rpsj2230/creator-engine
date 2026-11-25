@@ -57,6 +57,12 @@ const HEALTH_WINDOW_MS = 3 * 3_600_000;
 // long for any one of them. Free models can be slow, but a task that waits a
 // minute each on ten of them outlives the job that asked for it.
 const MAX_ATTEMPTS = 10;
+// The critic and the fact checker judge whether a post's personal details are
+// real, so they see the owner's verified Personal knowledge too. Without it,
+// facts the owner gave ("I moved from New Delhi") were marked unsupported or
+// invented and good posts were rejected. As for any agent, the facts go only
+// to providers the owner allows to receive them.
+const REVIEWS_PERSONAL_FACTS = new Set(["critic", "fact_checker"]);
 const TASK_BUDGET_MS = 150_000;
 // A model that answered last time is given longer than one that has not
 // proved itself lately, so an unresponsive model costs little.
@@ -147,7 +153,7 @@ export async function runAgent(request: AgentRequest): Promise<GatewayResult> {
 
   let context;
   try {
-    context = await loadBrandContext(admin, request.brandId, agent.needs_personal_knowledge);
+    context = await loadBrandContext(admin, request.brandId, agent.needs_personal_knowledge || REVIEWS_PERSONAL_FACTS.has(agent.key));
   } catch (error) {
     if (error instanceof ContextIncompleteError) {
       await notify(admin, request.brandId, "AI work paused: brand context incomplete", error.message, "critical");

@@ -177,6 +177,13 @@ describe("produceContent review loop", () => {
     expect(calls.filter((c) => c.agentKey === "scriptwriter")[1].input).toContain("Remove every blank");
   });
 
+  it("tells the reviewers that a general post is general on purpose", async () => {
+    const calls: Parameters<RunAgent>[0][] = [];
+    await produce(brief, script({ scriptwriter: [draft()], critic: [critic()], fact_checker: [clean.fact_checker], brand_editor: [clean.brand_editor] }, calls));
+    for (const key of ["critic", "fact_checker", "brand_editor"]) expect(calls.find((c) => c.agentKey === key)?.input).toContain("written as a general post on purpose");
+    expect(calls.find((c) => c.agentKey === "fact_checker")?.input).toContain("verified personal knowledge (in your context) states");
+  });
+
   it("sends the brief for caching and asks the checkers to think less than the writer", async () => {
     const calls: Parameters<RunAgent>[0][] = [];
     await produce(brief, script({ scriptwriter: [draft()], critic: [critic()], fact_checker: [clean.fact_checker], brand_editor: [clean.brand_editor] }, calls));
