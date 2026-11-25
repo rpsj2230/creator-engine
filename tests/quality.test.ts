@@ -161,7 +161,7 @@ describe("produceContent review loop", () => {
   it("stops after the first review when the reviewers ask for the owner's real test", async () => {
     const calls: Parameters<RunAgent>[0][] = [];
     const wantsTest = critic(scores({ audience_value: 8 }), {}, ["The script never reports an observed test result; it should not run until a real test has been recorded."]);
-    const tested = { ...brief, title: "Notes to slides", campaign: { name: "One everyday task, honestly tested", brief: null, objective: null, audience: null, keyPoints: null, examples: null, avoidNotes: null, callToAction: null } };
+    const tested = { ...brief, title: "Notes to slides: what I got when I tested a free tool" };
     const result = await produce(tested, script({ scriptwriter: [draft(), draft(), draft()], critic: [wantsTest, wantsTest, wantsTest], fact_checker: Array(3).fill(clean.fact_checker), brand_editor: Array(3).fill(clean.brand_editor) }, calls));
     expect(result.ok && result.outcome).toBe("needs_owner");
     expect(result.ok && result.attempts).toBe(1);
@@ -215,7 +215,7 @@ describe("produceContent review loop", () => {
     const calls: Parameters<RunAgent>[0][] = [];
     await produce(brief, script({ scriptwriter: [draft()], critic: [critic()], fact_checker: [clean.fact_checker], brand_editor: [clean.brand_editor] }, calls));
     expect(calls[0].input).toContain("do not leave blanks or questions");
-    expect(calls[0].input).toContain("Only when the campaign or angle explicitly promises");
+    expect(calls[0].input).toContain("Only when the post's own title is about the creator");
   });
 
   it("rejects content flagged for a fabricated experience regardless of score", async () => {

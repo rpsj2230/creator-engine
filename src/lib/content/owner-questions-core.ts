@@ -371,8 +371,9 @@ export function needsSuggestions(asked: OwnerQuestions, knowledgeAt: string | nu
 // "never": nothing is ever asked; every such post is written in general terms.
 export const PERSONAL_QUESTIONS_ACTION = "brand.personal_questions";
 export type PersonalQuestionsMode = "essential" | "never";
+// General by default: no post asks unless the owner switches asking on.
 export function parsePersonalQuestionsMode(raw: unknown): PersonalQuestionsMode {
-  return (raw as { mode?: unknown } | null)?.mode === "never" ? "never" : "essential";
+  return (raw as { mode?: unknown } | null)?.mode === "essential" ? "essential" : "never";
 }
 
 // The writer's rule for details only the owner could give.
@@ -383,7 +384,7 @@ export function personalDetailsRule(mode: PersonalQuestionsMode): string {
     " Dates: an official rule, fee or figure from a source is given “as of” the source's date (or today's month when it has none); never leave a blank for when a source was checked. A fact from personal knowledge marked as one that can change is given with its recorded month.";
   return mode === "never"
     ? `Personal details: ${general} This applies to every post.${dates}`
-    : `Personal details: ${general} Only when the campaign or angle explicitly promises the creator's own test or story may you leave a short blank in square brackets for each missing detail (at most ${MAX_QUESTIONS}), such as [TOOL NAME] or [OWNER TO CONFIRM: the year you moved].${dates}`;
+    : `Personal details: ${general} Only when the post's own title is about the creator (written in the first person, such as “My first weeks…” or “I tested…”) may you leave a short blank in square brackets for each missing detail (at most ${MAX_QUESTIONS}), such as [OWNER TO CONFIRM: the year you moved]; every other post is general.${dates}`;
 }
 
 // The note for a post the owner chose to have written without their details.
@@ -413,9 +414,14 @@ export function isTimeSensitive(question: string, answer: string): boolean {
 // so ("one everyday task, honestly tested"). Only such posts may ever ask the
 // owner; every other post is written from Personal knowledge and general
 // facts, however the reviewers word their comments.
-const OWN_STORY = /\b(I|we) (tested|tried|test|try|learned|moved|miss|wish|use|built|made)\b|\bmy (own )?(test|tests|experience|story|journey|first|commute|life|year|mistake|routine|habit|move|switch)\b|honestly tested|own (test|tests|experience|story|stories)|first-hand|personal (story|stories|experience)|lived experience/i;
+// Only the post itself decides: a campaign's description ("lived
+// experience", "honestly tested") describes the series, not each post, and
+// made every post in it ask. A post is personal when its own title is about
+// the creator, or its own angle says plainly that they tested or tried it.
+const OWN_ANGLE = /\b(I|we) (tested|tried)\b|\bmy own (test|story|experience)\b/i;
 export function promisesOwnStory(title: string, context: (string | null | undefined)[] = []): boolean {
-  return firstPersonTitle(title) || OWN_STORY.test(context.filter(Boolean).join(" \n "));
+  const angle = context[0] ?? "";
+  return firstPersonTitle(title) || OWN_ANGLE.test(angle);
 }
 
 // ---------------------------------------------------------------- answer once

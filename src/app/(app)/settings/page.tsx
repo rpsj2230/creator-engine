@@ -182,17 +182,18 @@ export default async function SettingsPage({ searchParams }: { searchParams: Fla
         </p>
         <form action={savePersonalQuestions} className="mt-3 space-y-2">
           <label className="flex items-start gap-2 text-sm">
-            <input type="radio" name="mode" value="essential" defaultChecked={questionMode === "essential"} disabled={active.role !== "owner"} className="mt-1" />
+            <input type="radio" name="mode" value="never" defaultChecked={questionMode === "never"} disabled={active.role !== "owner"} className="mt-1" />
             <span>
-              <span className="font-medium">Ask only when it is essential.</span> Only posts that promise your own test or story ask, with at
-              most four short questions. Everything else is written as a general post.
+              <span className="font-medium">Never ask (recommended).</span> Every post is written from your Personal knowledge and public
+              facts. A topic that would need your own story or test becomes an honest general post with a fitting title (for example
+              “What newcomers miss most at year-end”, “How to test a free AI tool yourself”).
             </span>
           </label>
           <label className="flex items-start gap-2 text-sm">
-            <input type="radio" name="mode" value="never" defaultChecked={questionMode === "never"} disabled={active.role !== "owner"} className="mt-1" />
+            <input type="radio" name="mode" value="essential" defaultChecked={questionMode === "essential"} disabled={active.role !== "owner"} className="mt-1" />
             <span>
-              <span className="font-medium">Never ask.</span> Every post is written from your Personal knowledge and general facts only.
-              Posts about your own life become general guides (for example “What newcomers miss most at year-end”).
+              <span className="font-medium">Ask about posts titled as my own story.</span> A post whose title is about you (“My first weeks…”,
+              “I tested…”) may ask a few short questions, once, when the answer is not in your Personal knowledge.
             </span>
           </label>
           {active.role === "owner" && <button className="btn-secondary">Save</button>}

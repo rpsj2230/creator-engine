@@ -328,8 +328,11 @@ export async function GET(request: NextRequest) {
     const campaignIds = [...new Set(rows.map((r) => r.campaign_id).filter((c): c is string => Boolean(c)))];
     const { data: camps } = campaignIds.length ? await admin.from("campaigns").select("id, name, objective, brief, key_points").in("id", campaignIds) : { data: [] };
     const campaignOf = new Map(((camps ?? []) as { id: string; name: string; objective: string | null; brief: string | null; key_points: string | null }[]).map((c) => [c.id, c]));
+    // &all=1: every waiting post, personal or not (questions switched off).
+    const everyPost = params.get("all") === "1";
     const general = rows.filter((r) => {
       if (!waiting.has(r.id)) return false;
+      if (everyPost) return true;
       const c = r.campaign_id ? campaignOf.get(r.campaign_id) : undefined;
       const idea = Array.isArray(r.ideas) ? r.ideas[0] : r.ideas;
       return !promisesOwnStory(r.title, [idea?.angle, c?.name, c?.objective, c?.brief, c?.key_points]);

@@ -155,13 +155,15 @@ describe("when to draft suggestions again", () => {
 });
 
 describe("how often the owner is asked", () => {
-  it("defaults to asking only when essential", () => {
-    expect(parsePersonalQuestionsMode(null)).toBe("essential");
+  it("is general by default: asking only when the owner switches it on", () => {
+    expect(parsePersonalQuestionsMode(null)).toBe("never");
     expect(parsePersonalQuestionsMode({ mode: "never" })).toBe("never");
-    expect(parsePersonalQuestionsMode({ mode: "always" })).toBe("essential");
+    expect(parsePersonalQuestionsMode({ mode: "always" })).toBe("never");
+    expect(parsePersonalQuestionsMode({ mode: "essential" })).toBe("essential");
   });
   it("lets blanks through only for posts that promise the owner's own story, unless switched off", () => {
     expect(personalDetailsRule("essential")).toContain("at most 4");
+    expect(personalDetailsRule("essential")).toContain("every other post is general");
     expect(personalDetailsRule("never")).not.toContain("square brackets");
     expect(personalDetailsRule("never")).toContain("every post");
   });
@@ -210,7 +212,10 @@ describe("questions Personal knowledge already answers", () => {
 describe("which posts may ask the owner at all", () => {
   it("only posts that promise the owner's own story or test", () => {
     expect(promisesOwnStory("My first weeks at work in Singapore")).toBe(true);
-    expect(promisesOwnStory("Photo of a printed notice to editable text", ["One everyday task, honestly tested"])).toBe(true);
+    // A campaign's description no longer makes every post in it personal.
+    expect(promisesOwnStory("Photo of a printed notice to editable text", [null, "One everyday task, honestly tested"])).toBe(false);
+    expect(promisesOwnStory("What not to paste into a free AI tool", [null, "my own tests of free tools, lived experience"])).toBe(false);
+    expect(promisesOwnStory("Photo to text", ["I tested three free apps on a printed notice"])).toBe(true);
     expect(promisesOwnStory("What I miss most about home at year-end")).toBe(true);
     expect(promisesOwnStory("What is a vector database and why do AI agents need one?", ["AI agents crash course", "Explain each idea plainly"])).toBe(false);
     expect(promisesOwnStory("RAG explained: the open-book exam for AI")).toBe(false);
