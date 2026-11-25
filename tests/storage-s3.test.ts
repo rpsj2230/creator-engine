@@ -22,9 +22,18 @@ describe("presigned storage URLs", () => {
     expect(url.searchParams.get("X-Amz-Signature")).toMatch(/^[0-9a-f]{64}$/);
   });
 
-  it("creates a read URL valid for one hour", async () => {
+  it("creates a read URL that stays the same for a 6-hour window and is valid at least an hour after it is given", async () => {
     const { presignRead } = await import("@/lib/storage/s3");
-    const url = new URL(await presignRead(creds, KEY));
-    expect(url.searchParams.get("X-Amz-Expires")).toBe("3600");
+    const at = Date.UTC(2026, 10, 25, 7, 10);
+    const a = await presignRead(creds, KEY, at);
+    const b = await presignRead(creds, KEY, at + 4 * 3600_000);
+    expect(a).toBe(b);
+    const url = new URL(a);
+    expect(url.searchParams.get("X-Amz-Date")).toBe("20261125T060000Z");
+    expect(url.searchParams.get("X-Amz-Expires")).toBe(String(7 * 3600));
+    // The browser may keep the file for a day.
+    expect(url.searchParams.get("response-cache-control")).toBe("private, max-age=86400");
+    // The next window gives a new link.
+    expect(await presignRead(creds, KEY, at + 6 * 3600_000)).not.toBe(a);
   });
 });

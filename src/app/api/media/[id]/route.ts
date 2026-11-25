@@ -22,7 +22,7 @@ export async function GET(_request: NextRequest, { params }: { params: Promise<{
   if (!asset.storage_target_id) {
     const { data } = await supabase.storage.from("media").createSignedUrl(asset.storage_path, 3600);
     if (!data) return new NextResponse("Not found", { status: 404 });
-    return NextResponse.redirect(data.signedUrl, { status: 302, headers: { "Cache-Control": "private, max-age=300" } });
+    return NextResponse.redirect(data.signedUrl, { status: 302, headers: { "Cache-Control": "private, max-age=3600" } });
   }
 
   const { data: target } = await supabase.from("storage_targets").select(TARGET_COLUMNS).eq("id", asset.storage_target_id).maybeSingle();
@@ -50,5 +50,5 @@ export async function GET(_request: NextRequest, { params }: { params: Promise<{
   }
 
   const url = await presignRead(await credentialsFor(row), asset.storage_path);
-  return NextResponse.redirect(url, { status: 302, headers: { "Cache-Control": "private, max-age=300" } });
+  return NextResponse.redirect(url, { status: 302, headers: { "Cache-Control": "private, max-age=3600" } });
 }

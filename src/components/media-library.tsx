@@ -19,8 +19,10 @@ type Props = {
 
 const src = (file: LibraryFile) => `/api/media/${file.id}`;
 
-// A video's own first moments as its picture. The file is asked for only when
-// the card comes into view, and only its opening, not the whole video.
+// A video's own first moments as its picture, loaded only when the pointer
+// rests on the card (or it is opened): browsing the library downloads no
+// videos, which keeps the storage's daily download allowance for building
+// and publishing.
 function VideoThumb({ file }: { file: LibraryFile }) {
   const box = useRef<HTMLDivElement | null>(null);
   const [visible, setVisible] = useState(false);
@@ -28,17 +30,9 @@ function VideoThumb({ file }: { file: LibraryFile }) {
   useEffect(() => {
     const element = box.current;
     if (!element) return;
-    const watch = new IntersectionObserver(
-      (entries) => {
-        if (entries.some((entry) => entry.isIntersecting)) {
-          setVisible(true);
-          watch.disconnect();
-        }
-      },
-      { rootMargin: "200px" },
-    );
-    watch.observe(element);
-    return () => watch.disconnect();
+    const show = () => setVisible(true);
+    element.addEventListener("mouseenter", show, { once: true });
+    return () => element.removeEventListener("mouseenter", show);
   }, []);
   return (
     <div ref={box} className="relative h-full w-full">

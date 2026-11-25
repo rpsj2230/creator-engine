@@ -30,8 +30,19 @@ export function presignUpload(c: S3Credentials, key: string, contentType: string
   });
 }
 
-export function presignRead(c: S3Credentials, key: string): Promise<string> {
-  return getSignedUrl(clientFor(c), new GetObjectCommand({ Bucket: c.bucket, Key: key }), { expiresIn: READ_TTL_SECONDS });
+// Read links are signed for fixed 6-hour windows, so a file keeps the same
+// link for hours and the browser is told it may keep the file for a day:
+// watching a video again (or reopening a list of pictures) uses the copy
+// already downloaded instead of downloading it from the storage again, which
+// matters when the storage has a daily download cap (Backblaze B2's free
+// tier). Each link stays valid at least READ_TTL_SECONDS after it is given.
+const READ_WINDOW_SECONDS = 6 * 60 * 60;
+export function presignRead(c: S3Credentials, key: string, now = Date.now()): Promise<string> {
+  const windowStart = Math.floor(now / (READ_WINDOW_SECONDS * 1000)) * READ_WINDOW_SECONDS * 1000;
+  return getSignedUrl(clientFor(c), new GetObjectCommand({ Bucket: c.bucket, Key: key, ResponseCacheControl: "private, max-age=86400" }), {
+    expiresIn: READ_WINDOW_SECONDS + READ_TTL_SECONDS,
+    signingDate: new Date(windowStart),
+  });
 }
 
 export async function deleteObject(c: S3Credentials, key: string): Promise<void> {
