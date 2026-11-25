@@ -1,8 +1,9 @@
 import type { Metadata } from "next";
 import { headers } from "next/headers";
-import { saveAppUrl, saveBackupUrl, saveCollaborators, savePersonalQuestions, saveVectorMode, saveDefaultChannels, savePostingSchedule, savePublicPages, saveTechTopics, saveVoiceChoice, updateBrandSettings } from "@/app/settings-actions";
+import { checkCollaboratorsAction, saveAppUrl, saveBackupUrl, saveCollaborators, savePersonalQuestions, saveVectorMode, saveDefaultChannels, savePostingSchedule, savePublicPages, saveTechTopics, saveVoiceChoice, updateBrandSettings } from "@/app/settings-actions";
 import { readCollaborators } from "@/lib/social/collaborators-server";
 import { MAX_COLLABORATORS } from "@/lib/social/collaborators";
+import { CollaboratorRows } from "@/components/collaborator-rows";
 import { parsePersonalQuestionsMode, PERSONAL_QUESTIONS_ACTION } from "@/lib/content/owner-questions-core";
 import { RETRIEVAL_THRESHOLD } from "@/lib/knowledge/topics";
 import { VECTOR_AUTO_AT } from "@/lib/knowledge/vectors-core";
@@ -62,8 +63,9 @@ export default async function SettingsPage({ searchParams }: { searchParams: Fla
   const factCount = factCountR.count ?? 0;
   const embeddedCount = vectorReady ? ((await supabase.from("personal_knowledge").select("id", { count: "exact", head: true }).eq("brand_id", active.id).eq("verified", true).not("embedded_at", "is", null)).count ?? 0) : 0;
   const pillars = ((pillarRows.data ?? []) as { id: string; name: string; parent_id: string | null; status: string }[]).filter((p) => p.status === "approved" && !p.parent_id);
-  // The saved collaborators, then empty rows to add more.
-  const collaboratorRows = [...collaborators, ...Array.from({ length: Math.min(2, MAX_COLLABORATORS - collaborators.length) }, () => null)];
+  // The last "Check these accounts" result.
+  const { data: checkRows } = await supabase.from("audit_logs").select("details").eq("brand_id", active.id).eq("action", "brand.collaborators_check").order("id", { ascending: false }).limit(1);
+  const collabCheck = (checkRows?.[0] as { details?: { at: string; lines: { name: string; channel: string; ok: boolean; detail: string }[] } } | undefined)?.details ?? null;
   const techTopics = parseTechTopics((techRows.data?.[0] as { details?: unknown } | undefined)?.details ?? null);
   const nextTechTopics = techTopicsFor(nextMonthWindow(new Date().toISOString().slice(0, 10)).start.slice(0, 7), techTopics);
   // The backup address, and whether each address answers right now.
@@ -254,56 +256,31 @@ export default async function SettingsPage({ searchParams }: { searchParams: Fla
           <li><span className="font-medium">LinkedIn</span>: has no collaborator posts; their name is added at the end of the text.</li>
         </ul>
         <form action={saveCollaborators} className="mt-4 space-y-4">
-          <input type="hidden" name="rows" value={collaboratorRows.length} />
-          {collaboratorRows.map((c, n) => (
-            <fieldset key={n} className="rounded-xl border border-border p-4" disabled={active.role !== "owner"}>
-              <legend className="px-1 text-sm font-semibold">{c ? c.name : "Add a collaborator"}</legend>
-              <div className="grid gap-3 sm:grid-cols-2">
-                <div>
-                  <label className="label" htmlFor={`name_${n}`}>Name</label>
-                  <input className="input" id={`name_${n}`} name={`name_${n}`} maxLength={80} defaultValue={c?.name ?? ""} placeholder="Their name or channel name" />
-                </div>
-                <label className="flex items-end gap-2 pb-2 text-sm">
-                  <input type="checkbox" name={`enabled_${n}`} defaultChecked={c ? c.enabled : true} /> Add them to new posts
-                </label>
-                <div>
-                  <label className="label" htmlFor={`instagram_${n}`}>Instagram username</label>
-                  <input className="input" id={`instagram_${n}`} name={`instagram_${n}`} maxLength={120} defaultValue={c?.instagram ? `@${c.instagram}` : ""} placeholder="@username" />
-                </div>
-                <div>
-                  <label className="label" htmlFor={`facebook_${n}`}>Facebook Page ID</label>
-                  <input className="input" id={`facebook_${n}`} name={`facebook_${n}`} maxLength={200} defaultValue={c?.facebookPageId ?? ""} placeholder="e.g. 102345678901234" />
-                </div>
-                <div>
-                  <label className="label" htmlFor={`youtube_${n}`}>YouTube @handle</label>
-                  <input className="input" id={`youtube_${n}`} name={`youtube_${n}`} maxLength={200} defaultValue={c?.youtube ?? ""} placeholder="@channel" />
-                </div>
-                <div>
-                  <label className="label" htmlFor={`linkedin_${n}`}>Name to mention on LinkedIn</label>
-                  <input className="input" id={`linkedin_${n}`} name={`linkedin_${n}`} maxLength={80} defaultValue={c?.linkedin ?? ""} placeholder="Their name as on LinkedIn" />
-                </div>
-              </div>
-              <div className="mt-3">
-                <p className="label">Which posts</p>
-                <label className="mr-4 inline-flex items-center gap-2 text-sm">
-                  <input type="radio" name={`scope_${n}`} value="pillars" defaultChecked={c ? c.scope === "pillars" : true} /> Only posts in these pillars
-                </label>
-                <label className="inline-flex items-center gap-2 text-sm">
-                  <input type="radio" name={`scope_${n}`} value="all" defaultChecked={c?.scope === "all"} /> Every post
-                </label>
-                <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1">
-                  {pillars.map((p) => (
-                    <label key={p.id} className="inline-flex items-center gap-2 text-sm">
-                      <input type="checkbox" name={`pillars_${n}`} value={p.id} defaultChecked={c?.pillarIds.includes(p.id) ?? false} /> {p.name}
-                    </label>
-                  ))}
-                </div>
-                <p className="hint mt-1">A sub-pillar counts with its main pillar. To remove a collaborator, clear the row and save.</p>
-              </div>
-            </fieldset>
-          ))}
-          {active.role === "owner" && <button className="btn-secondary">Save collaborators</button>}
+          <CollaboratorRows saved={collaborators} pillars={pillars} disabled={active.role !== "owner"} max={MAX_COLLABORATORS} />
+          {active.role === "owner" && (
+            <div className="flex flex-wrap gap-2">
+              <button className="btn">Save collaborators</button>
+              {collaborators.length > 0 && (
+                <button className="btn-secondary" formAction={checkCollaboratorsAction}>
+                  Check these accounts
+                </button>
+              )}
+            </div>
+          )}
+          <p className="hint">Check these accounts asks Instagram, Facebook and YouTube, through your connected accounts, whether each account exists and can take a collaboration. Nothing is posted and nobody is notified. Save first if you changed anything.</p>
         </form>
+        {collabCheck && (
+          <div className="mt-4 rounded-lg border border-border px-3 py-2 text-sm">
+            <p className="font-medium">Last check ({new Date(collabCheck.at).toLocaleString("en-SG", { dateStyle: "medium", timeStyle: "short" })})</p>
+            <ul className="mt-1 space-y-1">
+              {collabCheck.lines.map((l, i) => (
+                <li key={i} className={l.ok ? "text-ok" : "text-danger"}>
+                  {l.ok ? "✓" : "✗"} {l.name}, {l.channel}: <span className="text-text">{l.detail}</span>
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
       </section>
 
       <section className="card mb-6" id="technical">

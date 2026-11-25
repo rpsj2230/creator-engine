@@ -272,3 +272,24 @@ export async function saveVectorMode(formData: FormData) {
         : `Saved. Meaning search switches on by itself at ${VECTOR_AUTO_AT.toLocaleString("en-SG")} facts.`,
   );
 }
+
+// Asks each platform whether the saved collaborator accounts exist and can
+// take a collaboration (nothing is posted), and keeps the result to show.
+export async function checkCollaboratorsAction() {
+  const user = await getUser();
+  const brand = await getActiveBrand();
+  if (brand.role !== "owner") go("error", "Only the brand owner can check collaborators.");
+  const { adminConfigured, createAdminClient } = await import("@/lib/supabase/admin");
+  if (!adminConfigured()) go("error", "The server is missing SUPABASE_SECRET_KEY, so the accounts cannot be checked.");
+  const admin = createAdminClient();
+  const { readCollaborators } = await import("@/lib/social/collaborators-server");
+  const { checkCollaborators } = await import("@/lib/social/collaborator-check");
+  const list = await readCollaborators(admin, brand.id);
+  if (list.length === 0) go("error", "Save a collaborator first.");
+  const lines = await checkCollaborators(admin, brand.id, list);
+  const supabase = await createClient();
+  await supabase.from("audit_logs").insert({ brand_id: brand.id, actor_id: user.id, actor_type: "user", action: "brand.collaborators_check", entity_type: "brand", entity_id: brand.id, details: { at: new Date().toISOString(), lines } });
+  revalidatePath("/settings");
+  const bad = lines.filter((l) => !l.ok).length;
+  go(bad === 0 ? "notice" : "error", lines.length === 0 ? "Nothing to check: no Instagram, Facebook or YouTube account is filled in." : bad === 0 ? `All ${lines.length} accounts checked and found. See the result under Collaborators.` : `${bad} of ${lines.length} accounts need attention. See the result under Collaborators.`);
+}
