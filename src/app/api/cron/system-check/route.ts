@@ -275,6 +275,18 @@ export async function GET(request: NextRequest) {
     return NextResponse.json({ queued: params.get("go") === "1", posts: pick.map((r) => `${r.quality_score} ${r.status} ${r.title}`), waitingForOwner: rows.length - pick.length });
   }
 
+  // ?tagknowledge=1: tags Personal knowledge facts not tagged yet (topics and
+  // core profile), as many as fit in this request, and shows the result.
+  if (params.get("tagknowledge") === "1") {
+    const { tagUntaggedFacts } = await import("@/lib/knowledge/tagging");
+    const result = await tagUntaggedFacts(admin, { limit: 400, deadline: Date.now() + 240_000 });
+    const { data: facts } = await admin.from("personal_knowledge").select("title, tags").eq("brand_id", brand.id).eq("verified", true).limit(2000);
+    const rows = (facts ?? []) as { title: string; tags: string[] | null }[];
+    const topicCount: Record<string, number> = {};
+    for (const r of rows) for (const t of r.tags ?? []) if (t.startsWith("topic:")) topicCount[t.slice(6)] = (topicCount[t.slice(6)] ?? 0) + 1;
+    return NextResponse.json({ ...result, facts: rows.length, core: rows.filter((r) => (r.tags ?? []).includes("core")).map((r) => r.title), topics: topicCount, untagged: rows.filter((r) => !(r.tags ?? []).includes("tagged")).length });
+  }
+
   // ?routes=1: each agent's own model order (first three), as Model routing shows it.
   if (params.get("routes") === "1") {
     const { data: agentRows } = await admin.from("ai_agents").select("key, name").or(`brand_id.is.null,brand_id.eq.${brand.id}`).order("sort_order");

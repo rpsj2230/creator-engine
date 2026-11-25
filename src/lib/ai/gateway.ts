@@ -46,6 +46,9 @@ export type AgentRequest = {
   // The opening part of `input` that repeats across calls, kept in Claude's
   // prompt cache (the system prompt is always cached).
   cachePrefix?: string;
+  // What the work is about (a post's title, angle, campaign), so that with
+  // many Personal knowledge facts only the relevant ones are sent.
+  knowledgeFocus?: string;
 };
 
 type ProviderRow = Omit<Provider, "has_key"> & { secret_id: string | null };
@@ -153,7 +156,7 @@ export async function runAgent(request: AgentRequest): Promise<GatewayResult> {
 
   let context;
   try {
-    context = await loadBrandContext(admin, request.brandId, agent.needs_personal_knowledge || REVIEWS_PERSONAL_FACTS.has(agent.key));
+    context = await loadBrandContext(admin, request.brandId, agent.needs_personal_knowledge || REVIEWS_PERSONAL_FACTS.has(agent.key), request.knowledgeFocus);
   } catch (error) {
     if (error instanceof ContextIncompleteError) {
       await notify(admin, request.brandId, "AI work paused: brand context incomplete", error.message, "critical");

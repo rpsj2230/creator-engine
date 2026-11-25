@@ -1,5 +1,6 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { BrandDocument, Pillar } from "@/lib/types";
+import { CORE_LIMIT, CORE_TAG, RELEVANT_LIMIT, RETRIEVAL_THRESHOLD, selectFacts, topicsOf, topicTag, type ScoredFact } from "@/lib/knowledge/topics";
 
 export class ContextIncompleteError extends Error {
   constructor(readonly missing: string[]) {
@@ -84,10 +85,16 @@ export function assembleBrandContext(input: {
   };
 }
 
+// `focus` is what the work is about (a post's title, angle and campaign).
+// While Personal knowledge is small every fact is sent; past the threshold
+// the agent gets the core profile, the boundaries and the facts that match
+// the focus (see knowledge/topics), so the context stays the same size
+// however many facts there are.
 export async function loadBrandContext(
   supabase: SupabaseClient,
   brandId: string,
   includePersonalKnowledge: boolean,
+  focus?: string,
 ): Promise<BrandContext> {
   const [brand, constitution, pillars, knowledge] = await Promise.all([
     supabase.from("brands").select("name, primary_language").eq("id", brandId).single(),
@@ -95,7 +102,7 @@ export async function loadBrandContext(
     // A fixed order keeps the context identical from call to call, which is
     // what lets Claude serve it from its prompt cache.
     supabase.from("content_pillars").select("*").eq("brand_id", brandId).order("sort_order", { ascending: true }).order("created_at", { ascending: true }).order("id", { ascending: true }),
-    supabase.from("personal_knowledge").select("kind, title, body, tags, created_at, updated_at").eq("brand_id", brandId).eq("verified", true).order("created_at", { ascending: true }).order("id", { ascending: true }),
+    includePersonalKnowledge ? loadKnowledge(supabase, brandId, focus) : Promise.resolve({ data: [], error: null }),
   ]);
   const failed = brand.error ?? constitution.error ?? pillars.error ?? knowledge.error;
   // A retrieval failure is not the same as missing context, but it has the
@@ -109,4 +116,46 @@ export async function loadBrandContext(
     knowledge: (knowledge.data ?? []) as KnowledgeRow[],
     includePersonalKnowledge,
   });
+}
+
+type KnowledgeQuery = { data: KnowledgeRow[] | null; error: { message: string } | null };
+const KNOWLEDGE_COLUMNS = "id, kind, title, body, tags, created_at, updated_at";
+
+// Every verified fact while there are few; past the threshold, a selection.
+async function loadKnowledge(supabase: SupabaseClient, brandId: string, focus?: string): Promise<KnowledgeQuery> {
+  const verified = () => supabase.from("personal_knowledge").select(KNOWLEDGE_COLUMNS).eq("brand_id", brandId).eq("verified", true);
+  const { count, error: countError } = await supabase.from("personal_knowledge").select("id", { count: "exact", head: true }).eq("brand_id", brandId).eq("verified", true);
+  if (countError) return { data: null, error: countError };
+  if ((count ?? 0) <= RETRIEVAL_THRESHOLD) {
+    const all = await verified().order("created_at", { ascending: true }).order("id", { ascending: true });
+    return { data: (all.data ?? []) as KnowledgeRow[], error: all.error };
+  }
+  // Many facts: the core profile and boundaries always, then candidates that
+  // share a topic or words with the focus, ranked; without a focus, the
+  // newest facts fill the place of the matching ones.
+  const topics = focus ? topicsOf(focus) : [];
+  const terms = focus ? searchTerms(focus) : [];
+  const [always, byTopic, byWords, recent] = await Promise.all([
+    verified().or(`kind.eq.boundary,tags.cs.{${CORE_TAG}}`).order("created_at", { ascending: true }).limit(CORE_LIMIT + 40),
+    topics.length > 0 ? verified().overlaps("tags", topics.map(topicTag)).order("updated_at", { ascending: false }).limit(400) : Promise.resolve({ data: [], error: null }),
+    terms.length > 0 ? verified().textSearch("body", terms.join(" | "), { config: "english" }).limit(200) : Promise.resolve({ data: [], error: null }),
+    !focus ? verified().order("updated_at", { ascending: false }).limit(RELEVANT_LIMIT) : Promise.resolve({ data: [], error: null }),
+  ]);
+  const failed = always.error ?? byTopic.error ?? recent.error;
+  if (failed) return { data: null, error: failed };
+  const seen = new Set<string>();
+  const pool = [...(always.data ?? []), ...(byTopic.data ?? []), ...(byWords.error ? [] : (byWords.data ?? [])), ...(recent.data ?? [])].filter((row) => {
+    const id = (row as { id: string }).id;
+    if (seen.has(id)) return false;
+    seen.add(id);
+    return true;
+  }) as (KnowledgeRow & ScoredFact)[];
+  const chosen = focus ? selectFacts(pool, focus) : pool;
+  return { data: chosen, error: null };
+}
+
+// Words worth searching for in the facts (plain words, no operators).
+function searchTerms(focus: string): string[] {
+  const stop = new Set("the and for with from that this your you are was what which when where how about into after before their there they then than just also more most some been does can could would should will not but our out".split(" "));
+  return [...new Set(focus.toLowerCase().replace(/[^a-z0-9\s]/g, " ").split(/\s+/).filter((w) => w.length > 3 && !stop.has(w)))].slice(0, 12);
 }

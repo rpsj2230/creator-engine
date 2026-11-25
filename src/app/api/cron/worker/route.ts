@@ -33,6 +33,11 @@ export async function GET(request: NextRequest) {
     try {
       const { fillMissingSuggestions } = await import("@/lib/content/owner-questions");
       suggested = await fillMissingSuggestions(createAdminClient(), { limit: 24, deadline: started + 250_000, atOnce: 4 });
+      // New or edited Personal knowledge facts get their topic tags.
+      if (Date.now() < started + 220_000) {
+        const { tagUntaggedFacts } = await import("@/lib/knowledge/tagging");
+        await tagUntaggedFacts(createAdminClient(), { limit: 80, deadline: started + 260_000 }).catch(() => null);
+      }
       // "Answer once" groups, worked out again only when the waiting questions changed.
       if (Date.now() < started + 230_000) {
         const { refreshCommonQuestions } = await import("@/lib/content/owner-questions");

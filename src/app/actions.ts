@@ -500,8 +500,33 @@ export async function confirmKnowledge(formData: FormData) {
     .eq("id", id)
     .eq("brand_id", brand.id);
   if (error) fail(path, error.message);
+  // Edited words may change its topics: it is tagged again in the background.
+  if (words.title !== undefined || words.body !== undefined) {
+    const { data: row } = await supabase.from("personal_knowledge").select("tags").eq("id", id).maybeSingle();
+    const { TAGGED_MARK } = await import("@/lib/knowledge/topics");
+    await supabase.from("personal_knowledge").update({ tags: ((row?.tags ?? []) as string[]).filter((t) => t !== TAGGED_MARK) }).eq("id", id).eq("brand_id", brand.id);
+  }
   revalidatePath(path);
   done(path, "Confirmed. The writer may now use it.");
+}
+
+// Pins a fact to the core profile (sent with every post once there are many
+// facts), or takes it off.
+export async function toggleCoreKnowledge(formData: FormData) {
+  const path = "/brain/knowledge";
+  const id = String(formData.get("id") ?? "");
+  const brand = await getActiveBrand();
+  if (brand.role !== "owner") fail(path, "Only the brand owner can change the core profile.");
+  const supabase = await createClient();
+  const { data: row } = await supabase.from("personal_knowledge").select("tags").eq("id", id).eq("brand_id", brand.id).maybeSingle();
+  if (!row) fail(path, "Fact not found.");
+  const { CORE_TAG } = await import("@/lib/knowledge/topics");
+  const tags = (row.tags ?? []) as string[];
+  const pinned = tags.includes(CORE_TAG);
+  const { error } = await supabase.from("personal_knowledge").update({ tags: pinned ? tags.filter((t) => t !== CORE_TAG) : [...tags, CORE_TAG] }).eq("id", id).eq("brand_id", brand.id);
+  if (error) fail(path, error.message);
+  revalidatePath(path);
+  done(path, pinned ? "Taken off your core profile." : "Added to your core profile: every post will have it.");
 }
 
 export async function confirmAllKnowledge() {

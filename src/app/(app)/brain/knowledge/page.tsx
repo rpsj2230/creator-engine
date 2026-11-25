@@ -2,7 +2,8 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { Pager } from "@/components/pager";
 import { slicePage } from "@/lib/paging";
-import { addKnowledge, confirmAllKnowledge, confirmKnowledge, deleteKnowledge } from "@/app/actions";
+import { addKnowledge, confirmAllKnowledge, confirmKnowledge, deleteKnowledge, toggleCoreKnowledge } from "@/app/actions";
+import { CORE_TAG, RETRIEVAL_THRESHOLD, topicsInTags } from "@/lib/knowledge/topics";
 import { KNOWLEDGE_PROMPTS } from "@/lib/knowledge/seed";
 import { BrainNav } from "@/components/brain-nav";
 import { Flash } from "@/components/flash";
@@ -20,7 +21,7 @@ const KINDS = [
   ["boundary", "Boundary"],
 ] as const;
 
-type Item = { id: string; kind: string; title: string; body: string; verified: boolean; created_at: string };
+type Item = { id: string; kind: string; title: string; body: string; verified: boolean; created_at: string; tags: string[] | null };
 
 export default async function KnowledgePage({ searchParams }: { searchParams: Promise<Record<string, string | string[] | undefined>> }) {
   const params = await searchParams;
@@ -32,7 +33,7 @@ export default async function KnowledgePage({ searchParams }: { searchParams: Pr
   const supabase = await createClient();
   const { data, error } = await supabase
     .from("personal_knowledge")
-    .select("id, kind, title, body, verified, created_at")
+    .select("id, kind, title, body, verified, created_at, tags")
     .eq("brand_id", brand.id)
     .order("created_at", { ascending: false });
   if (error) throw new Error(error.message);
@@ -40,6 +41,8 @@ export default async function KnowledgePage({ searchParams }: { searchParams: Pr
   const editable = canEdit(brand.role);
   const isOwner = brand.role === "owner";
   const waiting = items.filter((item) => !item.verified);
+  const confirmedCount = items.length - waiting.length;
+  const coreCount = items.filter((item) => item.verified && (item.tags ?? []).includes(CORE_TAG)).length;
 
   return (
     <div>
@@ -49,6 +52,12 @@ export default async function KnowledgePage({ searchParams }: { searchParams: Pr
       <p className="hint mb-4">
         Real experiences, opinions and boundaries that content may draw on. Content is never allowed to present a
         personal experience that is not recorded and verified here.
+      </p>
+      <p className="hint mb-4 rounded-lg border border-border px-3 py-2">
+        {confirmedCount <= RETRIEVAL_THRESHOLD
+          ? `All ${confirmedCount} confirmed facts are given to the writer and reviewers with every post. Past ${RETRIEVAL_THRESHOLD}, each post gets your core profile, your boundaries and the facts whose topics match it, so the cost stays the same however many facts you add.`
+          : `${confirmedCount} confirmed facts: each post gets your core profile (${coreCount}), your boundaries and the facts whose topics and words match it.`}{" "}
+        Topics are tagged automatically; pin a fact to your core profile when every post should know it.
       </p>
       {isOwner && waiting.length > 0 && (
         <div className="card mb-4 flex flex-wrap items-center justify-between gap-3 border-warn">
@@ -113,17 +122,31 @@ export default async function KnowledgePage({ searchParams }: { searchParams: Pr
             <li key={item.id} className="card">
               <div className="mb-1 flex flex-wrap items-center justify-between gap-2">
                 <h3 className="font-semibold">{item.title}</h3>
-                <span className="flex items-center gap-2">
+                <span className="flex flex-wrap items-center gap-2">
+                  {(item.tags ?? []).includes(CORE_TAG) && <span className="badge border-accent text-accent">Core profile</span>}
                   <span className="badge">{KINDS.find(([value]) => value === item.kind)?.[1] ?? item.kind}</span>
                   <span className={`badge ${item.verified ? "" : "border-warn"}`}>{item.verified ? "Confirmed by you" : "Awaiting your confirmation"}</span>
                 </span>
               </div>
               <p className="whitespace-pre-wrap text-sm">{item.body}</p>
+              {topicsInTags(item.tags).length > 0 && (
+                <p className="mt-2 flex flex-wrap gap-1.5">
+                  {topicsInTags(item.tags).map((topic) => (
+                    <span key={topic} className="rounded-full bg-surface-2 px-2 py-0.5 text-xs text-muted">{topic.replace(/_/g, " ")}</span>
+                  ))}
+                </p>
+              )}
               <div className="mt-3 flex flex-wrap items-center gap-3">
                 {isOwner && !item.verified && (
                   <form action={confirmKnowledge}>
                     <input type="hidden" name="id" value={item.id} />
                     <button className="btn-secondary min-h-8 px-3 text-sm">Confirm</button>
+                  </form>
+                )}
+                {isOwner && item.verified && (
+                  <form action={toggleCoreKnowledge}>
+                    <input type="hidden" name="id" value={item.id} />
+                    <button className="text-sm font-medium text-accent">{(item.tags ?? []).includes(CORE_TAG) ? "Remove from core profile" : "Pin to core profile"}</button>
                   </form>
                 )}
                 {editable && (

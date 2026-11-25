@@ -156,7 +156,10 @@ export async function produceForItem(contentId: string, ownerId: string, opts: {
   const { data: lastReview } = await admin.from("content_reviews").select("attempt").eq("content_id", contentId).order("attempt", { ascending: false }).limit(1);
   const attemptOffset = lastReview?.[0]?.attempt ?? 0;
 
-  const result = await produceContent(brief, (request) => runAgent({ brandId: item.brand_id, ownerId, ...request }), { deadline: opts.deadline });
+  // What this post is about, so that with many Personal knowledge facts the
+  // agents get the ones that matter for it.
+  const knowledgeFocus = [item.title, idea?.angle, brief.pillar, campaign?.name, campaign?.keyPoints].filter(Boolean).join(" \n ").slice(0, 2000);
+  const result = await produceContent(brief, (request) => runAgent({ brandId: item.brand_id, ownerId, knowledgeFocus, ...request }), { deadline: opts.deadline });
 
   if (result.drafts.length > 0) {
     await admin.from("content_versions").insert(
@@ -272,7 +275,7 @@ export async function produceForItem(contentId: string, ownerId: string, opts: {
         { id: contentId, brand_id: item.brand_id, title: item.title, hook: result.draft.hook, script: result.draft.script },
         issues,
         async (input) => {
-          const reply = await runAgent({ brandId: item.brand_id, ownerId, agentKey: "scriptwriter", task: "owner_questions", input, maxTokens: 600, budgetMs: 60_000, effort: "low" });
+          const reply = await runAgent({ brandId: item.brand_id, ownerId, agentKey: "scriptwriter", task: "owner_questions", input, maxTokens: 600, budgetMs: 60_000, effort: "low", knowledgeFocus });
           return reply.ok ? reply.text : null;
         },
       );

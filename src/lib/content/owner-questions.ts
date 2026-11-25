@@ -155,7 +155,7 @@ export async function fillMissingSuggestions(admin: SupabaseClient, opts: { limi
       if (!asked || !ownerId) continue;
       const done = await suggestAnswers(admin, post, asked, async (input) => {
         // The writer agent, because it is given the owner's verified personal knowledge.
-        const reply = await runAgent({ brandId: post.brand_id, ownerId, agentKey: "scriptwriter", task: "suggest_answers", input, maxTokens: 1500, budgetMs: 55_000, effort: "low" });
+        const reply = await runAgent({ brandId: post.brand_id, ownerId, agentKey: "scriptwriter", task: "suggest_answers", input, maxTokens: 1500, budgetMs: 55_000, effort: "low", knowledgeFocus: `${post.title}\n${asked.questions.join("\n")}` });
         return reply.ok ? reply.text : null;
       });
       if (done) filled += 1;
@@ -170,7 +170,7 @@ export async function fillMissingSuggestions(admin: SupabaseClient, opts: { limi
 export async function suggestNow(admin: SupabaseClient, post: Post, ownerId: string, asked: OwnerQuestions): Promise<void> {
   const { runAgent } = await import("@/lib/ai/gateway");
   await suggestAnswers(admin, post, asked, async (input) => {
-    const reply = await runAgent({ brandId: post.brand_id, ownerId, agentKey: "scriptwriter", task: "suggest_answers", input, maxTokens: 1500, budgetMs: 35_000, effort: "low" });
+    const reply = await runAgent({ brandId: post.brand_id, ownerId, agentKey: "scriptwriter", task: "suggest_answers", input, maxTokens: 1500, budgetMs: 35_000, effort: "low", knowledgeFocus: `${post.title}\n${asked.questions.join("\n")}` });
     return reply.ok ? reply.text : null;
   });
 }
