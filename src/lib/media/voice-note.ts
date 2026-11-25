@@ -12,3 +12,14 @@ export const FOOTAGE_NOTE = "The worker is editing your footage: listening to it
 
 // Every note above is information for the owner, not an error.
 export const WORKER_NOTES = [WORKER_VOICE_NOTE, FOOTAGE_NOTE];
+
+// A failure of the network rather than of the voice: worth trying again.
+export function isNetworkFailure(message: string): boolean {
+  return /fetch failed|ECONNRESET|ETIMEDOUT|EPIPE|socket|other side closed|network|timed out|aborted|HTTP 5\d\d/i.test(message);
+}
+
+// How many times the worker's voice has been tried for a post ("[try 2]").
+export function voiceTries(note: string | null): number {
+  const m = /\[try (\d+)\]/.exec(note ?? "");
+  return m ? Number(m[1]) : 0;
+}

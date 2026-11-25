@@ -24,7 +24,8 @@ export async function waitingVoiceovers(admin: SupabaseClient, limit = 10): Prom
   const [queued, legacy, stuck] = await Promise.all([
     // Handed over by the app. This includes a post that already has a voice
     // and is being recorded again, so an existing voiceover does not exclude it.
-    base().eq("render_status", "voicing").eq("render_error", WORKER_VOICE_NOTE),
+    // Includes one being tried again after a network failure ("… [try 2]").
+    base().eq("render_status", "voicing").ilike("render_error", `${WORKER_VOICE_NOTE}%`),
     base().eq("render_status", "failed").is("voiceover_asset_id", null).ilike("render_error", "Voice generation failed%"),
     base().eq("render_status", "voicing").is("render_error", null).lt("updated_at", stuckBefore),
   ]);

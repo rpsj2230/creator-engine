@@ -82,6 +82,8 @@ export default async function ContentItemPage({ params, searchParams }: { params
   const pillar = (Array.isArray(item.content_pillars) ? item.content_pillars[0] : item.content_pillars) as { name: string } | null;
   const editable = canEdit(brand.role) && item.status !== "published" && item.status !== "in_review";
   const isOwner = brand.role === "owner";
+  // Something a channel can take: a finished video, one being made, or slide images.
+  const hasOutput = Boolean(item.video_asset_id) || ["voicing", "voiced", "rendering"].includes(String(item.render_status ?? "")) || (Array.isArray(item.slide_asset_ids) && item.slide_asset_ids.length > 0);
   const approvable = ["draft", "ready_for_approval", "needs_revision"].includes(item.status) && !item.quality_blocked && (item.quality_score === null || item.quality_score >= 85);
   const publishedWhere = publishSummary(publishJobs);
   // A post with no channels of its own shows the brand's defaults ticked.
@@ -165,14 +167,24 @@ export default async function ContentItemPage({ params, searchParams }: { params
             <div className="mt-2 w-full border-t border-border pt-2">
               <div className="mb-1 flex flex-wrap items-center gap-2">
                 <span className="text-sm font-semibold">Channels</span>
-                {isOwner && item.status === "approved" && (
+                {!hasOutput && (
+                  <span className="w-full rounded-lg border border-warn px-3 py-2 text-sm">
+                    Nothing to publish yet:{" "}
+                    {item.render_status === "failed"
+                      ? `the video could not be made (${String(item.render_error ?? "no reason given").slice(0, 160)}). Press “Generate voiceover” below under Voice and video to try again.`
+                      : ["voicing", "voiced", "rendering"].includes(String(item.render_status ?? ""))
+                        ? "the voiceover and video are being made. This page shows them when ready."
+                        : "make the voiceover and video below under Voice and video first."}
+                  </span>
+                )}
+                {isOwner && item.status === "approved" && hasOutput && (
                   <form action={schedulePublish}>
                     <input type="hidden" name="id" value={id} />
                     <input type="hidden" name="when" value="now" />
                     <button className="btn min-h-9 px-3" disabled={goingOut}>{goingOut ? "Publishing…" : "Publish now"}</button>
                   </form>
                 )}
-                {isOwner && item.status === "approved" && (
+                {isOwner && item.status === "approved" && hasOutput && (
                   <form action={schedulePublish}>
                     <input type="hidden" name="id" value={id} />
                     <button className="btn-secondary min-h-9 px-3">{publishJobs.length ? "Reschedule" : "Schedule to publish"}</button>

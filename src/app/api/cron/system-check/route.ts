@@ -298,6 +298,50 @@ export async function GET(request: NextRequest) {
     return NextResponse.json({ runs: (logs ?? []).length, merges: ((logs ?? []) as { details: { merged?: { into: string; from: string[] }[] } | null; created_at: string }[]).flatMap((l) => (l.details?.merged ?? []).map((m) => ({ at: l.created_at.slice(11, 19), into: m.into, from: m.from }))) });
   }
 
+  // ?brandwords=1&avoid=a,b&prefer=c,d: adds words to the Brand Kit's "never
+  // use" and "like to use" lists, and lists the posts not yet published that
+  // use an avoided word; with &rewrite=1 those not approved are rewritten.
+  if (params.get("brandwords") === "1") {
+    const split = (v: string | null) => (v ?? "").split(",").map((w) => w.trim()).filter((w) => w.length >= 2 && w.length <= 60);
+    const avoid = split(params.get("avoid"));
+    const prefer = split(params.get("prefer"));
+    const { data: kit } = await admin.from("brand_kits").select("id, identity").eq("brand_id", brand.id).maybeSingle();
+    if (!kit) return NextResponse.json({ error: "No Brand Kit" }, { status: 404 });
+    const identity = ((kit as { identity?: Record<string, unknown> | null }).identity ?? {}) as Record<string, unknown>;
+    const list = (v: unknown) => (Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : []);
+    const nextAvoid = [...new Set([...list(identity.avoidWords), ...avoid])];
+    const nextPrefer = [...new Set([...list(identity.preferredWords), ...prefer])];
+    await admin.from("brand_kits").update({ identity: { ...identity, avoidWords: nextAvoid, preferredWords: nextPrefer } }).eq("id", (kit as { id: string }).id);
+    const { data: posts } = await admin.from("content_items").select("id, title, status, hook, script, caption").eq("brand_id", brand.id).neq("status", "published").limit(1000);
+    const words = nextAvoid.map((w) => w.toLowerCase());
+    const using = ((posts ?? []) as { id: string; title: string; status: string; hook: string | null; script: string | null; caption: string | null }[]).filter((p) => {
+      const text = `${p.title} ${p.hook ?? ""} ${p.script ?? ""} ${p.caption ?? ""}`.toLowerCase();
+      return avoid.some((w) => new RegExp(`\\b${w.toLowerCase().replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`).test(text)) && words.length > 0;
+    });
+    const rewrite = using.filter((p) => p.status !== "approved");
+    if (params.get("rewrite") === "1" && rewrite.length > 0) {
+      const note = `Use the brand's words: never ${avoid.map((w) => `“${w}”`).join(" or ")}${prefer.length ? `; say ${prefer.map((w) => `“${w}”`).join(" or ")} instead` : ""}, in the title too (give a new title in the "title" field if the current one uses it). Keep everything else.`;
+      for (const p of rewrite) await admin.from("content_items").update({ revision_note: note, render_status: "none" }).eq("id", p.id);
+      const { enqueue } = await import("@/lib/content/queue");
+      await enqueue(admin, brand.id, rewrite.map((p) => p.id));
+    }
+    return NextResponse.json({ avoidWords: nextAvoid, preferredWords: nextPrefer, postsUsingThem: using.length, rewritten: params.get("rewrite") === "1" ? rewrite.length : 0, approvedUsingThem: using.filter((p) => p.status === "approved").map((p) => p.title) });
+  }
+
+  // ?retryvoices=1: voiceovers that failed for a network reason ("fetch
+  // failed") go back to the worker's queue, and the worker is started.
+  if (params.get("retryvoices") === "1") {
+    const { WORKER_VOICE_FAILED, WORKER_VOICE_NOTE, isNetworkFailure } = await import("@/lib/media/voice-note");
+    const { data: failed } = await admin.from("content_items").select("id, title, render_error").eq("brand_id", brand.id).eq("render_status", "failed").ilike("render_error", `${WORKER_VOICE_FAILED}%`).neq("status", "published").limit(200);
+    const rows = ((failed ?? []) as { id: string; title: string; render_error: string | null }[]).filter((r) => isNetworkFailure(r.render_error ?? ""));
+    if (rows.length > 0) {
+      await admin.from("content_items").update({ render_status: "voicing", render_error: WORKER_VOICE_NOTE }).in("id", rows.map((r) => r.id));
+      const { startRenderWorker } = await import("@/lib/worker-dispatch");
+      await startRenderWorker();
+    }
+    return NextResponse.json({ requeued: rows.length, titles: rows.map((r) => r.title) });
+  }
+
   // ?keeper=1: runs the slot keeper for this brand now and shows its report.
   if (params.get("keeper") === "1") {
     const { keepSlots } = await import("@/lib/content/keeper");

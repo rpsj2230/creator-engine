@@ -1,7 +1,7 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { cronAuthorized } from "@/lib/cron-auth";
 import { adminConfigured, createAdminClient } from "@/lib/supabase/admin";
-import { WORKER_VOICE_FAILED } from "@/lib/media/voice-note";
+import { isNetworkFailure, voiceTries, WORKER_VOICE_FAILED, WORKER_VOICE_NOTE } from "@/lib/media/voice-note";
 import { registerGeneratedAsset } from "@/lib/storage";
 import { totalSeconds, voiceScenes } from "@/lib/media/scenes";
 
@@ -40,6 +40,14 @@ export async function POST(request: NextRequest) {
   if (!item) return NextResponse.json({ error: "Content not found" }, { status: 404 });
 
   if (!body.ok) {
+    // A network failure (the upload connection dropped) is tried again, up to
+    // three times; anything else, or a third failure, is shown to the owner.
+    const { data: current } = await admin.from("content_items").select("render_error").eq("id", body.contentId).maybeSingle();
+    const tries = voiceTries((current as { render_error?: string | null } | null)?.render_error ?? null);
+    if (isNetworkFailure(body.error ?? "") && tries < 3) {
+      await admin.from("content_items").update({ render_status: "voicing", render_error: `${WORKER_VOICE_NOTE} [try ${tries + 1}]` }).eq("id", body.contentId);
+      return NextResponse.json({ ok: true, retry: tries + 1 });
+    }
     await admin
       .from("content_items")
       .update({ render_status: "failed", render_error: `${WORKER_VOICE_FAILED}: ${body.error ?? "no reason was given"}`.slice(0, 500) })

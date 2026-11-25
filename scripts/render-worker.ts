@@ -298,6 +298,30 @@ async function voiceComplete(body: Record<string, unknown>): Promise<void> {
   if (!res.ok) console.error(`voice-complete failed: HTTP ${res.status} ${(await res.text()).slice(0, 200)}`);
 }
 
+// Uploads a file to storage, trying again on a fresh connection when the
+// network drops (storage can close a kept-alive connection between uploads,
+// which shows up as "fetch failed"). A storage refusal (HTTP 4xx) is final.
+async function putWithRetry(url: string, init: { method: string; headers: Record<string, string>; body: Buffer | Uint8Array }, tries = 3): Promise<Response> {
+  let last: unknown = null;
+  for (let attempt = 1; attempt <= tries; attempt += 1) {
+    try {
+      const res = await fetch(url, { ...init, body: init.body as unknown as BodyInit, signal: AbortSignal.timeout(180_000) });
+      if (res.status >= 500 && attempt < tries) {
+        last = new Error(`HTTP ${res.status}`);
+      } else {
+        return res;
+      }
+    } catch (error) {
+      last = error;
+      const cause = (error as { cause?: { code?: string; message?: string } })?.cause;
+      console.error(`upload attempt ${attempt} failed: ${error instanceof Error ? error.message : "error"}${cause ? ` (${cause.code ?? ""} ${cause.message ?? ""})` : ""}`);
+    }
+    await new Promise((resolve) => setTimeout(resolve, 2000 * attempt));
+  }
+  const cause = (last as { cause?: { code?: string; message?: string } })?.cause;
+  throw new Error(`${last instanceof Error ? last.message : "upload failed"}${cause ? ` (${[cause.code, cause.message].filter(Boolean).join(" ")})` : ""} after ${tries} tries`);
+}
+
 async function voiceClaim(): Promise<{ voiceJob?: VoiceJob; empty?: boolean; error?: string }> {
   const res = await fetch(`${APP_URL}/api/render/voice-claim`, { method: "POST", headers: auth });
   if (!res.ok) throw new Error(`voice-claim failed: HTTP ${res.status} ${(await res.text()).slice(0, 200)}`);
@@ -316,7 +340,7 @@ async function runVoiceJob(job: VoiceJob): Promise<void> {
     if (enc.status !== 0) throw new Error(`mp3 encode failed: ${(enc.stderr ?? "").slice(-300)}`);
 
     const bytes = readFileSync(mp3);
-    const put = await fetch(job.output.url, { method: job.output.method, headers: job.output.headers, body: bytes });
+    const put = await putWithRetry(job.output.url, { method: job.output.method, headers: job.output.headers, body: bytes });
     if (!put.ok) throw new Error(`upload failed: HTTP ${put.status} ${(await put.text()).slice(0, 200)}`);
 
     await voiceComplete({
@@ -531,7 +555,7 @@ async function renderJob(job: RenderJob): Promise<void> {
 
     // Upload the finished MP4 straight to storage.
     const bytes = readFileSync(outPath);
-    const put = await fetch(job.output.url, { method: job.output.method, headers: job.output.headers, body: bytes });
+    const put = await putWithRetry(job.output.url, { method: job.output.method, headers: job.output.headers, body: bytes });
     if (!put.ok) throw new Error(`upload failed: HTTP ${put.status} ${(await put.text()).slice(0, 200)}`);
 
     // The cover: drawn from the first picture, uploaded beside the video. A
@@ -553,7 +577,7 @@ async function renderJob(job: RenderJob): Promise<void> {
           ffmpegOrThrow(["-y", "-hide_banner", "-loglevel", "error", "-i", coverPath, "-q:v", "8", smaller], "making the cover smaller");
           renameSync(smaller, coverPath);
         }
-        const coverPut = await fetch(job.cover.output.url, { method: job.cover.output.method, headers: job.cover.output.headers, body: readFileSync(coverPath) });
+        const coverPut = await putWithRetry(job.cover.output.url, { method: job.cover.output.method, headers: job.cover.output.headers, body: readFileSync(coverPath) });
         if (!coverPut.ok) throw new Error(`cover upload failed: HTTP ${coverPut.status}`);
         cover = { storage_path: job.cover.output.storage_path, storage_target_id: job.cover.output.storage_target_id, size: statSync(coverPath).size };
       } catch (error) {
@@ -688,7 +712,7 @@ function finishVideo(dir: string, job: FootageJob, opts: { scenes: { seconds: nu
 }
 
 async function upload(target: FootageJob["output"], path: string): Promise<{ storage_path: string; storage_target_id: string | null; size: number }> {
-  const put = await fetch(target.url, { method: target.method, headers: target.headers, body: readFileSync(path) });
+  const put = await putWithRetry(target.url, { method: target.method, headers: target.headers, body: readFileSync(path) });
   if (!put.ok) throw new Error(`upload failed: HTTP ${put.status} ${(await put.text()).slice(0, 200)}`);
   return { storage_path: target.storage_path, storage_target_id: target.storage_target_id, size: statSync(path).size };
 }
@@ -989,7 +1013,7 @@ async function runSlidesJob(job: SlidesJob): Promise<void> {
 
       const target = job.outputs[i];
       if (!target) throw new Error(`slide ${i + 1}: no upload destination`);
-      const put = await fetch(target.url, { method: target.method, headers: target.headers, body: readFileSync(outPath) });
+      const put = await putWithRetry(target.url, { method: target.method, headers: target.headers, body: readFileSync(outPath) });
       if (!put.ok) throw new Error(`slide ${i + 1}: upload failed: HTTP ${put.status} ${(await put.text()).slice(0, 200)}`);
       files.push({ storage_path: target.storage_path, storage_target_id: target.storage_target_id, size });
     }

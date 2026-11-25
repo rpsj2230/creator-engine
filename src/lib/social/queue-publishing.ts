@@ -76,13 +76,30 @@ export async function queuePublishing(supabase: SupabaseClient, brand: ActiveBra
   const schedule = await brandSchedule(supabase, brand.id, brand.timezone);
   const nowAt = new Date();
   let when: Date | null = null; // null: at once
+  // The first posting time of the post's day that no other scheduled post has.
+  // A day whose times are all taken never gets a second post at the same
+  // time: the post moves to the next free posting time instead.
+  let dayFull = false;
   if (mode !== "now" && item.proposed_date) {
-    const { data: sameDay } = await supabase.from("content_items").select("id").eq("brand_id", brand.id).eq("proposed_date", item.proposed_date).order("created_at", { ascending: true });
-    const position = Math.max(0, (sameDay ?? []).findIndex((row) => row.id === id));
-    const slot = slotFor(schedule, item.proposed_date, position);
-    if (slot.at.getTime() > nowAt.getTime()) when = slot.at;
+    const { data: sameDay } = await supabase.from("content_items").select("id").eq("brand_id", brand.id).eq("proposed_date", item.proposed_date).neq("id", id);
+    const others = ((sameDay ?? []) as { id: string }[]).map((r) => r.id);
+    const { data: jobs } = others.length ? await supabase.from("publish_jobs").select("content_id, scheduled_at").in("content_id", others).in("status", ["queued", "running", "published"]) : { data: [] };
+    const takenTimes = new Set(((jobs ?? []) as { scheduled_at: string | null }[]).map((j) => (j.scheduled_at ?? "").slice(0, 16)));
+    const day = new Date(`${item.proposed_date}T12:00:00Z`).getUTCDay();
+    const count = (day === 0 || day === 6 ? schedule.weekendTimes : schedule.weekdayTimes).length;
+    let anyAhead = false;
+    for (let i = 0; i < count; i += 1) {
+      const at = slotFor(schedule, item.proposed_date, i).at;
+      if (at.getTime() <= nowAt.getTime()) continue;
+      anyAhead = true;
+      if (!takenTimes.has(at.toISOString().slice(0, 16))) {
+        when = at;
+        break;
+      }
+    }
+    dayFull = anyAhead && !when;
   }
-  if (mode === "auto" && !when) {
+  if ((mode === "auto" || dayFull) && !when) {
     // No date, or its date has passed: the next posting time no other post has.
     const today = dateInZone(nowAt, schedule.timezone);
     const { data: upcoming } = await supabase.from("content_items").select("id, proposed_date").eq("brand_id", brand.id).gte("proposed_date", today).neq("id", id).in("status", ["approved", "published", "ready_for_approval", "in_review", "draft", "needs_revision"]).limit(500);
