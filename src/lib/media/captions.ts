@@ -305,11 +305,16 @@ export function captionsAss(opts: {
   hindiFont?: string;
 }): string {
   const { width: W, height: H } = opts;
-  const size = Math.round(W * CAPTION_LAYOUT.fontSize);
-  const outline = Math.max(3, Math.round(W * CAPTION_LAYOUT.outline));
-  const shadow = Math.max(2, Math.round(W * CAPTION_LAYOUT.shadow));
+  // Sized for a vertical phone frame; a landscape frame (a long YouTube
+  // video) sizes from its height instead, with the words lower down, as on
+  // regular videos.
+  const landscape = W > H;
+  const base = landscape ? H * 0.5625 : W;
+  const size = Math.round(base * CAPTION_LAYOUT.fontSize * (landscape ? 0.95 : 1));
+  const outline = Math.max(3, Math.round(base * CAPTION_LAYOUT.outline));
+  const shadow = Math.max(2, Math.round(base * CAPTION_LAYOUT.shadow));
   const side = Math.round(W * CAPTION_LAYOUT.sideMargin);
-  const bottom = Math.round(H * CAPTION_LAYOUT.bottomMargin);
+  const bottom = Math.round(H * (landscape ? 0.08 : CAPTION_LAYOUT.bottomMargin));
   const colours = captionColours(opts.textColor, opts.accentColor);
   const text = assColour(colours.text);
   const accent = assColour(colours.accent);

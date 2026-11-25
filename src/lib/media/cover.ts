@@ -7,6 +7,10 @@ import { assColor, assText } from "./slides";
 import { ffColor } from "./ffmpeg";
 
 export const COVER_FRAME = { width: 1080, height: 1920 } as const;
+// A long (landscape) video's thumbnail, as YouTube shows it.
+export const THUMBNAIL_FRAME = { width: 1280, height: 720 } as const;
+export type CoverFrame = { width: number; height: number };
+const isWide = (f: CoverFrame) => f.width > f.height;
 // Instagram shows the middle square of a reel's cover in the feed and the
 // middle 3:4 on the profile grid, so the words stay inside the middle square
 // (y 420 to 1500 of 1920) and every crop shows them whole.
@@ -333,9 +337,15 @@ const assHeader = (font: string, width: number, height: number, margin: number) 
 ];
 
 // The whole ASS document for a cover: the words centred in the safe square.
-export function coverAss(line: string, theme: CoverTheme, opts: { label?: string; keys?: string[] } = {}): string {
-  const { width } = COVER_FRAME;
-  const header = assHeader(theme.font, COVER_FRAME.width, COVER_FRAME.height, COVER_MARGIN);
+export function coverAss(line: string, theme: CoverTheme, opts: { label?: string; keys?: string[]; frame?: CoverFrame } = {}): string {
+  const frame = opts.frame ?? COVER_FRAME;
+  const { width } = frame;
+  const header = assHeader(theme.font, frame.width, frame.height, COVER_MARGIN);
+  if (isWide(frame) && !isDevanagari(line)) {
+    // A landscape thumbnail: the same bold words, filling the middle of the frame.
+    const layout = layoutCover(line, { label: opts.label, keys: opts.keys, width, top: Math.round(frame.height * 0.1), bottom: Math.round(frame.height * 0.9), margin: Math.round(frame.width * 0.06), maxSize: Math.round(frame.height * 0.36) });
+    return [...header, ...coverEvents(layout, theme, { start: "0:00:00.00", end: "0:01:00.00", style: "Cover", width }), ""].join("\n");
+  }
   if (isDevanagari(line)) {
     // Anton has no Hindi letters: Hindi keeps the bold Noto face, centred.
     const y = Math.round((COVER_SAFE.top + COVER_SAFE.bottom) / 2);
@@ -378,8 +388,10 @@ export function coverArgs(opts: {
   background: string;
   watermark?: { path: string; position: "top_left" | "top_right" | "bottom_left" | "bottom_right"; scale: number; opacity: number; margin: number } | null;
   outPath: string;
+  // The thumbnail's size: the vertical cover unless given (a landscape thumbnail for long videos).
+  frame?: CoverFrame;
 }): string[] {
-  const { width: W, height: H } = COVER_FRAME;
+  const { width: W, height: H } = opts.frame ?? COVER_FRAME;
   const args = ["-y", "-hide_banner", "-loglevel", "error"];
   if (!opts.picture) args.push("-f", "lavfi", "-i", `color=c=${ffColor(opts.background)}:s=${W}x${H}:r=1`);
   else if (opts.picture.kind === "video") args.push("-ss", "1", "-i", opts.picture.path);

@@ -1,7 +1,18 @@
 // Turns a script into scenes for a short video: a line of narration, an on-screen
 // caption, and a duration. Pure, so timing and chunking are tested directly.
 
-export type Scene = { index: number; narration: string; caption: string; seconds: number };
+// chapter: the title of the chapter this scene opens (long videos): it is
+// spoken as its own short scene, shown as a chapter card, and becomes a
+// chapter timestamp in the YouTube description.
+export type Scene = { index: number; narration: string; caption: string; seconds: number; chapter?: string };
+
+// "Chapter: Why RAG fails" (also "Chapter 2 - ...", "## Chapter: ..."), on its own line.
+const CHAPTER_LINE = /^\s*(?:#+\s*)?chapter(?:\s+\d+)?\s*[:\-–—.]\s*(.+?)\s*$/i;
+
+// The script's chapter titles, in order.
+export function chapterTitles(script: string): string[] {
+  return script.split(/\r?\n/).map((line) => CHAPTER_LINE.exec(line)?.[1]?.replace(/[.:;]+$/, "").trim() ?? "").filter(Boolean);
+}
 
 // Natural narration pace for Indian English/Hindi neural voices, in words/second.
 export const WORDS_PER_SECOND = 2.5;
@@ -35,6 +46,16 @@ export function splitSentences(text: string): string[] {
 // full stop, so each line is closed as a sentence and the separators dropped.
 // Anything else is returned unchanged.
 export function spokenScript(script: string): string {
+  // A chapter line is read as its title, a sentence of its own.
+  if (CHAPTER_LINE.test(script.split(/\r?\n/).find((l) => CHAPTER_LINE.test(l)) ?? "")) {
+    script = script
+      .split(/\r?\n/)
+      .map((line) => {
+        const title = CHAPTER_LINE.exec(line)?.[1]?.replace(/[.:;]+$/, "").trim();
+        return title ? `${title}${/[\u0900-\u097F]/.test(title) ? "।" : "."}` : line;
+      })
+      .join("\n");
+  }
   if (!/^\s*-{3,}\s*$/m.test(script)) return script;
   const close = (line: string) => (/[.!?।॥:]$/.test(line) ? line.replace(/:$/, ".") : `${line}${/[\u0900-\u097F]/.test(line) ? "।" : "."}`);
   return script
@@ -65,6 +86,28 @@ export function toCaption(text: string, perLine = 24, maxLines = 3): string {
 // Groups sentences into scenes, each at most ~7 seconds, so no caption lingers
 // too long. The hook (first sentence) always stands alone.
 export function planScenes(script: string): Scene[] {
+  // A long video's chapters: each title is its own scene, then its sentences.
+  if (script.split(/\r?\n/).some((line) => CHAPTER_LINE.test(line))) {
+    const scenes: Scene[] = [];
+    let part: string[] = [];
+    const flushPart = () => {
+      const text = part.join("\n").trim();
+      if (text) scenes.push(...planScenes(text));
+      part = [];
+    };
+    for (const line of script.split(/\r?\n/)) {
+      const title = CHAPTER_LINE.exec(line)?.[1]?.replace(/[.:;]+$/, "").trim();
+      if (!title) {
+        part.push(line);
+        continue;
+      }
+      flushPart();
+      const narration = `${title}${/[\u0900-\u097F]/.test(title) ? "।" : "."}`;
+      scenes.push({ index: 0, narration, caption: toCaption(narration), seconds: Math.max(2.5, estimateSeconds(narration)), chapter: title });
+    }
+    flushPart();
+    return scenes.map((scene, index) => ({ ...scene, index }));
+  }
   const sentences = splitSentences(script);
   const scenes: Scene[] = [];
   let buffer = "";
@@ -119,6 +162,9 @@ export function voiceScenes(format: string | null | undefined, script: string): 
     const slides = carouselScenes(script);
     if (slides.length > 0) return slides;
   }
+  // A long video's chapter lines are read by planScenes itself (each becomes a
+  // chapter scene); spokenScript would turn them into plain sentences.
+  if (chapterTitles(script).length > 0) return planScenes(script);
   return planScenes(spokenScript(script));
 }
 

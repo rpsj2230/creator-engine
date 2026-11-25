@@ -1,4 +1,5 @@
 import "server-only";
+import { youtubeChapters, type ChapterScene } from "./chapters";
 import { COLLAB_TODO_ACTION } from "./collab-todo";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { fetchAssetBytes, signedAssetUrl } from "@/lib/storage/fetch";
@@ -74,7 +75,7 @@ async function publishWith(admin: Admin, job: JobRow, noteConnection: (id: strin
   const alsoVideo = isCarousel && (await readCarouselVideo(admin, job.brand_id));
   const videoReady = Boolean(item.video_asset_id);
   const videoComing = !videoReady && VIDEO_BEING_MADE.includes(String(item.render_status ?? ""));
-  const parts = partsFor(job.platform, { hasVideo: videoReady || videoComing, slideCount: slideIds.length, asSlides: slideIds.length > 0, alsoVideo });
+  const parts = partsFor(job.platform, { hasVideo: videoReady || videoComing, slideCount: slideIds.length, asSlides: slideIds.length > 0, alsoVideo, wide: item.format === "long_video" });
   if (parts.video && !videoReady) {
     if (videoComing && job.attempts < VIDEO_WAIT_TRIES) throw new WaitForVideo(WAITING_FOR_VIDEO);
     parts.video = false; // waited long enough: what is ready goes out
@@ -186,7 +187,9 @@ async function publishWith(admin: Admin, job: JobRow, noteConnection: (id: strin
     if (!video) throw new Error("Could not read the video file.");
     // YouTube Collabs are added in YouTube Studio only, so the collaborator's
     // channel is named in the description, where its @handle links to it.
-    const { snippet, status } = youtubeSnippet({ title: item.title, caption: withLine(withLine(item.caption ?? "", footageCredit), collaborators.youtubeLine), hashtags });
+    // A long video's chapters go in its description, so YouTube shows them.
+    const chapters = item.format === "long_video" ? youtubeChapters(Array.isArray(item.scene_plan) ? (item.scene_plan as ChapterScene[]) : []) : "";
+    const { snippet, status } = youtubeSnippet({ title: item.title, caption: withLine(withLine(withLine(item.caption ?? "", chapters), footageCredit), collaborators.youtubeLine), hashtags });
     // YouTube Collabs are added per video in YouTube Studio (no API); the
     // link opens this video's page there, so only the posts that have a
     // collaborator ever get one.

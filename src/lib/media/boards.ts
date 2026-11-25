@@ -27,6 +27,8 @@ type Frame = { width: number; height: number };
 
 // The board area: from below the top edge to above the captions, as shares of the height.
 export const BOARD_AREA = { top: 0.13, bottom: 0.565 } as const;
+// On a landscape frame: most of the height, above captions near the bottom.
+export const LANDSCAPE_BOARD_AREA = { top: 0.12, bottom: 0.74 } as const;
 const SIDE = 90;
 
 export function assTime(seconds: number): string {
@@ -65,29 +67,38 @@ function arrowDown(cx: number, y0: number, y1: number): string {
 
 export function boardEvents(board: Board, opts: { start: number; end: number; frame: Frame; theme: BoardTheme; style?: string }): string[] {
   const { width: W, height: H } = opts.frame;
-  const k = W / 1080;
+  // Laid out for the vertical frame; on a landscape frame (a long YouTube
+  // video) the same board is scaled to the height and centred, with a wider
+  // text area, above the captions near the bottom.
+  const landscape = W > H;
+  const area = landscape ? LANDSCAPE_BOARD_AREA : BOARD_AREA;
+  const k = landscape ? (H * (area.bottom - area.top)) / (1920 * (BOARD_AREA.bottom - BOARD_AREA.top)) : W / 1080;
   const px = (n: number) => Math.round(n * k);
   const style = opts.style ?? "Cap";
   const accent = assColor(opts.theme.accent);
   const white = assColor(opts.theme.text);
   const onAccent = assColor(onColor(opts.theme.accent));
   const black = "&H000000&";
-  const top = H * BOARD_AREA.top;
-  const bottom = H * BOARD_AREA.bottom;
+  const top = H * area.top;
+  const bottom = H * area.bottom;
   const mid = (top + bottom) / 2;
   const cx = Math.round(W / 2);
   const dur = Math.max(0.8, opts.end - opts.start);
   // When each part appears: spread over the first part of the scene.
   const at = (i: number, n: number) => opts.start + 0.15 + (n <= 1 ? 0 : i * Math.min(1.6, (dur * 0.7) / n));
   const out: string[] = [];
-  const ev = (layer: number, from: number, body: string, margins: [number, number] = [px(SIDE), px(SIDE)]) =>
+  // Wrapped text keeps to the board's width (the middle of a landscape frame).
+  const sideMargin = landscape ? Math.round((W - Math.min(W - 2 * px(SIDE), Math.round(W * 0.72))) / 2) : px(SIDE);
+  const ev = (layer: number, from: number, body: string, margins: [number, number] = [sideMargin, sideMargin]) =>
     out.push(`Dialogue: ${layer},${assTime(from)},${assTime(opts.end)},${style},,${margins[0]},${margins[1]},0,,${body}`);
   const fade = "\\fad(220,180)";
   const pop = "\\fscx72\\fscy72\\t(0,260,\\fscx100\\fscy100)";
   const big = (size: number, color: string, extra = "") => `\\fn${DISPLAY_FONT}\\fs${size}\\fsp2\\b0\\c${color}\\bord${Math.max(3, Math.round(size * 0.03))}\\3c${black}\\shad${Math.max(3, Math.round(size * 0.04))}\\4c${black}\\4a&H60&${extra}`;
   const body = (size: number, color: string) => `\\fn${opts.theme.font}\\fs${size}\\b1\\c${color}\\bord${Math.max(3, Math.round(size * 0.06))}\\3c${black}\\shad2\\4c${black}\\4a&H70&`;
   const draw = (color: string, alpha = "&H00&") => `\\an7\\pos(0,0)\\p1\\bord0\\shad0\\c${color}\\1a${alpha}`;
-  const avail = W - 2 * px(SIDE);
+  const avail = landscape ? Math.min(W - 2 * px(SIDE), Math.round(W * 0.72)) : W - 2 * px(SIDE);
+  // Where the board's left and right edges are (the side margin on a phone frame).
+  const left = Math.round((W - avail) / 2);
 
   // A faint grid behind every board, like squared paper.
   const grid: string[] = [];
@@ -107,6 +118,19 @@ export function boardEvents(board: Board, opts: { start: number; end: number; fr
     }
     case "term": {
       const term = board.term.toUpperCase();
+      // A long video's chapter card: "CHAPTER 2" in the accent box, its title
+      // large beneath (no "in plain words" label).
+      if (/^CHAPTER \d+$/.test(term)) {
+        const size = Math.min(px(120), fit(term, px(120), avail - px(80)));
+        const ty = Math.round(mid - px(140));
+        const w = displayWidth(term, size) + px(70);
+        ev(1, at(0, 2), `{${draw(accent)}${fade}${pop}}${box(cx, ty, w, size * 0.72, px(16))}{\p0}`);
+        ev(2, at(0, 2), `{\\an5\\q2\\pos(${cx},${Math.round(ty - size * 0.06)})${fade}${pop}\\fn${DISPLAY_FONT}\\fs${size}\\fsp2\\b0\\c${onAccent}\\bord0\\shad0}${assText(term)}`);
+        const title = board.meaning.toUpperCase();
+        const titleSize = Math.min(px(170), fit(title, px(170), avail));
+        ev(2, at(0, 2) + 0.25, `{\\an8\\q0\\pos(${cx},${Math.round(ty + size * 0.6)})${fade}${big(titleSize, white)}}${assText(title)}`);
+        break;
+      }
       const size = Math.min(px(150), fit(term, px(150), avail - px(80)));
       const ty = Math.round(mid - px(110));
       ev(2, at(0, 3), `{\\an5\\q2\\pos(${cx},${Math.round(ty - size * 0.75 - px(40))})${fade}${big(px(56), accent, "\\fsp6")}}IN PLAIN WORDS`);
@@ -125,11 +149,11 @@ export function boardEvents(board: Board, opts: { start: number; end: number; fr
       board.items.forEach((item, i) => {
         const t = at(i, n);
         const r = px(46);
-        const nx = px(SIDE) + r;
+        const nx = left + r;
         const ry = y + Math.round(rowH / 2);
         ev(1, t, `{${draw(accent)}${fade}${pop}}${circle(nx, ry, r)}{\\p0}`);
         ev(2, t, `{\\an5\\q2\\pos(${nx},${ry - px(4)})${fade}${pop}\\fn${DISPLAY_FONT}\\fs${px(64)}\\b0\\c${onAccent}\\bord0\\shad0}${i + 1}`);
-        ev(2, t, `{\\an4\\q0\\pos(${nx + r + px(30)},${ry})${fade}${body(px(n >= 4 ? 52 : 58), white)}}${assText(item)}`, [nx + r + px(30), px(SIDE)]);
+        ev(2, t, `{\\an4\\q0\\pos(${nx + r + px(30)},${ry})${fade}${body(px(n >= 4 ? 52 : 58), white)}}${assText(item)}`, [nx + r + px(30), left]);
         y += rowH;
       });
       break;
@@ -156,8 +180,8 @@ export function boardEvents(board: Board, opts: { start: number; end: number; fr
     }
     case "compare": {
       const colW = Math.round((avail - px(80)) / 2);
-      const lx = px(SIDE) + Math.round(colW / 2);
-      const rx = W - px(SIDE) - Math.round(colW / 2);
+      const lx = left + Math.round(colW / 2);
+      const rx = W - left - Math.round(colW / 2);
       const ty = Math.round(top + px(150));
       const side = (x: number, title: string, points: string[], fill: string, ink: string, from: number, margins: [number, number]) => {
         const label = title.toUpperCase();
@@ -166,9 +190,9 @@ export function boardEvents(board: Board, opts: { start: number; end: number; fr
         ev(2, from, `{\\an5\\q2\\pos(${x},${ty - px(3)})${fade}${pop}\\fn${DISPLAY_FONT}\\fs${size}\\fsp2\\b0\\c${ink}\\bord0\\shad0}${assText(label)}`);
         points.forEach((p, i) => ev(2, from + 0.35 + i * 0.5, `{\\an8\\q0\\pos(${x},${ty + px(100) + i * px(140)})${fade}${body(px(52), white)}}${assText(p)}`, margins));
       };
-      side(lx, board.left.title, board.left.points, "&HFFFFFF&", "&H20130B&", at(0, 3), [px(SIDE) - px(10), W - px(SIDE) - colW - px(10)]);
+      side(lx, board.left.title, board.left.points, "&HFFFFFF&", "&H20130B&", at(0, 3), [left - px(10), W - left - colW - px(10)]);
       ev(2, at(1, 3), `{\\an5\\q2\\pos(${cx},${ty})${fade}${pop}${big(px(80), accent)}}VS`);
-      side(rx, board.right.title, board.right.points, accent, onAccent, at(1, 3) + 0.2, [W - px(SIDE) - colW - px(10), px(SIDE) - px(10)]);
+      side(rx, board.right.title, board.right.points, accent, onAccent, at(1, 3) + 0.2, [W - left - colW - px(10), left - px(10)]);
       break;
     }
     case "math": {

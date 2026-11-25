@@ -26,7 +26,7 @@ import { canGhost, parseBbox, placeBlock, SLIDE_FRAME, SLIDE_SCALES, slideAlphaA
 import type { RenderSpec } from "../src/lib/media/render-spec";
 import { buildCaptions, captionsAss, chunkWords, parseSilences, type Silence } from "../src/lib/media/captions";
 import { allowedVisuals, safePicturePrompt, safeQuery, visualTerms } from "../src/lib/media/visual-rules";
-import { COVER_MAX_BYTES, coverArgs, coverAss, TITLE_CARD, titleCardEvent, withTitleCard, type CoverTheme } from "../src/lib/media/cover";
+import { COVER_FRAME, COVER_MAX_BYTES, coverArgs, coverAss, THUMBNAIL_FRAME, TITLE_CARD, titleCardEvent, withTitleCard, type CoverTheme } from "../src/lib/media/cover";
 import { boardEvents } from "../src/lib/media/boards";
 import { WHITEBOARD_PAPER, whiteboardEvents, whiteboardTheme } from "../src/lib/media/whiteboard";
 import { dropCaptionsDuring, sceneWindows } from "../src/lib/media/video-style";
@@ -679,8 +679,10 @@ async function renderJob(job: RenderJob): Promise<void> {
     const sceneStarts = scenes.reduce<number[]>((acc, s, i) => [...acc, i === 0 ? 0 : acc[i - 1] + scenes[i - 1].seconds], []);
     // Running captions are left out over whiteboard scenes (unless the owner
     // turned them on): the board shows the key words.
+    // A long video's chapter card already shows its title: no caption under it.
+    const isChapterCard = (i: number) => boards.some((b) => b.index === i && b.board.type === "term" && /^chapter \d+$/i.test(b.board.term));
     const withoutBoardCaptions = (ass: string) =>
-      job.captionsOnBoards ? ass : dropCaptionsDuring(ass, sceneWindows(scenes.map((s) => s.seconds), (i) => boards.some((b) => b.index === i && b.style === "whiteboard")));
+      dropCaptionsDuring(ass, sceneWindows(scenes.map((s) => s.seconds), (i) => isChapterCard(i) || (!job.captionsOnBoards && boards.some((b) => b.index === i && b.style === "whiteboard"))));
     const withBoards = (ass: string) => {
       if (boards.length === 0) return ass;
       const events = boards.flatMap(({ index, board, style }) => {
@@ -731,17 +733,19 @@ async function renderJob(job: RenderJob): Promise<void> {
     // The cover: drawn from the first picture, uploaded beside the video. A
     // cover that fails is only logged; the video is done either way.
     let cover: { storage_path: string; storage_target_id: string | null; size: number } | null = null;
+    // A long (landscape) video gets a landscape thumbnail; a Short its vertical cover.
+    const coverFrame = job.frame.width > job.frame.height ? THUMBNAIL_FRAME : COVER_FRAME;
     if (job.cover) {
       try {
         const coverPath = join(dir, "cover.jpg");
         let assPath: string | null = null;
         if (job.cover.line) {
           assPath = join(dir, "cover.ass");
-          writeFileSync(assPath, coverAss(job.cover.line, coverTheme, { label: job.cover.label, keys: job.cover.keys ?? [] }));
+          writeFileSync(assPath, coverAss(job.cover.line, coverTheme, { label: job.cover.label, keys: job.cover.keys ?? [], frame: coverFrame }));
         }
         const first = scenePaths[0] && sceneKinds[0] ? { path: scenePaths[0] as string, kind: sceneKinds[0] as "image" | "video", fit: spec.scenes[0]?.fit } : null;
         const watermark = job.watermark && watermarkPath ? { path: watermarkPath, position: job.watermark.position, scale: job.watermark.scale, opacity: job.watermark.opacity, margin: job.watermark.margin } : null;
-        ffmpegOrThrow(coverArgs({ picture: first, assPath, fontsDir: existsSync(FONTS_DIR) ? FONTS_DIR : null, background: job.colors.background, watermark, outPath: coverPath }), "drawing the cover");
+        ffmpegOrThrow(coverArgs({ picture: first, assPath, fontsDir: existsSync(FONTS_DIR) ? FONTS_DIR : null, background: job.colors.background, watermark, outPath: coverPath, frame: coverFrame }), "drawing the cover");
         if (statSync(coverPath).size > COVER_MAX_BYTES) {
           const smaller = join(dir, "cover-small.jpg");
           ffmpegOrThrow(["-y", "-hide_banner", "-loglevel", "error", "-i", coverPath, "-q:v", "8", smaller], "making the cover smaller");

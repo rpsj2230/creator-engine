@@ -20,6 +20,8 @@ export type TodoSignals = {
   onlineVoice: boolean;
   // Videos waiting because the file storage's daily download cap was reached.
   storageCapWaiting?: number;
+  // Whether the database accepts long videos yet (false: migration 0033 to run).
+  longVideosReady?: boolean;
   now?: Date;
 };
 
@@ -81,6 +83,20 @@ export function ownerTodos(s: TodoSignals): OwnerTodo[] {
       priority: "normal",
     },
   ];
+  if (s.longVideosReady === false) {
+    todos.unshift({
+      id: "long-videos",
+      title: "Switch on long YouTube videos (one copy-paste in Supabase)",
+      why: "Long videos are a new kind of post, and the database must be told about it once. Until then, no long video is planned.",
+      steps: [
+        "Open supabase.com → your project → SQL Editor → New query.",
+        "Paste this and press Run: alter table public.content_items drop constraint if exists content_items_format_check; alter table public.content_items add constraint content_items_format_check check (format in ('short_video', 'long_video', 'carousel', 'image', 'text'));",
+        "This item ticks itself off within half an hour, and the first long video is planned on the next pass.",
+      ],
+      state: "todo",
+      priority: "high",
+    });
+  }
   if ((s.storageCapWaiting ?? 0) > 0) {
     todos.unshift({
       id: "storage-cap",

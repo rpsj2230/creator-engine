@@ -54,6 +54,7 @@ export async function queuePublishing(supabase: SupabaseClient, brand: ActiveBra
     hasVideo: Boolean(item.video_asset_id) || videoComing,
     slideCount,
     asSlides: hasSlideImages && hasSlides(item.format),
+    wide: item.format === "long_video",
     alsoVideo: item.format === "carousel" && carouselVideo,
   };
   const fit = channelsThatTake(named.filter((p) => connected.has(p)), shape);

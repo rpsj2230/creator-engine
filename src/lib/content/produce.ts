@@ -74,6 +74,8 @@ export function formatTarget(format: string): string {
   switch (format) {
     case "short_video":
       return "A spoken script of 95 to 135 words (about 40 to 55 seconds): short videos that hold attention to the end do best. The first sentence is the hook (under 14 words), with no warm-up before it. Every sentence earns its place: a new point or a new picture every sentence or two, no filler, no repeating the hook. Include two or three concrete details (a real place, a price with its unit and date, a practical step, or a common mistake). Finish with the call to action.";
+    case "long_video":
+      return "A spoken script of 1,000 to 1,400 words (about 6 to 9 minutes) for a regular, landscape YouTube video (not a Short). Structure: the hook in the first 15 seconds (a question, a surprising fact or a result, no greeting), then one line on what the viewer will get; then 3 to 5 chapters, each starting on its own line as \"Chapter: <a short title>\" (these become the video's chapters on YouTube and its chapter cards), each with one concrete worked example, a real place or number with its date, or a common mistake; then a three-point recap; then the call to action (subscribe, and watch the related Short). Short spoken sentences, no lists read out as symbols, no filler, and a new point every few sentences so viewers stay to the end.";
     case "carousel":
       return "6 to 8 slides. Each slide is one short point, written on its own line and separated by a line containing only ---. Slide one is the hook; the last slide is the call to action.";
     case "image":
@@ -228,18 +230,20 @@ export function parseDraft(text: string): Draft | null {
 const draftText = (d: Draft) => `${d.title ? `TITLE: ${d.title}\n\n` : ""}HOOK: ${d.hook}\n\nSCRIPT:\n${d.script}\n\nCAPTION:\n${d.caption}\n\nHASHTAGS: ${d.hashtags.map((h) => `#${h}`).join(" ")}`;
 
 const repairPrompt = (reply: string) =>
-  `The reply below was meant to be a single JSON object but could not be read. Return ONLY the corrected JSON object with the same content — no commentary, no code fences.\n\nReply:\n${reply.slice(0, 6000)}`;
+  `The reply below was meant to be a single JSON object but could not be read. Return ONLY the corrected JSON object with the same content — no commentary, no code fences.\n\nReply:\n${reply.slice(0, 24000)}`;
 
 type Written = { ok: true; draft: Draft; family: string } | { ok: false; detail: string };
 
 // Asks the scriptwriter for a draft. A reply that is not valid JSON (common with
 // small models) gets one repair request before it is treated as a failure.
-async function writeOnce(run: RunAgent, attempt: number, input: string, brief: Pick<Brief, "narrator" | "language">, cachePrefix?: string): Promise<Written> {
-  const writer = await run({ agentKey: "scriptwriter", task: attempt === 1 ? "write_script" : "revise_script", maxTokens: 1800, input, cachePrefix });
+async function writeOnce(run: RunAgent, attempt: number, input: string, brief: Pick<Brief, "narrator" | "language" | "format">, cachePrefix?: string): Promise<Written> {
+  // A long video's script is about ten times a Short's: room for all of it.
+  const room = normalizeFormat(brief.format) === "long_video" ? 6000 : 1800;
+  const writer = await run({ agentKey: "scriptwriter", task: attempt === 1 ? "write_script" : "revise_script", maxTokens: room, input, cachePrefix });
   if (!writer.ok) return { ok: false, detail: writer.detail };
   let draft = parseDraft(writer.text);
   if (!draft) {
-    const fix = await run({ agentKey: "scriptwriter", task: "repair_json", maxTokens: 1800, effort: "low", input: repairPrompt(writer.text) });
+    const fix = await run({ agentKey: "scriptwriter", task: "repair_json", maxTokens: room, effort: "low", input: repairPrompt(writer.text) });
     if (fix.ok) draft = parseDraft(fix.text);
   }
   if (!draft) return { ok: false, detail: "The scriptwriter's reply was not usable." };

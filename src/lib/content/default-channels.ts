@@ -53,6 +53,8 @@ export type PostShape = {
   slideCount: number;
   // The post is published as its slide images (a carousel or image post).
   asSlides: boolean;
+  // A long, landscape video (YouTube, Facebook, LinkedIn; Instagram takes vertical videos).
+  wide?: boolean;
   // A carousel whose video is also posted beside its slides.
   alsoVideo?: boolean;
 };
@@ -63,7 +65,7 @@ export type PostShape = {
 export function partsFor(platform: SocialPlatform, post: PostShape): { slides: boolean; video: boolean } {
   const takes = CHANNEL_FORMATS[platform];
   const slides = post.asSlides && post.slideCount > 0 && post.slideCount <= takes.maxImages;
-  const video = post.hasVideo && (!slides || Boolean(post.alsoVideo));
+  const video = post.hasVideo && (!slides || Boolean(post.alsoVideo)) && !(post.wide && platform === "instagram");
   return { slides, video };
 }
 
@@ -79,7 +81,9 @@ export function channelsThatTake(platforms: SocialPlatform[], post: PostShape): 
     }
     const max = CHANNEL_FORMATS[platform].maxImages;
     const reason =
-      platform === "youtube"
+      post.wide && platform === "instagram"
+        ? "Instagram takes vertical videos; a long landscape video goes to YouTube, Facebook and LinkedIn"
+        : platform === "youtube"
         ? "YouTube takes videos only, and this post has no video"
         : post.asSlides && post.slideCount > max
           ? `it takes at most ${max} images and this post has ${post.slideCount}`

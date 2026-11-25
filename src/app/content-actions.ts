@@ -130,7 +130,7 @@ const contentInput = z.object({
   script: z.string().trim().max(20000),
   caption: z.string().trim().max(5000),
   hashtags: z.string().trim().max(600),
-  format: z.enum(["short_video", "carousel", "image", "text"]),
+  format: z.enum(["short_video", "long_video", "carousel", "image", "text"]),
   language: z.string().trim().min(2).max(30),
   proposed_date: z.preprocess((v) => (v === "" ? null : v), z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable()),
 });

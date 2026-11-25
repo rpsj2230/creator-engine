@@ -72,6 +72,8 @@ export function wordRange(format: string): [number, number] {
   switch (format) {
     case "short_video":
       return [90, 190];
+    case "long_video":
+      return [800, 1700];
     case "text":
       return [200, 460];
     case "image":

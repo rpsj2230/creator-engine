@@ -34,8 +34,9 @@ export async function ensureVisualPlan(admin: SupabaseClient, post: { id: string
     agentKey: "scriptwriter",
     task: "visual_plan",
     input: visualPrompt({ title: post.title ?? "", pillar: post.pillarName, technical: isTechnical(post.pillarName, post.title ?? ""), scenes: narrations, language: post.language ?? undefined, rules: post.visualRules, note: typeof rows[0]?.visualNote === "string" ? rows[0].visualNote : undefined }),
-    maxTokens: 3000,
-    budgetMs: 30_000,
+    // A long video has many scenes: more room to answer, and more time.
+    maxTokens: Math.min(16_000, 600 + narrations.length * 80),
+    budgetMs: narrations.length > 25 ? 150_000 : 30_000,
     effort: "low",
   }).catch(() => null);
   if (!reply?.ok) return withinRules(narrations.map((_, i) => ({ kind: "footage" as const, query: fallback(i) })));

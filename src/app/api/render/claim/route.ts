@@ -18,7 +18,8 @@ import { placeMedia, type SceneVisual } from "@/lib/media/visual-plan";
 import { boardStyleFor, parseVideoStyle, VIDEO_STYLE_ACTION } from "@/lib/media/video-style";
 import { stockQueries } from "@/lib/media/stock";
 
-export const maxDuration = 60;
+// Long videos plan many scenes in one request, so the claim may take minutes.
+export const maxDuration = 300;
 
 type ScenePlanRow = { caption?: string; narration?: string; seconds?: number };
 
@@ -116,6 +117,14 @@ export async function POST(request: NextRequest) {
   if (boardStyle === "footage") {
     visuals = visuals.map((v, i) => (v?.kind === "board" ? { kind: "footage" as const, query: safeQuery(stockQueries(typeof scenePlan[i]?.caption === "string" ? (scenePlan[i].caption as string) : "", i)[0] ?? "city street people", identity.blockedVisuals, i) } : v));
   }
+  // A long video's chapter scenes are chapter cards: "Chapter 2" and its title.
+  let chapterNo = 0;
+  visuals = visuals.map((v, i) => {
+    const title = typeof (scenePlan[i] as { chapter?: unknown } | undefined)?.chapter === "string" ? String((scenePlan[i] as { chapter?: unknown }).chapter) : "";
+    if (!title) return v;
+    chapterNo += 1;
+    return { kind: "board" as const, board: { type: "term" as const, term: `Chapter ${chapterNo}`, meaning: title.slice(0, 60) } };
+  });
   const mediaAt = placeMedia(visuals, media.length);
 
   // Background music. A choice made on the post wins; otherwise the Brand Kit
@@ -168,7 +177,8 @@ export async function POST(request: NextRequest) {
   const job: RenderJob = {
     contentId: candidate.id,
     brandId: candidate.brand_id,
-    frame: FRAME_SIZES.vertical,
+    // Long videos are landscape (a regular YouTube video); everything else vertical.
+    frame: candidate.format === "long_video" ? FRAME_SIZES.wide : FRAME_SIZES.vertical,
     fps: 30,
     colors: {
       background: kit?.background_color ?? "#04050c",

@@ -19,6 +19,21 @@ async function backupState(): Promise<{ at: string | null; known: boolean }> {
   return value;
 }
 
+// Whether long videos can be saved yet (checked with the server role, at most every half hour).
+async function longReady(brandId: string): Promise<boolean | undefined> {
+  try {
+    const { adminConfigured, createAdminClient } = await import("./supabase/admin");
+    if (!adminConfigured()) return undefined;
+    const admin = createAdminClient();
+    const { data: brand } = await admin.from("brands").select("id, created_by").eq("id", brandId).maybeSingle();
+    if (!brand) return undefined;
+    const { longVideosReady } = await import("./content/long-videos");
+    return await longVideosReady(admin, brand as { id: string; created_by: string });
+  } catch {
+    return undefined;
+  }
+}
+
 export const readOwnerTodos = cache(async (db: SupabaseClient, brandId: string): Promise<OwnerTodo[]> => {
   const [{ data }, backup, capWait] = await Promise.all([
     db.from("audit_logs").select("details, created_at").eq("brand_id", brandId).eq("action", WORKER_CAPABILITIES_ACTION).order("id", { ascending: false }).limit(20),
@@ -37,5 +52,6 @@ export const readOwnerTodos = cache(async (db: SupabaseClient, brandId: string):
     backup,
     onlineVoice: azureConfigured(),
     storageCapWaiting: capWait.count ?? 0,
+    longVideosReady: await longReady(brandId),
   });
 });

@@ -18,6 +18,7 @@ export const STATUS_TONE: Record<string, string> = {
 
 export const FORMAT_LABEL: Record<string, string> = {
   short_video: "Short video",
+  long_video: "Long video (YouTube)",
   carousel: "Carousel",
   image: "Image",
   text: "Text post",

@@ -362,3 +362,17 @@ export async function saveSeasonalEvents(formData: FormData) {
   revalidatePath("/settings");
   go("notice", enabled ? "Saved. Each month's plan includes posts for the festivals, holidays and seasons coming up." : "Saved. Festivals and events are no longer added to the monthly plan by themselves.");
 }
+
+// Long YouTube videos a week (0 to 3; one by default).
+export async function saveLongVideos(formData: FormData) {
+  const user = await getUser();
+  const brand = await getActiveBrand();
+  if (brand.role !== "owner") go("error", "Only the brand owner can change this.");
+  const { LONG_SETTING_ACTION, parseLongPerWeek } = await import("@/lib/content/long-videos-core");
+  const perWeek = parseLongPerWeek({ perWeek: Number(formData.get("perWeek")) });
+  const supabase = await createClient();
+  const { error } = await supabase.from("audit_logs").insert({ brand_id: brand.id, actor_id: user.id, actor_type: "user", action: LONG_SETTING_ACTION, entity_type: "brand", entity_id: brand.id, details: { perWeek } });
+  if (error) go("error", error.message);
+  revalidatePath("/settings");
+  go("notice", perWeek === 0 ? "Saved. No long videos are made." : `Saved. ${perWeek} long YouTube video${perWeek === 1 ? " is" : "s are"} planned a week; each waits for your approval like any post.`);
+}

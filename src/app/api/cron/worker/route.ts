@@ -61,6 +61,16 @@ export async function GET(request: NextRequest) {
       // Tried again on the next pass.
     }
   }
+  // One long YouTube video a week: a deep dive on the best recent Short.
+  let long: string[] = [];
+  if (Date.now() < started + 200_000) {
+    try {
+      const { keepLongVideos } = await import("@/lib/content/long-videos");
+      long = await keepLongVideos(createAdminClient());
+    } catch {
+      // Tried again on the next pass.
+    }
+  }
   let suggested = null;
   if (Date.now() < started + 190_000) {
     try {
@@ -100,5 +110,5 @@ export async function GET(request: NextRequest) {
     const stillDue = await dueJobs(createAdminClient(), 1);
     if (stillDue.length > 0) continued = await kickApp("/api/cron/worker");
   }
-  return NextResponse.json({ ran_at: new Date().toISOString(), results, probe, suggested, kept, built, hindi, continued });
+  return NextResponse.json({ ran_at: new Date().toISOString(), results, probe, suggested, kept, built, hindi, long, continued });
 }

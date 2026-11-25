@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import { headers } from "next/headers";
-import { checkCollaboratorsAction, saveAppUrl, saveKeeper, saveBackupUrl, saveCollaborators, savePersonalQuestions, saveHindiVersions, saveSeasonalEvents, saveVideoStyle, saveVectorMode, saveDefaultChannels, savePostingSchedule, savePublicPages, saveTechTopics, saveVoiceChoice, updateBrandSettings } from "@/app/settings-actions";
+import { checkCollaboratorsAction, saveAppUrl, saveKeeper, saveBackupUrl, saveCollaborators, savePersonalQuestions, saveHindiVersions, saveLongVideos, saveSeasonalEvents, saveVideoStyle, saveVectorMode, saveDefaultChannels, savePostingSchedule, savePublicPages, saveTechTopics, saveVoiceChoice, updateBrandSettings } from "@/app/settings-actions";
 import { readCollaborators } from "@/lib/social/collaborators-server";
 import { MAX_COLLABORATORS } from "@/lib/social/collaborators";
 import { CollaboratorRows } from "@/components/collaborator-rows";
@@ -56,6 +56,9 @@ export default async function SettingsPage({ searchParams }: { searchParams: Fla
   const { HINDI_SETTING_ACTION, parseHindiPerWeek } = await import("@/lib/content/hindi-versions-core");
   const { data: hindiRows } = await supabase.from("audit_logs").select("details").eq("brand_id", active.id).eq("action", HINDI_SETTING_ACTION).order("id", { ascending: false }).limit(1);
   const hindiPerWeek = parseHindiPerWeek((hindiRows?.[0] as { details?: unknown } | undefined)?.details ?? null);
+  const { LONG_SETTING_ACTION, parseLongPerWeek } = await import("@/lib/content/long-videos-core");
+  const { data: longRows } = await supabase.from("audit_logs").select("details").eq("brand_id", active.id).eq("action", LONG_SETTING_ACTION).order("id", { ascending: false }).limit(1);
+  const longPerWeek = parseLongPerWeek((longRows?.[0] as { details?: unknown } | undefined)?.details ?? null);
   const { SEASONAL_ACTION, parseSeasonalSetting } = await import("@/lib/campaigns/seasonal");
   const { liveEvents } = await import("@/lib/campaigns/seasonal-server");
   const { data: seasonalRows } = await supabase.from("audit_logs").select("details").eq("brand_id", active.id).eq("action", SEASONAL_ACTION).order("id", { ascending: false }).limit(1);
@@ -123,6 +126,7 @@ export default async function SettingsPage({ searchParams }: { searchParams: Fla
             ["posting", "Posting schedule"],
             ["voice", "Voice (hear and choose)"],
             ["video-style", "Video style and scene rules"],
+            ["long-videos", "Long YouTube videos"],
             ["events", "Festivals and events"],
             ["hindi", "Hindi videos"],
             ["keeper", "Empty posting times"],
@@ -316,6 +320,26 @@ export default async function SettingsPage({ searchParams }: { searchParams: Fla
               two moving texts pull attention apart; captions stay on every other scene, and YouTube also gets a caption track).</span>
             </span>
           </label>
+          {active.role === "owner" && <button className="btn-secondary">Save</button>}
+        </form>
+      </section>
+
+      <section className="card mb-6" id="long-videos">
+        <h2 className="text-lg font-semibold">Long YouTube videos</h2>
+        <p className="hint mt-1">
+          Regular, landscape YouTube videos of 6 to 9 minutes in chapters (chapter cards in the video, chapter timestamps in the description, a
+          landscape thumbnail). Each is a deep dive on your strongest recent Short, dated on a Saturday, and goes through the same two steps: approve the
+          script, then watch the video and schedule it. They go to YouTube, Facebook and LinkedIn (Instagram takes vertical videos).
+        </p>
+        <form action={saveLongVideos} className="mt-3 flex flex-wrap items-end gap-3">
+          <div>
+            <label className="label" htmlFor="longPerWeek">Long videos a week</label>
+            <select className="input w-auto" id="longPerWeek" name="perWeek" defaultValue={String(longPerWeek)} disabled={active.role !== "owner"}>
+              {[0, 1, 2, 3].map((n) => (
+                <option key={n} value={n}>{n === 0 ? "None" : n === 1 ? "1 (recommended)" : String(n)}</option>
+              ))}
+            </select>
+          </div>
           {active.role === "owner" && <button className="btn-secondary">Save</button>}
         </form>
       </section>
