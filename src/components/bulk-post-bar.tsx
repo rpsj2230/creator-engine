@@ -8,17 +8,22 @@ import { useEffect, useRef, useState } from "react";
 // send the form to `action`, so the bar also works inside a form that has its
 // own main button (such as "Approve selected").
 // `confirm` adds a main button for the ticked posts (such as "Confirm answers
-// for selected"); without `action` the bar has no Reject or Delete.
+// for selected"). Each button has its own action: a button that sends the
+// form to its own action loses its name and value, so they cannot say which
+// operation was meant.
+type FormAction = (formData: FormData) => void | Promise<void>;
 export function BulkPostBar({
-  action,
+  reject,
+  remove,
   canReject,
   canDelete = true,
   confirm,
 }: {
-  action?: (formData: FormData) => void | Promise<void>;
+  reject?: FormAction;
+  remove?: FormAction;
   canReject: boolean;
   canDelete?: boolean;
-  confirm?: { label: string; action: (formData: FormData) => void | Promise<void> };
+  confirm?: { label: string; action: FormAction };
 }) {
   const ref = useRef<HTMLDivElement>(null);
   const [count, setCount] = useState(0);
@@ -48,20 +53,18 @@ export function BulkPostBar({
           {confirm.label}
         </button>
       )}
-      {action && canReject && (
+      {reject && canReject && (
         <>
           <input className="input h-9 min-w-48 flex-1 py-1" name="reason" maxLength={1000} placeholder="Why reject? (optional, teaches future posts)" />
-          <button className="btn-secondary min-h-9 px-3" name="op" value="reject" formAction={action} disabled={count === 0}>
+          <button className="btn-secondary min-h-9 px-3" formAction={reject} disabled={count === 0}>
             Reject selected
           </button>
         </>
       )}
-      {action && canDelete && (
+      {remove && canDelete && (
         <button
           className="btn-secondary min-h-9 px-3 text-danger"
-          name="op"
-          value="delete"
-          formAction={action}
+          formAction={remove}
           disabled={count === 0}
           onClick={(e) => {
             if (!window.confirm(`Delete ${count} post${count === 1 ? "" : "s"}? This cannot be undone. Published posts are kept.`)) e.preventDefault();

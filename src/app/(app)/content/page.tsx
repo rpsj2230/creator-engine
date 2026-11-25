@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { ChevronLeft, ChevronRight, Download } from "lucide-react";
-import { approveContent, bulkPostsAction, planMonthAction } from "@/app/content-actions";
+import { approveContent, deleteSelectedPosts, planMonthAction, rejectSelectedPosts } from "@/app/content-actions";
 import { BulkPostBar } from "@/components/bulk-post-bar";
 import { CampaignFilter } from "@/components/campaign-filter";
 import { postsAwaitingAnswers } from "@/lib/content/owner-questions";
@@ -335,7 +335,7 @@ export default async function ContentPage({
           <h2 className="mb-2 text-lg font-semibold">Awaiting your approval ({awaiting.length})</h2>
           <form action={approveContent}>
             <input type="hidden" name="back" value={qs({})} />
-            <BulkPostBar action={bulkPostsAction} canReject />
+            <BulkPostBar reject={rejectSelectedPosts} remove={deleteSelectedPosts} canReject />
             <ul className="mb-3 space-y-2">{awaiting.map((item) => row(item, true))}</ul>
             <button className="btn">Approve selected</button>
             <p className="hint mt-2">Approval locks the wording and schedules each post at its posting time (unless switched off in Settings). Any later change to the words needs approval again.</p>
@@ -393,7 +393,7 @@ export default async function ContentPage({
           ) : editable ? (
             <form>
               <input type="hidden" name="back" value={qs({})} />
-              <BulkPostBar action={bulkPostsAction} canReject={brand.role === "owner"} />
+              <BulkPostBar reject={rejectSelectedPosts} remove={deleteSelectedPosts} canReject={brand.role === "owner"} />
               <ul className="space-y-2">{items.map((item) => row(item, item.status !== "published"))}</ul>
             </form>
           ) : (
@@ -449,7 +449,7 @@ export default async function ContentPage({
           {editable ? (
             <form>
               <input type="hidden" name="back" value={qs({})} />
-              <BulkPostBar action={bulkPostsAction} canReject={brand.role === "owner"} />
+              <BulkPostBar reject={rejectSelectedPosts} remove={deleteSelectedPosts} canReject={brand.role === "owner"} />
               <ul className="space-y-2">{undated.map((item) => row(item, item.status !== "published"))}</ul>
             </form>
           ) : (

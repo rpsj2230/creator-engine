@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import type { ReactNode } from "react";
-import { answerManyOwnerQuestions, approveContent, bulkPostsAction } from "@/app/content-actions";
+import { answerManyOwnerQuestions, answerOnePostQuestions, approveContent, deleteSelectedPosts, rejectSelectedPosts } from "@/app/content-actions";
 import { acceptProposal, rejectProposal } from "@/app/campaign-proposal-actions";
 import { BulkPostBar } from "@/components/bulk-post-bar";
 import { Flash, type FlashParams } from "@/components/flash";
@@ -91,7 +91,7 @@ export default async function NeedsMePage({ searchParams }: { searchParams: Flas
                           {post.questions.suggestions?.[index] && <p className="hint mt-1">Suggested. Edit it if it is not true for you.</p>}
                         </div>
                       ))}
-                      <button className="btn-secondary min-h-9 px-3" name="only" value={post.id} formAction={answerManyOwnerQuestions}>
+                      <button className="btn-secondary min-h-9 px-3" formAction={answerOnePostQuestions.bind(null, post.id)}>
                         Confirm this post&apos;s answers
                       </button>
                     </div>
@@ -106,7 +106,7 @@ export default async function NeedsMePage({ searchParams }: { searchParams: Flas
       <Group title="Approve posts" count={needs.approve.length} hint="Written, reviewed and, for videos, built. Open one to watch it; approving schedules it at its posting time.">
         <form action={approveContent}>
           <input type="hidden" name="back" value="/needs-me" />
-          <BulkPostBar action={bulkPostsAction} canReject />
+          <BulkPostBar reject={rejectSelectedPosts} remove={deleteSelectedPosts} canReject />
           <ul className="mb-3 space-y-2">
             {needs.approve.map((post) => (
               <li key={post.id} className="card flex flex-wrap items-center gap-3">

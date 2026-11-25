@@ -652,9 +652,22 @@ export async function renderSlidesAction(formData: FormData) {
 // posts are never changed here. A post taken out of the plan also stops any
 // publishing that was waiting for it.
 export async function bulkPostsAction(formData: FormData) {
+  return bulkPosts(String(formData.get("op") ?? ""), formData);
+}
+
+// One action per button. A button that sends its form to its own action
+// loses its name and value (React uses the name to mark which action to
+// run), so the choice cannot travel as op=reject on the button itself.
+export async function rejectSelectedPosts(formData: FormData) {
+  return bulkPosts("reject", formData);
+}
+export async function deleteSelectedPosts(formData: FormData) {
+  return bulkPosts("delete", formData);
+}
+
+async function bulkPosts(op: string, formData: FormData) {
   const rawBack = String(formData.get("back") ?? "/content");
   const back = rawBack.startsWith("/") && !rawBack.startsWith("//") ? rawBack : "/content";
-  const op = String(formData.get("op") ?? "");
   const ids = [...new Set(formData.getAll("ids").map(String).filter((id) => /^[0-9a-f-]{36}$/i.test(id)))];
   if (ids.length === 0) go(back, "error", "Tick at least one post first.");
   const brand = await getActiveBrand();
@@ -753,12 +766,21 @@ export async function answerOwnerQuestions(formData: FormData) {
 // Needs me page, or the one whose own button was pressed), then queues them
 // all to be rewritten.
 export async function answerManyOwnerQuestions(formData: FormData) {
+  return confirmAnswers(formData.getAll("ids").map(String), formData, "Tick at least one post first, or use the post's own Confirm button.");
+}
+
+// One post's own "Confirm" button: the post is bound to the action, so no tick
+// is needed.
+export async function answerOnePostQuestions(postId: string, formData: FormData) {
+  return confirmAnswers([postId], formData, "This post could not be found.");
+}
+
+async function confirmAnswers(chosen: string[], formData: FormData, noneMessage: string) {
   const path = "/needs-me";
   const brand = await getActiveBrand();
   if (brand.role !== "owner") go(path, "error", "Only the brand owner can answer for their own experience.");
-  const only = formData.get("only");
-  const ids = [...new Set((only ? [String(only)] : formData.getAll("ids").map(String)).filter((v) => /^[0-9a-f-]{36}$/i.test(v)))];
-  if (ids.length === 0) go(path, "error", "Tick at least one post first.");
+  const ids = [...new Set(chosen.filter((v) => /^[0-9a-f-]{36}$/i.test(v)))];
+  if (ids.length === 0) go(path, "error", noneMessage);
   const user = await getUser();
   const supabase = await createClient();
   const done: string[] = [];

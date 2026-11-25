@@ -3,7 +3,7 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { attachAsset, createCampaignPost, deleteCampaign, detachAsset, planCampaignPosts, updateCampaign } from "@/app/campaign-actions";
 import { requestIdeasAction } from "@/app/campaign-proposal-actions";
-import { bulkPostsAction } from "@/app/content-actions";
+import { deleteSelectedPosts, rejectSelectedPosts } from "@/app/content-actions";
 import { BulkPostBar } from "@/components/bulk-post-bar";
 import { CampaignFields } from "@/components/campaign-form";
 import { Flash, type FlashParams } from "@/components/flash";
@@ -162,7 +162,7 @@ export default async function CampaignPage({ params, searchParams }: { params: P
             ) : (
               <form>
                 <input type="hidden" name="back" value={path} />
-                {editable && <BulkPostBar action={bulkPostsAction} canReject={brand.role === "owner"} />}
+                {editable && <BulkPostBar reject={rejectSelectedPosts} remove={deleteSelectedPosts} canReject={brand.role === "owner"} />}
                 <ul className="space-y-2">
                   {posts.map((p) => (
                     <li key={p.id} className="card flex flex-wrap items-center gap-3">
