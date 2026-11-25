@@ -69,6 +69,8 @@ export type RenderJob = {
   musicTrack?: string | null;
   // How the brand's visuals should look, added to every AI image request.
   imageStyle?: string | null;
+  // The Brand Kit's blocked visual words (see media/visual-rules).
+  blockedVisuals?: string[];
   watermark: { assetId: string; position: WatermarkPosition; opacity: number; scale: number; margin: number } | null;
   scenes: RenderJobScene[];
   // Board scenes: handwritten whiteboard (default), dark boards, or none.

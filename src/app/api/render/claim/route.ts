@@ -12,6 +12,7 @@ import { waitingVideos } from "@/lib/media/video-queue";
 import { hasSlides } from "@/lib/media/slides-queue";
 import { ensureCoverLine } from "@/lib/media/cover-line-server";
 import { keyTerms } from "@/lib/media/cover-line";
+import { blockedTerm, safeQuery, visualRulesText } from "@/lib/media/visual-rules";
 import { ensureVisualPlan } from "@/lib/media/visual-plan-server";
 import { placeMedia, type SceneVisual } from "@/lib/media/visual-plan";
 import { boardStyleFor, parseVideoStyle, VIDEO_STYLE_ACTION } from "@/lib/media/video-style";
@@ -53,20 +54,25 @@ export async function POST(request: NextRequest) {
   if (scenePlan.length === 0) return fail("No scene plan to render. Regenerate the voiceover first.");
 
   const { data: kit } = await admin.from("brand_kits").select("*").eq("brand_id", candidate.brand_id).maybeSingle();
+  // The Brand Kit's strict visual rules apply to every visual below.
+  const identity = parseIdentity(kit?.identity);
 
   // The owner's clips/images attached to this post become the scene visuals,
   // in order; scenes beyond the media list cycle back through it, and if there
   // is no media the scenes render as branded caption cards.
-  type AssetJoin = { sort_order: number; media_assets: { id: string; kind: string } | { id: string; kind: string }[] | null };
+  type MediaJoin = { id: string; kind: string; title?: string | null; description?: string | null; tags?: string[] | null };
+  type AssetJoin = { sort_order: number; media_assets: MediaJoin | MediaJoin[] | null };
   const { data: assetRows } = await admin
     .from("content_assets")
-    .select("sort_order, media_assets!inner(id, kind)")
+    .select("sort_order, media_assets!inner(id, kind, title, description, tags)")
     .eq("content_id", candidate.id)
     .in("media_assets.kind", ["image", "video"])
     .order("sort_order", { ascending: true });
   const media = ((assetRows ?? []) as AssetJoin[])
     .map((row) => {
       const m = Array.isArray(row.media_assets) ? row.media_assets[0] : row.media_assets;
+      // A library file described with a blocked visual word is never used.
+      if (m && blockedTerm(`${m.title ?? ""} ${m.description ?? ""} ${(m.tags ?? []).join(" ")}`, identity.blockedVisuals)) return null;
       return m && (m.kind === "image" || m.kind === "video") ? { id: m.id, kind: m.kind as "image" | "video" } : null;
     })
     .filter((m): m is { id: string; kind: "image" | "video" } => m !== null);
@@ -92,7 +98,7 @@ export async function POST(request: NextRequest) {
       topic = typeof pillarRow?.name === "string" ? pillarRow.name : "";
     }
     try {
-      visuals = (await ensureVisualPlan(admin, { id: candidate.id, brand_id: candidate.brand_id, title: candidate.title ?? null, pillarName: topic, scene_plan: candidate.scene_plan, language })) ?? visuals;
+      visuals = (await ensureVisualPlan(admin, { id: candidate.id, brand_id: candidate.brand_id, title: candidate.title ?? null, pillarName: topic, scene_plan: candidate.scene_plan, language, visualRules: visualRulesText(identity.visualRules, identity.blockedVisuals), blocked: identity.blockedVisuals })) ?? visuals;
     } catch (error) {
       console.error(`visual plan ${candidate.id}: ${error instanceof Error ? error.message : "failed"}`);
     }
@@ -108,7 +114,7 @@ export async function POST(request: NextRequest) {
   }
   const boardStyle = boardStyleFor(videoStyle, candidate.pillar_id ?? null, parentPillar);
   if (boardStyle === "footage") {
-    visuals = visuals.map((v, i) => (v?.kind === "board" ? { kind: "footage" as const, query: stockQueries(typeof scenePlan[i]?.caption === "string" ? (scenePlan[i].caption as string) : "", i)[0] ?? "city street people" } : v));
+    visuals = visuals.map((v, i) => (v?.kind === "board" ? { kind: "footage" as const, query: safeQuery(stockQueries(typeof scenePlan[i]?.caption === "string" ? (scenePlan[i].caption as string) : "", i)[0] ?? "city street people", identity.blockedVisuals, i) } : v));
   }
   const mediaAt = placeMedia(visuals, media.length);
 
@@ -173,7 +179,8 @@ export async function POST(request: NextRequest) {
     audioAssetId: candidate.voiceover_asset_id as string,
     musicAssetId: music.assetId,
     musicTrack: music.track,
-    imageStyle: parseIdentity(kit?.identity).imageStyle || null,
+    imageStyle: identity.imageStyle || null,
+    blockedVisuals: identity.blockedVisuals,
     watermark:
       kit?.watermark_enabled && kit?.watermark_asset_id
         ? {

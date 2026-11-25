@@ -92,6 +92,22 @@ export function BrandIdentityFields({ identity, images, ready }: { identity: Bra
       </section>
 
       <section className="card space-y-3">
+        <h2 className="font-semibold">Visual rules (strict, permanent)</h2>
+        <p className="hint">
+          Followed for every video, picture, thumbnail and slide. Your rules go to every agent that plans visuals; each stock clip and photo is checked against the blocked words (its tags, title and page address) before it is used, and a search or AI picture that touches one is replaced by a neutral scene. When nothing allowed is found, an explainer board or plain background is used instead. Watch each video before scheduling it: stock libraries do not describe every clip fully.
+        </p>
+        <div>
+          <label className="label" htmlFor="id_visual_rules">Your rules, in your words</label>
+          <textarea className="input min-h-32" id="id_visual_rules" name="id_visual_rules" defaultValue={identity.visualRules} maxLength={2000} placeholder="Never use, generate, select or display … Use neutral, professional visuals instead: modern workplaces, technology, everyday lifestyle and city scenes." />
+        </div>
+        <div>
+          <label className="label" htmlFor="id_blocked_visuals">Blocked words (one per line or comma-separated)</label>
+          <textarea className="input min-h-24" id="id_blocked_visuals" name="id_blocked_visuals" defaultValue={identity.blockedVisuals.join(", ")} maxLength={3000} placeholder="Words that, in a clip's or photo's description, mean it is never used" />
+          <p className="hint mt-1">A word also blocks its plural. {identity.blockedVisuals.length} word{identity.blockedVisuals.length === 1 ? "" : "s"} saved.</p>
+        </div>
+      </section>
+
+      <section className="card space-y-3">
         <h2 className="font-semibold">Profiles</h2>
         <p className="hint">Your handles and links, kept in one place and shown on the brand sheet.</p>
         <div className="grid gap-3 sm:grid-cols-2">

@@ -17,7 +17,9 @@
 // No server-only imports: this runs in the render worker too.
 
 export type StockSource = "pexels" | "pixabay" | "openverse" | "wikimedia";
-export type StockPhoto = { id: string; url: string; source: StockSource; credit: string };
+// about: what the library says the file shows (tags, title, page address),
+// checked against the Brand Kit's blocked visual words before use.
+export type StockPhoto = { id: string; url: string; source: StockSource; credit: string; about?: string };
 
 const AGENT = "creator-engine-worker/1.0 (video scene pictures)";
 
@@ -76,7 +78,7 @@ export function parseOpenverse(json: unknown): StockPhoto[] {
     if (!/^https:\/\/api\.openverse\.org\/v1\/images\/[0-9a-f-]{36}\/thumb\/?$/.test(thumb)) continue;
     if (!(width >= 800 && height >= 1000 && height >= width * 1.15)) continue;
     const creator = String(r.creator ?? "").trim();
-    out.push({ id: `openverse:${String(r.id)}`, url: `${thumb}?full_size=true`, source: "openverse", credit: `${creator ? `Photo by ${creator.slice(0, 60)}` : "Photo"}, public domain (via Openverse)` });
+    out.push({ id: `openverse:${String(r.id)}`, url: `${thumb}?full_size=true`, source: "openverse", credit: `${creator ? `Photo by ${creator.slice(0, 60)}` : "Photo"}, public domain (via Openverse)`, ...about(describe(r.title, r.tags, r.foreign_landing_url)) });
   }
   return out;
 }
@@ -92,12 +94,12 @@ export function parsePexels(json: unknown): StockPhoto[] {
   if (!Array.isArray(photos)) return [];
   const out: StockPhoto[] = [];
   for (const raw of photos) {
-    const p = (raw ?? {}) as { id?: unknown; photographer?: unknown; src?: Record<string, unknown> };
+    const p = (raw ?? {}) as { id?: unknown; photographer?: unknown; src?: Record<string, unknown>; alt?: unknown; url?: unknown };
     // "portrait" is the photograph cut to 800 by 1200.
     const url = typeof p.src?.portrait === "string" ? p.src.portrait : typeof p.src?.large2x === "string" ? p.src.large2x : "";
     if (!/^https:\/\/images\.pexels\.com\//.test(url)) continue;
     const by = String(p.photographer ?? "").trim();
-    out.push({ id: `pexels:${String(p.id)}`, url, source: "pexels", credit: `${by ? `Photo by ${by.slice(0, 60)}` : "Photo"} on Pexels` });
+    out.push({ id: `pexels:${String(p.id)}`, url, source: "pexels", credit: `${by ? `Photo by ${by.slice(0, 60)}` : "Photo"} on Pexels`, ...about(describe(p.alt, p.url)) });
   }
   return out;
 }
@@ -105,7 +107,18 @@ export function parsePexels(json: unknown): StockPhoto[] {
 // ------------------------------------------------------------- Pexels video
 // Real stock footage: free to use, no credit required (Pexels licence). A
 // vertical file of 720 to 1080 pixels wide is chosen, so downloads stay small.
-export type StockVideo = { id: string; url: string; width: number; height: number; seconds: number; credit: string; source?: "pexels" | "pixabay" | "coverr" };
+export type StockVideo = { id: string; url: string; width: number; height: number; seconds: number; credit: string; source?: "pexels" | "pixabay" | "coverr"; about?: string };
+
+// Only a non-empty description is kept on a result.
+const about = (text: string): { about?: string } => (text ? { about: text } : {});
+
+// The words a library gives for a file, joined (strings, lists of strings or
+// of { name } / { title } objects).
+export function describe(...parts: unknown[]): string {
+  const words = (v: unknown): string[] =>
+    typeof v === "string" ? [v] : Array.isArray(v) ? v.flatMap((x) => (x && typeof x === "object" ? [String((x as { name?: unknown; title?: unknown }).name ?? (x as { title?: unknown }).title ?? "")] : [String(x ?? "")])) : [];
+  return parts.flatMap(words).join(" ").replace(/\s+/g, " ").trim().slice(0, 600);
+}
 
 export function pexelsVideoSearchUrl(query: string): string {
   const q = new URLSearchParams({ query, orientation: "portrait", size: "medium", per_page: "15" });
@@ -120,7 +133,7 @@ export function parsePexelsVideos(json: unknown): StockVideo[] {
   if (!Array.isArray(videos)) return [];
   const out: StockVideo[] = [];
   for (const raw of videos) {
-    const v = (raw ?? {}) as { id?: unknown; duration?: unknown; user?: { name?: unknown }; video_files?: unknown[] };
+    const v = (raw ?? {}) as { id?: unknown; duration?: unknown; user?: { name?: unknown }; video_files?: unknown[]; url?: unknown; tags?: unknown };
     const files = (Array.isArray(v.video_files) ? v.video_files : [])
       .map((f) => (f ?? {}) as { link?: unknown; width?: unknown; height?: unknown; file_type?: unknown })
       .filter((f) => typeof f.link === "string" && isStockVideoUrl(f.link) && f.file_type === "video/mp4" && Number(f.height) > Number(f.width))
@@ -129,7 +142,7 @@ export function parsePexelsVideos(json: unknown): StockVideo[] {
     const sharp = files.filter((f) => f.width >= 720 && f.width <= 1440).sort((a, b) => a.width - b.width)[0] ?? files.sort((a, b) => b.width - a.width)[0];
     if (!sharp) continue;
     const by = String(v.user?.name ?? "").trim();
-    out.push({ id: `pexels-video:${String(v.id)}`, url: sharp.url, width: sharp.width, height: sharp.height, seconds: Number(v.duration) || 0, credit: `${by ? `Video by ${by.slice(0, 60)}` : "Video"} on Pexels`, source: "pexels" });
+    out.push({ id: `pexels-video:${String(v.id)}`, url: sharp.url, width: sharp.width, height: sharp.height, seconds: Number(v.duration) || 0, credit: `${by ? `Video by ${by.slice(0, 60)}` : "Video"} on Pexels`, source: "pexels", ...about(describe(v.url, v.tags)) });
   }
   return out;
 }
@@ -149,13 +162,13 @@ export function parsePixabayVideos(json: unknown): StockVideo[] {
   if (!Array.isArray(hits)) return [];
   const out: StockVideo[] = [];
   for (const raw of hits) {
-    const h = (raw ?? {}) as { id?: unknown; duration?: unknown; user?: unknown; videos?: Record<string, { url?: unknown; width?: unknown; height?: unknown; size?: unknown } | undefined> };
+    const h = (raw ?? {}) as { id?: unknown; duration?: unknown; user?: unknown; tags?: unknown; pageURL?: unknown; videos?: Record<string, { url?: unknown; width?: unknown; height?: unknown; size?: unknown } | undefined> };
     const sizes = ["large", "medium", "small"].map((k) => h.videos?.[k]).filter((f): f is { url: string; width: number; height: number; size: number } => Boolean(f && typeof f.url === "string" && f.url && isStockVideoUrl(f.url))).map((f) => ({ url: String(f.url), width: Number(f.width), height: Number(f.height), size: Number(f.size) || 0 }));
     // 4K only when it is not too heavy to download; else full HD; else 720p.
     const pick = sizes.find((f) => f.size > 0 && f.size <= 60 * 1024 * 1024 && f.width >= 1920) ?? sizes.find((f) => f.width >= 1280 && (f.size === 0 || f.size <= 80 * 1024 * 1024)) ?? sizes[sizes.length - 1];
     if (!pick) continue;
     const by = String(h.user ?? "").trim();
-    out.push({ id: `pixabay-video:${String(h.id)}`, url: pick.url, width: pick.width, height: pick.height, seconds: Number(h.duration) || 0, credit: `${by ? `Video by ${by.slice(0, 60)}` : "Video"} on Pixabay`, source: "pixabay" });
+    out.push({ id: `pixabay-video:${String(h.id)}`, url: pick.url, width: pick.width, height: pick.height, seconds: Number(h.duration) || 0, credit: `${by ? `Video by ${by.slice(0, 60)}` : "Video"} on Pixabay`, source: "pixabay", ...about(describe(h.tags, h.pageURL)) });
   }
   // Vertical clips first: they need no cropping.
   return out.sort((a, b) => Number(b.height > b.width) - Number(a.height > a.width));
@@ -174,11 +187,11 @@ export function parseCoverrVideos(json: unknown): StockVideo[] {
   const list = Array.isArray(data.hits) ? data.hits : Array.isArray(data.videos) ? data.videos : Array.isArray(data.data) ? data.data : [];
   const out: StockVideo[] = [];
   for (const raw of list) {
-    const v = (raw ?? {}) as { id?: unknown; duration?: unknown; is_vertical?: unknown; max_width?: unknown; max_height?: unknown; urls?: { mp4?: unknown; mp4_download?: unknown } };
+    const v = (raw ?? {}) as { id?: unknown; duration?: unknown; is_vertical?: unknown; max_width?: unknown; max_height?: unknown; urls?: { mp4?: unknown; mp4_download?: unknown }; title?: unknown; description?: unknown; tags?: unknown };
     const url = typeof v.urls?.mp4_download === "string" ? v.urls.mp4_download : typeof v.urls?.mp4 === "string" ? v.urls.mp4 : "";
     if (!url || !isStockVideoUrl(url)) continue;
     const vertical = v.is_vertical === true;
-    out.push({ id: `coverr-video:${String(v.id)}`, url, width: Number(v.max_width) || (vertical ? 1080 : 1920), height: Number(v.max_height) || (vertical ? 1920 : 1080), seconds: Number(v.duration) || 0, credit: "Video from Coverr (coverr.co)", source: "coverr" });
+    out.push({ id: `coverr-video:${String(v.id)}`, url, width: Number(v.max_width) || (vertical ? 1080 : 1920), height: Number(v.max_height) || (vertical ? 1920 : 1080), seconds: Number(v.duration) || 0, credit: "Video from Coverr (coverr.co)", source: "coverr", ...about(describe(v.title, v.description, v.tags)) });
   }
   return out.sort((a, b) => Number(b.height > b.width) - Number(a.height > a.width));
 }
@@ -210,7 +223,7 @@ export function parsePixabay(json: unknown): StockPhoto[] {
     const height = Number(h.imageHeight);
     if (!(height >= width)) continue;
     const by = String(h.user ?? "").trim();
-    out.push({ id: `pixabay:${String(h.id)}`, url, source: "pixabay", credit: `${by ? `Photo by ${by.slice(0, 60)}` : "Photo"} on Pixabay` });
+    out.push({ id: `pixabay:${String(h.id)}`, url, source: "pixabay", credit: `${by ? `Photo by ${by.slice(0, 60)}` : "Photo"} on Pixabay`, ...about(describe(h.tags, h.pageURL)) });
   }
   return out;
 }
@@ -259,7 +272,7 @@ export function parseWikimedia(json: unknown): StockPhoto[] {
   const tall: StockPhoto[] = [];
   const wide: StockPhoto[] = [];
   for (const raw of pages) {
-    const page = (raw ?? {}) as { pageid?: unknown; imageinfo?: Record<string, unknown>[] };
+    const page = (raw ?? {}) as { pageid?: unknown; title?: unknown; imageinfo?: Record<string, unknown>[] };
     const info = page.imageinfo?.[0];
     if (!info) continue;
     const meta = (info.extmetadata ?? {}) as Record<string, { value?: unknown } | undefined>;
@@ -272,7 +285,7 @@ export function parseWikimedia(json: unknown): StockPhoto[] {
     const width = Number(info.width);
     const height = Number(info.height);
     const by = plain(meta.Artist?.value).slice(0, 60);
-    const photo: StockPhoto = { id: `wikimedia:${String(page.pageid)}`, url, source: "wikimedia", credit: `${by ? `Photo by ${by}` : "Photo"}, public domain (via Wikimedia Commons)` };
+    const photo: StockPhoto = { id: `wikimedia:${String(page.pageid)}`, url, source: "wikimedia", credit: `${by ? `Photo by ${by}` : "Photo"}, public domain (via Wikimedia Commons)`, ...about(describe(page.title)) };
     if (width >= 800 && height >= 1000 && height >= width * 1.15) tall.push(photo);
     else if (width >= 1600 && height >= 900) wide.push(photo);
   }

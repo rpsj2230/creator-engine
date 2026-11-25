@@ -1,5 +1,6 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { parseIdentity, wordRules } from "@/lib/brand-kit/identity";
+import { visualRulesText } from "@/lib/media/visual-rules";
 import type { BrandDocument, Pillar } from "@/lib/types";
 import { CORE_LIMIT, CORE_TAG, recordedOn, RELEVANT_LIMIT, RETRIEVAL_THRESHOLD, selectFacts, topicsOf, topicTag, type ScoredFact } from "@/lib/knowledge/topics";
 
@@ -45,6 +46,7 @@ export function assembleBrandContext(input: {
   includePersonalKnowledge: boolean;
   // The Brand Kit's word rules ("say X, never Y"), for every agent.
   wordRules?: string;
+  visualRules?: string;
   now?: Date;
 }): BrandContext {
   const missing: string[] = [];
@@ -72,6 +74,7 @@ export function assembleBrandContext(input: {
   }
 
   if (input.wordRules) parts.push("## Brand words (from the Brand Kit; they apply to every title, hook, script, caption and slide)", input.wordRules);
+  if (input.visualRules) parts.push("## Visual rules (from the Brand Kit; strict and permanent, for every scene, picture, thumbnail and slide you plan or describe)", input.visualRules);
 
   const now = input.now ?? new Date();
   const lines = input.includePersonalKnowledge ? input.knowledge.map((k) => knowledgeLine(k, now)).filter((l): l is string => l !== null) : [];
@@ -122,6 +125,10 @@ export async function loadBrandContext(
     knowledge: (knowledge.data ?? []) as KnowledgeRow[],
     includePersonalKnowledge,
     wordRules: wordRules(parseIdentity((kit.data as { identity?: unknown } | null)?.identity)),
+    visualRules: (() => {
+      const identity = parseIdentity((kit.data as { identity?: unknown } | null)?.identity);
+      return visualRulesText(identity.visualRules, identity.blockedVisuals);
+    })(),
   });
 }
 

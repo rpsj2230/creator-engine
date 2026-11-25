@@ -38,6 +38,11 @@ export type BrandIdentity = {
   signOff: string; // a closing line added to captions
   // Imagery.
   imageStyle: string; // how brand visuals should look
+  // Strict visual rules: the owner's own words (given to every agent that
+  // plans visuals) and the words that mark a stock clip, photo or picture
+  // prompt as never to be used (see media/visual-rules).
+  visualRules: string;
+  blockedVisuals: string[];
   // The built-in voice for English posts and for Hindi posts (keys from
   // BUILT_IN_VOICES; empty means the default).
   builtInVoice: string;
@@ -106,6 +111,8 @@ export const EMPTY_IDENTITY: BrandIdentity = {
   brandHashtags: [],
   signOff: "",
   imageStyle: "",
+  visualRules: "",
+  blockedVisuals: [],
   builtInVoice: "",
   builtInVoiceHindi: "",
   ownVoiceAssetId: null,
@@ -115,6 +122,8 @@ export const EMPTY_IDENTITY: BrandIdentity = {
 };
 
 export const IDENTITY_LIMITS = { text: 600, line: 200, words: 20, hashtags: 8 } as const;
+
+import { visualTerms } from "@/lib/media/visual-rules";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const HEX = /^#[0-9a-fA-F]{6}$/;
@@ -166,6 +175,8 @@ export function parseIdentity(raw: unknown): BrandIdentity {
     brandHashtags: hashtagList(r.brandHashtags),
     signOff: text(r.signOff, IDENTITY_LIMITS.line),
     imageStyle: text(r.imageStyle, IDENTITY_LIMITS.text),
+    visualRules: typeof r.visualRules === "string" ? r.visualRules.replace(/\r/g, "").replace(/[ \t]+/g, " ").replace(/\n{3,}/g, "\n\n").trim().slice(0, 2000) : "",
+    blockedVisuals: visualTerms(r.blockedVisuals),
     builtInVoice: isBuiltInVoice(r.builtInVoice, "English") ? r.builtInVoice : "",
     builtInVoiceHindi: isBuiltInVoice(r.builtInVoiceHindi, "Hindi") ? r.builtInVoiceHindi : "",
     ownVoiceAssetId: id(r.ownVoiceAssetId),

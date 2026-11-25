@@ -20,7 +20,7 @@ describe("Pixabay and Wikimedia Commons", () => {
   });
 
   it("reads Pixabay photographs, tall ones only, from Pixabay's own address", () => {
-    expect(parsePixabay({ hits: [pixabayHit()] })).toEqual([{ id: "pixabay:123", url: "https://pixabay.com/get/abc_1280.jpg", source: "pixabay", credit: "Photo by Pixa User on Pixabay" }]);
+    expect(parsePixabay({ hits: [pixabayHit()] })).toEqual([{ id: "pixabay:123", url: "https://pixabay.com/get/abc_1280.jpg", source: "pixabay", credit: "Photo by Pixa User on Pixabay", about: "https://pixabay.com/photos/x-123/" }]);
     expect(parsePixabay({ hits: [pixabayHit({ imageWidth: 4500, imageHeight: 3000 })] })).toEqual([]);
     expect(parsePixabay({ hits: [pixabayHit({ largeImageURL: "https://evil.example/x.jpg" })] })).toEqual([]);
     expect(parsePixabay(null)).toEqual([]);
@@ -35,7 +35,7 @@ describe("Pixabay and Wikimedia Commons", () => {
 
   it("keeps only public-domain and CC0 files from Commons, large enough for the frame", () => {
     expect(parseWikimedia({ query: { pages: [commonsPage()] } })).toEqual([
-      { id: "wikimedia:77", url: "https://thumb.wikimedia.org/wikipedia/commons/thumb/a/ab/Man.jpg/2560px-Man.jpg", source: "wikimedia", credit: "Photo by Jane Doe, public domain (via Wikimedia Commons)" },
+      { id: "wikimedia:77", url: "https://thumb.wikimedia.org/wikipedia/commons/thumb/a/ab/Man.jpg/2560px-Man.jpg", source: "wikimedia", credit: "Photo by Jane Doe, public domain (via Wikimedia Commons)", about: "File:Man at a laptop in an office (Unsplash).jpg" },
     ]);
     // A licence that needs credit or sharing alike, a small or odd file, an unexpected address: none.
     expect(parseWikimedia({ query: { pages: [commonsPage({}, { license: "cc-by-sa-4.0", short: "CC BY-SA 4.0" })] } })).toEqual([]);
@@ -86,7 +86,7 @@ describe("searching for a scene's photograph", () => {
 describe("reading what the photo sources return", () => {
   it("keeps public-domain photographs that fit a vertical frame, fetched at full size", () => {
     const photos = parseOpenverse({ results: [openverseResult()] });
-    expect(photos).toEqual([{ id: `openverse:${ID}`, url: `https://api.openverse.org/v1/images/${ID}/thumb/?full_size=true`, source: "openverse", credit: "Photo by Direct Media, public domain (via Openverse)" }]);
+    expect(photos).toEqual([{ id: `openverse:${ID}`, url: `https://api.openverse.org/v1/images/${ID}/thumb/?full_size=true`, source: "openverse", credit: "Photo by Direct Media, public domain (via Openverse)", about: "Business Man" }]);
   });
 
   it("drops anything that needs credit, is unsuitable, too small, wide, or from an unexpected address", () => {

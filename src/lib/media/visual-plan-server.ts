@@ -2,6 +2,7 @@ import "server-only";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { isTechnical, parseVisualPlan, planKey, visualPrompt, type SceneVisual } from "./visual-plan";
 import { stockQueries } from "./stock";
+import { safeQuery } from "./visual-rules";
 
 type Row = { caption?: unknown; narration?: unknown; visual?: unknown; visualKey?: unknown };
 
@@ -11,12 +12,16 @@ const textOf = (r: Row) => (typeof r.narration === "string" && r.narration.trim(
 // when the words change. One short AI request (the writer's model, low
 // effort); without an answer the scenes fall back to footage searched by
 // their own words, and the plan is asked for again next time.
-export async function ensureVisualPlan(admin: SupabaseClient, post: { id: string; brand_id: string; title: string | null; pillarName: string; scene_plan: unknown; language?: string | null }): Promise<SceneVisual[] | null> {
+export async function ensureVisualPlan(admin: SupabaseClient, post: { id: string; brand_id: string; title: string | null; pillarName: string; scene_plan: unknown; language?: string | null; visualRules?: string; blocked?: string[] }): Promise<SceneVisual[] | null> {
   const rows = (Array.isArray(post.scene_plan) ? post.scene_plan : []) as Row[];
   if (rows.length === 0) return null;
   const narrations = rows.map(textOf);
   const key = planKey(narrations);
-  if (rows[0]?.visualKey === key && rows.every((r) => r.visual && typeof r.visual === "object")) return rows.map((r) => r.visual as SceneVisual);
+  const blocked = post.blocked ?? [];
+  // A kept plan is used as it is, except a search that touches a blocked
+  // visual word (rules added after it was made), which becomes a neutral one.
+  const withinRules = (plan: SceneVisual[]) => plan.map((v, i) => (v.kind === "footage" ? { ...v, query: safeQuery(v.query, blocked, i) } : v));
+  if (rows[0]?.visualKey === key && rows.every((r) => r.visual && typeof r.visual === "object")) return withinRules(rows.map((r) => r.visual as SceneVisual));
 
   const fallback = (i: number) => stockQueries(typeof rows[i]?.caption === "string" ? (rows[i].caption as string) : narrations[i], i)[0] ?? "city street people";
   const { data: brand } = await admin.from("brands").select("created_by").eq("id", post.brand_id).maybeSingle();
@@ -28,13 +33,13 @@ export async function ensureVisualPlan(admin: SupabaseClient, post: { id: string
     ownerId,
     agentKey: "scriptwriter",
     task: "visual_plan",
-    input: visualPrompt({ title: post.title ?? "", pillar: post.pillarName, technical: isTechnical(post.pillarName, post.title ?? ""), scenes: narrations, language: post.language ?? undefined }),
+    input: visualPrompt({ title: post.title ?? "", pillar: post.pillarName, technical: isTechnical(post.pillarName, post.title ?? ""), scenes: narrations, language: post.language ?? undefined, rules: post.visualRules }),
     maxTokens: 3000,
     budgetMs: 30_000,
     effort: "low",
   }).catch(() => null);
-  if (!reply?.ok) return narrations.map((_, i) => ({ kind: "footage" as const, query: fallback(i) }));
-  const plan = parseVisualPlan(reply.text, narrations, fallback);
+  if (!reply?.ok) return withinRules(narrations.map((_, i) => ({ kind: "footage" as const, query: fallback(i) })));
+  const plan = withinRules(parseVisualPlan(reply.text, narrations, fallback));
   await admin
     .from("content_items")
     .update({ scene_plan: rows.map((r, i) => ({ ...r, visual: plan[i], ...(i === 0 ? { visualKey: key } : {}) })) })

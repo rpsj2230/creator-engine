@@ -2,6 +2,8 @@ import "server-only";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { uploadGenerated } from "@/lib/storage";
 import { downloadStock, isStockUrl, searchStockDetailed, type StockPhoto } from "./stock";
+import { allowedVisuals } from "./visual-rules";
+import { parseIdentity } from "@/lib/brand-kit/identity";
 import { STOCK_LIBRARY_SUBJECTS, STOCK_TAG, stockIdTag, stockPhotoMeta } from "./stock-library-core";
 
 // Fills the Media library with free stock photographs about the brand's
@@ -12,6 +14,9 @@ import { STOCK_LIBRARY_SUBJECTS, STOCK_TAG, stockIdTag, stockPhotoMeta } from ".
 export async function addStockPhotos(admin: SupabaseClient, brandId: string, opts: { count: number; deadlineMs?: number }): Promise<{ added: { title: string; source: string }[]; skipped: number; searched: string[] }> {
   const deadline = Date.now() + (opts.deadlineMs ?? 230_000);
   const { data: existing } = await admin.from("media_assets").select("tags").eq("brand_id", brandId).contains("tags", [STOCK_TAG]);
+  // The Brand Kit's blocked visual words: such photographs are never added.
+  const { data: kit } = await admin.from("brand_kits").select("identity").eq("brand_id", brandId).maybeSingle();
+  const blocked = parseIdentity((kit as { identity?: unknown } | null)?.identity).blockedVisuals;
   const have = new Set(((existing ?? []) as { tags: string[] }[]).flatMap((row) => row.tags.filter((t) => t.startsWith("stock:"))));
   const added: { title: string; source: string }[] = [];
   const searched: string[] = [];
@@ -29,7 +34,7 @@ export async function addStockPhotos(admin: SupabaseClient, brandId: string, opt
           pixabayKey: process.env.PIXABAY_API_KEY || undefined,
           init: () => ({ next: { revalidate: 86_400 } }) as RequestInit,
         });
-        found.set(subject.query, search.photos.filter((p) => isStockUrl(p.url)));
+        found.set(subject.query, allowedVisuals(search.photos.filter((p) => isStockUrl(p.url)), blocked));
         searched.push(subject.query);
       }
       const fresh = (found.get(subject.query) ?? []).filter((p) => !have.has(stockIdTag(p.id)));

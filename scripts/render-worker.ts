@@ -25,6 +25,7 @@ import type { FootageJob, RenderJob, SlidesJob, VoiceJob } from "../src/lib/medi
 import { canGhost, parseBbox, placeBlock, SLIDE_FRAME, SLIDE_SCALES, slideAlphaArgs, slideAss, slideMeasureArgs, slideRenderArgs } from "../src/lib/media/slides";
 import type { RenderSpec } from "../src/lib/media/render-spec";
 import { buildCaptions, captionsAss, chunkWords, parseSilences, type Silence } from "../src/lib/media/captions";
+import { allowedVisuals, safePicturePrompt, safeQuery, visualTerms } from "../src/lib/media/visual-rules";
 import { COVER_MAX_BYTES, coverArgs, coverAss, TITLE_CARD, titleCardEvent, withTitleCard, type CoverTheme } from "../src/lib/media/cover";
 import { boardEvents } from "../src/lib/media/boards";
 import { WHITEBOARD_PAPER, whiteboardEvents, whiteboardTheme } from "../src/lib/media/whiteboard";
@@ -193,6 +194,10 @@ const stockFound = new Map<string, StockPhoto[]>();
 // Whether a library asked to slow down during this video: then the video is
 // tried again within the hour instead of waiting for the next day.
 let stockBusy = false;
+// The Brand Kit's blocked visual words for the video being made: every stock
+// clip and photo whose description touches one is never used, and searches
+// and AI picture prompts that touch one are replaced by neutral ones.
+let BLOCKED: string[] = [];
 
 async function findStock(query: string): Promise<StockPhoto[]> {
   let search: StockSearch | null = null;
@@ -208,8 +213,11 @@ async function findStock(query: string): Promise<StockPhoto[]> {
   }
   console.log(`stock search "${query}": ${stockReportLine(search.reports)}`);
   if (search.photos.length === 0 && stockWasBusy(search.reports)) stockBusy = true;
-  // Only the libraries' own picture addresses are downloaded.
-  return search.photos.filter((photo) => isStockUrl(photo.url));
+  // Only the libraries' own picture addresses are downloaded, and only
+  // pictures within the Brand Kit's visual rules.
+  const allowed = allowedVisuals(search.photos.filter((photo) => isStockUrl(photo.url)), BLOCKED);
+  if (allowed.length < search.photos.length) console.log(`visual rules: ${search.photos.length - allowed.length} photo(s) left out for "${query}"`);
+  return allowed;
 }
 
 // A stock photograph for a scene: searched by what the scene shows, never one
@@ -217,7 +225,7 @@ async function findStock(query: string): Promise<StockPhoto[]> {
 async function makeStockImage(dir: string, index: number, caption: string, used: Set<string>): Promise<{ path: string; credit: string } | null> {
   if (!stockAvailable(STOCK)) return null;
   // The scene's own topic first, then a general one if that finds nothing new.
-  for (const query of stockQueries(caption, index)) {
+  for (const query of stockQueries(caption, index).map((q, n) => safeQuery(q, BLOCKED, index + n))) {
     if (!stockFound.has(query)) stockFound.set(query, await findStock(query));
     const photo = pickStock(stockFound.get(query) ?? [], used, index);
     if (!photo) continue;
@@ -269,8 +277,9 @@ async function findStockVideos(query: string): Promise<StockVideo[]> {
     if (STOCK.pixabayKey) videos.push(...(await ask(pixabayVideoSearchUrl(query, STOCK.pixabayKey), {}, parsePixabayVideos)));
     if (COVERR_KEY) videos.push(...(await ask(coverrVideoSearchUrl(query), { "x-api-key": COVERR_KEY }, parseCoverrVideos)));
   }
-  console.log(`stock video search "${query}": ${videos.length} clip(s)`);
-  return videos.filter((v) => isStockVideoUrl(v.url));
+  const allowed = allowedVisuals(videos.filter((v) => isStockVideoUrl(v.url)), BLOCKED);
+  console.log(`stock video search "${query}": ${videos.length} clip(s)${allowed.length < videos.length ? `, ${videos.length - allowed.length} left out by the visual rules` : ""}`);
+  return allowed;
 }
 
 async function makeStockVideo(dir: string, index: number, query: string, seconds: number, used: Set<string>): Promise<{ path: string; credit: string } | null> {
@@ -305,7 +314,7 @@ function boardPaper(dir: string): string {
 }
 
 async function makeSceneImage(dir: string, index: number, caption: string, imageStyle = ""): Promise<string> {
-  const ask = (prompt: string) => generateImage({ accountId: CF_ACCOUNT_ID, token: CF_API_TOKEN, model: CF_IMAGE_MODEL, prompt: withImageStyle(prompt, imageStyle) });
+  const ask = (prompt: string) => generateImage({ accountId: CF_ACCOUNT_ID, token: CF_API_TOKEN, model: CF_IMAGE_MODEL, prompt: withImageStyle(safePicturePrompt(prompt, BLOCKED), imageStyle) });
   let bytes: Uint8Array;
   try {
     bytes = await ask(imagePrompt(caption, { index }));
@@ -439,6 +448,7 @@ async function runVoiceJob(job: VoiceJob): Promise<void> {
 let videosWaitingForPictures = 0;
 
 async function renderJob(job: RenderJob): Promise<void> {
+  BLOCKED = visualTerms(job.blockedVisuals ?? []);
   const dir = mkdtempSync(join(tmpdir(), "render-"));
   try {
     // Download the voiceover and any per-scene media.
@@ -515,7 +525,7 @@ async function renderJob(job: RenderJob): Promise<void> {
       } else {
         // No media of the owner's: real stock footage of what the scene shows;
         // else an AI picture of it; else a free stock photograph.
-        const query = scene.visual?.kind === "footage" ? scene.visual.query : "";
+        const query = scene.visual?.kind === "footage" ? safeQuery(scene.visual.query, BLOCKED, i) : "";
         let path: string | null = null;
         let kind: ScenePicture = "none";
         let credit = "";

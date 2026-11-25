@@ -32,7 +32,7 @@ export function planKey(narrations: string[]): string {
   return `${narrations.length}:${h.toString(36)}`;
 }
 
-export function visualPrompt(opts: { title: string; pillar: string; technical: boolean; scenes: string[]; language?: string }): string {
+export function visualPrompt(opts: { title: string; pillar: string; technical: boolean; scenes: string[]; language?: string; rules?: string }): string {
   const hindi = /hindi/i.test(opts.language ?? "") || /[\u0900-\u097F]/.test(opts.scenes.join(" "));
   return [
     `Plan the visuals of a short vertical video, scene by scene. Title: "${opts.title}". Topic area: ${opts.pillar || "general"}.`,
@@ -55,6 +55,7 @@ export function visualPrompt(opts: { title: string; pillar: string; technical: b
     "- The first scene is the hook: prefer footage, or a stat when it opens with a number.",
     "- No two scenes in a row with the same board type, and no repeated footage phrase.",
     '- Write "AI agent", never "chatbot".',
+    ...(opts.rules ? ["", opts.rules] : []),
     "",
     "Scenes (narration):",
     ...opts.scenes.map((s, i) => `${i + 1}. ${s}`),

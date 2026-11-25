@@ -102,6 +102,8 @@ export async function saveBrandKit(formData: FormData) {
       brandHashtags: formData.get("id_hashtags"),
       signOff: formData.get("id_signoff"),
       imageStyle: formData.get("id_image_style"),
+      visualRules: formData.get("id_visual_rules"),
+      blockedVisuals: formData.get("id_blocked_visuals"),
       builtInVoice: kept.builtInVoice,
       builtInVoiceHindi: kept.builtInVoiceHindi,
       ownVoiceAssetId: kept.ownVoiceAssetId,

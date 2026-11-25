@@ -400,6 +400,47 @@ export async function GET(request: NextRequest) {
     return NextResponse.json({ posts: pick.length, started: params.get("go") === "1", titles: pick.map((c) => c.title) });
   }
 
+  // ?visualrules=1: the Brand Kit's strict visual rules as saved; with
+  // &rules=<text>&terms=<words, comma-separated>&go=1 they are saved (the
+  // same as Brand Kit → Visual rules). &scan=1 lists unpublished posts whose
+  // scene searches or credits, and library files whose descriptions, touch a
+  // blocked word; &rebuild=1 then builds those posts' videos again.
+  if (params.get("visualrules") === "1") {
+    const { parseIdentity } = await import("@/lib/brand-kit/identity");
+    const { blockedTerm, visualTerms } = await import("@/lib/media/visual-rules");
+    const { data: kitRow } = await admin.from("brand_kits").select("identity").eq("brand_id", brand.id).maybeSingle();
+    const raw = ((kitRow as { identity?: unknown } | null)?.identity ?? {}) as Record<string, unknown>;
+    if (params.get("go") === "1" && (params.get("rules") !== null || params.get("terms") !== null)) {
+      const next = { ...raw, ...(params.get("rules") !== null ? { visualRules: params.get("rules") } : {}), ...(params.get("terms") !== null ? { blockedVisuals: visualTerms(params.get("terms")) } : {}) };
+      const { error } = await admin.from("brand_kits").update({ identity: parseIdentity(next) }).eq("brand_id", brand.id);
+      if (error) return NextResponse.json({ error: error.message }, { status: 500 });
+    }
+    const { data: saved } = await admin.from("brand_kits").select("identity").eq("brand_id", brand.id).maybeSingle();
+    const identity = parseIdentity((saved as { identity?: unknown } | null)?.identity);
+    const out: Record<string, unknown> = { rules: identity.visualRules, terms: identity.blockedVisuals };
+    if (params.get("scan") === "1") {
+      const terms = identity.blockedVisuals;
+      const { data: posts } = await admin.from("content_items").select("id, title, status, render_status, scene_plan").eq("brand_id", brand.id).neq("status", "published").not("video_asset_id", "is", null).limit(500);
+      const hits = ((posts ?? []) as { id: string; title: string; status: string; render_status: string | null; scene_plan: unknown }[]).flatMap((p) => {
+        const scenes = (Array.isArray(p.scene_plan) ? p.scene_plan : []) as { visual?: { query?: unknown }; credit?: unknown; query?: unknown }[];
+        const text = scenes.map((sc) => `${String(sc.visual?.query ?? "")} ${String(sc.query ?? "")} ${String(sc.credit ?? "")}`).join(" | ");
+        const term = blockedTerm(text, terms);
+        return term ? [{ id: p.id, title: p.title, status: p.status, render: p.render_status, term }] : [];
+      });
+      const { data: files } = await admin.from("media_assets").select("id, title, description, tags").eq("brand_id", brand.id).limit(2000);
+      const fileHits = ((files ?? []) as { id: string; title: string; description: string | null; tags: string[] | null }[]).flatMap((f) => {
+        const term = blockedTerm(`${f.title} ${f.description ?? ""} ${(f.tags ?? []).join(" ")}`, terms);
+        return term ? [{ id: f.id, title: f.title, term }] : [];
+      });
+      if (params.get("rebuild") === "1") {
+        for (const h of hits) await admin.from("content_items").update({ render_status: "voiced", render_error: null }).eq("id", h.id).in("render_status", ["ready", "failed"]);
+      }
+      out.posts = hits;
+      out.files = fileHits;
+    }
+    return NextResponse.json(out);
+  }
+
   // ?storagewait=1&go=1: videos that failed today because the file storage
   // refused downloads (an old "asset …: HTTP 502" from before the cap was
   // recognised) wait for the cap to renew instead, and are built by themselves.
