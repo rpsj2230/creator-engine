@@ -195,6 +195,7 @@ export function suggestionPrompt(post: { title: string; hook: string | null; scr
     "Use, in this order: (1) the creator's verified personal knowledge in your context, which always wins; (2) what is typical and common for an Indian IT professional living and working in Singapore: everyday routines, MRT and bus commuting, hawker centres and food courts, renting an HDB flat or a condo room, costs given as rough ranges, office culture, keeping in touch with family in India by video calls, festivals and year-end away from home; (3) for a question about trying a free AI tool, what a careful first try of that kind of tool usually shows: what worked and what did not.",
     "Answer every question, in the first person as the creator, in one or two plain sentences, so they only need to check and correct. Prefer “usually”, “about” and ranges to exact figures; a typical cost may be given as a range (for example a hawker meal at about S$5 to S$8). Where a question asks for a moment, a mistake, a surprise or an example, give the most typical one for someone in their position, written plainly, so they can keep it or replace it with their own. Never name an employer, a colleague, a street, a building, an estate or a school, and give no exact salary, address or ID number. Never contradict the personal knowledge. Give an empty string only for a fact that is unique to the creator and not in their personal knowledge: the city or town they came from, and the month or year they moved.",
     asked.note ? `Leave out: ${asked.note}` : "",
+    STUDIO_FACTS,
     excerpt ? `The post so far:\n${excerpt}` : "",
     `Questions:\n${asked.questions.map((q, i) => `${i + 1}. ${q}`).join("\n")}`,
     `Reply with only a JSON object: {"answers": [string]} with exactly ${asked.questions.length} answers in the same order.`,
@@ -202,6 +203,15 @@ export function suggestionPrompt(post: { title: string; hook: string | null; scr
     .filter(Boolean)
     .join("\n\n");
 }
+
+// How the creator's own content studio (this app) works, for questions
+// about their AI setup. Facts about the system, not about their life.
+export const STUDIO_FACTS = [
+  "How the creator's own content studio works (use for questions about their AI setup, review routine or approvals):",
+  "- Separate AI agents: research (reads news and sources every day), a campaign strategist (suggests a month of campaigns), a writer, an independent critic that scores each draft out of 100 on a different model family from the writer, a fact checker (every number, price, date or rule needs a source), and a brand editor that checks the creator's written rules and banned words. Then a voiceover, slide images and the video with captions and a cover are made.",
+  "- A draft needs 85 out of 100 with no blocking problem to reach the creator; otherwise it is rewritten with the reviewers' points, up to three times. Posts that need the creator's own experience come to them as short questions instead, and the answers are saved for future posts.",
+  "- Nothing is published without the creator's approval. They review the script, voice and video together, approve, and the post is scheduled to YouTube, Instagram and Facebook. They can send a post back with feedback or reject it, and rejection reasons teach future drafts.",
+].join("\n");
 
 // The suggested answers in a model's reply, one per question, or null.
 export function parseSuggestedAnswers(text: string, count: number): string[] | null {
