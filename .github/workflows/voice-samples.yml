@@ -34,9 +34,17 @@ jobs:
         env:
           HF_TOKEN: ${{ secrets.HF_TOKEN }}
         run: |
-          python3 -m pip install --quiet torch --index-url https://download.pytorch.org/whl/cpu
-          python3 -m pip install --quiet git+https://github.com/huggingface/parler-tts.git
-          python3 scripts/voice_samples.py parler out || echo '{"engine":"parler","error":"failed, see the log"}' > out/parler-error.json
+          set +e
+          python3 -m pip install --quiet torch --index-url https://download.pytorch.org/whl/cpu > out/parler-install.log 2>&1
+          python3 -m pip install --quiet git+https://github.com/huggingface/parler-tts.git >> out/parler-install.log 2>&1
+          python3 scripts/voice_samples.py parler out > out/parler-run.log 2>&1
+          code=$?
+          tail -c 3000 out/parler-install.log > out/parler-install-tail.log; rm -f out/parler-install.log
+          tail -c 4000 out/parler-run.log > out/parler-run-tail.log; rm -f out/parler-run.log
+          # The output branch is public: the token is never kept in a log.
+          for f in out/parler-install-tail.log out/parler-run-tail.log; do python3 -c "import os,sys; p=sys.argv[1]; t=os.environ.get('HF_TOKEN',''); d=open(p,errors='replace').read(); open(p,'w').write(d.replace(t,'[token]') if t else d)" "$f"; done
+          echo "{\"engine\":\"parler\",\"exit\":$code}" > out/parler-status.json
+          exit 0
       - name: Note when Indic Parler-TTS was skipped
         if: env.HAS_HF != 'true'
         run: |
