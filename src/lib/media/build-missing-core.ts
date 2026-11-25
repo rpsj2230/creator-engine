@@ -65,9 +65,10 @@ export type OutputState = { label: string; ready: boolean; building: boolean };
 export function outputState(p: { format: string | null; hasVideo: boolean; renderStatus: string | null; slideCount: number; slidesStatus: string | null; stuck?: string | null }): OutputState {
   const video = p.hasVideo;
   const slides = p.slideCount > 0;
-  const videoComing = !video && IN_PROGRESS.has(String(p.renderStatus ?? ""));
-  const slidesComing = !slides && SLIDES_IN_PROGRESS.has(String(p.slidesStatus ?? ""));
-  const parts = [video ? "video ready" : videoComing ? "video being made" : "", slides ? "slides ready" : slidesComing ? "slides being made" : ""].filter(Boolean);
+  // A video being made again (the post was changed) is not ready either.
+  const videoComing = IN_PROGRESS.has(String(p.renderStatus ?? ""));
+  const slidesComing = SLIDES_IN_PROGRESS.has(String(p.slidesStatus ?? ""));
+  const parts = [videoComing ? (video ? "new video being made" : "video being made") : video ? "video ready" : "", slidesComing ? (slides ? "new slides being made" : "slides being made") : slides ? "slides ready" : ""].filter(Boolean);
   // A carousel or image post needs its slides; any other post needs its video.
   const needed = takesSlides(p.format) ? slides : video;
   const ready = needed && !videoComing && !slidesComing;

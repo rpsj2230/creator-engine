@@ -44,3 +44,11 @@ describe("what Needs me shows", () => {
     expect(outputState({ ...base, renderStatus: "failed", stuck: "fetch failed" })).toEqual({ label: "could not be built", ready: false, building: false });
   });
 });
+
+describe("a post whose video is being made again", () => {
+  it("is not ready to schedule until the new version is finished", () => {
+    const state = outputState({ format: "short_video", hasVideo: true, renderStatus: "voicing", slideCount: 0, slidesStatus: "none" });
+    expect(state.ready).toBe(false);
+    expect(state.label).toBe("new video being made");
+  });
+});

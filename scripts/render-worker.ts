@@ -27,6 +27,8 @@ import type { RenderSpec } from "../src/lib/media/render-spec";
 import { buildCaptions, captionsAss, chunkWords, parseSilences, type Silence } from "../src/lib/media/captions";
 import { COVER_MAX_BYTES, coverArgs, coverAss, TITLE_CARD, titleCardEvent, withTitleCard, type CoverTheme } from "../src/lib/media/cover";
 import { boardEvents } from "../src/lib/media/boards";
+import { WHITEBOARD_PAPER, whiteboardEvents, whiteboardTheme } from "../src/lib/media/whiteboard";
+import { dropCaptionsDuring, sceneWindows } from "../src/lib/media/video-style";
 import type { Board } from "../src/lib/media/visual-plan";
 import { clipArgs, clipsFor, cutsFor, editedWords, flagSentences, footageCutArgs, isTalk, keptScript, parseSceneTimes, settlePlan, toSentences, type Flag, type HeardWord } from "../src/lib/media/footage";
 import { chooseEdit, NARRATION_CLIP_SECONDS, narratedClipArgs, narrationScript, type NarrationLine } from "../src/lib/media/footage-narration";
@@ -292,6 +294,16 @@ async function makeStockVideo(dir: string, index: number, query: string, seconds
   return null;
 }
 
+// The white board behind whiteboard scenes: a one-second still clip (a clip,
+// not a picture, so it is not slowly zoomed), made once per video.
+function boardPaper(dir: string): string {
+  const path = join(dir, "whiteboard.mp4");
+  if (!existsSync(path)) {
+    ffmpegOrThrow(["-y", "-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i", `color=c=0x${WHITEBOARD_PAPER.slice(1)}:s=1080x1920:r=30:d=1`, "-vf", "noise=alls=3:allf=u,vignette=angle=PI/9,format=yuv420p", "-c:v", "libx264", "-preset", "veryfast", "-crf", "18", path], "drawing the white board");
+  }
+  return path;
+}
+
 async function makeSceneImage(dir: string, index: number, caption: string, imageStyle = ""): Promise<string> {
   const ask = (prompt: string) => generateImage({ accountId: CF_ACCOUNT_ID, token: CF_API_TOKEN, model: CF_IMAGE_MODEL, prompt: withImageStyle(prompt, imageStyle) });
   let bytes: Uint8Array;
@@ -450,7 +462,7 @@ async function renderJob(job: RenderJob): Promise<void> {
     const sceneCredits: string[] = [];
     const usedStock = new Set<string>();
     // Explainer boards, drawn into the caption file at their scenes' times.
-    const boards: { index: number; board: Board }[] = [];
+    const boards: { index: number; board: Board; style: "whiteboard" | "dark" }[] = [];
     stockBusy = false;
     // A job from an older server says nothing about pictures: build anyway, as before.
     const pictureRule = job.pictures ?? "optional";
@@ -468,12 +480,32 @@ async function renderJob(job: RenderJob): Promise<void> {
         scenePictures.push("own");
         sceneCredits.push("");
       } else if (scene.visual?.kind === "board") {
-        // A teacher-style explainer, drawn over the brand's background with the captions.
-        scenePaths.push(null);
-        sceneKinds.push(null);
+        // A teacher-style explainer. Handwritten on a white board (the topic's
+        // style, never on the opening scene); the dark board when that is the
+        // style or the whiteboard cannot be drawn, so a video never fails on it.
+        const board = scene.visual.board;
+        let whiteboard = job.boardStyle !== "dark" && i > 0 && job.frame.width === 1080 && job.frame.height === 1920;
+        if (whiteboard) {
+          try {
+            whiteboard = whiteboardEvents(board, { start: 0, end: 5, theme: whiteboardTheme({ accent: job.colors.accent }) }).length > 0;
+          } catch (error) {
+            console.error(`whiteboard scene ${i}: ${error instanceof Error ? error.message : "failed"}; the dark board is used`);
+            whiteboard = false;
+          }
+        }
+        let paper: string | null = null;
+        if (whiteboard) {
+          try {
+            paper = boardPaper(dir);
+          } catch (error) {
+            console.error(`white board for scene ${i}: ${error instanceof Error ? error.message : "failed"}; the dark board is used`);
+          }
+        }
+        scenePaths.push(paper);
+        sceneKinds.push(paper ? "video" : null);
         scenePictures.push("board");
         sceneCredits.push("");
-        boards.push({ index: i, board: scene.visual.board });
+        boards.push({ index: i, board, style: paper ? "whiteboard" : "dark" });
       } else if (pictureRule === "skip") {
         scenePaths.push(null);
         sceneKinds.push(null);
@@ -596,6 +628,8 @@ async function renderJob(job: RenderJob): Promise<void> {
         mediaKind: sceneKinds[index],
         // A slide the worker actually has is shown whole.
         fit: s.fit === "contain" && scenePaths[index] ? ("contain" as const) : undefined,
+        // No dark caption band behind whiteboard scenes.
+        bare: boards.some((b) => b.index === index && b.style === "whiteboard") && !job.captionsOnBoards ? true : undefined,
       })),
     };
     // A video made of slides carries no running captions: every slide already
@@ -610,18 +644,25 @@ async function renderJob(job: RenderJob): Promise<void> {
     const titleCard = (ass: string) => (job.cover?.line ? withTitleCard(ass, titleCardEvent(job.cover.line, coverTheme, job.frame)) : ass);
     // Each board over its scene's time span (after the title card on the first scene).
     const sceneStarts = scenes.reduce<number[]>((acc, s, i) => [...acc, i === 0 ? 0 : acc[i - 1] + scenes[i - 1].seconds], []);
+    // Running captions are left out over whiteboard scenes (unless the owner
+    // turned them on): the board shows the key words.
+    const withoutBoardCaptions = (ass: string) =>
+      job.captionsOnBoards ? ass : dropCaptionsDuring(ass, sceneWindows(scenes.map((s) => s.seconds), (i) => boards.some((b) => b.index === i && b.style === "whiteboard")));
     const withBoards = (ass: string) => {
       if (boards.length === 0) return ass;
-      const events = boards.flatMap(({ index, board }) => {
+      const events = boards.flatMap(({ index, board, style }) => {
         const start = index === 0 && job.cover?.line ? Math.max(sceneStarts[0], TITLE_CARD.seconds + 0.1) : sceneStarts[index];
         const end = sceneStarts[index] + scenes[index].seconds;
-        return end - start > 0.6 ? boardEvents(board, { start, end, frame: job.frame, theme: { accent: job.colors.accent, text: job.colors.text, font: CAPTION_FONT, hindiFont: CAPTION_FONT_HINDI } }) : [];
+        if (end - start <= 0.6) return [];
+        return style === "whiteboard"
+          ? whiteboardEvents(board, { start, end, theme: whiteboardTheme({ accent: job.colors.accent }) })
+          : boardEvents(board, { start, end, frame: job.frame, theme: { accent: job.colors.accent, text: job.colors.text, font: CAPTION_FONT, hindiFont: CAPTION_FONT_HINDI } });
       });
       return `${ass.replace(/\s*$/, "")}\n${events.join("\n")}\n`;
     };
     if (captionsAssPath) writeFileSync(
       captionsAssPath,
-      withBoards(titleCard(buildCaptions({
+      withBoards(titleCard(withoutBoardCaptions(buildCaptions({
         width: job.frame.width,
         height: job.frame.height,
         scenes: scenes.map((s) => ({ text: s.narration?.trim() || s.caption.replace(/\s+/g, " "), seconds: s.seconds })),
@@ -631,7 +672,7 @@ async function renderJob(job: RenderJob): Promise<void> {
         accentColor: job.colors.accent,
         font: CAPTION_FONT,
         hindiFont: CAPTION_FONT_HINDI,
-      }))),
+      })))),
     );
 
     const outPath = join(dir, "out.mp4");

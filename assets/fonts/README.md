@@ -9,11 +9,13 @@ never depends on downloading fonts while a job is running.
 | `Inter-Regular.otf`, `Inter-Bold.otf` | Inter | The default brand font on slide images |
 | `NotoSansDevanagari-Regular.ttf`, `NotoSansDevanagari-Bold.ttf` | Noto Sans Devanagari | Hindi text on slides and in video captions |
 | `Anton-Regular.ttf` | Anton | The bold words on video covers and the title card that opens each video |
+| `Kalam-Regular.ttf`, `Kalam-Bold.ttf` | Kalam | The handwriting on whiteboard explainer scenes (English and Hindi) |
 
-All three families are published under the SIL Open Font License 1.1, which
+All four families are published under the SIL Open Font License 1.1, which
 permits bundling and redistribution with software. Inter is copyright The Inter
 Project Authors (https://github.com/rsms/inter); Noto Sans Devanagari is
 copyright The Noto Project Authors (https://github.com/notofonts/devanagari);
 Anton is copyright 2020 The Anton Project Authors
-(https://github.com/googlefonts/AntonFont). The licence
+(https://github.com/googlefonts/AntonFont); Kalam is copyright 2014 Indian Type
+Foundry (https://github.com/itfoundry/kalam). The licence
 text is at https://openfontlicense.org.

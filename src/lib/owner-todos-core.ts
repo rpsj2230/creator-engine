@@ -101,6 +101,8 @@ export type RoadmapItem = { title: string; detail: string; status: "done" | "bui
 export const QUALITY_ROADMAP: RoadmapItem[] = [
   { title: "Bold thumbnail covers", detail: "Big fitted lines, the key word boxed in the brand colour, background blurred so nothing shows through.", status: "done" },
   { title: "Teacher-style explainer boards", detail: "Numbers, terms, steps, flows and comparisons drawn on screen, revealed as the voice explains them.", status: "done" },
+  { title: "Whiteboard explainers", detail: "Handwritten in your colours on a white board, a pen writing each word (Settings → Video style per topic); dark boards as the fallback.", status: "done" },
+  { title: "More whiteboard engines (whiteboard-video-studio, handanim)", detail: "As further fallbacks, once package installs are allowed for this project and you have seen their samples.", status: "needs-you" },
   { title: "A visual plan for every scene", detail: "Board or real footage chosen from each scene's words; your own media used once each, never repeated.", status: "done" },
   { title: "Real stock video footage", detail: "Built: footage scenes use Pixabay clips (Coverr and existing Pexels keys as extra sources). Needs your free Pixabay key (see your to-do).", status: "needs-you" },
   { title: "Teaching structure for AI posts", detail: "Hook → why it matters → everyday analogy → steps with one worked example → common mistake → one-line recap.", status: "done" },

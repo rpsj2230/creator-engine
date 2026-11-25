@@ -329,3 +329,22 @@ export async function saveHindiVersions(formData: FormData) {
   revalidatePath("/settings");
   go("notice", perWeek === 0 ? "Saved. No Hindi versions are made." : `Saved. ${perWeek} Hindi version${perWeek === 1 ? " is" : "s are"} made a week from your best approved English videos; each waits for your approval.`);
 }
+
+// How each topic's explainer scenes look, and captions over whiteboards.
+export async function saveVideoStyle(formData: FormData) {
+  const user = await getUser();
+  const brand = await getActiveBrand();
+  if (brand.role !== "owner") go("error", "Only the brand owner can change this.");
+  const { VIDEO_STYLE_ACTION, isBoardStyle } = await import("@/lib/media/video-style");
+  const byPillar: Record<string, string> = {};
+  for (const [key, value] of formData.entries()) {
+    const m = /^style_([0-9a-f-]{36})$/i.exec(key);
+    if (m && isBoardStyle(value)) byPillar[m[1]] = String(value);
+  }
+  const captionsOnBoards = formData.get("captions_on_boards") === "on";
+  const supabase = await createClient();
+  const { error } = await supabase.from("audit_logs").insert({ brand_id: brand.id, actor_id: user.id, actor_type: "user", action: VIDEO_STYLE_ACTION, entity_type: "brand", entity_id: brand.id, details: { byPillar, captionsOnBoards } });
+  if (error) go("error", error.message);
+  revalidatePath("/settings");
+  go("notice", `Saved. New videos follow these styles${captionsOnBoards ? ", with captions over whiteboard scenes" : "; whiteboard scenes show no running captions"}.`);
+}

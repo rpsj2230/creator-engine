@@ -13,6 +13,8 @@ import { hasSlides } from "@/lib/media/slides-queue";
 import { coverLine } from "@/lib/media/cover";
 import { ensureVisualPlan } from "@/lib/media/visual-plan-server";
 import { placeMedia, type SceneVisual } from "@/lib/media/visual-plan";
+import { boardStyleFor, parseVideoStyle, VIDEO_STYLE_ACTION } from "@/lib/media/video-style";
+import { stockQueries } from "@/lib/media/stock";
 
 export const maxDuration = 60;
 
@@ -90,6 +92,19 @@ export async function POST(request: NextRequest) {
       console.error(`visual plan ${candidate.id}: ${error instanceof Error ? error.message : "failed"}`);
     }
   }
+  // The topic's explainer style (Settings → Video style): whiteboard, dark
+  // boards, or footage only (boards become footage of the scene's words).
+  const { data: styleRows } = await admin.from("audit_logs").select("details").eq("brand_id", candidate.brand_id).eq("action", VIDEO_STYLE_ACTION).order("id", { ascending: false }).limit(1);
+  const videoStyle = parseVideoStyle((styleRows?.[0] as { details?: unknown } | undefined)?.details ?? null);
+  let parentPillar: string | null = null;
+  if (candidate.pillar_id) {
+    const { data: pr } = await admin.from("content_pillars").select("parent_id").eq("id", candidate.pillar_id).maybeSingle();
+    parentPillar = (pr as { parent_id?: string | null } | null)?.parent_id ?? null;
+  }
+  const boardStyle = boardStyleFor(videoStyle, candidate.pillar_id ?? null, parentPillar);
+  if (boardStyle === "footage") {
+    visuals = visuals.map((v, i) => (v?.kind === "board" ? { kind: "footage" as const, query: stockQueries(typeof scenePlan[i]?.caption === "string" ? (scenePlan[i].caption as string) : "", i)[0] ?? "city street people" } : v));
+  }
   const mediaAt = placeMedia(visuals, media.length);
 
   // Background music. A choice made on the post wins; otherwise the Brand Kit
@@ -163,6 +178,8 @@ export async function POST(request: NextRequest) {
             margin: Number(kit.watermark_margin),
           }
         : null,
+    boardStyle,
+    captionsOnBoards: videoStyle.captionsOnBoards,
     pictures: pictureMode(candidate.render_error),
     picturesWaited: picturesWaits(candidate.render_error),
     cover,

@@ -14,6 +14,8 @@ export type RenderScene = {
   // be cut off) over a blurred, enlarged copy of itself; the default fills
   // the frame and crops what does not fit.
   fit?: "cover" | "contain";
+  // A whiteboard scene: no dark caption band behind it (its words are on the board).
+  bare?: boolean;
 };
 
 export type RenderSpec = {

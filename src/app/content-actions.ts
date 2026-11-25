@@ -143,7 +143,8 @@ export async function saveContent(formData: FormData) {
 // "Save and approve" on a post the owner has just corrected: the words are
 // saved and the post approved in one step (nothing is published yet).
 export async function saveAndApproveContent(formData: FormData) {
-  const { id, path } = await saveWords(formData);
+  const saved = await saveWords(formData);
+  const { id, path } = saved;
   const brand = await getActiveBrand();
   if (brand.role !== "owner") go(path, "error", "Saved. Only the brand owner can approve it.");
   const supabase = await createClient();
@@ -152,7 +153,7 @@ export async function saveAndApproveContent(formData: FormData) {
   if (error) go(path, "error", `Saved, but not approved: ${error.message}`);
   await supabase.from("audit_logs").insert({ brand_id: brand.id, actor_id: user.id, action: "content.approved", entity_type: "content_item", details: { count: 1, ids: [id], edited: true } });
   revalidatePath("/", "layout");
-  go(path, "notice", "Saved and approved. Nothing is published yet: watch the finished video and slides, then schedule it.");
+  go(path, "notice", `Saved and approved. Nothing is published yet: watch the finished video and slides, then schedule it.${saved.message.includes("rebuilt") ? " The video is being rebuilt with your changes first." : ""}`);
 }
 
 // "Let AI fix these points": the post is rewritten with its own review points
@@ -222,6 +223,38 @@ async function saveWords(formData: FormData): Promise<{ id: string; path: string
     const { queueSlides } = await import("@/lib/media/slides-queue");
     await queueSlides(supabase, id, input.script ? input.format : null);
   }
+  // The finished video follows the words: new spoken words are recorded
+  // again and the video rebuilt; a new title or hook rebuilds the video and
+  // its cover with the same voice. The current video stays until the new one
+  // is ready, and nothing is published from the old one meanwhile. (A video
+  // cut from the owner's own footage is left as it is.)
+  const spokenChanged = input.script !== current.script && (input.script ?? "").trim().length >= 20;
+  const lookChanged = input.title !== current.title || input.hook !== (current.hook ?? "");
+  let remade = "";
+  if (!languageChanged && (spokenChanged || (lookChanged && current.voiceover_asset_id))) {
+    const { data: footage } = await supabase.from("content_assets").select("asset_id").eq("content_id", id).eq("role", "footage").limit(1);
+    if ((footage ?? []).length === 0 && adminConfigured()) {
+      if (spokenChanged) {
+        await supabase.from("content_items").update({ render_status: "voicing", render_error: null }).eq("id", id);
+        after(async () => {
+          try {
+            const { generateVoiceover } = await import("@/lib/media/voiceover");
+            await generateVoiceover(id, user.id);
+          } catch (error) {
+            console.error(`re-voice ${id}: ${error instanceof Error ? error.message : "failed"}`);
+          }
+        });
+        remade = " Your new words are being recorded and the video rebuilt; the current video stays until the new one is ready (usually within 30 minutes).";
+      } else {
+        await supabase.from("content_items").update({ render_status: "voiced", render_error: null }).eq("id", id);
+        after(async () => {
+          const { startRenderWorker } = await import("@/lib/worker-dispatch");
+          await startRenderWorker().catch(() => null);
+        });
+        remade = " The video and its cover are being rebuilt with the new title; the current video stays until the new one is ready.";
+      }
+    }
+  }
   // Words typed by a person on a post no agent or library has written are
   // marked as the owner's. Best effort: the column arrives with migration 0022.
   if (wordsChanged && !current.written_by && (input.script || input.caption)) {
@@ -248,11 +281,11 @@ async function saveWords(formData: FormData): Promise<{ id: string; path: string
     id,
     path,
     message:
-      wordsChanged && current.status === "approved"
+      (wordsChanged && current.status === "approved"
         ? "Saved. The approved version was changed, so this piece needs your approval again."
         : languageChanged
           ? `Saved in ${input.language}. The old voiceover was cleared — rewrite the script in ${input.language} if needed, then regenerate the voiceover.`
-          : "Saved.",
+          : "Saved.") + remade,
   };
 }
 

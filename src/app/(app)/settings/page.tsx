@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import { headers } from "next/headers";
-import { checkCollaboratorsAction, saveAppUrl, saveKeeper, saveBackupUrl, saveCollaborators, savePersonalQuestions, saveHindiVersions, saveVectorMode, saveDefaultChannels, savePostingSchedule, savePublicPages, saveTechTopics, saveVoiceChoice, updateBrandSettings } from "@/app/settings-actions";
+import { checkCollaboratorsAction, saveAppUrl, saveKeeper, saveBackupUrl, saveCollaborators, savePersonalQuestions, saveHindiVersions, saveVideoStyle, saveVectorMode, saveDefaultChannels, savePostingSchedule, savePublicPages, saveTechTopics, saveVoiceChoice, updateBrandSettings } from "@/app/settings-actions";
 import { readCollaborators } from "@/lib/social/collaborators-server";
 import { MAX_COLLABORATORS } from "@/lib/social/collaborators";
 import { CollaboratorRows } from "@/components/collaborator-rows";
@@ -56,6 +56,9 @@ export default async function SettingsPage({ searchParams }: { searchParams: Fla
   const { HINDI_SETTING_ACTION, parseHindiPerWeek } = await import("@/lib/content/hindi-versions-core");
   const { data: hindiRows } = await supabase.from("audit_logs").select("details").eq("brand_id", active.id).eq("action", HINDI_SETTING_ACTION).order("id", { ascending: false }).limit(1);
   const hindiPerWeek = parseHindiPerWeek((hindiRows?.[0] as { details?: unknown } | undefined)?.details ?? null);
+  const { VIDEO_STYLE_ACTION, parseVideoStyle } = await import("@/lib/media/video-style");
+  const { data: styleRows } = await supabase.from("audit_logs").select("details").eq("brand_id", active.id).eq("action", VIDEO_STYLE_ACTION).order("id", { ascending: false }).limit(1);
+  const videoStyle = parseVideoStyle((styleRows?.[0] as { details?: unknown } | undefined)?.details ?? null);
   const questionMode = parsePersonalQuestionsMode((questionModeRows.data?.[0] as { details?: unknown } | undefined)?.details ?? null);
   // Personal knowledge meaning search: setting, database step, progress.
   const { readVectorMode, vectorsInstalled } = await import("@/lib/knowledge/vectors");
@@ -241,6 +244,36 @@ export default async function SettingsPage({ searchParams }: { searchParams: Fla
             </select>
           </div>
           {active.role === "owner" && <button className="btn-secondary sm:col-span-2 sm:justify-self-start">Save</button>}
+        </form>
+      </section>
+
+      <section className="card mb-6" id="video-style">
+        <h2 className="text-lg font-semibold">Video style per topic</h2>
+        <p className="hint mt-1">
+          How each topic&apos;s explainer scenes look. <span className="font-medium text-text">Whiteboard</span>: handwritten in your colours on a white
+          board, a pen writing each word (recommended). <span className="font-medium text-text">Dark boards</span>: the bold dark explainer boards.{" "}
+          <span className="font-medium text-text">Footage only</span>: real stock video instead of boards. The opening scene is never a whiteboard,
+          and if a whiteboard cannot be drawn the dark board is used, so a video never fails on it.
+        </p>
+        <form action={saveVideoStyle} className="mt-3 space-y-3">
+          {pillarRows.data && (pillarRows.data as { id: string; name: string; parent_id: string | null; status: string }[]).filter((p) => !p.parent_id && p.status === "approved").map((p) => (
+            <div key={p.id} className="flex flex-wrap items-center gap-3">
+              <label className="min-w-40 flex-1 text-sm font-medium" htmlFor={`style_${p.id}`}>{p.name}</label>
+              <select className="input w-auto" id={`style_${p.id}`} name={`style_${p.id}`} defaultValue={videoStyle.byPillar[p.id] ?? "whiteboard"} disabled={active.role !== "owner"}>
+                <option value="whiteboard">Whiteboard (recommended)</option>
+                <option value="dark">Dark boards</option>
+                <option value="footage">Footage only</option>
+              </select>
+            </div>
+          ))}
+          <label className="flex items-start gap-2 text-sm">
+            <input type="checkbox" name="captions_on_boards" className="mt-1" defaultChecked={videoStyle.captionsOnBoards} disabled={active.role !== "owner"} />
+            <span>
+              Show running captions over whiteboard scenes <span className="text-muted">(off recommended: the board already shows the key words, and
+              two moving texts pull attention apart; captions stay on every other scene, and YouTube also gets a caption track).</span>
+            </span>
+          </label>
+          {active.role === "owner" && <button className="btn-secondary">Save</button>}
         </form>
       </section>
 

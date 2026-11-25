@@ -79,6 +79,11 @@ async function publishWith(admin: Admin, job: JobRow, noteConnection: (id: strin
     if (videoComing && job.attempts < VIDEO_WAIT_TRIES) throw new WaitForVideo(WAITING_FOR_VIDEO);
     parts.video = false; // waited long enough: what is ready goes out
   }
+  // A new version is being made (the words or title were changed): the old
+  // video is not sent; after a few hours of waiting, the current one goes.
+  if (parts.video && videoReady && VIDEO_BEING_MADE.includes(String(item.render_status ?? "")) && job.attempts < VIDEO_WAIT_TRIES) {
+    throw new WaitForVideo("Waiting for the new version of the video (the post was changed); it goes out as soon as it is ready.");
+  }
   if (!parts.slides && !parts.video) {
     throw new Error(hasSlides(item.format) && job.platform !== "youtube" ? "The slide images are not ready yet. Create them on the post page, then publish." : "No assembled video to publish yet.");
   }

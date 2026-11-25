@@ -190,7 +190,15 @@ export function buildFfmpegArgs(spec: RenderSpec, files: RenderFiles): string[] 
     const ramp = Math.max(1, Math.round(rows * CAPTION_SCRIM.rampShare));
     const alpha = Math.round(255 * CAPTION_SCRIM.strength);
     filters.push(`color=c=black:s=16x${rows}:r=${fps}:d=${totalD.toFixed(3)},format=rgba,geq=r='0':g='0':b='0':a='${alpha}*min(1,Y/${ramp})',scale=${W}:${scrimH}:flags=bilinear[scrim]`);
-    filters.push(`[${assembled}][scrim]overlay=0:${H - scrimH}:format=auto:eof_action=repeat[vscrim]`);
+    // No band behind whiteboard scenes: their words are on the white board.
+    const bare: string[] = [];
+    let at = 0;
+    spec.scenes.forEach((scene, i) => {
+      if (scene.bare) bare.push(`between(t,${at.toFixed(3)},${(at + durs[i]).toFixed(3)})`);
+      at += durs[i];
+    });
+    const enable = bare.length ? `:enable='not(${bare.join("+")})'` : "";
+    filters.push(`[${assembled}][scrim]overlay=0:${H - scrimH}:format=auto:eof_action=repeat${enable}[vscrim]`);
     filters.push(`[vscrim]ass=${files.captionsAssPath}${files.captionFontsDir ? `:fontsdir=${files.captionFontsDir}` : ""}[vcap]`);
     assembled = "vcap";
   }

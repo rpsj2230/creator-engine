@@ -23,6 +23,10 @@ export type RenderJobScene = {
   visual?: SceneVisual;
 };
 
+// How explainer boards are drawn for this post's topic, and whether running
+// captions show over whiteboard scenes (see lib/media/video-style).
+export type RenderBoardStyle = "whiteboard" | "dark" | "footage";
+
 export type RenderOutputTarget = {
   method: "PUT";
   url: string;
@@ -67,6 +71,10 @@ export type RenderJob = {
   imageStyle?: string | null;
   watermark: { assetId: string; position: WatermarkPosition; opacity: number; scale: number; margin: number } | null;
   scenes: RenderJobScene[];
+  // Board scenes: handwritten whiteboard (default), dark boards, or none.
+  boardStyle?: RenderBoardStyle;
+  // Running captions over whiteboard scenes (off by default).
+  captionsOnBoards?: boolean;
   // What to do when the free allowance for AI pictures is used up: wait for
   // it to renew, build anyway, or not ask for pictures at all. Optional so a
   // worker and server on different versions agree (absent: build anyway).
