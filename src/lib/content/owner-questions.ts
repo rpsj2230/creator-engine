@@ -1,6 +1,6 @@
 import "server-only";
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { OWNER_QUESTIONS_ACTION, needsOwnerDetails, parseAiQuestions, parseOwnerQuestions, questionsFromDraft, questionsFromTopic, type OwnerQuestions } from "./owner-questions-core";
+import { OWNER_QUESTIONS_ACTION, needsOwnerDetails, parseAiQuestions, parseOwnerQuestions, parseSuggestedAnswers, questionsFromDraft, questionsFromTopic, suggestionPrompt, type OwnerQuestions } from "./owner-questions-core";
 
 type Post = { id: string; brand_id: string; title: string; hook: string | null; script: string | null };
 
@@ -70,4 +70,56 @@ export async function askOwnerForDetails(
     link: `/content/${post.id}`,
   });
   return questions;
+}
+
+// Drafts suggested answers for a post's open questions and records them with
+// the questions. Returns the questions with their suggestions, or null when
+// no model answered usefully. Nothing reaches Personal knowledge until the
+// owner confirms.
+export async function suggestAnswers(db: SupabaseClient, post: Post, asked: OwnerQuestions, run: (input: string) => Promise<string | null>): Promise<OwnerQuestions | null> {
+  const reply = await run(suggestionPrompt(post, asked)).catch(() => null);
+  const answers = reply ? parseSuggestedAnswers(reply, asked.questions.length) : null;
+  if (!answers) return null;
+  const next: OwnerQuestions = { ...asked, suggestions: answers };
+  await saveOwnerQuestions(db, post, next, { type: "system", id: null });
+  return next;
+}
+
+// Suggested answers for posts whose open questions have none yet, a few at a
+// time, until `deadline`. Used by the background
+// worker after its writing, so new questions arrive with suggestions.
+export async function fillMissingSuggestions(admin: SupabaseClient, opts: { limit: number; deadline: number; atOnce?: number }): Promise<{ filled: number; remaining: number }> {
+  const { data } = await admin.from("audit_logs").select("entity_id, brand_id, details").eq("action", OWNER_QUESTIONS_ACTION).order("id", { ascending: false }).limit(2000);
+  const latest = new Map<string, { brandId: string; asked: OwnerQuestions | null }>();
+  for (const row of (data ?? []) as { entity_id: string; brand_id: string; details: unknown }[]) {
+    if (!latest.has(row.entity_id)) latest.set(row.entity_id, { brandId: row.brand_id, asked: parseOwnerQuestions(row.details) });
+  }
+  const waiting = [...latest.entries()].filter(([, v]) => v.asked && !v.asked.answered && !(v.asked.suggestions ?? []).some(Boolean));
+  if (waiting.length === 0) return { filled: 0, remaining: 0 };
+  const { data: rows } = await admin.from("content_items").select("id, brand_id, title, hook, script, status").in("id", waiting.map(([id]) => id)).not("status", "in", "(approved,published)");
+  const posts = (rows ?? []) as (Post & { status: string })[];
+  const brandIds = [...new Set(posts.map((p) => p.brand_id))];
+  const { data: brands } = brandIds.length ? await admin.from("brands").select("id, created_by").in("id", brandIds) : { data: [] };
+  const ownerOf = new Map(((brands ?? []) as { id: string; created_by: string }[]).map((b) => [b.id, b.created_by]));
+  const { runAgent } = await import("@/lib/ai/gateway");
+
+  let filled = 0;
+  let next = 0;
+  const todo = posts.slice(0, opts.limit);
+  const lane = async () => {
+    while (next < todo.length && Date.now() + 60_000 < opts.deadline) {
+      const post = todo[next++];
+      const asked = latest.get(post.id)?.asked;
+      const ownerId = ownerOf.get(post.brand_id);
+      if (!asked || !ownerId) continue;
+      const done = await suggestAnswers(admin, post, asked, async (input) => {
+        // The writer agent, because it is given the owner's verified personal knowledge.
+        const reply = await runAgent({ brandId: post.brand_id, ownerId, agentKey: "scriptwriter", task: "suggest_answers", input, maxTokens: 1500, budgetMs: 55_000, effort: "low" });
+        return reply.ok ? reply.text : null;
+      });
+      if (done) filled += 1;
+    }
+  };
+  await Promise.all(Array.from({ length: Math.max(1, opts.atOnce ?? 3) }, lane));
+  return { filled, remaining: posts.length - filled };
 }

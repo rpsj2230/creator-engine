@@ -9,6 +9,8 @@
 export const OWNER_QUESTIONS_ACTION = "content.owner_questions";
 export const OWNER_ANSWER_TAG = "answered-for-a-post";
 export const MAX_QUESTIONS = 8;
+// Tag on a confirmed fact whose wording began as a suggested answer.
+export const SUGGESTED_ANSWER_TAG = "suggested-answer";
 
 export type OwnerQuestions = {
   questions: string[];
@@ -16,6 +18,11 @@ export type OwnerQuestions = {
   note: string;
   answered: boolean;
   source: "draft" | "ai" | "topic";
+  // Suggested answers, one per question ("" where there is none), drafted
+  // from the owner's verified personal knowledge and what is typical of their
+  // life. Only a suggestion: nothing is saved or used until the owner
+  // confirms it, edited or not.
+  suggestions?: string[];
 };
 
 const tidy = (text: string) => text.replace(/\s+/g, " ").trim();
@@ -161,12 +168,68 @@ export function parseOwnerQuestions(raw: unknown): OwnerQuestions | null {
   if (!d || !Array.isArray(d.questions)) return null;
   const questions = d.questions.filter((q): q is string => typeof q === "string" && q.trim().length > 0).map(tidy).slice(0, MAX_QUESTIONS);
   if (questions.length === 0) return null;
+  const offered = Array.isArray(d.suggestions) ? (d.suggestions as unknown[]) : null;
   return {
     questions,
     note: typeof d.note === "string" ? d.note : "",
     answered: d.answered === true,
     source: d.source === "ai" || d.source === "topic" ? d.source : "draft",
+    ...(offered ? { suggestions: questions.map((_, i) => (typeof offered[i] === "string" ? tidy(offered[i] as string).slice(0, MAX_SUGGESTION) : "")) } : {}),
   };
+}
+
+const MAX_SUGGESTION = 800;
+
+// The request for suggested answers. The owner's verified personal
+// knowledge (in the writer's context) always wins; otherwise the answer is
+// what is typical for the owner's life, in general words, so it reads true
+// for them and is quick to correct where it is not.
+export function suggestionPrompt(post: { title: string; hook: string | null; script: string | null }, asked: Pick<OwnerQuestions, "questions" | "note">): string {
+  const excerpt = `${post.hook ?? ""}\n${post.script ?? ""}`.trim().slice(0, 1500);
+  return [
+    `The creator must answer short questions about their own life for the post “${post.title}”. Draft an answer to each one for them to review, correct and confirm.`,
+    "Use, in this order: (1) the creator's verified personal knowledge in your context, which always wins; (2) what is typical and common for an Indian IT professional living and working in Singapore: everyday routines, MRT and bus commuting, hawker centres and food courts, renting an HDB flat or a condo room, costs given as rough ranges, office culture, keeping in touch with family in India by video calls, festivals and year-end away from home; (3) for a question about trying a free AI tool, what a careful first try of that kind of tool usually shows: what worked and what did not.",
+    "Write each answer in the first person as the creator, in one or two plain sentences. Prefer “usually”, “about” and ranges to exact figures. Never name an employer, a colleague, a street, a building, an estate or a school, and give no exact salary, address or ID number. Never contradict the personal knowledge. Where a question cannot be answered sensibly without the creator, give an empty string for it.",
+    asked.note ? `Leave out: ${asked.note}` : "",
+    excerpt ? `The post so far:\n${excerpt}` : "",
+    `Questions:\n${asked.questions.map((q, i) => `${i + 1}. ${q}`).join("\n")}`,
+    `Reply with only a JSON object: {"answers": [string]} with exactly ${asked.questions.length} answers in the same order.`,
+  ]
+    .filter(Boolean)
+    .join("\n\n");
+}
+
+// The suggested answers in a model's reply, one per question, or null.
+export function parseSuggestedAnswers(text: string, count: number): string[] | null {
+  const start = text.indexOf("{");
+  if (start === -1) return null;
+  let data: unknown = null;
+  for (let end = text.lastIndexOf("}"); end > start && data === null; end = text.lastIndexOf("}", end - 1)) {
+    try {
+      data = JSON.parse(text.slice(start, end + 1));
+    } catch {
+      data = null;
+    }
+  }
+  const answers = (data as { answers?: unknown } | null)?.answers;
+  if (!Array.isArray(answers)) return null;
+  const out = Array.from({ length: count }, (_, i) => (typeof answers[i] === "string" ? tidy(answers[i] as string).slice(0, MAX_SUGGESTION) : ""));
+  return out.some(Boolean) ? out : null;
+}
+
+// The answers the owner confirmed for one post, read from a form where each
+// post's answers are named "a_<post id>_<question number>". Unanswered
+// questions are listed apart, and an answer left exactly as suggested is
+// marked so the saved fact records that it began as a suggestion.
+export function answersFromForm(form: { get(name: string): unknown }, postId: string, asked: Pick<OwnerQuestions, "questions" | "suggestions">, legacyNames = false) {
+  const pairs: { question: string; answer: string; suggested: boolean }[] = [];
+  const unanswered: string[] = [];
+  asked.questions.forEach((question, index) => {
+    const answer = String(form.get(legacyNames ? `answer_${index}` : `a_${postId}_${index}`) ?? "").trim().slice(0, 2000);
+    if (!answer) unanswered.push(question);
+    else pairs.push({ question, answer, suggested: Boolean(asked.suggestions?.[index]) && tidy(answer) === tidy(asked.suggestions?.[index] ?? "") });
+  });
+  return { pairs, unanswered };
 }
 
 // Reads a model's reply: {"questions": ["...", ...]}.

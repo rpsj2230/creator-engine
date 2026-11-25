@@ -26,10 +26,21 @@ export async function GET(request: NextRequest) {
   // Several posts at once; when posts are still due afterwards, the next run
   // starts straight away instead of waiting for the timer.
   const results = await processQueue(WRITE_AT_ONCE * 3, started + 255_000, { atOnce: WRITE_AT_ONCE });
+  // Time left over drafts suggested answers for the owner's open questions,
+  // so they can review and confirm instead of typing from scratch.
+  let suggested = null;
+  if (Date.now() < started + 190_000) {
+    try {
+      const { fillMissingSuggestions } = await import("@/lib/content/owner-questions");
+      suggested = await fillMissingSuggestions(createAdminClient(), { limit: 6, deadline: started + 275_000, atOnce: 3 });
+    } catch {
+      // Suggestions are a convenience; the writing above is what matters.
+    }
+  }
   let continued = false;
   if (results.some((r) => r.outcome === "done" || r.outcome === "failed" || r.outcome.startsWith("waiting"))) {
     const stillDue = await dueJobs(createAdminClient(), 1);
     if (stillDue.length > 0) continued = await kickApp("/api/cron/worker");
   }
-  return NextResponse.json({ ran_at: new Date().toISOString(), results, probe, continued });
+  return NextResponse.json({ ran_at: new Date().toISOString(), results, probe, suggested, continued });
 }

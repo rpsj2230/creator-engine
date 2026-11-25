@@ -7,7 +7,19 @@ import { useEffect, useRef, useState } from "react";
 // Reject or Delete for the ticked ones (deleting asks first). The buttons
 // send the form to `action`, so the bar also works inside a form that has its
 // own main button (such as "Approve selected").
-export function BulkPostBar({ action, canReject, canDelete = true }: { action: (formData: FormData) => void | Promise<void>; canReject: boolean; canDelete?: boolean }) {
+// `confirm` adds a main button for the ticked posts (such as "Confirm answers
+// for selected"); without `action` the bar has no Reject or Delete.
+export function BulkPostBar({
+  action,
+  canReject,
+  canDelete = true,
+  confirm,
+}: {
+  action?: (formData: FormData) => void | Promise<void>;
+  canReject: boolean;
+  canDelete?: boolean;
+  confirm?: { label: string; action: (formData: FormData) => void | Promise<void> };
+}) {
   const ref = useRef<HTMLDivElement>(null);
   const [count, setCount] = useState(0);
   const boxes = () => Array.from(ref.current?.closest("form")?.querySelectorAll<HTMLInputElement>('input[type="checkbox"][name="ids"]') ?? []);
@@ -31,7 +43,12 @@ export function BulkPostBar({ action, canReject, canDelete = true }: { action: (
         <input type="checkbox" aria-label="Select all" onChange={(e) => selectAll(e.currentTarget.checked)} /> Select all
       </label>
       <span className="text-muted">{count} selected</span>
-      {canReject && (
+      {confirm && (
+        <button className="btn min-h-9 px-3" formAction={confirm.action} disabled={count === 0}>
+          {confirm.label}
+        </button>
+      )}
+      {action && canReject && (
         <>
           <input className="input h-9 min-w-48 flex-1 py-1" name="reason" maxLength={1000} placeholder="Why reject? (optional, teaches future posts)" />
           <button className="btn-secondary min-h-9 px-3" name="op" value="reject" formAction={action} disabled={count === 0}>
@@ -39,7 +56,7 @@ export function BulkPostBar({ action, canReject, canDelete = true }: { action: (
           </button>
         </>
       )}
-      {canDelete && (
+      {action && canDelete && (
         <button
           className="btn-secondary min-h-9 px-3 text-danger"
           name="op"

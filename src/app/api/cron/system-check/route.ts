@@ -229,6 +229,14 @@ export async function GET(request: NextRequest) {
     });
   }
 
+  // ?suggestanswers=1: drafts suggested answers for every open owner
+  // question that has none (a few at a time, within this request's time).
+  if (params.get("suggestanswers") === "1") {
+    const { fillMissingSuggestions } = await import("@/lib/content/owner-questions");
+    const result = await fillMissingSuggestions(admin, { limit: 40, deadline: Date.now() + 230_000, atOnce: 4 });
+    return NextResponse.json(result);
+  }
+
   // ?requeuehigh=1: posts that scored 85 or more but were held back (before
   // the fact-check accepted general knowledge, a plain explanation with no
   // source blocked them). Lists them; with &go=1 queues them to be written

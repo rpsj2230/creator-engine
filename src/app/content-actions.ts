@@ -689,6 +689,49 @@ export async function bulkPostsAction(formData: FormData) {
 // The owner's answers to a post's questions about their own experience. Each
 // answer is saved to Personal knowledge (verified: the owner said it), so
 // every later post can use it too, and the post is rewritten with them.
+// Saves the owner's answers for one post: each becomes verified Personal
+// knowledge (marked when its wording began as a suggestion), the questions
+// are closed and the post gets a revision note. Returns how many answers were
+// saved, or why nothing was. The caller queues the rewrite.
+async function saveOwnerAnswers(
+  supabase: Awaited<ReturnType<typeof createClient>>,
+  brandId: string,
+  userId: string,
+  id: string,
+  form: FormData,
+  legacyNames: boolean,
+): Promise<{ saved: number; error?: string }> {
+  const { data: post } = await supabase.from("content_items").select("id, status, pillar_id").eq("id", id).eq("brand_id", brandId).maybeSingle();
+  if (!post) return { saved: 0, error: "Content not found." };
+  if (post.status === "published") return { saved: 0, error: "This post is already published." };
+  const { readOwnerQuestions, saveOwnerQuestions } = await import("@/lib/content/owner-questions");
+  const { answersFromForm, answersNote, knowledgeTitle, OWNER_ANSWER_TAG, SUGGESTED_ANSWER_TAG } = await import("@/lib/content/owner-questions-core");
+  const asked = await readOwnerQuestions(supabase, brandId, id);
+  if (!asked || asked.answered) return { saved: 0, error: "There are no open questions for this post." };
+  const { pairs, unanswered } = answersFromForm(form, id, asked, legacyNames);
+  if (pairs.length === 0) return { saved: 0, error: "Answer at least one question (a sentence or two is enough)." };
+
+  // Saved as your own, verified experience, for this post and every later one.
+  const { error: saveError } = await supabase.from("personal_knowledge").insert(
+    pairs.map((p) => ({
+      brand_id: brandId,
+      kind: "experience",
+      title: knowledgeTitle(p.question),
+      body: p.answer,
+      tags: p.suggested ? [OWNER_ANSWER_TAG, SUGGESTED_ANSWER_TAG] : [OWNER_ANSWER_TAG],
+      pillar_id: post.pillar_id ?? null,
+      provenance: "owner_confirmed",
+      verified: true,
+      created_by: userId,
+    })),
+  );
+  if (saveError) return { saved: 0, error: saveError.message };
+  await saveOwnerQuestions(supabase, { id, brand_id: brandId }, { ...asked, answered: true }, { type: "user", id: userId });
+  // Rewritten with the answers (and re-voiced when it passes review).
+  await supabase.from("content_items").update({ revision_note: answersNote(pairs, unanswered), render_status: "none" }).eq("id", id).eq("brand_id", brandId);
+  return { saved: pairs.length };
+}
+
 export async function answerOwnerQuestions(formData: FormData) {
   const id = String(formData.get("id"));
   // From the Needs me page the owner goes back there; otherwise to the post.
@@ -698,43 +741,43 @@ export async function answerOwnerQuestions(formData: FormData) {
   if (brand.role !== "owner") go(path, "error", "Only the brand owner can answer for their own experience.");
   const user = await getUser();
   const supabase = await createClient();
-  const { data: post } = await supabase.from("content_items").select("id, status, pillar_id").eq("id", id).eq("brand_id", brand.id).maybeSingle();
-  if (!post) go(path, "error", "Content not found.");
-  if (post.status === "published") go(path, "error", "This post is already published.");
-  const { readOwnerQuestions, saveOwnerQuestions } = await import("@/lib/content/owner-questions");
-  const { answersNote, knowledgeTitle, OWNER_ANSWER_TAG } = await import("@/lib/content/owner-questions-core");
-  const asked = await readOwnerQuestions(supabase, brand.id, id);
-  if (!asked || asked.answered) go(path, "error", "There are no open questions for this post.");
-
-  const pairs: { question: string; answer: string }[] = [];
-  const unanswered: string[] = [];
-  asked.questions.forEach((question, index) => {
-    const answer = String(formData.get(`answer_${index}`) ?? "").trim().slice(0, 2000);
-    if (answer) pairs.push({ question, answer });
-    else unanswered.push(question);
-  });
-  if (pairs.length === 0) go(path, "error", "Answer at least one question (a sentence or two is enough).");
-
-  // Saved as your own, verified experience, for this post and every later one.
-  const { error: saveError } = await supabase.from("personal_knowledge").insert(
-    pairs.map((p) => ({
-      brand_id: brand.id,
-      kind: "experience",
-      title: knowledgeTitle(p.question),
-      body: p.answer,
-      tags: [OWNER_ANSWER_TAG],
-      pillar_id: post.pillar_id ?? null,
-      provenance: "owner_confirmed",
-      verified: true,
-      created_by: user.id,
-    })),
-  );
-  if (saveError) go(path, "error", saveError.message);
-  await saveOwnerQuestions(supabase, { id, brand_id: brand.id }, { ...asked, answered: true }, { type: "user", id: user.id });
-
-  // Rewritten with the answers (and re-voiced when it passes review).
-  await supabase.from("content_items").update({ revision_note: answersNote(pairs, unanswered), render_status: "none" }).eq("id", id).eq("brand_id", brand.id);
+  // The post page names its fields answer_<n>; the Needs me page a_<post>_<n>.
+  const result = await saveOwnerAnswers(supabase, brand.id, user.id, id, formData, !formData.has(`a_${id}_0`));
+  if (result.error) go(path, "error", result.error);
   await enqueue(supabase, brand.id, [id]);
   revalidatePath("/", "layout");
-  go(path, "notice", `Thanks. ${pairs.length} answer${pairs.length === 1 ? " is" : "s are"} saved to your Personal knowledge for future posts too, and this post is being rewritten with ${pairs.length === 1 ? "it" : "them"}. You are notified when it is ready.`);
+  go(path, "notice", `Thanks. ${result.saved} answer${result.saved === 1 ? " is" : "s are"} saved to your Personal knowledge for future posts too, and this post is being rewritten with ${result.saved === 1 ? "it" : "them"}. You are notified when it is ready.`);
+}
+
+// Confirms the answers for several posts at once (the ticked ones on the
+// Needs me page, or the one whose own button was pressed), then queues them
+// all to be rewritten.
+export async function answerManyOwnerQuestions(formData: FormData) {
+  const path = "/needs-me";
+  const brand = await getActiveBrand();
+  if (brand.role !== "owner") go(path, "error", "Only the brand owner can answer for their own experience.");
+  const only = formData.get("only");
+  const ids = [...new Set((only ? [String(only)] : formData.getAll("ids").map(String)).filter((v) => /^[0-9a-f-]{36}$/i.test(v)))];
+  if (ids.length === 0) go(path, "error", "Tick at least one post first.");
+  const user = await getUser();
+  const supabase = await createClient();
+  const done: string[] = [];
+  const problems: string[] = [];
+  let answers = 0;
+  for (const id of ids) {
+    const result = await saveOwnerAnswers(supabase, brand.id, user.id, id, formData, false);
+    if (result.error) problems.push(result.error);
+    else {
+      done.push(id);
+      answers += result.saved;
+    }
+  }
+  if (done.length > 0) await enqueue(supabase, brand.id, done);
+  revalidatePath("/", "layout");
+  if (done.length === 0) go(path, "error", problems[0] ?? "Nothing was saved.");
+  go(
+    path,
+    "notice",
+    `Confirmed ${answers} answer${answers === 1 ? "" : "s"} for ${done.length} post${done.length === 1 ? "" : "s"}. They are saved to your Personal knowledge and the post${done.length === 1 ? " is" : "s are"} being rewritten.${problems.length ? ` ${problems.length} could not be saved: ${problems[0]}` : ""}`,
+  );
 }

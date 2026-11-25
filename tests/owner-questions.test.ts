@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { answersNote, draftGaps, knowledgeTitle, needsOwnerDetails, ownerInputNeeded, ownerPlaceholders, parseAiQuestions, parseOwnerQuestions, questionsFromDraft, questionsFromTopic } from "@/lib/content/owner-questions-core";
+import { answersFromForm, answersNote, draftGaps, knowledgeTitle, needsOwnerDetails, ownerInputNeeded, ownerPlaceholders, parseAiQuestions, parseOwnerQuestions, parseSuggestedAnswers, questionsFromDraft, questionsFromTopic, suggestionPrompt } from "@/lib/content/owner-questions-core";
 
 // A real failed draft: the writer would not invent the owner's life.
 const DRAFT = `In [city you moved from], I never did this. In Singapore, I do it daily.
@@ -95,5 +95,43 @@ describe("when to stop and ask the owner", () => {
     // A general topic: the rewrite simply drops the invented experience.
     expect(ownerInputNeeded("What is an AI agent?", ["Hook is weak"], ["fabricated_experience"])).toBe(false);
     expect(ownerInputNeeded("What is an AI agent?", ["Hook is weak", "Script runs long"], [])).toBe(false);
+  });
+});
+
+describe("suggested answers", () => {
+  const asked = { questions: ["How do you get to work?", "What do you eat on a workday?", "Your exact salary?"], note: "no employer names" };
+  it("asks for one answer per question, in the owner's voice, within safe limits", () => {
+    const prompt = suggestionPrompt({ title: "Getting around Singapore", hook: "My commute", script: "..." }, asked);
+    expect(prompt).toContain("1. How do you get to work?");
+    expect(prompt).toContain("exactly 3 answers");
+    expect(prompt).toContain("verified personal knowledge");
+    expect(prompt).toContain("Never name an employer");
+    expect(prompt).toContain("Leave out: no employer names");
+  });
+  it("reads one suggestion per question, filling gaps with empty strings", () => {
+    expect(parseSuggestedAnswers('Sure: {"answers": ["I take the MRT, about 35 minutes.", "Usually a hawker centre lunch."]} done', 3)).toEqual(["I take the MRT, about 35 minutes.", "Usually a hawker centre lunch.", ""]);
+    expect(parseSuggestedAnswers('{"answers": ["", ""]}', 2)).toBeNull();
+    expect(parseSuggestedAnswers("no json here", 2)).toBeNull();
+  });
+  it("keeps suggestions with the questions, aligned and trimmed", () => {
+    const parsed = parseOwnerQuestions({ ...asked, answered: false, source: "ai", suggestions: ["  MRT   daily ", 5] });
+    expect(parsed?.suggestions).toEqual(["MRT daily", "", ""]);
+    expect(parseOwnerQuestions({ ...asked, answered: false, source: "ai" })?.suggestions).toBeUndefined();
+  });
+  it("reads confirmed answers for one post and marks those left as suggested", () => {
+    const form = new Map<string, string>([
+      ["a_p1_0", "MRT daily"],
+      ["a_p1_1", "Hawker centre, sometimes the office pantry"],
+      ["a_p1_2", ""],
+      ["a_p2_0", "not this post"],
+    ]);
+    const result = answersFromForm(form, "p1", { questions: asked.questions, suggestions: ["MRT daily", "Hawker centre", "S$x"] });
+    expect(result.pairs).toEqual([
+      { question: "How do you get to work?", answer: "MRT daily", suggested: true },
+      { question: "What do you eat on a workday?", answer: "Hawker centre, sometimes the office pantry", suggested: false },
+    ]);
+    expect(result.unanswered).toEqual(["Your exact salary?"]);
+    // The post page's own field names.
+    expect(answersFromForm(new Map([["answer_0", "Bus"]]), "p1", { questions: ["How do you get to work?"] }, true).pairs).toEqual([{ question: "How do you get to work?", answer: "Bus", suggested: false }]);
   });
 });

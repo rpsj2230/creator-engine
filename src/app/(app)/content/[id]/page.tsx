@@ -246,10 +246,11 @@ export default async function ContentItemPage({ params, searchParams }: { params
             {ownerQuestions.questions.map((question, index) => (
               <div key={index}>
                 <label className="label" htmlFor={`answer_${index}`}>{question}</label>
-                <textarea className="input" id={`answer_${index}`} name={`answer_${index}`} rows={2} maxLength={2000} />
+                <textarea className="input" id={`answer_${index}`} name={`answer_${index}`} rows={2} maxLength={2000} defaultValue={ownerQuestions.suggestions?.[index] ?? ""} />
+                {ownerQuestions.suggestions?.[index] && <p className="hint mt-1">Suggested from your Personal knowledge and what is typical for you. Edit it if it is not true; clear it to skip.</p>}
               </div>
             ))}
-            <button className="btn">Save my answers and rewrite the post</button>
+            <button className="btn">Confirm my answers and rewrite the post</button>
           </form>
         </section>
       )}

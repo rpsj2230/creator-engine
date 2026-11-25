@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import type { ReactNode } from "react";
-import { answerOwnerQuestions, approveContent, bulkPostsAction } from "@/app/content-actions";
+import { answerManyOwnerQuestions, approveContent, bulkPostsAction } from "@/app/content-actions";
 import { acceptProposal, rejectProposal } from "@/app/campaign-proposal-actions";
 import { BulkPostBar } from "@/components/bulk-post-bar";
 import { Flash, type FlashParams } from "@/components/flash";
@@ -60,29 +60,47 @@ export default async function NeedsMePage({ searchParams }: { searchParams: Flas
 
       {needs.total === 0 && <p className="card text-sm">Nothing needs you right now. New items appear here by themselves, and the menu shows how many are waiting.</p>}
 
-      <Group title="Answer questions" count={needs.answer.length} hint="These posts are about your own life, which the AI does not know and never invents. Answer in a sentence or two; each answer is saved to your Personal knowledge for future posts, and the post is rewritten with it.">
-        <ul className="space-y-3">
-          {needs.answer.map((post) => (
-            <li key={post.id} className="card">
-              <PostLine post={post} />
-              <details className="mt-2">
-                <summary className="cursor-pointer text-sm font-semibold text-accent">Answer {post.questions.questions.length} short question{post.questions.questions.length === 1 ? "" : "s"}</summary>
-                {post.questions.note && <p className="mt-2 rounded-lg border border-border px-3 py-2 text-sm"><span className="font-medium">Please leave out:</span> {post.questions.note}.</p>}
-                <form action={answerOwnerQuestions} className="mt-3 space-y-3">
-                  <input type="hidden" name="id" value={post.id} />
-                  <input type="hidden" name="back" value="/needs-me" />
-                  {post.questions.questions.map((question, index) => (
-                    <div key={index}>
-                      <label className="label" htmlFor={`a_${post.id}_${index}`}>{question}</label>
-                      <textarea className="input" id={`a_${post.id}_${index}`} name={`answer_${index}`} rows={2} maxLength={2000} />
+      <Group
+        title="Answer questions"
+        count={needs.answer.length}
+        hint="These posts are about your own life. Suggested answers are filled in from your Personal knowledge and what is typical for an Indian IT professional in Singapore: read each one, change anything that is not true for you (for a tool test, make it match what you saw), clear any you prefer not to share, then confirm. Confirmed answers are saved to your Personal knowledge for future posts, and the posts are rewritten with them."
+      >
+        <form action={answerManyOwnerQuestions}>
+          <BulkPostBar canReject={false} canDelete={false} confirm={{ label: "Confirm answers for selected", action: answerManyOwnerQuestions }} />
+          <ul className="space-y-3">
+            {needs.answer.map((post) => {
+              const suggested = (post.questions.suggestions ?? []).filter(Boolean).length;
+              return (
+                <li key={post.id} className="card">
+                  <div className="flex flex-wrap items-center gap-3">
+                    <input type="checkbox" name="ids" value={post.id} aria-label={`Select ${post.title}`} />
+                    <PostLine post={post} />
+                  </div>
+                  <details className="mt-2" open={suggested > 0}>
+                    <summary className="cursor-pointer text-sm font-semibold text-accent">
+                      {suggested > 0
+                        ? `Review ${post.questions.questions.length} suggested answer${post.questions.questions.length === 1 ? "" : "s"}`
+                        : `Answer ${post.questions.questions.length} short question${post.questions.questions.length === 1 ? "" : "s"} (suggestions are being drafted)`}
+                    </summary>
+                    {post.questions.note && <p className="mt-2 rounded-lg border border-border px-3 py-2 text-sm"><span className="font-medium">Please leave out:</span> {post.questions.note}.</p>}
+                    <div className="mt-3 space-y-3">
+                      {post.questions.questions.map((question, index) => (
+                        <div key={index}>
+                          <label className="label" htmlFor={`a_${post.id}_${index}`}>{question}</label>
+                          <textarea className="input" id={`a_${post.id}_${index}`} name={`a_${post.id}_${index}`} rows={2} maxLength={2000} defaultValue={post.questions.suggestions?.[index] ?? ""} />
+                          {post.questions.suggestions?.[index] && <p className="hint mt-1">Suggested. Edit it if it is not true for you.</p>}
+                        </div>
+                      ))}
+                      <button className="btn-secondary min-h-9 px-3" name="only" value={post.id} formAction={answerManyOwnerQuestions}>
+                        Confirm this post&apos;s answers
+                      </button>
                     </div>
-                  ))}
-                  <button className="btn">Save my answers and rewrite the post</button>
-                </form>
-              </details>
-            </li>
-          ))}
-        </ul>
+                  </details>
+                </li>
+              );
+            })}
+          </ul>
+        </form>
       </Group>
 
       <Group title="Approve posts" count={needs.approve.length} hint="Written, reviewed and, for videos, built. Open one to watch it; approving schedules it at its posting time.">
