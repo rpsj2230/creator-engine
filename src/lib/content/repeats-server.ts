@@ -52,13 +52,19 @@ async function meaningRepeats(db: SupabaseClient, brandId: string, ideas: Titled
   return reply?.ok ? parseRepeatCheck(reply.text, ideas, shortlist) : [];
 }
 
+// Pairs the owner said are not repeats ("Keep both"): never shown again.
+export const REPEAT_OK_ACTION = "content.repeat_ok";
+export const pairKey = (a: string, b: string) => (a < b ? `${a}|${b}` : `${b}|${a}`);
+
 // Upcoming posts that may repeat each other, for the owner to decide (Needs
-// me → Possible repeats): not yet published, dated from today or undated.
+// me → Possible repeats): not yet published, dated from today or undated,
+// except the pairs the owner chose to keep.
 export async function possibleRepeats(db: SupabaseClient, brandId: string): Promise<[ComparablePost, ComparablePost][]> {
-  const all = await comparablePosts(db, brandId);
+  const [all, { data: kept }] = await Promise.all([comparablePosts(db, brandId), db.from("audit_logs").select("details").eq("brand_id", brandId).eq("action", REPEAT_OK_ACTION).limit(2000)]);
+  const keptPairs = new Set(((kept ?? []) as { details: { pair?: unknown } | null }[]).map((r) => (Array.isArray(r.details?.pair) && r.details.pair.length === 2 ? pairKey(String(r.details.pair[0]), String(r.details.pair[1])) : "")).filter(Boolean));
   const today = new Date().toISOString().slice(0, 10);
   const upcoming = all.filter((p) => p.status !== "published" && (!p.proposed_date || p.proposed_date >= today));
-  return repeatPairs(upcoming, wordWeights(all.map((p) => p.title)), MAYBE_REPEAT_AT);
+  return repeatPairs(upcoming, wordWeights(all.map((p) => p.title)), MAYBE_REPEAT_AT).filter(([a, b]) => !keptPairs.has(pairKey(a.id, b.id)));
 }
 
 const NEW_ANGLE_ACTION = "content.new_angle";

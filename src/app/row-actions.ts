@@ -236,3 +236,17 @@ export async function remakeVideoRow(id: string, note: string): Promise<RowResul
   revalidatePath("/", "layout");
   return { ok: true, message: `${short(data.title)}: a new video is being made${own ? " with your note" : ""} (same words and voice). It comes back to Ready to schedule when finished.` };
 }
+
+// Possible repeats: the owner keeps both posts (they are not the same post).
+// The pair is never shown again.
+export async function keepBothRow(a: string, b: string): Promise<RowResult> {
+  if (!ID.test(a) || !ID.test(b) || a === b) return { ok: false, message: "Those posts were not found." };
+  const ctx = await owner();
+  if (!ctx) return { ok: false, message: "Only the brand owner can do this." };
+  const { REPEAT_OK_ACTION } = await import("@/lib/content/repeats-server");
+  const user = await getUser();
+  const { error } = await ctx.supabase.from("audit_logs").insert({ brand_id: ctx.brand.id, actor_id: user.id, action: REPEAT_OK_ACTION, entity_type: "content_item", entity_id: a, details: { pair: [a, b] } });
+  if (error) return { ok: false, message: error.message };
+  revalidatePath("/", "layout");
+  return { ok: true, message: "Both posts kept. This pair is not shown as a repeat again." };
+}

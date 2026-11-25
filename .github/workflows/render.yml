@@ -25,7 +25,8 @@ jobs:
     # hold a run for 25 minutes. 24.04 ships FFmpeg 6.1, the version every
     # render in this project was verified against.
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    # Long YouTube videos (6 to 9 minutes, many scenes) take longer to build.
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4

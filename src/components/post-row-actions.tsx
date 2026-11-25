@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState, useTransition } from "react";
-import { amendRow, approveRow, rejectRow, remakeVideoRow, rewriteRow, scheduleRow, writeGeneralMany, type RowResult } from "@/app/row-actions";
+import { amendRow, approveRow, keepBothRow, rejectRow, remakeVideoRow, rewriteRow, scheduleRow, writeGeneralMany, type RowResult } from "@/app/row-actions";
 import { showActionToast } from "./action-toast";
 
 // One post's own buttons in a list. They work in place: the page does not
@@ -154,5 +154,38 @@ export function PostNoteFields({ id, rewrite, reject, amend }: { id: string; rew
         </div>
       )}
     </div>
+  );
+}
+
+// Possible repeats: keep both posts (they are not the same post), in place.
+export function KeepBothButton({ a, b }: { a: string; b: string }) {
+  const router = useRouter();
+  const [pending, startTransition] = useTransition();
+  const [done, setDone] = useState(false);
+  if (done) return <span className="badge border-ok text-ok">Both kept ✓</span>;
+  return (
+    <button
+      type="button"
+      className="btn-secondary min-h-9 px-3"
+      disabled={pending}
+      title="They are different posts: keep both and stop showing this pair"
+      onClick={() =>
+        startTransition(async () => {
+          let result: RowResult;
+          try {
+            result = await keepBothRow(a, b);
+          } catch {
+            result = { ok: false, message: "That did not go through. Check your connection and try again." };
+          }
+          showActionToast(result.ok, result.message);
+          if (result.ok) {
+            setDone(true);
+            router.refresh();
+          }
+        })
+      }
+    >
+      {pending ? "Working…" : "Keep both"}
+    </button>
   );
 }

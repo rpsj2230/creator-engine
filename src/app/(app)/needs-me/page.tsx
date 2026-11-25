@@ -12,7 +12,7 @@ import { getActiveBrand } from "@/lib/brand";
 import { FORMAT_LABEL } from "@/lib/content/labels";
 import { readNeedsMe, type NeedPost } from "@/lib/needs-me";
 import { PostPreview } from "@/components/post-preview";
-import { PostNoteFields, PostRowActions } from "@/components/post-row-actions";
+import { KeepBothButton, PostNoteFields, PostRowActions } from "@/components/post-row-actions";
 import { ListNavScope } from "@/components/detail-nav";
 import { createClient } from "@/lib/supabase/server";
 
@@ -240,11 +240,15 @@ export default async function NeedsMePage({ searchParams }: { searchParams: Prom
         title="Possible repeats"
         id="repeats"
         count={repeats.length}
-        hint="Upcoming posts that look like the same post in other words (from different campaigns or rewrites). Keep the better one and reject the other; the reason is saved so future ideas avoid it. New ideas that repeat a post are already left out by themselves."
+        hint="Upcoming posts that look like the same post in other words (from different campaigns or rewrites). Reject the weaker one (the reason is saved so future ideas avoid it), or press Keep both when they are different posts: that pair is not shown again. New ideas that repeat a post are already left out by themselves."
       >
         <ul className="space-y-3">
           {repeats.slice(0, 20).map(([a, b]) => (
             <li key={`${a.id}-${b.id}`} className="card space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="text-sm font-medium text-muted">These two look like the same post</span>
+                <KeepBothButton a={a.id} b={b.id} />
+              </div>
               {[a, b].map((post) => (
                 <div key={post.id} className="flex flex-wrap items-center gap-3">
                   <span className="min-w-0 flex-1 text-sm">
