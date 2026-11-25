@@ -38,6 +38,11 @@ export function parseCarouselVideo(raw: unknown): boolean {
 // on in Settings: approving locks the words, and the owner schedules the post
 // after seeing its finished video and slides. (An earlier setting,
 // "autoSchedule", was on by default; it is no longer read.)
+// Whether each Instagram post is also shared to the Story (on by default).
+export function parseInstagramStory(raw: unknown): boolean {
+  return (raw as { instagramStory?: unknown } | null)?.instagramStory !== false;
+}
+
 export function parseAutoSchedule(raw: unknown): boolean {
   return (raw as { scheduleOnApprove?: unknown } | null)?.scheduleOnApprove === true;
 }

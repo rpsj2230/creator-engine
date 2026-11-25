@@ -9,7 +9,8 @@ import { isEndedMessage, isMetaReconnectError, LINKEDIN_RECONNECT_MESSAGE, META_
 import { publishLinkedInImages, publishLinkedInVideo } from "./linkedin";
 import { refreshIfNeeded } from "./oauth";
 import { setYouTubeThumbnail, uploadYouTubeCaption, uploadYouTubeVideo, waitForYouTubeProcessing } from "./youtube";
-import { instagramHost, instagramPermalink, inviteFacebookCollaborator, isInstagramContainerError, publishFacebookPhotos, publishFacebookVideo, publishInstagramImages, publishInstagramReel, setFacebookThumbnail } from "./meta";
+import { instagramHost, instagramPermalink, inviteFacebookCollaborator, isInstagramContainerError, publishFacebookPhotos, publishFacebookVideo, publishInstagramImages, publishInstagramReel, publishInstagramStory, setFacebookThumbnail } from "./meta";
+import { readInstagramStory } from "@/lib/content/default-channels-server";
 import { collaboratorPlan, collaboratorsFor, withLine } from "./collaborators";
 import { readCollaborators } from "./collaborators-server";
 import { coverOf } from "@/lib/media/system-media";
@@ -55,7 +56,7 @@ async function publishOne(admin: Admin, job: JobRow): Promise<Published> {
 async function publishWith(admin: Admin, job: JobRow, noteConnection: (id: string) => void): Promise<Published> {
   const { data: item } = await admin
     .from("content_items")
-    .select("id, title, caption, hashtags, status, format, video_asset_id, render_status, scene_plan, language, pillar_id")
+    .select("id, title, caption, hashtags, status, format, video_asset_id, render_status, scene_plan, language, pillar_id, voice_seconds")
     .eq("id", job.content_id)
     .maybeSingle();
   if (!item) throw new Error("Post not found.");
@@ -149,6 +150,30 @@ async function publishWith(admin: Admin, job: JobRow, noteConnection: (id: strin
   const coverId = parts.video ? await coverAssetOf(admin, job.brand_id, job.content_id) : null;
   const coverBytes = async () => (coverId ? await fetchAssetBytes(admin, coverId) : null);
 
+  // Instagram: each post is also shared to the Story (Settings → Channels).
+  // A Story never stops the post: if Instagram refuses it, the owner is told.
+  const storyOn = job.platform === "instagram" ? await readInstagramStory(admin, job.brand_id).catch(() => true) : false;
+  const shareToStory = async (wanted: { videoUrl?: string | null; imageUrl?: string | null }, fallbackImage?: string | null) => {
+    if (!storyOn || (!wanted.videoUrl && !wanted.imageUrl)) return;
+    // Never at the expense of the run's time limit: a video Story needs time
+    // to process, so with little time left the picture goes instead, and with
+    // almost none the Story is left out (the post itself is already out).
+    const left = runDeadline - Date.now();
+    let media = wanted;
+    if (media.videoUrl && left < 110_000) media = { imageUrl: fallbackImage ?? null };
+    if (!media.videoUrl && !media.imageUrl) return;
+    if (left < 35_000) {
+      notes.push("The Instagram Story was left out this time: the publishing run was nearly out of time.");
+      return;
+    }
+    try {
+      await publishInstagramStory({ igUserId: externalId, token: accessToken, ...media, graph: igHost, timeoutMs: Math.min(90_000, left - 25_000) });
+      notes.push(`Also shared to your Instagram Story (${media.videoUrl ? "the video" : "as a picture"}).`);
+    } catch (error) {
+      notes.push(`The Instagram Story was not shared: ${error instanceof Error ? error.message : "refused"}.`);
+    }
+  };
+
   if (job.platform === "youtube") {
     const video = await fetchAssetBytes(admin, item.video_asset_id);
     if (!video) throw new Error("Could not read the video file.");
@@ -216,7 +241,12 @@ async function publishWith(admin: Admin, job: JobRow, noteConnection: (id: strin
     return done(
       job.platform === "facebook"
         ? await publishFacebookPhotos({ pageId: externalId, pageToken: accessToken, imageUrls: urls, caption })
-        : await toInstagram((usernames, mention) => publishInstagramImages({ igUserId: externalId, token: accessToken, imageUrls: urls, caption: mention ? withLine(caption, collaborators.instagramMention) : caption, graph: igHost, collaborators: usernames })),
+        : await (async () => {
+            const id = await toInstagram((usernames, mention) => publishInstagramImages({ igUserId: externalId, token: accessToken, imageUrls: urls, caption: mention ? withLine(caption, collaborators.instagramMention) : caption, graph: igHost, collaborators: usernames }));
+            // The Story shows the carousel's first slide (only when no video goes out too).
+            if (!parts.video) await shareToStory({ imageUrl: urls[0] });
+            return id;
+          })(),
     );
   };
 
@@ -255,7 +285,12 @@ async function publishWith(admin: Admin, job: JobRow, noteConnection: (id: strin
     }
     // Instagram fetches the cover from its address, like the video.
     const coverUrl = coverId ? await signedAssetUrl(admin, coverId) : null;
-    return done(await toInstagram((usernames, mention) => publishInstagramReel({ igUserId: externalId, token: accessToken, videoUrl: url, caption: mention ? withLine(caption, collaborators.instagramMention) : caption, graph: igHost, coverUrl, collaborators: usernames })));
+    const reelId = await toInstagram((usernames, mention) => publishInstagramReel({ igUserId: externalId, token: accessToken, videoUrl: url, caption: mention ? withLine(caption, collaborators.instagramMention) : caption, graph: igHost, coverUrl, collaborators: usernames }));
+    // The Story: the video itself when Instagram takes it as a Story (60
+    // seconds or less), otherwise the cover.
+    const seconds = Number((item as { voice_seconds?: number | null }).voice_seconds ?? 0);
+    await shareToStory(seconds > 0 && seconds <= 59 ? { videoUrl: url } : { imageUrl: coverUrl }, coverUrl);
+    return done(reelId);
   };
 
   if (parts.slides && parts.video) {
@@ -363,6 +398,10 @@ export async function datePublishedPosts(admin: Admin = createAdminClient(), pro
 // (a carousel already out is not sent twice).
 export const INTERRUPTED_AFTER_MS = 20 * 60_000;
 export const INTERRUPTED_MESSAGE = "Publishing was interrupted before this channel confirmed it. Check the channel: if the post is not there, publish it again from this page (channels that already have it are not sent it twice).";
+// When the current publishing run must be finished by (the route stops at
+// 300 seconds); optional extras such as a Story only use the time left.
+let runDeadline = Date.now() + 270_000;
+
 async function releaseInterrupted(admin: Admin): Promise<void> {
   const before = new Date(Date.now() - INTERRUPTED_AFTER_MS).toISOString();
   await admin.from("publish_jobs").update({ status: "failed", error: INTERRUPTED_MESSAGE }).eq("status", "publishing").lt("updated_at", before);
@@ -372,6 +411,7 @@ async function releaseInterrupted(admin: Admin): Promise<void> {
 // published or failed. Called on a schedule by /api/cron/publish.
 export async function processPublishQueue(limit = 3, opts: { contentId?: string } = {}): Promise<{ attempted: number; published: number; failed: number }> {
   const admin = createAdminClient();
+  runDeadline = Date.now() + 270_000;
   await releaseInterrupted(admin);
   let query = admin
     .from("publish_jobs")

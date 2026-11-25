@@ -89,3 +89,12 @@ describe("which posts and channels", () => {
     expect(withLine("Caption", "")).toBe("Caption");
   });
 });
+
+describe("sharing to the Instagram Story", () => {
+  it("is on unless switched off in Settings", async () => {
+    const { parseInstagramStory } = await import("@/lib/content/default-channels");
+    expect(parseInstagramStory(null)).toBe(true);
+    expect(parseInstagramStory({ instagramStory: true })).toBe(true);
+    expect(parseInstagramStory({ instagramStory: false })).toBe(false);
+  });
+});

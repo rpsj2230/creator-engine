@@ -81,6 +81,39 @@ export async function publishInstagramReel(opts: {
   return pj.id;
 }
 
+// Shares to the account's Instagram Story: a video (at most 60 seconds) or an
+// image, from a public URL. Same steps as a Reel: container, wait, publish.
+export async function publishInstagramStory(opts: { igUserId: string; token: string; videoUrl?: string | null; imageUrl?: string | null; graph?: string; pollMs?: number; timeoutMs?: number }): Promise<string> {
+  const host = opts.graph ?? GRAPH;
+  const media = opts.videoUrl ? { video_url: opts.videoUrl } : opts.imageUrl ? { image_url: opts.imageUrl } : null;
+  if (!media) throw new Error("Nothing to share to the Story.");
+  const create = await fetch(`${host}/${opts.igUserId}/media`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ media_type: "STORIES", ...media, access_token: opts.token }),
+  });
+  const cj = (await create.json().catch(() => ({}))) as { id?: string; error?: { message?: string } };
+  if (!create.ok || !cj.id) throw new Error(`Instagram story container failed: ${cj.error?.message ?? `HTTP ${create.status}`}`);
+  const interval = opts.pollMs ?? 5_000;
+  const deadline = Date.now() + (opts.timeoutMs ?? 90_000);
+  for (;;) {
+    const st = await fetch(`${host}/${cj.id}?fields=status_code&access_token=${encodeURIComponent(opts.token)}`);
+    const sj = (await st.json().catch(() => ({}))) as { status_code?: string };
+    if (sj.status_code === "FINISHED" || (!opts.videoUrl && !sj.status_code)) break;
+    if (sj.status_code === "ERROR" || sj.status_code === "EXPIRED") throw new Error(`Instagram story processing ${sj.status_code}`);
+    if (Date.now() > deadline) throw new Error("Instagram was still processing the story; it was not shared.");
+    await new Promise((r) => setTimeout(r, interval));
+  }
+  const pub = await fetch(`${host}/${opts.igUserId}/media_publish`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ creation_id: cj.id, access_token: opts.token }),
+  });
+  const pj = (await pub.json().catch(() => ({}))) as { id?: string; error?: { message?: string } };
+  if (!pub.ok || !pj.id) throw new Error(`Instagram story publish failed: ${pj.error?.message ?? `HTTP ${pub.status}`}`);
+  return pj.id;
+}
+
 // The collaborators field of an Instagram container: a list of up to three
 // usernames, left out entirely when there are none.
 function collab(usernames: string[] | undefined): { collaborators?: string[] } {

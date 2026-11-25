@@ -8,7 +8,7 @@ import { parsePersonalQuestionsMode, PERSONAL_QUESTIONS_ACTION } from "@/lib/con
 import { RETRIEVAL_THRESHOLD } from "@/lib/knowledge/topics";
 import { VECTOR_AUTO_AT } from "@/lib/knowledge/vectors-core";
 import { CHANNEL_FORMATS, PUBLISHABLE_LABELS } from "@/lib/content/default-channels";
-import { readAutoSchedule, readCarouselVideo, readDefaultChannels } from "@/lib/content/default-channels-server";
+import { readAutoSchedule, readInstagramStory, readCarouselVideo, readDefaultChannels } from "@/lib/content/default-channels-server";
 import { parseTechTopics, TECH_TOPICS_ACTION, techTopicsFor } from "@/lib/campaigns/tech-track";
 import { nextMonthWindow } from "@/lib/campaigns/strategy";
 import { normalizePlatform } from "@/lib/social/core";
@@ -43,7 +43,7 @@ export default async function SettingsPage({ searchParams }: { searchParams: Fla
   const host = h.get("x-forwarded-host") ?? h.get("host") ?? "";
   const here = host ? `https://${host}` : "";
   const saved = data?.app_url ?? null;
-  const [defaultChannels, carouselVideo, autoSchedule, techRows, collaborators, pillarRows, questionModeRows] = await Promise.all([
+  const [defaultChannels, carouselVideo, autoSchedule, techRows, collaborators, pillarRows, questionModeRows, instagramStory] = await Promise.all([
     readDefaultChannels(supabase, active.id),
     readCarouselVideo(supabase, active.id),
     readAutoSchedule(supabase, active.id),
@@ -51,6 +51,7 @@ export default async function SettingsPage({ searchParams }: { searchParams: Fla
     readCollaborators(supabase, active.id),
     supabase.from("content_pillars").select("id, name, parent_id, status, sort_order").eq("brand_id", active.id).order("sort_order", { ascending: true }),
     supabase.from("audit_logs").select("details").eq("brand_id", active.id).eq("action", PERSONAL_QUESTIONS_ACTION).order("id", { ascending: false }).limit(1),
+    readInstagramStory(supabase, active.id),
   ]);
   const questionMode = parsePersonalQuestionsMode((questionModeRows.data?.[0] as { details?: unknown } | undefined)?.details ?? null);
   // Personal knowledge meaning search: setting, database step, progress.
@@ -171,6 +172,16 @@ export default async function SettingsPage({ searchParams }: { searchParams: Fla
                 Every carousel gets a video made from its slides, read aloud. YouTube always takes that video (it does not take
                 images). With this ticked, the other channels get the carousel and the video as two separate posts; unticked,
                 they get the carousel only.
+              </span>
+            </span>
+          </label>
+          <label className="flex items-start gap-2 text-sm">
+            <input type="checkbox" name="instagram_story" className="mt-1" defaultChecked={instagramStory} disabled={active.role !== "owner"} />
+            <span>
+              <span className="font-medium">Also share each Instagram post to your Story</span>{" "}
+              <span className="text-muted">
+                A Reel goes to the Story as the video itself when it is 60 seconds or shorter, otherwise as its cover; a carousel as its
+                first slide. Apps cannot add stickers or a link to a Story, so it shows the post without a tap-through link.
               </span>
             </span>
           </label>
