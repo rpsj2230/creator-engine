@@ -75,7 +75,7 @@ export function draftGaps(text: string): { asks: string[]; note: string; blanks:
 }
 
 // Square-bracket notes meant for the editor, the camera or the publisher.
-const DIRECTIVE = /^(draft|on screen|on-screen|b-roll|broll|visual|shot|cut|sfx|music|text on screen|caption|note|editor|thumbnail|cover|title card|pause|beat)\b/i;
+const DIRECTIVE = /^(draft|on screen|on-screen|b-roll|broll|visual|shot|cut|sfx|music|text on screen|caption|note|editor|thumbnail|cover|title card|pause|beat|slide|hook|cta|intro|outro|scene|graphic|transition|sound|voiceover|vo|screen|screenshot|zoom|close-up|text overlay|overlay|sticker|emoji)\b/i;
 
 // The sentence a blank sits in, with every blank in it shown as "___".
 function sentenceAround(text: string, start: number, length: number): string {
@@ -104,8 +104,46 @@ export function needsOwnerDetails(text: string, issues: string[], title = ""): b
   const gaps = draftGaps(text);
   if (gaps.asks.length > 0 || gaps.blanks.length > 0) return true;
   // A topic about the owner's own life ("what I expected", "my commute").
-  if (/\b(I|I'm|I've|I'd|my|me|mine)\b/.test(title)) return true;
-  return issues.some((issue) => /placeholder|fill-in template|no (confirmed )?personal|personal (detail|experience|lesson|story|moment)|first-hand|own experience|real experience|confirmed personal/i.test(issue));
+  if (firstPersonTitle(title)) return true;
+  return issues.some((issue) => OWNER_INPUT_ISSUE.test(issue));
+}
+
+// A topic about the owner's own life ("what I expected", "my commute").
+export function firstPersonTitle(title: string): boolean {
+  return /\b(I|I'm|I've|I'd)\b/.test(title) || /\b(my|me|mine)\b/i.test(title);
+}
+
+// Review points that only the owner can resolve: the draft holds blanks for
+// them, or the post promises their own test, story or experience.
+const OWNER_INPUT_ISSUE =
+  /placeholder|fill-in template|is a template|no (confirmed )?personal|personal (detail|experience|lesson|story|moment)|first-hand|own experience|real experience|confirmed personal|(real|actual|recorded) test|test (has been|is) recorded|observed (result|output)|no test result|until (a|the) (real )?test|not publishable until/i;
+
+// Blanks the writer left for the owner: a bracketed note addressed to them,
+// a placeholder in capitals such as "[TOOL NAME]" or "[OBSERVED RESULT]", or
+// a "___" line. Notes for the editor or camera ("[ON SCREEN: ...]") do not
+// count. Stricter than draftGaps, which reads questions out of a draft that
+// has already failed; this decides whether a fresh draft can be reviewed at all.
+export function ownerPlaceholders(text: string): string[] {
+  const found: string[] = [];
+  for (const match of text.matchAll(/\[([^\]\n]{1,200})\]/g)) {
+    const inside = strip(match[1]);
+    if (DIRECTIVE.test(inside) || /^https?:/i.test(inside)) continue;
+    const addressed = /^(owner|your|insert|add|fill|tbc|tbd|confirm|placeholder)\b/i.test(inside);
+    const capitals = /^[A-Z0-9][A-Z0-9 _/&'’,.$-]{2,80}$/.test(inside) && /[A-Z]{3}/.test(inside);
+    if (addressed || capitals) found.push(inside);
+  }
+  if (/_{3,}/.test(text)) found.push("___");
+  return [...new Set(found)];
+}
+
+// Whether another rewrite can succeed without the owner. Rewriting a post
+// that needs the owner's own test or story only pays for drafts that fail
+// again, so the loop stops and the owner is asked instead.
+export function ownerInputNeeded(title: string, issues: string[], critical: string[]): boolean {
+  if (issues.some((issue) => OWNER_INPUT_ISSUE.test(issue))) return true;
+  // Invented experience in a post about the owner's own life cannot be fixed
+  // by rewording; in any other post the rewrite simply drops it.
+  return critical.includes("fabricated_experience") && firstPersonTitle(title);
 }
 
 // Questions for a post with no blanks, when no AI model can phrase them.

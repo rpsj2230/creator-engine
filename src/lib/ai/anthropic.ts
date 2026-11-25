@@ -1,6 +1,6 @@
 import "server-only";
 import Anthropic from "@anthropic-ai/sdk";
-import { hasServerFallback, takesEffort, toClaude } from "./anthropic-core";
+import { hasServerFallback, takesEffort, toClaude, withCacheMarks } from "./anthropic-core";
 import { ProviderError, type ChatResult } from "./openai-compatible";
 import type { ChatMessage } from "./types";
 
@@ -11,7 +11,17 @@ import type { ChatMessage } from "./types";
 
 // Room for the answer and for the model's thinking, which counts towards the
 // limit. A small limit would be used up by thinking and cut the answer short.
+// What a call costs is steered by `effort`, not by this ceiling.
 const MAX_TOKENS = 16000;
+
+export type ClaudeOptions = {
+  timeoutMs?: number;
+  // How hard the model thinks before answering. Thinking is billed as output
+  // and is most of a call's cost: checking work needs less than writing it.
+  effort?: "low" | "medium" | "high";
+  // The opening part of the request that repeats across calls (kept cached).
+  cachePrefix?: string;
+};
 
 function asProviderError(error: unknown): ProviderError {
   if (error instanceof ProviderError) return error;
@@ -22,10 +32,13 @@ function asProviderError(error: unknown): ProviderError {
   return new ProviderError(error instanceof Error ? error.message : "Request failed", null, false);
 }
 
-export async function anthropicChat(apiKey: string, model: string, messages: ChatMessage[], options: { timeoutMs?: number } = {}): Promise<ChatResult> {
+export async function anthropicChat(apiKey: string, model: string, messages: ChatMessage[], options: ClaudeOptions = {}): Promise<ChatResult> {
   // One retry here; beyond that the gateway moves on to the next model.
   const client = new Anthropic({ apiKey, maxRetries: 1, timeout: Math.max(options.timeoutMs ?? 0, 120_000) });
-  const shaped = toClaude(messages);
+  // The system prompt (agent instructions and brand context) is the same for
+  // every post, and a post's brief repeats across its writer and reviewer
+  // calls: both are marked for Claude's prompt cache.
+  const shaped = withCacheMarks(toClaude(messages), options.cachePrefix);
   const fallback = hasServerFallback(model);
   try {
     const response = await client.beta.messages.create({
@@ -35,7 +48,7 @@ export async function anthropicChat(apiKey: string, model: string, messages: Cha
       messages: shaped.messages,
       // Stated rather than left to each model's own default, so depth and cost
       // are the same whichever Claude model is chosen.
-      ...(takesEffort(model) ? { output_config: { effort: "medium" as const } } : {}),
+      ...(takesEffort(model) ? { output_config: { effort: options.effort ?? "medium" } } : {}),
       // If Claude's safety checks decline a request, the API re-runs it on
       // another Claude model inside the same call.
       ...(fallback ? { betas: ["server-side-fallback-2026-07-01"], fallbacks: "default" as const } : {}),
@@ -48,7 +61,13 @@ export async function anthropicChat(apiKey: string, model: string, messages: Cha
       .join("")
       .trim();
     if (!text) throw new ProviderError(response.stop_reason === "max_tokens" ? "The answer was cut off before any text was written" : "The provider returned an empty response", 200, false);
-    return { text, inputTokens: response.usage.input_tokens ?? null, outputTokens: response.usage.output_tokens ?? null };
+    return {
+      text,
+      inputTokens: response.usage.input_tokens ?? null,
+      outputTokens: response.usage.output_tokens ?? null,
+      cacheWriteTokens: response.usage.cache_creation_input_tokens ?? 0,
+      cacheReadTokens: response.usage.cache_read_input_tokens ?? 0,
+    };
   } catch (error) {
     throw asProviderError(error);
   }

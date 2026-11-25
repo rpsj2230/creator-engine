@@ -198,7 +198,9 @@ export async function produceForItem(contentId: string, ownerId: string, opts: {
     await admin.from("content_assets").insert(used.map((assetId, index) => ({ content_id: contentId, asset_id: assetId, sort_order: index })));
   }
 
-  const status = result.outcome === "eligible" ? "ready_for_approval" : result.outcome === "revise" ? "needs_revision" : "rejected";
+  // A post waiting for the owner's own details is not a failure: it waits
+  // among the posts that need them, with its questions.
+  const status = result.outcome === "eligible" ? "ready_for_approval" : result.outcome === "revise" || result.outcome === "needs_owner" ? "needs_revision" : "rejected";
   const values: Record<string, unknown> = {
     status,
     hook: result.draft.hook,
@@ -255,7 +257,7 @@ export async function produceForItem(contentId: string, ownerId: string, opts: {
         { id: contentId, brand_id: item.brand_id, title: item.title, hook: result.draft.hook, script: result.draft.script },
         issues,
         async (input) => {
-          const reply = await runAgent({ brandId: item.brand_id, ownerId, agentKey: "scriptwriter", task: "owner_questions", input, maxTokens: 600, budgetMs: 60_000 });
+          const reply = await runAgent({ brandId: item.brand_id, ownerId, agentKey: "scriptwriter", task: "owner_questions", input, maxTokens: 600, budgetMs: 60_000, effort: "low" });
           return reply.ok ? reply.text : null;
         },
       );
@@ -271,7 +273,9 @@ export async function produceForItem(contentId: string, ownerId: string, opts: {
         ? `It needs your own experience: answer ${asked} short question${asked === 1 ? "" : "s"} on the post's page and it is rewritten with your answers.`
         : status === "ready_for_approval"
         ? `Ready for your approval. Score ${result.score}/100 after ${result.attempts} attempt${result.attempts === 1 ? "" : "s"}.`
-        : status === "needs_revision"
+        : result.outcome === "needs_owner"
+          ? "It needs your own details before it can be finished. Open the post to add them."
+          : status === "needs_revision"
           ? `Scored ${result.score}/100 after three attempts, below the 85 needed. It needs your edits.`
           : `Rejected by quality review (score ${result.score}/100${result.blocking ? ", with a blocking issue" : ""}).`,
   };

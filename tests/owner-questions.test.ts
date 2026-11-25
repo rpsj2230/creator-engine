@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { answersNote, draftGaps, knowledgeTitle, needsOwnerDetails, parseAiQuestions, parseOwnerQuestions, questionsFromDraft, questionsFromTopic } from "@/lib/content/owner-questions-core";
+import { answersNote, draftGaps, knowledgeTitle, needsOwnerDetails, ownerInputNeeded, ownerPlaceholders, parseAiQuestions, parseOwnerQuestions, questionsFromDraft, questionsFromTopic } from "@/lib/content/owner-questions-core";
 
 // A real failed draft: the writer would not invent the owner's life.
 const DRAFT = `In [city you moved from], I never did this. In Singapore, I do it daily.
@@ -77,5 +77,23 @@ I spend about [OWNER RANGE: S$X to S$Y, as of month and year] on a workday lunch
   it("count a topic about the owner's own life as personal", () => {
     expect(needsOwnerDetails("A finished script.", [], "Easier, harder, different: daily life in Singapore vs what I expected")).toBe(true);
     expect(needsOwnerDetails("A finished script.", [], "Here is how a small business could copy this agent chain")).toBe(false);
+  });
+});
+
+describe("when to stop and ask the owner", () => {
+  it("finds blanks left for the owner, not notes for the editor", () => {
+    expect(ownerPlaceholders("I used [TOOL NAME] and it got [OBSERVED RESULT].")).toEqual(["TOOL NAME", "OBSERVED RESULT"]);
+    expect(ownerPlaceholders("My rent was [OWNER TO CONFIRM: monthly rent].")).toEqual(["OWNER TO CONFIRM: monthly rent"]);
+    expect(ownerPlaceholders("I moved in ___.")).toEqual(["___"]);
+    expect(ownerPlaceholders("[ON SCREEN: the chart] RAG looks things up first. [PAUSE] [SLIDE 2] [CTA] [B-ROLL]")).toEqual([]);
+    expect(ownerPlaceholders("Read the guide [https://example.com] and the [official source].")).toEqual([]);
+  });
+  it("stops rewriting when only the owner's test or story can fix the post", () => {
+    expect(ownerInputNeeded("Photo to text: a free AI test", ["Script is a template with placeholders ([TOOL NAME]) — not publishable until the actual test is recorded."], [])).toBe(true);
+    expect(ownerInputNeeded("Product photo cleanup", ["The draft gives a checklist with no test result, no observed output and no verdict."], [])).toBe(true);
+    expect(ownerInputNeeded("My first weeks at work in Singapore", ["Hook is weak"], ["fabricated_experience"])).toBe(true);
+    // A general topic: the rewrite simply drops the invented experience.
+    expect(ownerInputNeeded("What is an AI agent?", ["Hook is weak"], ["fabricated_experience"])).toBe(false);
+    expect(ownerInputNeeded("What is an AI agent?", ["Hook is weak", "Script runs long"], [])).toBe(false);
   });
 });

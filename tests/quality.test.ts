@@ -36,6 +36,20 @@ describe("fact and brand checks", () => {
     expect(facts).toEqual({ unsupported: ["Rent is S$3,000 (unsupported)"], blocking: true });
     expect(parseFactCheck(JSON.stringify({ claims: [] }))).toEqual({ unsupported: [], blocking: false });
   });
+  it("lets well-established general knowledge pass, but not a specific claim without a source", () => {
+    const facts = parseFactCheck(
+      JSON.stringify({
+        claims: [
+          { claim: "RAG looks up relevant documents before the model answers", status: "common_knowledge" },
+          { claim: "An embedding turns text into numbers", status: "Common knowledge" },
+          { claim: "90% of companies use RAG", status: "unsupported" },
+          { claim: "The old rule still applies", status: "outdated" },
+        ],
+      }),
+    );
+    expect(facts).toEqual({ unsupported: ["90% of companies use RAG (unsupported)", "The old rule still applies (outdated)"], blocking: true });
+    expect(parseFactCheck(JSON.stringify({ claims: [{ claim: "A vector database stores embeddings", status: "common_knowledge" }] }))).toEqual({ unsupported: [], blocking: false });
+  });
   it("blocks only on deviations marked blocking", () => {
     expect(parseBrandCheck(JSON.stringify({ deviations: [{ issue: "Too formal", blocking: false }] }))).toEqual({ deviations: ["Too formal"], blocking: false });
     expect(parseBrandCheck(JSON.stringify({ deviations: [{ issue: "Invented story", blocking: true }] }))?.blocking).toBe(true);
@@ -130,6 +144,41 @@ describe("produceContent review loop", () => {
     expect(result.ok && result.outcome).toBe("reject");
     expect(result.ok && result.blocking).toBe(true);
     expect(result.ok && result.summary).toContain("Unsupported claim");
+  });
+
+  it("asks the owner instead of reviewing a draft with blanks only they can fill", async () => {
+    const calls: Parameters<RunAgent>[0][] = [];
+    const withBlanks = JSON.stringify({ hook: "I tested a free AI tool", script: "I used [TOOL NAME] on a notice. It got [OBSERVED RESULT] right.", caption: "c", hashtags: [], media: [] });
+    const result = await produce(brief, script({ scriptwriter: [withBlanks], critic: [critic()], fact_checker: [clean.fact_checker], brand_editor: [clean.brand_editor] }, calls));
+    expect(result.ok && result.outcome).toBe("needs_owner");
+    expect(result.ok && result.score).toBeNull();
+    expect(result.ok && result.summary).toContain("TOOL NAME");
+    // No reviewer and no rewrite was paid for.
+    expect(calls.map((c) => c.agentKey)).toEqual(["scriptwriter"]);
+  });
+
+  it("stops after the first review when the reviewers ask for the owner's real test", async () => {
+    const calls: Parameters<RunAgent>[0][] = [];
+    const wantsTest = critic(scores({ audience_value: 8 }), {}, ["The script never reports an observed test result; it should not run until a real test has been recorded."]);
+    const result = await produce(brief, script({ scriptwriter: [draft(), draft(), draft()], critic: [wantsTest, wantsTest, wantsTest], fact_checker: Array(3).fill(clean.fact_checker), brand_editor: Array(3).fill(clean.brand_editor) }, calls));
+    expect(result.ok && result.outcome).toBe("needs_owner");
+    expect(result.ok && result.attempts).toBe(1);
+    expect(calls.filter((c) => c.agentKey === "scriptwriter")).toHaveLength(1);
+  });
+
+  it("sends the brief for caching and asks the checkers to think less than the writer", async () => {
+    const calls: Parameters<RunAgent>[0][] = [];
+    await produce(brief, script({ scriptwriter: [draft()], critic: [critic()], fact_checker: [clean.fact_checker], brand_editor: [clean.brand_editor] }, calls));
+    const writer = calls.find((c) => c.agentKey === "scriptwriter")!;
+    expect(writer.cachePrefix && writer.input.startsWith(writer.cachePrefix)).toBe(true);
+    expect(writer.effort).toBeUndefined();
+    for (const key of ["critic", "fact_checker", "brand_editor"]) {
+      const call = calls.find((c) => c.agentKey === key)!;
+      expect(call.cachePrefix).toBe(writer.cachePrefix);
+      expect(call.input.startsWith(call.cachePrefix!)).toBe(true);
+    }
+    expect(calls.find((c) => c.agentKey === "fact_checker")?.effort).toBe("low");
+    expect(calls.find((c) => c.agentKey === "brand_editor")?.effort).toBe("low");
   });
 
   it("rejects content flagged for a fabricated experience regardless of score", async () => {

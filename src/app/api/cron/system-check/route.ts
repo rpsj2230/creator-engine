@@ -229,6 +229,29 @@ export async function GET(request: NextRequest) {
     });
   }
 
+  // ?requeuehigh=1: posts that scored 85 or more but were held back (before
+  // the fact-check accepted general knowledge, a plain explanation with no
+  // source blocked them). Lists them; with &go=1 queues them to be written
+  // again under the current rules. Posts waiting for the owner's answers stay.
+  if (params.get("requeuehigh") === "1") {
+    const { data: held } = await admin.from("content_items").select("id, title, status, quality_score").eq("brand_id", brand.id).in("status", ["rejected", "needs_revision"]).gte("quality_score", 85).limit(100);
+    const rows = (held ?? []) as { id: string; title: string; status: string; quality_score: number }[];
+    const { data: asked } = rows.length ? await admin.from("audit_logs").select("entity_id, details").eq("brand_id", brand.id).eq("action", "content.owner_questions").in("entity_id", rows.map((r) => r.id)).order("id", { ascending: false }) : { data: [] };
+    const open = new Set<string>();
+    const seen = new Set<string>();
+    for (const row of (asked ?? []) as { entity_id: string; details: { answered?: boolean } | null }[]) {
+      if (seen.has(row.entity_id)) continue;
+      seen.add(row.entity_id);
+      if (row.details && row.details.answered !== true) open.add(row.entity_id);
+    }
+    const pick = rows.filter((r) => !open.has(r.id));
+    if (params.get("go") === "1" && pick.length > 0) {
+      const { enqueue } = await import("@/lib/content/queue");
+      await enqueue(admin, brand.id, pick.map((r) => r.id));
+    }
+    return NextResponse.json({ queued: params.get("go") === "1", posts: pick.map((r) => `${r.quality_score} ${r.status} ${r.title}`), waitingForOwner: rows.length - pick.length });
+  }
+
   // ?posts=1: the latest posts with their state, to pick one to check.
   if (params.get("posts") === "1") {
     const { data: posts } = await admin.from("content_items").select("id, title, format, status, proposed_date, render_status, slides_status, video_asset_id, campaign_id, updated_at").eq("brand_id", brand.id).order("updated_at", { ascending: false }).limit(30);

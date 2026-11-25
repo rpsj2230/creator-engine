@@ -242,8 +242,12 @@ export function deferProvider(queue: Candidate[], providerId: string): Candidate
   return [...queue.filter((c) => c.provider.id !== providerId), ...queue.filter((c) => c.provider.id === providerId)];
 }
 
-export function estimateCostUsd(model: Model, inputTokens: number, outputTokens: number) {
-  return (inputTokens * Number(model.input_cost_per_mtok) + outputTokens * Number(model.output_cost_per_mtok)) / 1_000_000;
+// `inputTokens` is the part of the prompt read at full price. Cached parts
+// (Claude) are priced apart: a first write at 1.25 times the input price, a
+// read at the model's cache-read share of it.
+export function estimateCostUsd(model: Model, inputTokens: number, outputTokens: number, cache: { write: number; read: number; readFactor: number } = { write: 0, read: 0, readFactor: 0.1 }) {
+  const input = Number(model.input_cost_per_mtok);
+  return (inputTokens * input + cache.write * input * 1.25 + cache.read * input * cache.readFactor + outputTokens * Number(model.output_cost_per_mtok)) / 1_000_000;
 }
 
 const FAMILY_PATTERNS: [RegExp, string][] = [

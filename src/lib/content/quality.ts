@@ -83,12 +83,19 @@ export function parseCriticReview(text: string): CriticReview | null {
 
 export type FactCheck = { unsupported: string[]; blocking: boolean };
 
+// A claim passes when the sources back it, or when it is well-established
+// general knowledge (how a technology works, a definition) that carries no
+// specific number, price, date, rule or quote. Explainers have no sources,
+// and treating "RAG looks up documents first" as unsupported blocked good
+// posts and paid for rewrites that could never pass.
+const PASSES = /^(supported|common[\s_-]?knowledge|general[\s_-]?knowledge|well[\s_-]?established)$/i;
+
 export function parseFactCheck(text: string): FactCheck | null {
   const data = extractJson(text);
   if (!data || !Array.isArray(data.claims)) return null;
   const unsupported = data.claims
     .filter((c): c is { claim: string; status: string } => typeof c === "object" && c !== null && typeof (c as { claim?: unknown }).claim === "string")
-    .filter((c) => !/^supported$/i.test(String(c.status ?? "").trim()))
+    .filter((c) => !PASSES.test(String(c.status ?? "").trim()))
     .map((c) => `${c.claim} (${String(c.status ?? "unverified").toLowerCase()})`);
   // Any important claim that is not supported blocks approval.
   return { unsupported, blocking: unsupported.length > 0 };

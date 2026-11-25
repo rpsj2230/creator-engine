@@ -11,6 +11,7 @@ import {
   type CriticReview,
 } from "./quality";
 import { lintDraft, lintFeedback, type LintResult } from "./lint";
+import { ownerInputNeeded, ownerPlaceholders } from "./owner-questions-core";
 import { exemplarsFor, exemplarText, normalizeFormat, scaffoldText } from "./templates";
 import type { Playbook } from "./playbook";
 
@@ -85,11 +86,32 @@ export type ReviewRecord = {
   issues: string[];
   blocking: boolean;
 };
+// "needs_owner": the post cannot be finished without the owner's own details
+// (the draft has blanks for them, or the reviewers asked for their real test
+// or story). The loop stops there instead of paying for rewrites that would
+// fail again; the owner is asked short questions and the post is rewritten
+// with the answers. Its score is null when no reviewer has seen it.
 export type ProduceResult =
   | { ok: true; outcome: "eligible" | "revise" | "reject"; draft: Draft; drafts: Draft[]; score: number; blocking: boolean; attempts: number; reviews: ReviewRecord[]; summary: string }
+  | { ok: true; outcome: "needs_owner"; draft: Draft; drafts: Draft[]; score: number | null; blocking: boolean; attempts: number; reviews: ReviewRecord[]; summary: string }
   | { ok: false; stage: string; detail: string; drafts: Draft[]; reviews: ReviewRecord[] };
 
-export type RunAgent = (request: { agentKey: string; task: string; input: string; excludeFamilies?: string[]; maxTokens?: number }) => Promise<GatewayResult>;
+// How hard a Claude model thinks before answering (other providers ignore
+// it). Checking work needs less than writing it, and thinking is most of
+// what a call costs.
+export type Effort = "low" | "medium" | "high";
+
+export type RunAgent = (request: {
+  agentKey: string;
+  task: string;
+  input: string;
+  excludeFamilies?: string[];
+  maxTokens?: number;
+  effort?: Effort;
+  // The opening part of `input` that repeats across calls (the brief), which
+  // Claude can keep cached so the repeats cost a twentieth of the price.
+  cachePrefix?: string;
+}) => Promise<GatewayResult>;
 
 export type ProduceOptions = {
   // Run the deterministic quality linter on every draft (default on).
@@ -191,12 +213,12 @@ type Written = { ok: true; draft: Draft; family: string } | { ok: false; detail:
 
 // Asks the scriptwriter for a draft. A reply that is not valid JSON (common with
 // small models) gets one repair request before it is treated as a failure.
-async function writeOnce(run: RunAgent, attempt: number, input: string, brief: Pick<Brief, "narrator" | "language">): Promise<Written> {
-  const writer = await run({ agentKey: "scriptwriter", task: attempt === 1 ? "write_script" : "revise_script", maxTokens: 1800, input });
+async function writeOnce(run: RunAgent, attempt: number, input: string, brief: Pick<Brief, "narrator" | "language">, cachePrefix?: string): Promise<Written> {
+  const writer = await run({ agentKey: "scriptwriter", task: attempt === 1 ? "write_script" : "revise_script", maxTokens: 1800, input, cachePrefix });
   if (!writer.ok) return { ok: false, detail: writer.detail };
   let draft = parseDraft(writer.text);
   if (!draft) {
-    const fix = await run({ agentKey: "scriptwriter", task: "repair_json", maxTokens: 1800, input: repairPrompt(writer.text) });
+    const fix = await run({ agentKey: "scriptwriter", task: "repair_json", maxTokens: 1800, effort: "low", input: repairPrompt(writer.text) });
     if (fix.ok) draft = parseDraft(fix.text);
   }
   if (!draft) return { ok: false, detail: "The scriptwriter's reply was not usable." };
@@ -218,7 +240,7 @@ async function askReviewer<T>(
   if (!first.ok) return { ok: false, detail: first.detail };
   let value = parse(first.text);
   if (!value) {
-    const fix = await run({ ...request, task: `${request.task}_repair`, input: repairPrompt(first.text) });
+    const fix = await run({ ...request, task: `${request.task}_repair`, effort: "low", cachePrefix: undefined, input: repairPrompt(first.text) });
     if (fix.ok) value = parse(fix.text);
   }
   if (!value) return { ok: false, detail: `The ${label}'s reply was not usable.` };
@@ -248,24 +270,49 @@ export async function produceContent(brief: Brief, run: RunAgent, options: Produ
   const evaluated: Evaluated[] = [];
   let feedback = "";
 
+  // The brief opens every writer and reviewer request for this post, so it is
+  // the part Claude keeps cached between them.
+  const shared = briefText(brief);
+
   for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt += 1) {
     const attemptStarted = Date.now();
     const input =
-      `${briefText(brief)}\n\n` +
+      `${shared}\n\n` +
       (attempt === 1 && brief.revisionNote ? `The owner asked for this to be redone. Their feedback:\n${brief.revisionNote}\n\n` : "") +
       (drafts.length > 0 ? `Previous draft:\n${draftText(drafts[drafts.length - 1])}\n\nFix every one of these review points:\n${feedback}\n\n` : "") +
       'Reply with only a JSON object: {"hook": string, "script": string, "caption": string, "hashtags": string[], "media": string[]}. "media" lists the ids of the library items you used, chosen only from the list provided; use an empty list if none fit.';
 
-    const first = await writeOnce(run, attempt, input, brief);
+    const first = await writeOnce(run, attempt, input, brief, shared);
     if (!first.ok) return { ok: false, stage: "scriptwriter", detail: first.detail, drafts, reviews };
     let chosen = first;
     let lint: LintResult | null = useLint ? lintDraft(first.draft, lintOpts) : null;
+
+    // A draft with blanks left for the owner ("[TOOL NAME]", "[OWNER TO
+    // CONFIRM: ...]") cannot pass review until the owner fills them, so no
+    // reviewer, second candidate or rewrite is paid for: the owner is asked.
+    const blanks = ownerPlaceholders(`${first.draft.hook}\n${first.draft.script}`);
+    if (blanks.length > 0) {
+      drafts.push(first.draft);
+      if (lint) reviews.push({ attempt, reviewer: "linter", model: "rules", score: lint.score, breakdown: {}, issues: lint.issues.map((i) => i.message), blocking: lint.blocking });
+      const best = evaluated.length > 0 ? [...evaluated].sort((a, b) => b.score - a.score)[0] : null;
+      return {
+        ok: true,
+        outcome: "needs_owner",
+        draft: first.draft,
+        drafts,
+        score: best?.score ?? null,
+        blocking: false,
+        attempts: attempt,
+        reviews,
+        summary: `Waiting for your own details: the draft leaves ${blanks.length} blank${blanks.length === 1 ? "" : "s"} only you can fill (${blanks.slice(0, 4).join("; ")}).`.slice(0, 1500),
+      };
+    }
 
     // Pick-best of a few cheap candidates: only when the first draft has lint
     // issues, and never fatal — if another candidate cannot be had, keep the first.
     if (lint && attempt === 1 && candidates > 1 && lint.issues.length > 0) {
       for (let c = 1; c < candidates; c += 1) {
-        const alt = await writeOnce(run, attempt, input, brief);
+        const alt = await writeOnce(run, attempt, input, brief, shared);
         if (!alt.ok) break;
         const altLint = lintDraft(alt.draft, lintOpts);
         if (altLint.score > lint.score) {
@@ -290,9 +337,9 @@ export async function produceContent(brief: Brief, run: RunAgent, options: Produ
       continue;
     }
 
-    const material = `${briefText(brief)}\n\nContent to review:\n${draftText(draft)}`;
+    const material = `${shared}\n\nContent to review:\n${draftText(draft)}`;
     // Reviewers run on a different model family from the writer.
-    const independent = { excludeFamilies: chosen.family === "unknown" ? [] : [chosen.family], maxTokens: 1200 };
+    const independent = { excludeFamilies: chosen.family === "unknown" ? [] : [chosen.family], maxTokens: 1200, cachePrefix: shared };
 
     // The three reviewers do not depend on one another, so they are asked at
     // the same time: a review takes as long as the slowest of them, not the
@@ -316,7 +363,9 @@ export async function produceContent(brief: Brief, run: RunAgent, options: Produ
           agentKey: "fact_checker",
           task: "fact_check",
           ...independent,
-          input: `${material}\n\nList every important factual claim and check it against the sources above only. Reply with only a JSON object: {"claims": [{"claim": string, "status": "supported" | "unsupported" | "outdated", "source": string}]}.`,
+          // A checklist against the sources: thorough thinking adds cost, not catches.
+          effort: "low",
+          input: `${material}\n\nList every important factual claim and give each one status:\n- "supported": the sources above back it.\n- "common_knowledge": a well-established, widely documented general fact or plain explanation that an expert would accept without a citation (for example how a technology works in general terms, or what a term means), with no specific number, price, date, statistic, rule, ranking, quote or claim about a named product's current features.\n- "unsupported": it needs a source and the sources above do not back it, including any specific number, price, date, statistic, rule or recent event, and any personal experience of the creator that is not in their verified personal knowledge.\n- "outdated": the sources show it is no longer true.\nBe strict with specifics and fair with explanations. Reply with only a JSON object: {"claims": [{"claim": string, "status": "supported" | "common_knowledge" | "unsupported" | "outdated", "source": string}]}.`,
         },
         "fact checker",
         parseFactCheck,
@@ -327,7 +376,9 @@ export async function produceContent(brief: Brief, run: RunAgent, options: Produ
           agentKey: "brand_editor",
           task: "brand_check",
           maxTokens: 800,
-          input: `${material}\n\nReply with only a JSON object: {"deviations": [{"issue": string, "blocking": boolean}]}. Use an empty list if the content fits the brand.`,
+          effort: "low",
+          cachePrefix: shared,
+          input: `${material}\n\nCheck the content against the Brand Constitution and voice rules. Set "blocking": true only for a problem that must stop publication: a forbidden claim, topic or word, an unsafe or offensive line, private personal data, or invented personal experience. Length, wording, rhythm and call-to-action details are never blocking; list them so the next draft can fix them. Reply with only a JSON object: {"deviations": [{"issue": string, "blocking": boolean}]}. Use an empty list if the content fits the brand.`,
         },
         "brand editor",
         parseBrandCheck,
@@ -359,6 +410,11 @@ export async function produceContent(brief: Brief, run: RunAgent, options: Produ
     const outcome = decide(critic.score, blocking, attempt);
     if (outcome === "eligible") {
       return { ok: true, outcome, draft, drafts, score: critic.score, blocking, attempts: attempt, reviews, summary: summaryFor(current, attempt) };
+    }
+    // The reviewers want the owner's own test, story or details: a rewrite
+    // without them fails again, so stop and ask the owner now.
+    if (ownerInputNeeded(brief.title, points, critic.critical)) {
+      return { ok: true, outcome: "needs_owner", draft, drafts, score: critic.score, blocking, attempts: attempt, reviews, summary: `Waiting for your own details. ${summaryFor(current, attempt)}`.slice(0, 1500) };
     }
     // Another round takes about as long as this one did. If that would run
     // past the time allowed, stop here with what has been reviewed.

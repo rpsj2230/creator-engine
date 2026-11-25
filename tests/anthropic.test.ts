@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { claudePrice, claudeStoredPrice, claudeTier, hasServerFallback, HIGHEST_CLAUDE_PRICE, isAnthropic, takesEffort, toClaude } from "@/lib/ai/anthropic-core";
+import { claudeCacheReadFactor, claudePrice, claudeStoredPrice, claudeTier, hasServerFallback, HIGHEST_CLAUDE_PRICE, isAnthropic, takesEffort, toClaude, withCacheMarks } from "@/lib/ai/anthropic-core";
+import { estimateCostUsd } from "@/lib/ai/router";
+import type { Model } from "@/lib/ai/types";
 import { PROVIDER_PRESETS } from "@/lib/ai/presets";
 import { isVisionModel } from "@/lib/ai/vision-core";
 
@@ -92,5 +94,36 @@ describe("what each Claude model takes", () => {
     expect(claudeTier("claude-opus-5-5")).toBe("strong");
     expect(claudeTier("claude-sonnet-5-5")).toBe("strong");
     expect(isVisionModel("claude-haiku-5-5")).toBe(true);
+  });
+});
+
+describe("prompt caching", () => {
+  const brief = `Topic: RAG explained\n${"Brief line. ".repeat(40)}`;
+  it("marks the system prompt and the repeated brief, and keeps the request text the same", () => {
+    const shaped = withCacheMarks(toClaude([{ role: "system", content: "You are the critic." }, { role: "user", content: `${brief}\n\nContent to review: v1` }]), brief);
+    expect(shaped.system).toEqual([{ type: "text", text: "You are the critic.", cache_control: { type: "ephemeral" } }]);
+    const blocks = shaped.messages[0].content as { type: string; text: string; cache_control?: unknown }[];
+    expect(blocks).toHaveLength(2);
+    expect(blocks[0]).toEqual({ type: "text", text: brief, cache_control: { type: "ephemeral" } });
+    expect(blocks[0].text + blocks[1].text).toBe(`${brief}\n\nContent to review: v1`);
+    expect(blocks[1].cache_control).toBeUndefined();
+  });
+  it("leaves the request alone when the prefix does not open it, is too short, or is all of it", () => {
+    const plain = withCacheMarks(toClaude([{ role: "user", content: "Something else entirely" }]), brief);
+    expect(plain.messages[0].content).toBe("Something else entirely");
+    expect(withCacheMarks(toClaude([{ role: "user", content: "short prefix and more" }]), "short prefix").messages[0].content).toBe("short prefix and more");
+    expect(withCacheMarks(toClaude([{ role: "user", content: brief }]), brief).messages[0].content).toBe(brief);
+    expect(withCacheMarks(toClaude([{ role: "user", content: "Hi" }])).system).toBeUndefined();
+  });
+  it("prices cached reads at the model's share and first writes at 1.25 times", () => {
+    expect(claudeCacheReadFactor("claude-opus-5-5")).toBe(0.05);
+    expect(claudeCacheReadFactor("claude-sonnet-5-5")).toBe(0.05);
+    expect(claudeCacheReadFactor("claude-fable-5-2")).toBe(0.025);
+    expect(claudeCacheReadFactor("claude-haiku-5-5")).toBe(0.1);
+    const opus = { input_cost_per_mtok: 4, output_cost_per_mtok: 20 } as unknown as Model;
+    // 1,000 fresh + 4,000 read from cache + 2,000 written + 1,000 out.
+    const cost = estimateCostUsd(opus, 1000, 1000, { write: 2000, read: 4000, readFactor: 0.05 });
+    expect(cost).toBeCloseTo((1000 * 4 + 2000 * 5 + 4000 * 0.2 + 1000 * 20) / 1_000_000, 10);
+    expect(estimateCostUsd(opus, 1000, 1000)).toBeCloseTo((1000 * 4 + 1000 * 20) / 1_000_000, 10);
   });
 });

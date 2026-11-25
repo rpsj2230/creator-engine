@@ -11,7 +11,9 @@ export class ProviderError extends Error {
   }
 }
 
-export type ChatResult = { text: string; inputTokens: number | null; outputTokens: number | null };
+// `inputTokens` is the prompt read at full price; Claude also reports the
+// parts written to and read from its prompt cache.
+export type ChatResult = { text: string; inputTokens: number | null; outputTokens: number | null; cacheWriteTokens?: number; cacheReadTokens?: number };
 
 async function request(url: string, apiKey: string, init: RequestInit, timeoutMs: number) {
   let response: Response;

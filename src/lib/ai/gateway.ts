@@ -1,5 +1,5 @@
 import { anthropicChat, anthropicListModels } from "./anthropic";
-import { claudeStoredPrice, claudeTier, isAnthropic } from "./anthropic-core";
+import { claudeCacheReadFactor, claudeStoredPrice, claudeTier, isAnthropic } from "./anthropic-core";
 import "server-only";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { createAdminClient } from "@/lib/supabase/admin";
@@ -41,6 +41,11 @@ export type AgentRequest = {
   // The whole task's time. Work that runs in the background (suggestions,
   // ideas, profile texts) may take longer than work the owner waits on.
   budgetMs?: number;
+  // How hard a Claude model thinks (default "medium"); other providers ignore it.
+  effort?: "low" | "medium" | "high";
+  // The opening part of `input` that repeats across calls, kept in Claude's
+  // prompt cache (the system prompt is always cached).
+  cachePrefix?: string;
 };
 
 type ProviderRow = Omit<Provider, "has_key"> & { secret_id: string | null };
@@ -251,7 +256,7 @@ export async function runAgent(request: AgentRequest): Promise<GatewayResult> {
       const { data: secret, error: secretError } = await admin.rpc("get_ai_provider_secret", { p_provider: candidate.provider.id });
       if (secretError || !secret) throw new ProviderError("API key could not be read", null, false);
       const result = isAnthropic(candidate.provider.base_url)
-        ? await anthropicChat(secret as string, candidate.model.model_id, messages, { timeoutMs })
+        ? await anthropicChat(secret as string, candidate.model.model_id, messages, { timeoutMs, effort: request.effort, cachePrefix: request.cachePrefix })
         : await chat(candidate.provider.base_url, secret as string, candidate.model.model_id, messages, {
             temperature: Number(agent.temperature),
             maxTokens: request.maxTokens,
@@ -261,9 +266,15 @@ export async function runAgent(request: AgentRequest): Promise<GatewayResult> {
         ...base,
         status: "ok",
         latency_ms: Date.now() - started,
-        input_tokens: result.inputTokens,
+        // The whole prompt's size, cached parts included; the cost counts
+        // cached parts at their own (lower, or for a first write higher) price.
+        input_tokens: result.inputTokens === null ? null : result.inputTokens + (result.cacheWriteTokens ?? 0) + (result.cacheReadTokens ?? 0),
         output_tokens: result.outputTokens,
-        cost_usd: estimateCostUsd(candidate.model, result.inputTokens ?? 0, result.outputTokens ?? 0),
+        cost_usd: estimateCostUsd(candidate.model, result.inputTokens ?? 0, result.outputTokens ?? 0, {
+          write: result.cacheWriteTokens ?? 0,
+          read: result.cacheReadTokens ?? 0,
+          readFactor: claudeCacheReadFactor(candidate.model.model_id),
+        }),
       });
       return {
         ok: true,

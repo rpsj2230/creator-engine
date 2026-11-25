@@ -93,6 +93,36 @@ export function claudeStoredPrice(model: string): { input: number; output: numbe
   return price ? { ...price, known: true } : { ...HIGHEST_CLAUDE_PRICE, known: false };
 }
 
+// What a cached prompt token costs, as a share of the model's input price
+// (5-minute cache): a twentieth on Opus 5.5 and Sonnet 5.5, a fortieth on
+// Fable and Mythos 5.1 and 5.2, a tenth on the others.
+export function claudeCacheReadFactor(model: string): number {
+  if (/^claude-(fable|mythos)-5-[12]/.test(model)) return 0.025;
+  if (/^claude-(opus|sonnet)-5-5/.test(model)) return 0.05;
+  return 0.1;
+}
+
+export type ClaudeSystem = { type: "text"; text: string; cache_control?: { type: "ephemeral" } }[];
+
+// Marks what repeats across calls for Claude's prompt cache: the system
+// prompt (the agent's instructions and the brand's context, the same for
+// every post) and, when given, the opening part of the request that repeats
+// within one post (its brief). Repeats then cost a fraction of the price.
+// A prefix that does not open the first user message is left unmarked.
+export function withCacheMarks(shaped: { system: string | undefined; messages: ClaudeMessage[] }, cachePrefix?: string): { system: ClaudeSystem | undefined; messages: ClaudeMessage[] } {
+  const system: ClaudeSystem | undefined = shaped.system ? [{ type: "text", text: shaped.system, cache_control: { type: "ephemeral" } }] : undefined;
+  const messages = [...shaped.messages];
+  const first = messages[0];
+  if (cachePrefix && cachePrefix.length >= 200 && first?.role === "user" && typeof first.content === "string" && first.content.startsWith(cachePrefix) && first.content.slice(cachePrefix.length).trim().length > 0) {
+    const blocks: (ClaudeBlock & { cache_control?: { type: "ephemeral" } })[] = [
+      { type: "text", text: cachePrefix, cache_control: { type: "ephemeral" } },
+      { type: "text", text: first.content.slice(cachePrefix.length) },
+    ];
+    messages[0] = { role: "user", content: blocks };
+  }
+  return { system, messages };
+}
+
 // Haiku is the quick, low-cost tier; everything else is a strong model.
 export function claudeTier(model: string): "fast" | "strong" {
   return /haiku/.test(model) ? "fast" : "strong";

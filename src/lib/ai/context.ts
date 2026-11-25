@@ -74,8 +74,10 @@ export async function loadBrandContext(
   const [brand, constitution, pillars, knowledge] = await Promise.all([
     supabase.from("brands").select("name, primary_language").eq("id", brandId).single(),
     supabase.from("brand_documents").select("*").eq("brand_id", brandId).eq("kind", "constitution").eq("status", "approved").maybeSingle(),
-    supabase.from("content_pillars").select("*").eq("brand_id", brandId),
-    supabase.from("personal_knowledge").select("kind, title, body").eq("brand_id", brandId).eq("verified", true),
+    // A fixed order keeps the context identical from call to call, which is
+    // what lets Claude serve it from its prompt cache.
+    supabase.from("content_pillars").select("*").eq("brand_id", brandId).order("sort_order", { ascending: true }).order("created_at", { ascending: true }).order("id", { ascending: true }),
+    supabase.from("personal_knowledge").select("kind, title, body").eq("brand_id", brandId).eq("verified", true).order("created_at", { ascending: true }).order("id", { ascending: true }),
   ]);
   const failed = brand.error ?? constitution.error ?? pillars.error ?? knowledge.error;
   // A retrieval failure is not the same as missing context, but it has the
