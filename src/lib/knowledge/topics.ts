@@ -123,3 +123,18 @@ const STOP = new Set("the and for with from that this your you are was were have
 function words(text: string): string[] {
   return [...new Set(text.toLowerCase().replace(/[^a-z0-9\s]/g, " ").split(/\s+/).filter((w) => w.length > 3 && !STOP.has(w)))];
 }
+
+// When a fact's words were last recorded by the owner. Kept as a tag
+// ("recorded:2026-11-25") because the row's own updated_at also moves when
+// the app tags or indexes it, which must not make an old price look new.
+export const RECORDED_PREFIX = "recorded:";
+export function recordedOn(fact: { tags?: string[] | null; created_at?: string | null }): string {
+  const tag = (fact.tags ?? []).find((t) => t.startsWith(RECORDED_PREFIX));
+  return tag ? tag.slice(RECORDED_PREFIX.length) : (fact.created_at ?? "").slice(0, 10);
+}
+// The tags of a fact whose words the owner has just changed: recorded today,
+// to be tagged again.
+export function afterWordsChanged(tags: string[] | null | undefined, extra: string[] = [], now = new Date()): string[] {
+  const kept = (tags ?? []).filter((t) => !t.startsWith(RECORDED_PREFIX) && t !== TAGGED_MARK);
+  return [...new Set([...kept, ...extra, `${RECORDED_PREFIX}${now.toISOString().slice(0, 10)}`])];
+}

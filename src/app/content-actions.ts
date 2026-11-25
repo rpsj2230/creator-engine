@@ -138,6 +138,48 @@ const contentInput = z.object({
 });
 
 export async function saveContent(formData: FormData) {
+  const { path, message } = await saveWords(formData);
+  go(path, "notice", message);
+}
+
+// "Save and approve" on a post the owner has just corrected: the words are
+// saved and the post approved in one step (nothing is published yet).
+export async function saveAndApproveContent(formData: FormData) {
+  const { id, path } = await saveWords(formData);
+  const brand = await getActiveBrand();
+  if (brand.role !== "owner") go(path, "error", "Saved. Only the brand owner can approve it.");
+  const supabase = await createClient();
+  const user = await getUser();
+  const { error } = await supabase.from("content_items").update({ status: "approved" }).eq("id", id).eq("brand_id", brand.id).neq("status", "published");
+  if (error) go(path, "error", `Saved, but not approved: ${error.message}`);
+  await supabase.from("audit_logs").insert({ brand_id: brand.id, actor_id: user.id, action: "content.approved", entity_type: "content_item", details: { count: 1, ids: [id], edited: true } });
+  revalidatePath("/", "layout");
+  go(path, "notice", "Saved and approved. Nothing is published yet: watch the finished video and slides, then schedule it.");
+}
+
+// "Let AI fix these points": the post is rewritten with its own review points
+// as the owner's feedback. For one post, or the ticked ones on Needs me.
+export async function fixSelectedWithAI(formData: FormData) {
+  const brand = await getActiveBrand();
+  const back = formData.get("back") === "/needs-me" ? "/needs-me" : null;
+  const ids = [...new Set(formData.getAll("ids").map(String).filter((v) => /^[0-9a-f-]{36}$/i.test(v)))];
+  const path = back ?? (ids[0] ? `/content/${ids[0]}` : "/content");
+  if (brand.role !== "owner") go(path, "error", "Only the brand owner can do this.");
+  if (ids.length === 0) go(path, "error", "Tick at least one post first.");
+  const supabase = await createClient();
+  const { data: rows } = await supabase.from("content_items").select("id, status, quality_summary").eq("brand_id", brand.id).in("id", ids);
+  const posts = ((rows ?? []) as { id: string; status: string; quality_summary: string | null }[]).filter((r) => !["approved", "published"].includes(r.status));
+  for (const post of posts) {
+    const points = (post.quality_summary ?? "").replace(/^Score \d+\/100 after \d+ attempts?\.\s*(Open points:\s*)?/i, "").trim();
+    const note = `Fix the reviewers' open points, keep everything else that works:\n${points || "Raise the overall quality: stronger hook, more specific value, more natural voice."}`;
+    await supabase.from("content_items").update({ revision_note: note.slice(0, 2000), render_status: "none" }).eq("id", post.id).eq("brand_id", brand.id);
+  }
+  if (posts.length > 0) await enqueue(supabase, brand.id, posts.map((p) => p.id));
+  revalidatePath("/", "layout");
+  go(path, "notice", `${posts.length} post${posts.length === 1 ? " is" : "s are"} being rewritten to fix the review points. ${posts.length === 1 ? "It comes" : "They come"} back for approval when ready.`);
+}
+
+async function saveWords(formData: FormData): Promise<{ id: string; path: string; message: string }> {
   const id = String(formData.get("id"));
   const path = `/content/${id}`;
   const parsed = contentInput.safeParse(Object.fromEntries(formData));
@@ -204,15 +246,16 @@ export async function saveContent(formData: FormData) {
     });
   }
   revalidatePath("/", "layout");
-  go(
+  return {
+    id,
     path,
-    "notice",
-    wordsChanged && current.status === "approved"
-      ? "Saved. The approved version was changed, so this piece needs your approval again."
-      : languageChanged
-        ? `Saved in ${input.language}. The old voiceover was cleared — rewrite the script in ${input.language} if needed, then regenerate the voiceover.`
-        : "Saved.",
-  );
+    message:
+      wordsChanged && current.status === "approved"
+        ? "Saved. The approved version was changed, so this piece needs your approval again."
+        : languageChanged
+          ? `Saved in ${input.language}. The old voiceover was cleared — rewrite the script in ${input.language} if needed, then regenerate the voiceover.`
+          : "Saved.",
+  };
 }
 
 export async function deleteContent(formData: FormData) {
@@ -767,15 +810,22 @@ async function saveOwnerAnswers(
     verified: true,
     created_by: userId,
   }));
-  const { data: existing } = await supabase.from("personal_knowledge").select("id, title, body").eq("brand_id", brandId).in("title", [...new Set(rows.map((r) => r.title))]);
-  const sameTitle = new Map(((existing ?? []) as { id: string; title: string; body: string }[]).map((k) => [k.title.trim().toLowerCase(), k]));
+  // An answer to a question already answered (same title, or clearly the same
+  // question in other words) updates that fact instead of adding a near-copy.
+  const { data: existing } = await supabase.from("personal_knowledge").select("id, title, body, tags").eq("brand_id", brandId).eq("verified", true).limit(3000);
+  const known = (existing ?? []) as { id: string; title: string; body: string; tags: string[] | null }[];
+  const { afterWordsChanged } = await import("@/lib/knowledge/topics");
+  const { clearFingerprint } = await import("@/lib/knowledge/facts");
+  const sameTitle = new Map(known.map((k) => [k.title.trim().toLowerCase(), k]));
+  const { matchSavedAnswer } = await import("@/lib/content/owner-questions-core");
   const fresh: typeof rows = [];
   for (const row of rows) {
-    const found = sameTitle.get(row.title.trim().toLowerCase());
+    const found = sameTitle.get(row.title.trim().toLowerCase()) ?? matchSavedAnswer(row.title, known);
     if (!found) fresh.push(row);
     else if (found.body.trim() !== row.body.trim()) {
-      const { error } = await supabase.from("personal_knowledge").update({ body: row.body, tags: row.tags, verified: true }).eq("id", found.id);
+      const { error } = await supabase.from("personal_knowledge").update({ body: row.body, tags: afterWordsChanged(found.tags, row.tags), verified: true }).eq("id", found.id);
       if (error) return { saved: 0, error: error.message };
+      await clearFingerprint(supabase, [found.id]);
     }
   }
   if (fresh.length > 0) {
@@ -876,10 +926,22 @@ export async function answerCommonQuestions(formData: FormData) {
     const title = factTitle(group.question, group.posts);
     const tags = [OWNER_ANSWER_TAG, ...(answer === group.suggestion ? [SUGGESTED_ANSWER_TAG] : []), ...(isTimeSensitive(group.question, answer) ? [TIME_SENSITIVE_TAG] : [])];
     const { data: same } = await supabase.from("personal_knowledge").select("id").eq("brand_id", brand.id).eq("title", title).limit(1);
-    const existingId = (same?.[0] as { id?: string } | undefined)?.id;
+    // Or the same question in other words (not for one post's own test).
+    let existingId = (same?.[0] as { id?: string } | undefined)?.id;
+    if (!existingId && group.posts.length > 1) {
+      const { data: all } = await supabase.from("personal_knowledge").select("id, title, body").eq("brand_id", brand.id).eq("verified", true).limit(3000);
+      const { matchSavedAnswer } = await import("@/lib/content/owner-questions-core");
+      existingId = matchSavedAnswer(group.question, (all ?? []) as { id: string; title: string; body: string }[])?.id;
+    }
+    const { afterWordsChanged } = await import("@/lib/knowledge/topics");
+    const { data: prior } = existingId ? await supabase.from("personal_knowledge").select("tags").eq("id", existingId).maybeSingle() : { data: null };
     const saved = existingId
-      ? await supabase.from("personal_knowledge").update({ body: answer, tags, verified: true }).eq("id", existingId)
+      ? await supabase.from("personal_knowledge").update({ body: answer, tags: afterWordsChanged((prior?.tags ?? []) as string[], tags), verified: true }).eq("id", existingId)
       : await supabase.from("personal_knowledge").insert({ brand_id: brand.id, kind: "experience", title, body: answer, tags, provenance: "owner_confirmed", verified: true, created_by: user.id });
+    if (existingId && !saved.error) {
+      const { clearFingerprint } = await import("@/lib/knowledge/facts");
+      await clearFingerprint(supabase, [existingId]);
+    }
     if (saved.error) go(path, "error", saved.error.message);
     for (const id of await applyAnswerToPosts(supabase, brand.id, group.items, answer, open.byPost, user.id)) finished.add(id);
     answered += 1;

@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { Download } from "lucide-react";
-import { answerOwnerQuestions, writeWithoutDetails, approveContent, buildWithoutPictures, cancelPublish, deleteContent, generateContent, generateVoiceoverAction, markPublished, recreateWithFeedback, rejectContent, renderSlidesAction, renderVideoAction, reopenContent, saveContent, schedulePublish, setPostMusic, fillFromLibraryAction } from "@/app/content-actions";
+import { answerOwnerQuestions, writeWithoutDetails, approveContent, fixSelectedWithAI, saveAndApproveContent, buildWithoutPictures, cancelPublish, deleteContent, generateContent, generateVoiceoverAction, markPublished, recreateWithFeedback, rejectContent, renderSlidesAction, renderVideoAction, reopenContent, saveContent, schedulePublish, setPostMusic, fillFromLibraryAction } from "@/app/content-actions";
 import { hasSlides } from "@/lib/media/slides-queue";
 import { coverOf } from "@/lib/media/system-media";
 import { MUSIC_AUTO, MUSIC_NONE, MUSIC_TRACKS, resolveMusic } from "@/lib/media/music";
@@ -341,7 +341,16 @@ export default async function ContentItemPage({ params, searchParams }: { params
               ))}
             </div>
           </fieldset>
-          {editable && <button className="btn-secondary">Save</button>}
+          {editable && (
+            <div className="flex flex-wrap items-center gap-2">
+              <button className="btn-secondary">Save</button>
+              {isOwner && ["draft", "ready_for_approval", "needs_revision", "rejected"].includes(item.status) && (
+                <button className="btn" formAction={saveAndApproveContent}>
+                  Save and approve
+                </button>
+              )}
+            </div>
+          )}
         </fieldset>
       </form>
 
@@ -693,7 +702,26 @@ export default async function ContentItemPage({ params, searchParams }: { params
             </form>
           )}
           {!approvable && !["approved", "published", "rejected", "in_review"].includes(item.status) && (
-            <p className="hint">This piece cannot be approved until its quality issues are resolved. Edit it, or run the AI review again.</p>
+            <div className="space-y-2">
+              <p className="hint">
+                {item.quality_score !== null ? `Scored ${item.quality_score}/100, below the 85 needed` : "Not passed by the review yet"}
+                {item.quality_blocked ? ", with a problem the review says must be fixed" : ""}. Three ways forward: correct the words above and press
+                Save and approve; let the AI fix the review points for you; or approve it as it is if you are happy with it.
+              </p>
+              <div className="flex flex-wrap gap-2">
+                <form action={fixSelectedWithAI}>
+                  <input type="hidden" name="ids" value={id} />
+                  <button className="btn-secondary">Let AI fix these points</button>
+                </form>
+                {!item.quality_blocked && (
+                  <form action={approveContent}>
+                    <input type="hidden" name="ids" value={id} />
+                    <input type="hidden" name="back" value={`/content/${id}`} />
+                    <button className="btn-secondary">Approve as it is</button>
+                  </form>
+                )}
+              </div>
+            </div>
           )}
           {(item.status === "approved" || item.status === "rejected") && (
             <form action={reopenContent}>

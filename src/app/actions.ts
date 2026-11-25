@@ -503,8 +503,10 @@ export async function confirmKnowledge(formData: FormData) {
   // Edited words may change its topics: it is tagged again in the background.
   if (words.title !== undefined || words.body !== undefined) {
     const { data: row } = await supabase.from("personal_knowledge").select("tags").eq("id", id).maybeSingle();
-    const { TAGGED_MARK } = await import("@/lib/knowledge/topics");
-    await supabase.from("personal_knowledge").update({ tags: ((row?.tags ?? []) as string[]).filter((t) => t !== TAGGED_MARK) }).eq("id", id).eq("brand_id", brand.id);
+    const { afterWordsChanged } = await import("@/lib/knowledge/topics");
+    await supabase.from("personal_knowledge").update({ tags: afterWordsChanged((row?.tags ?? []) as string[]) }).eq("id", id).eq("brand_id", brand.id);
+    const { clearFingerprint } = await import("@/lib/knowledge/facts");
+    await clearFingerprint(supabase, [id]);
   }
   revalidatePath(path);
   done(path, "Confirmed. The writer may now use it.");

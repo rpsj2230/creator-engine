@@ -250,3 +250,25 @@ export async function savePersonalQuestions(formData: FormData) {
       : "Saved. Posts ask only when they promise your own test or story, with at most four short questions.",
   );
 }
+
+// Personal knowledge meaning search: automatic (from 2,000 facts), on now, or off.
+export async function saveVectorMode(formData: FormData) {
+  const user = await getUser();
+  const brand = await getActiveBrand();
+  if (brand.role !== "owner") go("error", "Only the brand owner can change this.");
+  const { VECTOR_SETTING_ACTION, VECTOR_AUTO_AT } = await import("@/lib/knowledge/vectors-core");
+  const raw = String(formData.get("vectors") ?? "auto");
+  const mode = raw === "on" || raw === "off" ? raw : "auto";
+  const supabase = await createClient();
+  const { error } = await supabase.from("audit_logs").insert({ brand_id: brand.id, actor_id: user.id, actor_type: "user", action: VECTOR_SETTING_ACTION, entity_type: "brand", entity_id: brand.id, details: { mode } });
+  if (error) go("error", error.message);
+  revalidatePath("/settings");
+  go(
+    "notice",
+    mode === "on"
+      ? "Saved. Meaning search is on: each post is given the facts closest in meaning to it. Fingerprints are made in the background."
+      : mode === "off"
+        ? "Saved. Meaning search is off; facts are chosen by topic and words."
+        : `Saved. Meaning search switches on by itself at ${VECTOR_AUTO_AT.toLocaleString("en-SG")} facts.`,
+  );
+}

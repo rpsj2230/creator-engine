@@ -38,6 +38,18 @@ export async function GET(request: NextRequest) {
         const { tagUntaggedFacts } = await import("@/lib/knowledge/tagging");
         await tagUntaggedFacts(createAdminClient(), { limit: 80, deadline: started + 260_000 }).catch(() => null);
       }
+      // Meaning fingerprints for facts that have none (where meaning search is in use).
+      if (Date.now() < started + 210_000) {
+        const { embedFacts } = await import("@/lib/knowledge/vectors");
+        await embedFacts(createAdminClient(), { deadline: started + 250_000 }).catch(() => null);
+      }
+      // Facts that say the same thing are merged once 20 new ones have arrived.
+      if (Date.now() < started + 200_000) {
+        const { mergeIfGrown } = await import("@/lib/knowledge/merge");
+        const admin = createAdminClient();
+        const { data: owners } = await admin.from("brands").select("id, created_by");
+        for (const b of (owners ?? []) as { id: string; created_by: string }[]) await mergeIfGrown(admin, b.id, b.created_by, started + 265_000).catch(() => false);
+      }
       // "Answer once" groups, worked out again only when the waiting questions changed.
       if (Date.now() < started + 230_000) {
         const { refreshCommonQuestions } = await import("@/lib/content/owner-questions");

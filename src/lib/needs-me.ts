@@ -48,7 +48,7 @@ export const readNeedsMe = cache(async (db: SupabaseClient, brand: { id: string;
     db.from("personal_knowledge").select("id", { count: "exact", head: true }).eq("brand_id", brand.id).eq("verified", false),
     db.from("brand_documents").select("version, status").eq("brand_id", brand.id).eq("kind", "constitution").in("status", ["draft", "proposed"]).limit(1),
     db.from("social_connections").select("id, platform, enabled").eq("brand_id", brand.id).eq("enabled", true),
-    db.from("personal_knowledge").select("id", { count: "exact", head: true }).eq("brand_id", brand.id).eq("verified", true).contains("tags", ["time-sensitive"]).lt("updated_at", yearAgo),
+    db.from("personal_knowledge").select("id", { count: "exact", head: true }).eq("brand_id", brand.id).eq("verified", true).contains("tags", ["time-sensitive"]).lt("created_at", yearAgo),
     db.from("content_items").select("id, title, proposed_date, format, quality_score, status, video_asset_id, render_status, slides_status, slide_asset_ids").eq("brand_id", brand.id).eq("status", "approved").order("proposed_date", { ascending: true, nullsFirst: false }).limit(200),
   ]);
 

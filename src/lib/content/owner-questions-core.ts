@@ -538,10 +538,10 @@ const meaningWords = (text: string) => new Set(tidy(text).toLowerCase().replace(
 // A saved answer (its title is the question it answered) that clearly answers
 // this question too, or null. Deliberately strict: most of the question's
 // meaning words must appear in the saved question.
-export function matchSavedAnswer(question: string, saved: { title: string; body: string }[]): { title: string; body: string } | null {
+export function matchSavedAnswer<T extends { title: string; body: string }>(question: string, saved: T[]): T | null {
   const want = meaningWords(question);
   if (want.size < 2) return null;
-  let best: { title: string; body: string } | null = null;
+  let best: T | null = null;
   let bestScore = 0;
   for (const fact of saved) {
     const have = meaningWords(fact.title);

@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import type { ReactNode } from "react";
-import { answerCommonQuestions, approveContent, deleteSelectedPosts, rejectSelectedPosts, scheduleSelected, writeManyWithoutDetails, writeWithoutDetails } from "@/app/content-actions";
+import { answerCommonQuestions, approveContent, fixSelectedWithAI, deleteSelectedPosts, rejectSelectedPosts, scheduleSelected, writeManyWithoutDetails, writeWithoutDetails } from "@/app/content-actions";
 import { acceptProposal, rejectProposal } from "@/app/campaign-proposal-actions";
 import { BulkPostBar } from "@/components/bulk-post-bar";
 import { Pager } from "@/components/pager";
@@ -160,19 +160,24 @@ export default async function NeedsMePage({ searchParams }: { searchParams: Prom
         </form>
       </Group>
 
-      <Group title="Fix and approve" id="edit" count={needs.edit.length} hint="Scored 70–84 after three rounds: close, but below the 85 needed. Open one, make the small change the review asks for, save, then approve.">
-        <ul className="space-y-2">
-          {toEdit.rows.map((post) => (
-            <li key={post.id} className="card">
-              <div className="flex flex-wrap items-center gap-3">
-                <PostLine post={post} />
-                <Link href={`/content/${post.id}`} className="btn-secondary min-h-9 px-3">Open</Link>
-              </div>
-              {post.summary && <p className="hint mt-1 line-clamp-2">{post.summary}</p>}
-            </li>
-          ))}
-        </ul>
-        <Pager page={toEdit.page} path="/needs-me" params={params} param="ep" hash="#edit" label="posts" />
+      <Group title="Fix and approve" id="edit" count={needs.edit.length} hint="Scored 70–84 after three rounds: close, but below the 85 needed. Let the AI fix the review points (it comes back for approval), approve it as it is, or open it, correct the words and press Save and approve.">
+        <form action={fixSelectedWithAI}>
+          <input type="hidden" name="back" value="/needs-me" />
+          <BulkPostBar canReject={false} canDelete={false} confirm={{ label: "Let AI fix selected", action: fixSelectedWithAI }} secondary={{ label: "Approve selected as they are", action: approveContent }} />
+          <ul className="space-y-2">
+            {toEdit.rows.map((post) => (
+              <li key={post.id} className="card">
+                <div className="flex flex-wrap items-center gap-3">
+                  <input type="checkbox" name="ids" value={post.id} aria-label={`Select ${post.title}`} />
+                  <PostLine post={post} />
+                  <Link href={`/content/${post.id}`} className="btn-secondary min-h-9 px-3">Open and edit</Link>
+                </div>
+                {post.summary && <p className="hint mt-1 line-clamp-2">{post.summary}</p>}
+              </li>
+            ))}
+          </ul>
+          <Pager page={toEdit.page} path="/needs-me" params={params} param="ep" hash="#edit" label="posts" />
+        </form>
       </Group>
 
       <Group title="Campaign suggestions" count={needs.suggestions.length} hint="Accepting one creates the campaign, plans its posts on dates and starts writing them.">

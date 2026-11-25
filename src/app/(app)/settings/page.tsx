@@ -1,9 +1,11 @@
 import type { Metadata } from "next";
 import { headers } from "next/headers";
-import { saveAppUrl, saveBackupUrl, saveCollaborators, savePersonalQuestions, saveDefaultChannels, savePostingSchedule, savePublicPages, saveTechTopics, saveVoiceChoice, updateBrandSettings } from "@/app/settings-actions";
+import { saveAppUrl, saveBackupUrl, saveCollaborators, savePersonalQuestions, saveVectorMode, saveDefaultChannels, savePostingSchedule, savePublicPages, saveTechTopics, saveVoiceChoice, updateBrandSettings } from "@/app/settings-actions";
 import { readCollaborators } from "@/lib/social/collaborators-server";
 import { MAX_COLLABORATORS } from "@/lib/social/collaborators";
 import { parsePersonalQuestionsMode, PERSONAL_QUESTIONS_ACTION } from "@/lib/content/owner-questions-core";
+import { RETRIEVAL_THRESHOLD } from "@/lib/knowledge/topics";
+import { VECTOR_AUTO_AT } from "@/lib/knowledge/vectors-core";
 import { CHANNEL_FORMATS, PUBLISHABLE_LABELS } from "@/lib/content/default-channels";
 import { readAutoSchedule, readCarouselVideo, readDefaultChannels } from "@/lib/content/default-channels-server";
 import { parseTechTopics, TECH_TOPICS_ACTION, techTopicsFor } from "@/lib/campaigns/tech-track";
@@ -50,6 +52,15 @@ export default async function SettingsPage({ searchParams }: { searchParams: Fla
     supabase.from("audit_logs").select("details").eq("brand_id", active.id).eq("action", PERSONAL_QUESTIONS_ACTION).order("id", { ascending: false }).limit(1),
   ]);
   const questionMode = parsePersonalQuestionsMode((questionModeRows.data?.[0] as { details?: unknown } | undefined)?.details ?? null);
+  // Personal knowledge meaning search: setting, database step, progress.
+  const { readVectorMode, vectorsInstalled } = await import("@/lib/knowledge/vectors");
+  const [vectorMode, vectorReady, factCountR] = await Promise.all([
+    readVectorMode(supabase, active.id),
+    vectorsInstalled(supabase),
+    supabase.from("personal_knowledge").select("id", { count: "exact", head: true }).eq("brand_id", active.id).eq("verified", true),
+  ]);
+  const factCount = factCountR.count ?? 0;
+  const embeddedCount = vectorReady ? ((await supabase.from("personal_knowledge").select("id", { count: "exact", head: true }).eq("brand_id", active.id).eq("verified", true).not("embedded_at", "is", null)).count ?? 0) : 0;
   const pillars = ((pillarRows.data ?? []) as { id: string; name: string; parent_id: string | null; status: string }[]).filter((p) => p.status === "approved" && !p.parent_id);
   // The saved collaborators, then empty rows to add more.
   const collaboratorRows = [...collaborators, ...Array.from({ length: Math.min(2, MAX_COLLABORATORS - collaborators.length) }, () => null)];
@@ -197,6 +208,35 @@ export default async function SettingsPage({ searchParams }: { searchParams: Fla
               Every other post is general and never asks.
             </span>
           </label>
+          {active.role === "owner" && <button className="btn-secondary">Save</button>}
+        </form>
+      </section>
+
+      <section className="card mb-6" id="knowledge-search">
+        <h2 className="text-lg font-semibold">Personal knowledge search</h2>
+        <p className="hint mt-1">
+          You have {factCount.toLocaleString("en-SG")} confirmed facts. Up to {RETRIEVAL_THRESHOLD} every post is given all of them; past that, each post
+          gets your core profile, your boundaries and the facts that match it by topic and words. Meaning search adds the facts closest
+          in meaning (“the year I arrived” finds “moved in 2019”), using a free NVIDIA model to make a fingerprint of each fact.
+        </p>
+        {!vectorReady && (
+          <p className="mt-2 rounded-lg border border-warn px-3 py-2 text-sm">
+            Needs one database step before it can run: in Supabase → SQL Editor, paste and run the file{" "}
+            <span className="font-mono">supabase/migrations/0032_knowledge_vectors.sql</span>. Until then it stays off, and nothing else changes.
+          </p>
+        )}
+        {vectorReady && <p className="hint mt-2">Fingerprints made: {embeddedCount.toLocaleString("en-SG")} of {factCount.toLocaleString("en-SG")} facts.</p>}
+        <form action={saveVectorMode} className="mt-3 space-y-2">
+          {([
+            ["auto", `Automatic (recommended): switches on by itself at ${VECTOR_AUTO_AT.toLocaleString("en-SG")} facts`],
+            ["on", "On now: each post is given the facts closest in meaning, whatever the number"],
+            ["off", "Off: topics and words only"],
+          ] as const).map(([value, label]) => (
+            <label key={value} className="flex items-start gap-2 text-sm">
+              <input type="radio" name="vectors" value={value} defaultChecked={vectorMode === value} disabled={active.role !== "owner"} className="mt-1" />
+              <span>{label}</span>
+            </label>
+          ))}
           {active.role === "owner" && <button className="btn-secondary">Save</button>}
         </form>
       </section>

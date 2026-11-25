@@ -275,6 +275,25 @@ export async function GET(request: NextRequest) {
     return NextResponse.json({ queued: params.get("go") === "1", posts: pick.map((r) => `${r.quality_score} ${r.status} ${r.title}`), waitingForOwner: rows.length - pick.length });
   }
 
+  // ?embedknowledge=1: makes meaning fingerprints now (&force=1 even when
+  // meaning search is not switched on), and reports progress.
+  if (params.get("embedknowledge") === "1") {
+    const { embedFacts, vectorsInstalled } = await import("@/lib/knowledge/vectors");
+    const installed = await vectorsInstalled(admin);
+    const result = installed ? await embedFacts(admin, { deadline: Date.now() + 240_000, brandIds: [brand.id], force: params.get("force") === "1" }) : { embedded: 0, note: "Migration 0032 not run yet." };
+    const total = (await admin.from("personal_knowledge").select("id", { count: "exact", head: true }).eq("brand_id", brand.id).eq("verified", true)).count ?? 0;
+    const done = installed ? ((await admin.from("personal_knowledge").select("id", { count: "exact", head: true }).eq("brand_id", brand.id).eq("verified", true).not("embedded_at", "is", null)).count ?? 0) : 0;
+    return NextResponse.json({ installed, ...result, facts: total, withFingerprint: done });
+  }
+
+  // ?mergeknowledge=1: lists facts that say the same thing (one AI pass per
+  // topic); with &go=1 merges each group into its newest fact.
+  if (params.get("mergeknowledge") === "1") {
+    const { mergeDuplicateFacts } = await import("@/lib/knowledge/merge");
+    const result = await mergeDuplicateFacts(admin, brand.id, brand.created_by, { apply: params.get("go") === "1", deadline: Date.now() + 260_000 });
+    return NextResponse.json({ applied: params.get("go") === "1", groups: result.groups.length, removed: result.removed, merges: result.groups.map((g) => `${g.into}  <=  ${g.titles.join(" | ")}`) });
+  }
+
   // ?tagknowledge=1: tags Personal knowledge facts not tagged yet (topics and
   // core profile), as many as fit in this request, and shows the result.
   if (params.get("tagknowledge") === "1") {
