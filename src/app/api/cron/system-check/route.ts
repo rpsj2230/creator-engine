@@ -394,6 +394,19 @@ export async function GET(request: NextRequest) {
     return NextResponse.json({ posts: pick.length, started: params.get("go") === "1", titles: pick.map((c) => c.title) });
   }
 
+  // ?coverof=<post id>: a short-lived link to that post's latest cover, to
+  // look at it (files kept in the app's own storage only).
+  const coverOf = params.get("coverof");
+  if (coverOf && /^[0-9a-f-]{36}$/i.test(coverOf)) {
+    const { coverOf: tag } = await import("@/lib/media/system-media");
+    const { data: assets } = await admin.from("media_assets").select("id, storage_path, storage_target_id, created_at").eq("brand_id", brand.id).contains("tags", [tag(coverOf)]).order("created_at", { ascending: false }).limit(1);
+    const asset = (assets ?? [])[0] as { storage_path: string | null; storage_target_id: string | null; created_at: string } | undefined;
+    if (!asset?.storage_path) return NextResponse.json({ error: "No cover yet" }, { status: 404 });
+    if (asset.storage_target_id) return NextResponse.json({ error: "This cover is kept in your own storage; open it in the app." }, { status: 409 });
+    const { data: signed } = await admin.storage.from("media").createSignedUrl(asset.storage_path, 600);
+    return NextResponse.json({ createdAt: asset.created_at, url: signed?.signedUrl ?? null });
+  }
+
   // ?buildmissing=1: posts waiting for approval or a schedule that have no
   // video or slides, with what the worker would start; &go=1 starts it now.
   if (params.get("buildmissing") === "1") {
