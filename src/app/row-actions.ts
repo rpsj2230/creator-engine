@@ -4,7 +4,7 @@ import { after } from "next/server";
 import { revalidatePath } from "next/cache";
 import { createClient } from "@/lib/supabase/server";
 import { adminConfigured } from "@/lib/supabase/admin";
-import { getActiveBrand, getUser } from "@/lib/brand";
+import { canEdit, getActiveBrand, getUser } from "@/lib/brand";
 import { enqueue } from "@/lib/content/queue";
 import { queuePublishing } from "@/lib/social/queue-publishing";
 import { readAutoSchedule } from "@/lib/content/default-channels-server";
@@ -102,4 +102,70 @@ export async function rewriteRow(id: string, note: string): Promise<RowResult> {
   await enqueue(supabase, brand.id, [id]);
   revalidatePath("/", "layout");
   return { ok: true, message: `${short(data.title)} is being rewritten${own.length >= 3 ? " with your note" : ""}. It comes back for approval, with a new video, when ready.` };
+}
+
+// The same actions for several ticked posts at once, answered in place.
+const ids = (list: string[]) => [...new Set(list.filter((id) => ID.test(id)))].slice(0, 100);
+const summary = (done: number, verb: string, problems: string[]) =>
+  `${done} post${done === 1 ? "" : "s"} ${verb}.${problems.length ? ` ${problems.length} could not be: ${[...new Set(problems)].slice(0, 3).join("; ")}` : ""}`;
+
+export async function scheduleMany(list: string[]): Promise<RowResult> {
+  const ctx = await owner();
+  if (!ctx) return { ok: false, message: "Only the brand owner can schedule publishing." };
+  let done = 0;
+  const problems: string[] = [];
+  for (const id of ids(list)) {
+    const result = await queuePublishing(ctx.supabase, ctx.brand, id, "auto");
+    if (!result.ok) problems.push(result.message);
+    else {
+      done++;
+      if (result.runNow) publishSoon(id, result.count);
+    }
+  }
+  revalidatePath("/", "layout");
+  return { ok: done > 0, message: summary(done, "scheduled at their best free posting times", problems) };
+}
+
+export async function approveMany(list: string[]): Promise<RowResult> {
+  let done = 0;
+  const problems: string[] = [];
+  for (const id of ids(list)) {
+    const r = await approveRow(id);
+    if (r.ok) done++;
+    else problems.push(r.message);
+  }
+  return { ok: done > 0, message: summary(done, "approved", problems) };
+}
+
+export async function rejectMany(list: string[], reason: string): Promise<RowResult> {
+  let done = 0;
+  const problems: string[] = [];
+  for (const id of ids(list)) {
+    const r = await rejectRow(id, reason);
+    if (r.ok) done++;
+    else problems.push(r.message);
+  }
+  return { ok: done > 0, message: `${summary(done, "rejected", problems)}${done ? " The reason is saved as feedback for future posts." : ""}` };
+}
+
+export async function rewriteMany(list: string[]): Promise<RowResult> {
+  let done = 0;
+  const problems: string[] = [];
+  for (const id of ids(list)) {
+    const r = await rewriteRow(id, "");
+    if (r.ok) done++;
+    else problems.push(r.message);
+  }
+  return { ok: done > 0, message: `${summary(done, "sent to be rewritten with their review points", problems)}${done ? " They come back for approval when ready." : ""}` };
+}
+
+export async function deleteMany(list: string[]): Promise<RowResult> {
+  const brand = await getActiveBrand();
+  if (!canEdit(brand.role)) return { ok: false, message: "You do not have permission to delete posts." };
+  const supabase = await createClient();
+  const { data, error } = await supabase.from("content_items").delete().eq("brand_id", brand.id).in("id", ids(list)).neq("status", "published").select("id");
+  if (error) return { ok: false, message: error.message };
+  revalidatePath("/", "layout");
+  const n = (data ?? []).length;
+  return { ok: n > 0, message: `Deleted ${n} post${n === 1 ? "" : "s"}. Published posts are always kept.` };
 }

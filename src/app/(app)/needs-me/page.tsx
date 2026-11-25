@@ -1,9 +1,10 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import type { ReactNode } from "react";
-import { answerCommonQuestions, approveContent, markCollabDone, fixSelectedWithAI, deleteSelectedPosts, rejectSelectedPosts, scheduleSelected, writeManyWithoutDetails, writeWithoutDetails } from "@/app/content-actions";
+import { answerCommonQuestions, approveContent, markCollabDone, fixSelectedWithAI, scheduleSelected, writeManyWithoutDetails, writeWithoutDetails } from "@/app/content-actions";
 import { acceptProposal, rejectProposal } from "@/app/campaign-proposal-actions";
 import { BulkPostBar } from "@/components/bulk-post-bar";
+import { InPlaceBulkBar } from "@/components/in-place-bulk-bar";
 import { Pager } from "@/components/pager";
 import { slicePage } from "@/lib/paging";
 import { Flash, type FlashParams } from "@/components/flash";
@@ -187,7 +188,7 @@ export default async function NeedsMePage({ searchParams }: { searchParams: Prom
         <ListNavScope name="Needs me · Ready to schedule" items={needs.schedule.map(navItem)}>
         <form action={scheduleSelected}>
           <input type="hidden" name="back" value="/needs-me" />
-          <BulkPostBar canReject={false} canDelete={false} confirm={{ label: "Schedule selected", action: scheduleSelected }} />
+          <InPlaceBulkBar actions={["schedule"]} primary="schedule" />
           <ul className="space-y-2">
             {toSchedule.rows.map((post) => (
               <li key={post.id} className="card flex flex-wrap items-center gap-3">
@@ -239,7 +240,7 @@ export default async function NeedsMePage({ searchParams }: { searchParams: Prom
         <ListNavScope name="Needs me · Approve posts" items={needs.approve.map(navItem)}>
         <form action={approveContent}>
           <input type="hidden" name="back" value="/needs-me" />
-          <BulkPostBar reject={rejectSelectedPosts} remove={deleteSelectedPosts} canReject />
+          <InPlaceBulkBar actions={["approve", "reject", "delete"]} primary="approve" />
           <ul className="mb-3 space-y-2">
             {toApprove.rows.map((post) => (
               <li key={post.id} className="card flex flex-wrap items-center gap-3">
@@ -253,7 +254,6 @@ export default async function NeedsMePage({ searchParams }: { searchParams: Prom
             ))}
           </ul>
           <Pager page={toApprove.page} path="/needs-me" params={params} param="ap" hash="#approve" label="posts" />
-          <button className="btn">Approve selected</button>
         </form>
         </ListNavScope>
       </Group>
@@ -262,7 +262,7 @@ export default async function NeedsMePage({ searchParams }: { searchParams: Prom
         <ListNavScope name="Needs me · Fix and approve" items={needs.edit.map(navItem)}>
         <form action={fixSelectedWithAI}>
           <input type="hidden" name="back" value="/needs-me" />
-          <BulkPostBar canReject={false} canDelete={false} confirm={{ label: "Let AI fix selected", action: fixSelectedWithAI }} secondary={{ label: "Approve selected as they are", action: approveContent }} />
+          <InPlaceBulkBar actions={["rewrite", "approve_as_is", "reject"]} primary="rewrite" />
           <ul className="space-y-2">
             {toEdit.rows.map((post) => (
               <li key={post.id} className="card flex flex-wrap items-center gap-3">

@@ -6,8 +6,7 @@ import { PostPreview } from "@/components/post-preview";
 import { PostNoteFields, PostRowActions } from "@/components/post-row-actions";
 import { attachAsset, createCampaignPost, deleteCampaign, detachAsset, planCampaignPosts, updateCampaign } from "@/app/campaign-actions";
 import { requestIdeasAction } from "@/app/campaign-proposal-actions";
-import { deleteSelectedPosts, rejectSelectedPosts } from "@/app/content-actions";
-import { BulkPostBar } from "@/components/bulk-post-bar";
+import { InPlaceBulkBar } from "@/components/in-place-bulk-bar";
 import { CampaignFields } from "@/components/campaign-form";
 import { Flash, type FlashParams } from "@/components/flash";
 import { IdeasList, RadarList, SourcesList, type PanelIdea, type PanelItem, type PanelSource } from "@/components/research-panel";
@@ -173,7 +172,7 @@ export default async function CampaignPage({ params, searchParams }: { params: P
             ) : (
               <form>
                 <input type="hidden" name="back" value={path} />
-                {editable && <BulkPostBar reject={rejectSelectedPosts} remove={deleteSelectedPosts} canReject={brand.role === "owner"} />}
+                {editable && <InPlaceBulkBar actions={brand.role === "owner" ? ["approve", "reject", "delete"] : ["delete"]} primary={brand.role === "owner" ? "approve" : undefined} />}
                 <ListNavScope name={`Campaign · ${String(campaign.name ?? "")}`} items={posts.map((p) => ({ href: `/content/${p.id}`, title: p.title }))}>
                 <ul className="space-y-2">
                   {posts.map((p) => (

@@ -1,8 +1,8 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { ChevronLeft, ChevronRight, Download } from "lucide-react";
-import { approveContent, deleteSelectedPosts, planMonthAction, rejectSelectedPosts } from "@/app/content-actions";
-import { BulkPostBar } from "@/components/bulk-post-bar";
+import { approveContent, planMonthAction } from "@/app/content-actions";
+import { InPlaceBulkBar } from "@/components/in-place-bulk-bar";
 import { PostPreview } from "@/components/post-preview";
 import { PostNoteFields, PostRowActions } from "@/components/post-row-actions";
 import { ListNavScope } from "@/components/detail-nav";
@@ -352,12 +352,11 @@ export default async function ContentPage({
           <h2 className="mb-2 text-lg font-semibold">Awaiting your approval ({awaiting.length})</h2>
           <form action={approveContent}>
             <input type="hidden" name="back" value={qs({})} />
-            <BulkPostBar reject={rejectSelectedPosts} remove={deleteSelectedPosts} canReject />
+            <InPlaceBulkBar actions={["approve", "reject", "delete"]} primary="approve" />
             <ListNavScope name="Posts · Awaiting your approval" items={navItems(awaiting)}>
               <ul className="mb-3 space-y-2">{slicePage(awaiting, params.wp).rows.map((item) => row(item, true, "awaiting"))}</ul>
             </ListNavScope>
             <Pager page={slicePage(awaiting, params.wp).page} path="/content" params={pageParams} param="wp" label="posts" />
-            <button className="btn mt-3">Approve selected</button>
             <p className="hint mt-2">Approving locks the wording; nothing is published yet. Then watch the finished video and slides and schedule it (on the post, or Needs me → Ready to schedule). Any later change to the words needs approval again.</p>
           </form>
         </section>
@@ -419,7 +418,7 @@ export default async function ContentPage({
           ) : editable ? (
             <form>
               <input type="hidden" name="back" value={qs({})} />
-              <BulkPostBar reject={rejectSelectedPosts} remove={deleteSelectedPosts} canReject={brand.role === "owner"} />
+              <InPlaceBulkBar actions={brand.role === "owner" ? ["reject", "delete"] : ["delete"]} />
               <ListNavScope name={`Posts · ${monthLabel}`} items={navItems(items)}>
                 <ul className="space-y-2">{slicePage(items, params.page).rows.map((item) => row(item, item.status !== "published", `month-${month}`))}</ul>
               </ListNavScope>
@@ -480,7 +479,7 @@ export default async function ContentPage({
           {editable ? (
             <form>
               <input type="hidden" name="back" value={qs({})} />
-              <BulkPostBar reject={rejectSelectedPosts} remove={deleteSelectedPosts} canReject={brand.role === "owner"} />
+              <InPlaceBulkBar actions={brand.role === "owner" ? ["reject", "delete"] : ["delete"]} />
               <ListNavScope name="Posts · Without a date" items={navItems(undated)}>
                 <ul className="space-y-2">{slicePage(undated, params.up).rows.map((item) => row(item, item.status !== "published", "undated"))}</ul>
               </ListNavScope>
