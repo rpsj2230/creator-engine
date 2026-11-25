@@ -32,7 +32,7 @@ export function planKey(narrations: string[]): string {
   return `${narrations.length}:${h.toString(36)}`;
 }
 
-export function visualPrompt(opts: { title: string; pillar: string; technical: boolean; scenes: string[]; language?: string; rules?: string }): string {
+export function visualPrompt(opts: { title: string; pillar: string; technical: boolean; scenes: string[]; language?: string; rules?: string; note?: string }): string {
   const hindi = /hindi/i.test(opts.language ?? "") || /[\u0900-\u097F]/.test(opts.scenes.join(" "));
   return [
     `Plan the visuals of a short vertical video, scene by scene. Title: "${opts.title}". Topic area: ${opts.pillar || "general"}.`,
@@ -56,6 +56,7 @@ export function visualPrompt(opts: { title: string; pillar: string; technical: b
     "- No two scenes in a row with the same board type, and no repeated footage phrase.",
     '- Write "AI agent", never "chatbot".',
     ...(opts.rules ? ["", opts.rules] : []),
+    ...(opts.note ? ["", `The owner watched the last version and asks for this change in the visuals (follow it within the rules above): ${opts.note.replace(/\s+/g, " ").slice(0, 500)}`] : []),
     "",
     "Scenes (narration):",
     ...opts.scenes.map((s, i) => `${i + 1}. ${s}`),

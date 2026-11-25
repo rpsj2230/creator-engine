@@ -193,8 +193,10 @@ export default async function NeedsMePage({ searchParams }: { searchParams: Prom
                 <PostLine post={post} from="nm-schedule">
                   <span className="badge border-ok text-ok">{post.output}</span>
                 </PostLine>
-                <PostRowActions id={post.id} from="nm-schedule" schedule />
-                <PostPreview id={post.id} label="Watch the video and read the script" />
+                <PostRowActions id={post.id} from="nm-schedule" schedule amend />
+                <PostPreview id={post.id} label="Watch the video and read the script">
+                  <PostNoteFields id={post.id} amend />
+                </PostPreview>
               </li>
             ))}
           </ul>

@@ -239,16 +239,35 @@ export async function produceForItem(contentId: string, ownerId: string, opts: {
 
   if (status === "ready_for_approval") {
     await admin.from("content_items").update({ revision_note: null }).eq("id", contentId);
-    await admin.from("notifications").insert({
-      brand_id: item.brand_id,
-      type: "approval",
-      title: `Ready for approval: ${(values.title as string | undefined) ?? item.title}`,
-      body: `Scored ${result.score}/100.`,
-      link: `/content/${contentId}`,
-    });
     // Voice, video and slide images are made once the script is approved
     // (step 2), never before. Any made for earlier words no longer match.
     await admin.from("content_items").update({ render_status: "none", render_error: null, voiceover_asset_id: null, voice_seconds: null, scene_plan: null, video_asset_id: null, slides_status: "none", slide_asset_ids: [] }).eq("id", contentId).neq("status", "approved");
+    const title = (values.title as string | undefined) ?? item.title;
+    const { finishAmend, pendingAmend } = await import("./amend");
+    if (await pendingAmend(admin, contentId)) {
+      // A change asked for at Ready to schedule: the script was approved
+      // already, so the changed post is approved again by itself, its video
+      // is remade, and it comes back to Ready to schedule to be watched.
+      await admin.from("content_items").update({ status: "approved" }).eq("id", contentId).eq("status", "ready_for_approval");
+      await finishAmend(admin, item.brand_id, contentId);
+      const { startBuildOnApproval } = await import("@/lib/media/build-on-approval");
+      await startBuildOnApproval([contentId]).catch(() => 0);
+      await admin.from("notifications").insert({
+        brand_id: item.brand_id,
+        type: "approval",
+        title: `Changed as you asked: ${title}`,
+        body: `Scored ${result.score}/100. Its new video is being made; it appears under Ready to schedule.`,
+        link: `/content/${contentId}`,
+      });
+    } else {
+      await admin.from("notifications").insert({
+        brand_id: item.brand_id,
+        type: "approval",
+        title: `Ready for approval: ${title}`,
+        body: `Scored ${result.score}/100.`,
+        link: `/content/${contentId}`,
+      });
+    }
   }
   // A post that failed because it needs the owner's own experience asks the
   // owner short questions instead; the answers become personal knowledge and

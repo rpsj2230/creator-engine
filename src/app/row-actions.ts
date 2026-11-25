@@ -180,3 +180,59 @@ export async function writeGeneralMany(list: string[]): Promise<RowResult> {
   const { writeWithoutDetailsInPlace } = await import("@/app/content-actions");
   return writeWithoutDetailsInPlace(ids(list));
 }
+
+// Step 2 (Ready to schedule): the owner watched the video and wants a change.
+// "Change words": rewritten with the note; once it passes its reviews it is
+// approved again by itself (no second script approval), its video is remade,
+// and it returns to Ready to schedule. Anything waiting to publish is held.
+export async function amendRow(id: string, note: string): Promise<RowResult> {
+  if (!ID.test(id)) return { ok: false, message: "That post was not found." };
+  const ctx = await owner();
+  if (!ctx) return { ok: false, message: "Only the brand owner can do this." };
+  if (!adminConfigured()) return { ok: false, message: "The server is missing SUPABASE_SECRET_KEY, so AI production cannot run yet." };
+  const own = note.trim();
+  if (own.length < 3) return { ok: false, message: "Write what should change in the box first (in Watch the video and read the script)." };
+  const { brand, supabase } = ctx;
+  const { data } = await supabase.from("content_items").select("status, title").eq("id", id).eq("brand_id", brand.id).maybeSingle();
+  if (!data) return { ok: false, message: "That post was not found." };
+  if (data.status !== "approved") return { ok: false, message: "Only an approved post (Ready to schedule) can be changed this way." };
+  await supabase.from("publish_jobs").update({ status: "canceled", error: "Being changed at the owner's request." }).eq("content_id", id).eq("brand_id", brand.id).eq("status", "queued");
+  const { AMEND_ACTION } = await import("@/lib/content/amend");
+  const user = await getUser();
+  await supabase.from("audit_logs").insert({ brand_id: brand.id, actor_id: user.id, action: AMEND_ACTION, entity_type: "content_item", entity_id: id, details: { note: own.slice(0, 2000) } });
+  await supabase.from("content_items").update({ status: "ready_for_approval", revision_note: own.slice(0, 2000), render_status: "none" }).eq("id", id).eq("brand_id", brand.id).eq("status", "approved");
+  await enqueue(supabase, brand.id, [id]);
+  revalidatePath("/", "layout");
+  return { ok: true, message: `${short(data.title)} is being changed with your note. You do not approve the script again: its new video is made and it comes back to Ready to schedule (usually within the hour).` };
+}
+
+// "Remake video": the same words and voice, new visuals planned with the
+// owner's note (for example "more real footage, less text"). It leaves Ready
+// to schedule while it is made and comes back when finished.
+export async function remakeVideoRow(id: string, note: string): Promise<RowResult> {
+  if (!ID.test(id)) return { ok: false, message: "That post was not found." };
+  const ctx = await owner();
+  if (!ctx) return { ok: false, message: "Only the brand owner can do this." };
+  const { brand, supabase } = ctx;
+  const { data } = await supabase.from("content_items").select("status, title, scene_plan, voiceover_asset_id").eq("id", id).eq("brand_id", brand.id).maybeSingle();
+  if (!data) return { ok: false, message: "That post was not found." };
+  if (data.status !== "approved") return { ok: false, message: "Only an approved post (Ready to schedule) can be remade this way." };
+  const rows = (Array.isArray(data.scene_plan) ? data.scene_plan : []) as Record<string, unknown>[];
+  if (!data.voiceover_asset_id || rows.length === 0) return { ok: false, message: "This post has no recorded voice yet, so its video is made from the start; it appears under Ready to schedule when done." };
+  const own = note.trim().slice(0, 500);
+  // A new plan of the scenes, following the note; the voice is kept.
+  const plan = rows.map((r, i) => {
+    const { visualKey: _old, ...rest } = r;
+    void _old;
+    return i === 0 ? { ...rest, ...(own ? { visualNote: own } : {}) } : rest;
+  });
+  await supabase.from("publish_jobs").update({ status: "canceled", error: "Its video is being remade at the owner's request." }).eq("content_id", id).eq("brand_id", brand.id).eq("status", "queued");
+  const { error } = await supabase.from("content_items").update({ scene_plan: plan, render_status: "voiced", render_error: null }).eq("id", id).eq("brand_id", brand.id);
+  if (error) return { ok: false, message: error.message };
+  after(async () => {
+    const { startRenderWorker } = await import("@/lib/worker-dispatch");
+    await startRenderWorker().catch(() => null);
+  });
+  revalidatePath("/", "layout");
+  return { ok: true, message: `${short(data.title)}: a new video is being made${own ? " with your note" : ""} (same words and voice). It comes back to Ready to schedule when finished.` };
+}

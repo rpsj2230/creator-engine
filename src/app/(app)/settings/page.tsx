@@ -110,6 +110,29 @@ export default async function SettingsPage({ searchParams }: { searchParams: Fla
     <div className="max-w-3xl">
       <h1 className="mb-4 text-2xl font-bold">Settings</h1>
       <Flash {...flash} />
+      <nav aria-label="On this page" className="card mb-6 text-sm">
+        <p className="label mb-2">On this page</p>
+        <ul className="flex flex-wrap gap-x-4 gap-y-2">
+          {[
+            ["channels", "Channels"],
+            ["posting", "Posting schedule"],
+            ["voice", "Voice (hear and choose)"],
+            ["video-style", "Video style and scene rules"],
+            ["hindi", "Hindi videos"],
+            ["keeper", "Empty posting times"],
+            ["questions", "Questions about your life"],
+            ["collaborators", "Collaborators"],
+            ["technical", "Technical track"],
+            ["knowledge-search", "Personal knowledge search"],
+            ["public", "Public pages"],
+            ["address", "Web address"],
+          ].map(([id, label]) => (
+            <li key={id}>
+              <a className="text-accent hover:underline" href={`#${id}`}>{label}</a>
+            </li>
+          ))}
+        </ul>
+      </nav>
       <section className="card mb-6">
         <h2 className="mb-3 text-lg font-semibold">Brand: {active.name}</h2>
         <form action={updateBrandSettings} className="space-y-4">
@@ -255,6 +278,20 @@ export default async function SettingsPage({ searchParams }: { searchParams: Fla
           <span className="font-medium text-text">Footage only</span>: real stock video instead of boards. The opening scene is never a whiteboard,
           and if a whiteboard cannot be drawn the dark board is used, so a video never fails on it.
         </p>
+        <details className="mt-3 rounded-lg border border-border p-3 text-sm">
+          <summary className="cursor-pointer font-medium">The scene rules every video follows (built in)</summary>
+          <p className="hint mt-2">The choice below decides how a board looks. These rules decide which scenes are boards and which are real footage:</p>
+          <ul className="mt-2 list-disc space-y-1 pl-5">
+            <li><span className="font-medium">AI, agents and other technical topics:</span> about 2 scenes in 3 are explainer boards (a number, a term, steps, a flow, a comparison or a sum), with real footage for the human moments.</li>
+            <li><span className="font-medium">Everyday topics (NRI life, Singapore, money habits):</span> about 2 scenes in 3 are real footage, with a board only where the script gives a number, steps or a comparison.</li>
+            <li>The first scene (the hook) is real footage, or a big number when the video opens with one, never a whiteboard.</li>
+            <li>A board shows only facts, numbers and names said in that scene: never an added statistic or claim.</li>
+            <li>Boards keep the text short, never repeat the same board type twice in a row, and footage searches are never repeated.</li>
+            <li>Running captions are hidden on whiteboard scenes (the board already shows the key words); they stay on every other scene.</li>
+            <li>Your strict visual rules (Brand Kit → Visual rules) apply to every scene, picture and thumbnail.</li>
+          </ul>
+          <p className="hint mt-2">So &ldquo;Whiteboard&rdquo; for both topics is right: AI videos are mostly whiteboard, NRI life videos mostly real footage, and their boards are whiteboards.</p>
+        </details>
         <form action={saveVideoStyle} className="mt-3 space-y-3">
           {pillarRows.data && (pillarRows.data as { id: string; name: string; parent_id: string | null; status: string }[]).filter((p) => !p.parent_id && p.status === "approved").map((p) => (
             <div key={p.id} className="flex flex-wrap items-center gap-3">

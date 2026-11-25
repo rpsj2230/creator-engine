@@ -4,7 +4,7 @@ import { isTechnical, parseVisualPlan, planKey, visualPrompt, type SceneVisual }
 import { stockQueries } from "./stock";
 import { safeQuery } from "./visual-rules";
 
-type Row = { caption?: unknown; narration?: unknown; visual?: unknown; visualKey?: unknown };
+type Row = { caption?: unknown; narration?: unknown; visual?: unknown; visualKey?: unknown; visualNote?: unknown };
 
 const textOf = (r: Row) => (typeof r.narration === "string" && r.narration.trim() ? r.narration : typeof r.caption === "string" ? r.caption : "").replace(/\s+/g, " ").trim();
 
@@ -33,7 +33,7 @@ export async function ensureVisualPlan(admin: SupabaseClient, post: { id: string
     ownerId,
     agentKey: "scriptwriter",
     task: "visual_plan",
-    input: visualPrompt({ title: post.title ?? "", pillar: post.pillarName, technical: isTechnical(post.pillarName, post.title ?? ""), scenes: narrations, language: post.language ?? undefined, rules: post.visualRules }),
+    input: visualPrompt({ title: post.title ?? "", pillar: post.pillarName, technical: isTechnical(post.pillarName, post.title ?? ""), scenes: narrations, language: post.language ?? undefined, rules: post.visualRules, note: typeof rows[0]?.visualNote === "string" ? rows[0].visualNote : undefined }),
     maxTokens: 3000,
     budgetMs: 30_000,
     effort: "low",

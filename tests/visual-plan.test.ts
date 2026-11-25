@@ -110,3 +110,14 @@ describe("more stock video libraries", () => {
     expect(videos[0]).toMatchObject({ id: "coverr-video:a", source: "coverr", height: 1920 });
   });
 });
+
+describe("the owner's note on a remade video", () => {
+  it("is given to the scene planner, inside the visual rules", async () => {
+    const { visualPrompt } = await import("@/lib/media/visual-plan");
+    const prompt = visualPrompt({ title: "T", pillar: "AI", technical: true, scenes: ["One.", "Two."], rules: "STRICT VISUAL RULES: x", note: "More real footage,\n fewer boards" });
+    expect(prompt).toContain("asks for this change in the visuals");
+    expect(prompt).toContain("More real footage, fewer boards");
+    expect(prompt.indexOf("STRICT VISUAL RULES")).toBeLessThan(prompt.indexOf("asks for this change"));
+    expect(visualPrompt({ title: "T", pillar: "AI", technical: true, scenes: ["One."] })).not.toContain("asks for this change");
+  });
+});

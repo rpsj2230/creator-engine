@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState, useTransition } from "react";
-import { approveRow, rejectRow, rewriteRow, scheduleRow, writeGeneralMany, type RowResult } from "@/app/row-actions";
+import { amendRow, approveRow, rejectRow, remakeVideoRow, rewriteRow, scheduleRow, writeGeneralMany, type RowResult } from "@/app/row-actions";
 import { showActionToast } from "./action-toast";
 
 // One post's own buttons in a list. They work in place: the page does not
@@ -11,7 +11,7 @@ import { showActionToast } from "./action-toast";
 // (the post leaves it when it is done), so the owner carries on down the list.
 // Rewrite and Reject use the post's own note boxes (inside its preview).
 
-type Kind = "schedule" | "approve" | "rewrite" | "reject" | "general";
+type Kind = "schedule" | "approve" | "rewrite" | "reject" | "general" | "amend" | "remake";
 
 const valueOf = (id: string) => (document.getElementById(id) as HTMLTextAreaElement | null)?.value ?? "";
 
@@ -25,6 +25,7 @@ export function PostRowActions({
   reject,
   schedule,
   general,
+  amend,
   openLabel = "Open",
 }: {
   id: string;
@@ -37,6 +38,9 @@ export function PostRowActions({
   schedule?: boolean;
   // "Write without my details" (a post waiting for the owner's facts).
   general?: boolean;
+  // Step 2 (Ready to schedule): "Change words" and "Remake video", with the
+  // note written in the post's preview.
+  amend?: boolean;
   openLabel?: string;
 }) {
   const router = useRouter();
@@ -58,14 +62,18 @@ export function PostRowActions({
                 ? await rejectRow(id, valueOf(`reason_${id}`))
                 : kind === "general"
                   ? await writeGeneralMany([id])
-                  : await rewriteRow(id, valueOf(`note_${id}`));
+                  : kind === "amend"
+                    ? await amendRow(id, valueOf(`amend_${id}`))
+                    : kind === "remake"
+                      ? await remakeVideoRow(id, valueOf(`amend_${id}`))
+                      : await rewriteRow(id, valueOf(`note_${id}`));
       } catch {
         result = { ok: false, message: "That did not go through. Check your connection and try again." };
       }
       showActionToast(result.ok, result.message);
       setBusy(null);
       if (result.ok) {
-        setDone({ schedule: "Scheduled ✓", approve: "Approved ✓", reject: "Rejected", rewrite: "Being rewritten ✓", general: "Being rewritten as a general post ✓" }[kind]);
+        setDone({ schedule: "Scheduled ✓", approve: "Approved ✓", reject: "Rejected", rewrite: "Being rewritten ✓", general: "Being rewritten as a general post ✓", amend: "Being changed ✓", remake: "New video being made ✓" }[kind]);
         // Fresh data without leaving or scrolling the page.
         router.refresh();
       }
@@ -91,6 +99,16 @@ export function PostRowActions({
           {label("rewrite", rewriteLabel)}
         </button>
       )}
+      {amend && (
+        <>
+          <button type="button" className="btn-secondary min-h-9 px-3" disabled={pending} onClick={() => run("amend")} title="Rewrites the words with your note (in Watch the video and read the script); the new video comes back here, no second script approval">
+            {label("amend", "Change words")}
+          </button>
+          <button type="button" className="btn-secondary min-h-9 px-3" disabled={pending} onClick={() => run("remake")} title="Same words and voice, new visuals following your note (optional)">
+            {label("remake", "Remake video")}
+          </button>
+        </>
+      )}
       {general && (
         <button type="button" className="btn-secondary min-h-9 px-3" disabled={pending} onClick={() => run("general")} title="Closes its questions and rewrites it as an honest general post">
           {label("general", "Write without my details")}
@@ -109,10 +127,17 @@ export function PostRowActions({
 }
 
 // Inside a post's preview: what Rewrite and Reject use for this post only.
-export function PostNoteFields({ id, rewrite, reject }: { id: string; rewrite?: boolean; reject?: boolean }) {
-  if (!rewrite && !reject) return null;
+export function PostNoteFields({ id, rewrite, reject, amend }: { id: string; rewrite?: boolean; reject?: boolean; amend?: boolean }) {
+  if (!rewrite && !reject && !amend) return null;
   return (
     <div className="grid gap-3 sm:grid-cols-2">
+      {amend && (
+        <div className="sm:col-span-2">
+          <label className="label" htmlFor={`amend_${id}`}>What should change? (used by Change words or Remake video)</label>
+          <textarea className="input" id={`amend_${id}`} rows={2} maxLength={2000} placeholder="Words: e.g. Shorter hook; say CPF, not provident fund. Video: e.g. More real footage, fewer boards; no office scenes." />
+          <p className="hint mt-1">Change words: the script is rewritten with your note and the video remade. Remake video: same words and voice, new visuals. Either way it comes back to Ready to schedule.</p>
+        </div>
+      )}
       {rewrite && (
         <div>
           <label className="label" htmlFor={`note_${id}`}>What should change? (used by Rewrite)</label>
