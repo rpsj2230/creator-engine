@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { categoryOf, counts, formatSize, libraryItems, matches, storageKeyOf, storageLabel, type LibraryFilter } from "@/lib/media/library-view";
+import { categoryOf, counts, formatSize, libraryItems, matches, restoreFilter, storageKeyOf, storageLabel, type LibraryFilter } from "@/lib/media/library-view";
 
 const asset = (id: string, over: Record<string, unknown> = {}) => ({
   id,
@@ -113,5 +113,19 @@ describe("stock photos in the library", () => {
     expect(meta.description).toContain("Photo by Jane Doe");
     expect(meta.description).toContain("public domain or CC0");
     expect(meta.tags).toEqual(["stock-photo", stockIdTag("wikimedia:77"), "wikimedia", "singapore", "singapore"]);
+  });
+});
+
+describe("a remembered filter", () => {
+  const items = libraryItems([asset("a"), asset("b")], []);
+  const key = items[0].storageKey;
+  it("is reused while it still exists and shows something", () => {
+    expect(restoreFilter({ category: items[0].category, storage: key }, items, [key])).toEqual({ category: items[0].category, storage: key });
+  });
+  it("falls back to everything when the type or storage no longer exists, or shows nothing", () => {
+    expect(restoreFilter({ category: "photos-old" as LibraryFilter["category"], storage: key }, items, [key])).toEqual({ category: "all", storage: key });
+    expect(restoreFilter({ category: "all", storage: "target:gone" }, items, [key])).toEqual({ category: "all", storage: "all" });
+    expect(restoreFilter({ category: "video" as LibraryFilter["category"], storage: "all" }, items, [key])).toEqual({ category: "all", storage: "all" });
+    expect(restoreFilter(null, items, [key])).toEqual({ category: "all", storage: "all" });
   });
 });

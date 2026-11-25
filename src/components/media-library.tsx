@@ -5,7 +5,7 @@ import Link from "next/link";
 import { FileText, Film, Images, Music, Play, Search, StickyNote, X } from "lucide-react";
 import { deleteAsset, makeShortFromFootage, updateAssetMeta } from "@/app/library-actions";
 import { AutoTagButton } from "@/components/auto-tag";
-import { CATEGORY_LABEL, CATEGORY_ORDER, counts, formatSize, matches, type LibraryCategory, type LibraryFile, type LibraryFilter, type LibraryItem } from "@/lib/media/library-view";
+import { CATEGORY_LABEL, CATEGORY_ORDER, counts, formatSize, matches, restoreFilter, type LibraryCategory, type LibraryFile, type LibraryFilter, type LibraryItem } from "@/lib/media/library-view";
 
 type Mode = { key: string; label: string; note: string };
 type Props = {
@@ -230,15 +230,21 @@ export function MediaLibrary(props: Props) {
   const [filter, setFilter] = useState<LibraryFilter>({ category: "all", storage: "all", query: "" });
   const [open, setOpen] = useState<string | null>(null);
 
-  // The last choice of type and storage is remembered on this device.
+  // The last choice of type and storage is remembered on this device, but
+  // only reused while it still exists and still shows something: a type
+  // renamed since, or a storage removed, would otherwise show an empty page.
   useEffect(() => {
     try {
       const saved = JSON.parse(window.localStorage.getItem(FILTER_KEY) ?? "null") as Partial<LibraryFilter> | null;
+      if (!saved) return;
+      const restored = restoreFilter(saved, items, storages.map((s) => s.key));
       // eslint-disable-next-line react-hooks/set-state-in-effect
-      if (saved) setFilter((current) => ({ ...current, category: (saved.category as LibraryFilter["category"]) ?? "all", storage: saved.storage ?? "all" }));
+      setFilter((current) => ({ ...current, ...restored }));
     } catch {
       // Nothing remembered.
     }
+    // Only when the page opens.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
   useEffect(() => {
     try {

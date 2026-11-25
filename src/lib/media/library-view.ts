@@ -163,3 +163,12 @@ export function formatSize(bytes: number | null | undefined): string {
   if (bytes < 1024 * 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
   return `${(bytes / (1024 * 1024 * 1024)).toFixed(1)} GB`;
 }
+
+// A remembered type and storage, kept only while they are still offered and
+// still show at least one item; anything else falls back to everything.
+export function restoreFilter(saved: Partial<LibraryFilter> | null, items: LibraryItem[], storageKeys: string[]): Pick<LibraryFilter, "category" | "storage"> {
+  const category = saved?.category && (saved.category === "all" || items.some((item) => item.category === saved.category)) ? saved.category : "all";
+  const storage = saved?.storage && (saved.storage === "all" || storageKeys.includes(saved.storage)) ? saved.storage : "all";
+  const shows = items.some((item) => matches(item, { category, storage, query: "" }));
+  return shows ? { category, storage } : { category: "all", storage: "all" };
+}
