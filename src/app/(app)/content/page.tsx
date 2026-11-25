@@ -288,6 +288,7 @@ export default async function ContentPage({
             <Link href={qs({ view: "calendar" })} className={`min-h-9 px-3 leading-9 ${view === "calendar" ? "bg-accent text-accent-text" : "bg-surface hover:bg-surface-2"}`}>Calendar</Link>
             <Link href={qs({ view: "list" })} className={`min-h-9 px-3 leading-9 ${view === "list" ? "bg-accent text-accent-text" : "bg-surface hover:bg-surface-2"}`}>List</Link>
             <Link href={qs({ view: "published" })} className={`min-h-9 px-3 leading-9 ${view === "published" ? "bg-accent text-accent-text" : "bg-surface hover:bg-surface-2"}`}>Published</Link>
+            <Link href="/content/batch" className="min-h-9 bg-surface px-3 leading-9 hover:bg-surface-2">Writing batches</Link>
             <Link href="/content/reserve" className="min-h-9 bg-surface px-3 leading-9 hover:bg-surface-2">Reserve shelf</Link>
           </div>
           <a href={`/api/export/schedule?month=${month}`} className="btn-secondary min-h-9 px-3" title="A spreadsheet of this month's posts, for planning or for scheduling in each platform's own tools">

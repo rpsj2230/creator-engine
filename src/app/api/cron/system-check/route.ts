@@ -147,6 +147,28 @@ export async function GET(request: NextRequest) {
     return NextResponse.json({ campaigns: rows.length, changed });
   }
 
+  // ?addproviders=gemini,groq,cerebras: adds these free providers for the
+  // brand's owner (keys are saved by the owner on each provider's page).
+  const addList = params.get("addproviders");
+  if (addList) {
+    const { PROVIDER_PRESETS } = await import("@/lib/ai/presets");
+    const { data: have } = await admin.from("ai_providers").select("name").eq("owner_id", brand.created_by);
+    const existing = new Set(((have ?? []) as { name: string }[]).map((p) => p.name));
+    const added: string[] = [];
+    const skipped: string[] = [];
+    for (const id of addList.split(",").map((x) => x.trim()).filter(Boolean)) {
+      const preset = PROVIDER_PRESETS.find((p) => p.id === id && id !== "custom");
+      if (!preset || existing.has(preset.name)) {
+        skipped.push(id);
+        continue;
+      }
+      const { error } = await admin.from("ai_providers").insert({ owner_id: brand.created_by, name: preset.name, base_url: preset.base_url, requests_per_minute: preset.requests_per_minute, requests_per_day: preset.requests_per_day, notes: preset.note, enabled: true, priority: 50 });
+      if (error) skipped.push(`${id}: ${error.message}`);
+      else added.push(preset.name);
+    }
+    return NextResponse.json({ added, skipped });
+  }
+
   // ?rebalance=1 (&go=1 to save): crowded days of the shared calendar, and
   // the moves that even them out (posts per day before and after).
   if (params.get("rebalance") === "1") {

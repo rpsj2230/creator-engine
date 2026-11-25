@@ -424,6 +424,10 @@ export default function GuidePage() {
               <li>Signing in, brands, settings, the System check and the nightly database backup.</li>
               <li>Brand Discovery answers, and the Brand Constitution proposal built from them (a template, not a model).</li>
               <li>Writing or editing a post yourself, and approving it.</li>
+              <li>
+                Writing a week or a month of posts in any free chat app (Posts → Writing batches): copy each part, paste the answer back. The
+                open model on the video worker can also write posts, with no key and no limit (Settings → How posts are written).
+              </li>
               <li>The ready-made library and your evergreen bank: posts already written and reviewed, used when no model answers.</li>
               <li>Planning a month from ideas you already have, and adding posts or ideas by hand (writing them still needs AI, below).</li>
               <li>Daily research collection: news and feeds are fetched and listed for you.</li>

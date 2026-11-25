@@ -1,0 +1,229 @@
+import "server-only";
+import type { SupabaseClient } from "@supabase/supabase-js";
+import { loadBrandContext } from "@/lib/ai/context";
+import { compactContext } from "@/lib/ai/compact";
+import { parseIdentity, voiceBrief } from "@/lib/brand-kit/identity";
+import { narratorGender } from "@/lib/media/builtin-voices";
+import { agreeWithNarrator } from "@/lib/media/hindi-gender";
+import { lintDraft } from "./lint";
+import { loadPlaybook } from "./playbook-load";
+import { exemplarsFor, exemplarText, normalizeFormat, scaffoldText } from "./templates";
+import { personalDetailsRule } from "./owner-questions-core";
+import {
+  BATCH_CLAIM_ACTION,
+  batchGuide,
+  CLAIM_HOURS,
+  importStatus,
+  parseAnswers,
+  parseWritingMode,
+  partBody,
+  postBrief,
+  postCode,
+  splitParts,
+  WRITING_MODE_ACTION,
+  type BatchPost,
+  type WritingMode,
+} from "./batch-core";
+
+export async function readWritingMode(db: SupabaseClient, brandId: string): Promise<WritingMode> {
+  const { data } = await db.from("audit_logs").select("details").eq("brand_id", brandId).eq("action", WRITING_MODE_ACTION).order("id", { ascending: false }).limit(1);
+  return parseWritingMode((data?.[0] as { details?: unknown } | undefined)?.details ?? null);
+}
+
+// Posts copied into a chat app in the last CLAIM_HOURS (the owner is writing them).
+export async function claimedIds(db: SupabaseClient, brandId: string): Promise<Set<string>> {
+  const since = new Date(Date.now() - CLAIM_HOURS * 3_600_000).toISOString();
+  const { data } = await db.from("audit_logs").select("details").eq("brand_id", brandId).eq("action", BATCH_CLAIM_ACTION).gte("created_at", since).limit(500);
+  const ids = new Set<string>();
+  for (const r of (data ?? []) as { details: { ids?: unknown } | null }[]) for (const id of Array.isArray(r.details?.ids) ? r.details.ids : []) ids.add(String(id));
+  return ids;
+}
+
+export async function claimPosts(db: SupabaseClient, brandId: string, actorId: string | null, ids: string[]): Promise<void> {
+  if (ids.length === 0) return;
+  await db.from("audit_logs").insert({ brand_id: brandId, actor_id: actorId, actor_type: actorId ? "user" : "system", action: BATCH_CLAIM_ACTION, entity_type: "brand", entity_id: brandId, details: { ids } });
+}
+
+type Row = {
+  id: string;
+  title: string;
+  format: string;
+  language: string;
+  status: string;
+  script: string | null;
+  proposed_date: string | null;
+  revision_note: string | null;
+  sources: { title: string; url: string; date: string | null }[] | null;
+  campaign_id: string | null;
+  content_pillars: { name: string } | { name: string }[] | null;
+  ideas: { angle: string | null; research_items: { title: string; url: string; published_at: string | null } | { title: string; url: string; published_at: string | null }[] | null } | { angle: string | null; research_items: unknown }[] | null;
+};
+const one = <T,>(v: T | T[] | null | undefined): T | null => (Array.isArray(v) ? (v[0] ?? null) : (v ?? null));
+
+// Posts with no words yet (planned, not written), soonest first.
+export async function postsToWrite(
+  db: SupabaseClient,
+  brand: { id: string },
+  range: { from: string; to: string; undated: boolean },
+  opts: { limit?: number; formats?: string[]; languages?: string[]; except?: Set<string> } = {},
+): Promise<BatchPost[]> {
+  const select = "id, title, format, language, status, script, proposed_date, revision_note, sources, campaign_id, content_pillars(name), ideas(angle, research_items(title, url, published_at))";
+  const [datedR, undatedR] = await Promise.all([
+    db.from("content_items").select(select).eq("brand_id", brand.id).eq("status", "draft").gte("proposed_date", range.from).lte("proposed_date", range.to).order("proposed_date").limit(500),
+    range.undated ? db.from("content_items").select(select).eq("brand_id", brand.id).eq("status", "draft").is("proposed_date", null).order("created_at").limit(200) : Promise.resolve({ data: [] }),
+  ]);
+  const rows = [...((datedR.data ?? []) as unknown as Row[]), ...((undatedR.data ?? []) as unknown as Row[])]
+    .filter((r) => !(r.script ?? "").trim())
+    .filter((r) => !opts.except?.has(r.id))
+    .filter((r) => !opts.formats || opts.formats.includes(r.format))
+    .filter((r) => !opts.languages || opts.languages.includes(r.language))
+    .slice(0, opts.limit ?? 500);
+  if (rows.length === 0) return [];
+  const campaignIds = [...new Set(rows.map((r) => r.campaign_id).filter((x): x is string => Boolean(x)))];
+  const [{ data: campaigns }, { data: kit }] = await Promise.all([
+    campaignIds.length ? db.from("campaigns").select("id, name, objective, audience, brief, key_points, examples, avoid_notes, call_to_action").in("id", campaignIds) : Promise.resolve({ data: [] }),
+    db.from("brand_kits").select("identity").eq("brand_id", brand.id).maybeSingle(),
+  ]);
+  const identity = parseIdentity((kit as { identity?: unknown } | null)?.identity);
+  const byCampaign = new Map(((campaigns ?? []) as Record<string, string | null>[]).map((c) => [c.id as string, c]));
+  return rows.map((r) => {
+    const idea = one(r.ideas as never) as { angle: string | null; research_items: unknown } | null;
+    const research = one(idea?.research_items as never) as { title: string; url: string; published_at: string | null } | null;
+    const c = r.campaign_id ? byCampaign.get(r.campaign_id) : undefined;
+    return {
+      id: r.id,
+      code: postCode(r.id),
+      title: r.title,
+      format: r.format,
+      language: r.language,
+      date: r.proposed_date,
+      pillar: (one(r.content_pillars) as { name: string } | null)?.name ?? "General",
+      angle: idea?.angle ?? null,
+      sources: [...(r.sources ?? []), ...(research ? [{ title: research.title, url: research.url, date: research.published_at?.slice(0, 10) ?? null }] : [])],
+      campaign: c ? { name: String(c.name ?? "Campaign"), objective: c.objective, audience: c.audience, brief: c.brief, keyPoints: c.key_points, examples: c.examples, avoid: c.avoid_notes, callToAction: c.call_to_action } : null,
+      narrator: narratorGender(identity, r.language),
+      note: r.revision_note,
+    };
+  });
+}
+
+// The rules every post follows: the brand memory (short form), voice,
+// structures for the formats in the batch, two style references.
+export async function guideFor(db: SupabaseClient, brand: { id: string; name: string }, posts: BatchPost[], opts: { knowledge: boolean; maxContext?: number }): Promise<string> {
+  const focus = posts.map((p) => p.title).join(" \n ").slice(0, 2000);
+  const [context, playbook, { data: kit }, { data: approved }] = await Promise.all([
+    loadBrandContext(db, brand.id, opts.knowledge, focus),
+    loadPlaybook(db, brand.id),
+    db.from("brand_kits").select("identity").eq("brand_id", brand.id).maybeSingle(),
+    db.from("content_items").select("script, hook, caption, hashtags").eq("brand_id", brand.id).in("status", ["approved", "published"]).eq("format", "short_video").gte("quality_score", 85).order("approved_at", { ascending: false }).limit(2),
+  ]);
+  const identity = parseIdentity((kit as { identity?: unknown } | null)?.identity);
+  const formats = [...new Set(posts.map((p) => normalizeFormat(p.format.replace("_", " "))))];
+  const own = ((approved ?? []) as { script: string; hook: string | null; caption: string | null; hashtags: string[] | null }[]).map((r) => `HOOK: ${r.hook ?? ""}\n\nSCRIPT:\n${r.script}\n\nCAPTION:\n${r.caption ?? ""}\n\nHASHTAGS: ${(r.hashtags ?? []).map((h) => `#${h}`).join(" ")}`);
+  const examples = own.length > 0 ? own : exemplarsFor(posts[0]?.pillar ?? "General", "short_video", posts[0]?.language ?? "English", 2, playbook.examples).map(exemplarText);
+  return batchGuide({
+    brandName: brand.name,
+    context: compactContext(context.text, opts.maxContext ?? 16_000),
+    voice: voiceBrief(identity) || undefined,
+    avoidWords: [...identity.avoidWords, ...identity.wordSwaps.map((w) => w.from)],
+    structures: formats.map((f) => scaffoldText(f, f, playbook)),
+    examples,
+    // A batch cannot ask the owner questions: a post that would need their
+    // own story is written as an honest general post.
+    personalRule: personalDetailsRule("never"),
+  });
+}
+
+export type BatchParts = { guide: string; parts: { posts: BatchPost[]; body: string }[]; today: string };
+
+export async function batchParts(db: SupabaseClient, brand: { id: string; name: string }, posts: BatchPost[], today: string, opts: { size: number; knowledge: boolean }): Promise<BatchParts> {
+  if (posts.length === 0) return { guide: "", parts: [], today };
+  const guide = await guideFor(db, brand, posts, { knowledge: opts.knowledge });
+  const groups = splitParts(posts, opts.size);
+  return { guide, today, parts: groups.map((group, i) => ({ posts: group, body: partBody(group, today, i + 1, groups.length) })) };
+}
+
+// Single-post prompts for the open model on the video worker (small context).
+export async function workerPrompts(db: SupabaseClient, brand: { id: string; name: string }, posts: BatchPost[], today: string): Promise<{ guide: string; posts: { code: string; format: string; prompt: string }[] }> {
+  if (posts.length === 0) return { guide: "", posts: [] };
+  const guide = await guideFor(db, brand, posts, { knowledge: true, maxContext: 6_000 });
+  return {
+    guide,
+    posts: posts.map((p) => ({
+      code: p.code,
+      format: p.format,
+      prompt: `${postBrief(p, today)}\n\nReply with ONLY a JSON object, no other words: {"id": "${p.code}", "hook": string, "script": string, "caption": string, "hashtags": string[], "title"?: string}. For a carousel, put each slide in "script" on its own line with a line containing only --- between slides.`,
+    })),
+  };
+}
+
+export type ImportResult = { written: { id: string; title: string; status: string; score: number }[]; skipped: string[] };
+
+const WRITER_NOTE = { chat: "Written in a free chat app (writing batch)", worker: "Written by the open model on the video worker" } as const;
+
+// Reads pasted answers and saves each post it recognises: words checked and
+// tidied by the rules, a version kept, ready for the owner's approval (or
+// under Fix and approve when the rules found problems).
+export async function importAnswers(db: SupabaseClient, brandId: string, text: string, by: "chat" | "worker"): Promise<ImportResult> {
+  const answers = parseAnswers(text);
+  const result: ImportResult = { written: [], skipped: [] };
+  if (answers.length === 0) return result;
+  const { data: rows } = await db.from("content_items").select("id, title, format, language, status, script, sources, idea_id").eq("brand_id", brandId).in("status", ["draft", "needs_revision"]).limit(2000);
+  const byCode = new Map<string, { id: string; title: string; format: string; language: string; status: string; script: string | null; sources: unknown[] | null; idea_id: string | null }[]>();
+  for (const r of (rows ?? []) as { id: string; title: string; format: string; language: string; status: string; script: string | null; sources: unknown[] | null; idea_id: string | null }[]) {
+    const code = postCode(r.id);
+    byCode.set(code, [...(byCode.get(code) ?? []), r]);
+  }
+  const { data: kit } = await db.from("brand_kits").select("identity").eq("brand_id", brandId).maybeSingle();
+  const identity = parseIdentity((kit as { identity?: unknown } | null)?.identity);
+  const avoidWords = [...identity.avoidWords, ...identity.wordSwaps.map((w) => w.from)];
+  for (const { code, draft: raw } of answers) {
+    const matches = byCode.get(code) ?? [];
+    if (matches.length !== 1) {
+      result.skipped.push(`${code}: ${matches.length === 0 ? "no post waiting for words has this code (already written, or not in this brand)" : "two posts share this code"}`);
+      continue;
+    }
+    const post = matches[0];
+    if (post.status !== "draft" || (post.script ?? "").trim()) {
+      result.skipped.push(`${code}: “${post.title.slice(0, 50)}” already has words`);
+      continue;
+    }
+    const narrator = narratorGender(identity, post.language);
+    const draft = { ...raw, hook: agreeWithNarrator(raw.hook, narrator, post.language), script: agreeWithNarrator(raw.script, narrator, post.language) };
+    const lint = lintDraft(draft, { format: normalizeFormat(post.format.replace("_", " ")), language: post.language, hasSources: (post.sources ?? []).length > 0 || Boolean(post.idea_id), avoidWords });
+    const words = lint.fixed;
+    const status = importStatus(lint.score, lint.blocking);
+    const title = words.title && words.title.length >= 4 ? words.title.slice(0, 200) : post.title;
+    const issues = lint.issues.map((i) => i.message);
+    const summary = `${WRITER_NOTE[by]}; checked by the rules only (no AI review): ${lint.score}/100.${issues.length ? ` Points: ${issues.slice(0, 6).join("; ")}` : ""}`.slice(0, 1500);
+    // Only a post still without words is written (another writer may have been quicker).
+    const { data: saved, error } = await db
+      .from("content_items")
+      .update({ status, title, hook: words.hook, script: words.script, caption: words.caption, hashtags: words.hashtags, quality_score: lint.score, quality_blocked: lint.blocking, quality_summary: summary, written_by: "ai", revision_note: null, review_attempts: 1 })
+      .eq("id", post.id)
+      .eq("status", "draft")
+      .select("id")
+      .maybeSingle();
+    if (error || !saved) {
+      result.skipped.push(`${code}: ${error?.message ?? "it was written by another writer meanwhile"}`);
+      continue;
+    }
+    const { data: last } = await db.from("content_versions").select("version").eq("content_id", post.id).order("version", { ascending: false }).limit(1);
+    await db.from("content_versions").insert({ content_id: post.id, brand_id: brandId, version: (last?.[0]?.version ?? 0) + 1, title, hook: words.hook, script: words.script, caption: words.caption, author: "agent", note: WRITER_NOTE[by] });
+    await db.from("content_reviews").insert({ content_id: post.id, brand_id: brandId, attempt: 1, reviewer: "linter", model: "rules", score: lint.score, breakdown: {}, issues, blocking: lint.blocking });
+    // Its place in the app's writing queue is no longer needed.
+    await db.from("generation_jobs").update({ status: "done", last_error: WRITER_NOTE[by], updated_at: new Date().toISOString() }).eq("content_id", post.id).in("status", ["queued", "waiting", "failed"]);
+    result.written.push({ id: post.id, title, status, score: lint.score });
+  }
+  if (result.written.length > 0) {
+    const ready = result.written.filter((w) => w.status === "ready_for_approval").length;
+    await db.from("notifications").insert({
+      brand_id: brandId,
+      type: "approval",
+      title: `${result.written.length} post${result.written.length === 1 ? "" : "s"} written (${by === "chat" ? "writing batch" : "video worker"})`,
+      body: `${ready} ready for your approval${result.written.length - ready > 0 ? `, ${result.written.length - ready} under Fix and approve (the rules found points to check)` : ""}.`,
+      link: "/needs-me",
+    });
+  }
+  return result;
+}

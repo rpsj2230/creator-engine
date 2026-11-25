@@ -1,0 +1,82 @@
+name: local-writer
+
+# Writes posts with an open model on this free GitHub computer: no AI key and
+# no limit (public repositories have free, unlimited minutes). Once a night it
+# takes the English posts due within a week that still have no words, writes
+# them with an open model (llama.cpp on the processor, slower and plainer than
+# the big models), and sends the words back to the app, where they are checked
+# by the rules and wait for the owner's approval. Switched on in the app under
+# Settings → How posts are written. Uses the APP_URL and CRON_SECRET secrets.
+# Only post codes and outcomes are logged (these logs are public).
+on:
+  schedule:
+    - cron: "17 20 * * *" # 01:47 in India, 04:17 in Singapore
+  workflow_dispatch:
+    inputs:
+      limit:
+        description: "How many posts to write"
+        default: "8"
+      force:
+        description: "Write even when the worker is not switched on in Settings (a test)"
+        type: boolean
+        default: false
+
+concurrency:
+  group: local-writer
+  cancel-in-progress: false
+
+jobs:
+  write:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 300
+    env:
+      APP_URL: ${{ secrets.APP_URL }}
+      CRON_SECRET: ${{ secrets.CRON_SECRET }}
+      HF_TOKEN: ${{ secrets.HF_TOKEN }}
+      MODEL_REPO: bartowski/Qwen2.5-7B-Instruct-GGUF
+      MODEL_FILE: Qwen2.5-7B-Instruct-Q4_K_M.gguf
+      MODEL_DIR: /home/runner/.cache/local-model
+      LIMIT: ${{ github.event.inputs.limit || '8' }}
+      FORCE: ${{ github.event.inputs.force || 'false' }}
+      DAYS: "7"
+      BUDGET_MINUTES: "270"
+    steps:
+      # Nothing is installed or downloaded when there is nothing to write.
+      - name: Anything to write?
+        id: check
+        run: |
+          force=""
+          if [ "$FORCE" = "true" ]; then force="&force=1"; fi
+          reply=$(curl -fsS -m 120 -A "creator-engine-github" -H "Authorization: Bearer $CRON_SECRET" "$APP_URL/api/batch/briefs?limit=1&days=$DAYS$force" || echo '{}')
+          count=$(printf '%s' "$reply" | python3 -c "import json,sys; print(len(json.load(sys.stdin).get('posts') or []))" 2>/dev/null || echo 0)
+          echo "count=$count" >> "$GITHUB_OUTPUT"
+          if [ "$count" = "0" ]; then
+            printf '%s' "$reply" | python3 -c "import json,sys; print('Nothing to write.', json.load(sys.stdin).get('reason', ''))" 2>/dev/null || echo "Nothing to write."
+          fi
+      - uses: actions/checkout@v4
+        if: steps.check.outputs.count != '0'
+        with:
+          sparse-checkout: scripts
+      - uses: actions/setup-python@v5
+        if: steps.check.outputs.count != '0'
+        with:
+          python-version: "3.11"
+          cache: "pip"
+          cache-dependency-path: scripts/local_writer.py
+      # The model (about 4.7 GB) is downloaded once and kept in the cache.
+      - name: Restore the model
+        if: steps.check.outputs.count != '0'
+        uses: actions/cache@v4
+        with:
+          path: /home/runner/.cache/local-model
+          key: local-model-${{ env.MODEL_FILE }}
+      - name: Install llama.cpp
+        if: steps.check.outputs.count != '0'
+        timeout-minutes: 30
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install --prefer-binary huggingface_hub llama-cpp-python \
+            --extra-index-url https://abetlen.github.io/llama-cpp-python/whl/cpu
+      - name: Write posts
+        if: steps.check.outputs.count != '0'
+        run: python scripts/local_writer.py

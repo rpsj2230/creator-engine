@@ -376,3 +376,23 @@ export async function saveLongVideos(formData: FormData) {
   revalidatePath("/settings");
   go("notice", perWeek === 0 ? "Saved. No long videos are made." : `Saved. ${perWeek} long YouTube video${perWeek === 1 ? " is" : "s are"} planned a week; each waits for your approval like any post.`);
 }
+
+// How posts are written: by the app's AI as soon as they are planned, or in
+// writing batches (a free chat app, or the open model on the video worker).
+export async function saveWritingMode(formData: FormData) {
+  const user = await getUser();
+  const brand = await getActiveBrand();
+  if (brand.role !== "owner") go("error", "Only the brand owner can change this.");
+  const { WRITING_MODE_ACTION, parseWritingMode } = await import("@/lib/content/batch-core");
+  const mode = parseWritingMode({ mode: formData.get("mode"), worker: formData.get("worker") === "on", appWithinDays: Number(formData.get("appWithinDays")) });
+  const supabase = await createClient();
+  const { error } = await supabase.from("audit_logs").insert({ brand_id: brand.id, actor_id: user.id, actor_type: "user", action: WRITING_MODE_ACTION, entity_type: "brand", entity_id: brand.id, details: mode });
+  if (error) go("error", error.message);
+  revalidatePath("/", "layout");
+  go(
+    "notice",
+    mode.mode === "app"
+      ? `Saved. The app's AI writes each post as soon as it is planned.${mode.worker ? " The open model on the video worker also writes posts due within a week that are still unwritten." : ""}`
+      : `Saved. Posts wait to be written in batches (Posts → Writing batches).${mode.worker ? " The open model on the video worker writes those due within a week." : ""}${mode.appWithinDays > 0 ? ` A post still unwritten ${mode.appWithinDays} day${mode.appWithinDays === 1 ? "" : "s"} before its date is written by the app's AI.` : " The app's AI never writes them."}`,
+  );
+}

@@ -1,0 +1,228 @@
+// Writing batches: the posts that still need words, written outside the app,
+// by any free chat app (ChatGPT, Gemini, Claude, Copilot), copied and pasted
+// by the owner, or by the open model on the video worker. The app gives the
+// same brief its own writer gets, reads the answers back, checks them with
+// the rules, and the posts go on as usual (approval, video, schedule).
+// Pure: the rules are tested directly.
+
+import { formatTarget, parseDraft, TEACHING, type Draft } from "./produce";
+import { normalizeFormat } from "./templates";
+import { isTechnical } from "@/lib/media/visual-plan";
+import { narratorNote } from "@/lib/media/hindi-gender";
+
+export const WRITING_MODE_ACTION = "brand.writing_mode";
+export const BATCH_CLAIM_ACTION = "content.batch_claimed";
+// A part copied into a chat app is kept for the owner this long: nothing
+// else writes those posts meanwhile.
+export const CLAIM_HOURS = 72;
+
+export type WritingMode = {
+  // "app": the app's AI writes each post as soon as it is planned.
+  // "batch": posts wait to be written in batches.
+  mode: "app" | "batch";
+  // The open model on the video worker writes unwritten posts due within a week.
+  worker: boolean;
+  // In batch mode, a post still unwritten this many days before its date is
+  // written by the app's AI after all (0: never).
+  appWithinDays: number;
+};
+
+export function parseWritingMode(raw: unknown): WritingMode {
+  const d = (raw ?? {}) as { mode?: unknown; worker?: unknown; appWithinDays?: unknown };
+  const days = typeof d.appWithinDays === "number" && Number.isFinite(d.appWithinDays) ? Math.max(0, Math.min(14, Math.round(d.appWithinDays))) : 2;
+  return { mode: d.mode === "batch" ? "batch" : "app", worker: d.worker === true, appWithinDays: days };
+}
+
+// Whether the app's own AI should leave this post for a batch now.
+export function holdForBatch(mode: WritingMode, date: string | null, today: string, claimed: boolean): boolean {
+  if (claimed) return true;
+  if (mode.mode !== "batch") return false;
+  if (mode.appWithinDays === 0 || !date) return true;
+  const daysLeft = Math.round((Date.parse(`${date}T00:00:00Z`) - Date.parse(`${today}T00:00:00Z`)) / 86_400_000);
+  return daysLeft > mode.appWithinDays;
+}
+
+// A short, stable name for a post in a batch ("P-3F9A1C").
+export const postCode = (id: string) => `P-${id.replace(/-/g, "").slice(0, 6).toUpperCase()}`;
+export const normalizeCode = (code: string) => {
+  const hex = String(code).toUpperCase().replace(/[^0-9A-F]/g, "");
+  return hex.length >= 6 ? `P-${hex.slice(-6)}` : "";
+};
+
+export type BatchPost = {
+  id: string;
+  code: string;
+  title: string;
+  format: string;
+  language: string;
+  date: string | null;
+  pillar: string;
+  angle: string | null;
+  sources: { title: string; url: string; date: string | null }[];
+  campaign: { name: string; objective?: string | null; audience?: string | null; brief?: string | null; keyPoints?: string | null; examples?: string | null; avoid?: string | null; callToAction?: string | null } | null;
+  narrator?: "male" | "female" | null;
+  note?: string | null;
+};
+
+// One post's brief, short: the facts the writer needs and nothing repeated.
+export function postBrief(p: BatchPost, today: string): string {
+  const fmt = normalizeFormat(p.format.replace("_", " "));
+  const c = p.campaign;
+  const lines = [
+    `### ${p.code}`,
+    `Topic: ${p.title}`,
+    `Pillar: ${p.pillar}`,
+    `Format: ${fmt.replace("_", " ")} — ${formatTarget(fmt)}`,
+    `Language: ${p.language}`,
+    `To be published: ${p.date ?? "no date yet"} (today is ${today})`,
+    narratorNote(p.narrator ?? null, p.language) || "",
+    isTechnical(p.pillar, p.title) && fmt !== "image" ? TEACHING : "",
+    p.angle ? `Angle: ${p.angle}` : "",
+    c ? `Campaign: ${c.name}` : "",
+    c?.objective ? `Objective: ${c.objective}` : "",
+    c?.audience ? `Who it is for: ${c.audience}` : "",
+    c?.brief ? `Campaign brief: ${c.brief}` : "",
+    c?.keyPoints ? `Must cover: ${c.keyPoints}` : "",
+    c?.examples ? `Examples and local details to use: ${c.examples}` : "",
+    c?.avoid ? `Avoid: ${c.avoid}` : "",
+    c?.callToAction ? `Call to action: ${c.callToAction}` : "",
+    p.sources.length
+      ? `Sources:\n${p.sources.map((s) => `- ${s.title} | ${s.url}${s.date ? ` | ${s.date}` : ""}`).join("\n")}`
+      : "Sources: none. Make no factual claim that would need a source (no specific number, price, date, rule or statistic).",
+    p.note ? `The owner's note for this post: ${p.note}` : "",
+  ];
+  return lines.filter(Boolean).join("\n");
+}
+
+export const OUTPUT_RULES = [
+  "Reply with ONLY a JSON array, no other words and no code fences. One object per post, in the same order:",
+  '[{"id": "P-XXXXXX", "hook": "the first sentence", "script": "the full spoken script (it starts with the hook)", "caption": "the post caption", "hashtags": ["5 to 8 tags without #"], "title": "only if you give the post a better title"}]',
+  "For a carousel, put each slide in \"script\" on its own line, with a line containing only --- between slides.",
+  "Keep each post's id exactly as given.",
+].join("\n");
+
+// The rules every post follows, sent once at the top of a part.
+export function batchGuide(input: { brandName: string; context: string; voice?: string; avoidWords?: string[]; structures?: string[]; examples?: string[]; personalRule?: string }): string {
+  return [
+    `You are the scriptwriter for ${input.brandName}. Write the social media posts briefed below, exactly in this brand's voice.`,
+    input.context,
+    input.voice ?? "",
+    input.avoidWords && input.avoidWords.length ? `Never use these words: ${input.avoidWords.join(", ")}.` : "",
+    input.structures && input.structures.length ? `Structures that work for this brand:\n${input.structures.join("\n\n")}` : "",
+    input.examples && input.examples.length ? `Style references (match the voice and rhythm; do not copy wording or topics):\n${input.examples.map((e, i) => `Reference ${i + 1}:\n${e}`).join("\n\n")}` : "",
+    "Quality rules: use specific, verifiable details rather than generic phrases; never invent personal experiences, prices or statistics; no filler such as \"in today's fast-paced world\" or \"unlock the power of\"; every point must help the viewer act or understand something new; the call to action comes last.",
+    input.personalRule ?? "",
+  ]
+    .filter(Boolean)
+    .join("\n\n");
+}
+
+// One part's own text: its posts and the reply format (the guide goes before it).
+export function partBody(posts: BatchPost[], today: string, part: number, parts: number): string {
+  return [
+    `## Posts to write (part ${part} of ${parts}: ${posts.length} post${posts.length === 1 ? "" : "s"})`,
+    ...posts.map((p) => postBrief(p, today)),
+    "## Reply format",
+    OUTPUT_RULES,
+  ].join("\n\n");
+}
+
+// One part to paste into a chat app: the guide, the posts, the reply format.
+export function partPrompt(guide: string, posts: BatchPost[], today: string, part: number, parts: number): string {
+  return `${guide}\n\n${partBody(posts, today, part, parts)}`;
+}
+
+// Parts of at most `size` posts; a long video goes alone (its script is
+// ten times longer than a Short's, and chat replies have a length limit).
+export function splitParts<T extends { format: string }>(posts: T[], size = 5): T[][] {
+  const parts: T[][] = [];
+  let current: T[] = [];
+  for (const post of posts) {
+    if (post.format === "long_video") {
+      parts.push([post]);
+      continue;
+    }
+    current.push(post);
+    if (current.length >= Math.max(1, size)) {
+      parts.push(current);
+      current = [];
+    }
+  }
+  if (current.length) parts.push(current);
+  return parts;
+}
+
+// Every JSON value in a pasted text: the whole text, or each [...] / {...}
+// block in it (several answers pasted together, code fences, words around).
+function jsonValues(text: string): unknown[] {
+  const cleaned = String(text ?? "").replace(/```(?:json)?/gi, "");
+  try {
+    return [JSON.parse(cleaned)];
+  } catch {
+    // Look for balanced blocks.
+  }
+  const out: unknown[] = [];
+  let depth = 0;
+  let start = -1;
+  let inString = false;
+  let escaped = false;
+  for (let i = 0; i < cleaned.length; i += 1) {
+    const ch = cleaned[i];
+    if (inString) {
+      if (escaped) escaped = false;
+      else if (ch === "\\") escaped = true;
+      else if (ch === '"') inString = false;
+      continue;
+    }
+    if (ch === '"') {
+      if (depth > 0) inString = true;
+      continue;
+    }
+    if (ch === "[" || ch === "{") {
+      if (depth === 0) start = i;
+      depth += 1;
+    } else if ((ch === "]" || ch === "}") && depth > 0) {
+      depth -= 1;
+      if (depth === 0 && start >= 0) {
+        try {
+          out.push(JSON.parse(cleaned.slice(start, i + 1)));
+        } catch {
+          // Not JSON after all; skip it.
+        }
+        start = -1;
+      }
+    }
+  }
+  return out;
+}
+
+// The posts in a pasted answer: each with its code and a usable draft.
+export function parseAnswers(text: string): { code: string; draft: Draft }[] {
+  const objects: Record<string, unknown>[] = [];
+  const collect = (v: unknown) => {
+    if (Array.isArray(v)) v.forEach(collect);
+    else if (v && typeof v === "object") {
+      const o = v as Record<string, unknown>;
+      if (Array.isArray(o.posts)) collect(o.posts);
+      else objects.push(o);
+    }
+  };
+  jsonValues(text).forEach(collect);
+  const seen = new Set<string>();
+  const out: { code: string; draft: Draft }[] = [];
+  for (const o of objects) {
+    const code = normalizeCode(String(o.id ?? o.code ?? ""));
+    if (!code || seen.has(code)) continue;
+    const draft = parseDraft(JSON.stringify(o));
+    if (!draft) continue;
+    if (!draft.hook) draft.hook = draft.script.split(/(?<=[.!?])\s/)[0]?.slice(0, 200) ?? "";
+    seen.add(code);
+    out.push({ code, draft });
+  }
+  return out;
+}
+
+// Where an imported post goes: the rule check decides, the owner approves.
+export function importStatus(score: number, blocking: boolean): "ready_for_approval" | "needs_revision" {
+  return !blocking && score >= 85 ? "ready_for_approval" : "needs_revision";
+}

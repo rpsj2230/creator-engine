@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import { headers } from "next/headers";
-import { checkCollaboratorsAction, saveAppUrl, saveKeeper, saveBackupUrl, saveCollaborators, savePersonalQuestions, saveHindiVersions, saveLongVideos, saveSeasonalEvents, saveVideoStyle, saveVectorMode, saveDefaultChannels, savePostingSchedule, savePublicPages, saveTechTopics, saveVoiceChoice, updateBrandSettings } from "@/app/settings-actions";
+import { checkCollaboratorsAction, saveAppUrl, saveKeeper, saveBackupUrl, saveCollaborators, savePersonalQuestions, saveHindiVersions, saveLongVideos, saveSeasonalEvents, saveWritingMode, saveVideoStyle, saveVectorMode, saveDefaultChannels, savePostingSchedule, savePublicPages, saveTechTopics, saveVoiceChoice, updateBrandSettings } from "@/app/settings-actions";
 import { readCollaborators } from "@/lib/social/collaborators-server";
 import { MAX_COLLABORATORS } from "@/lib/social/collaborators";
 import { CollaboratorRows } from "@/components/collaborator-rows";
@@ -59,6 +59,8 @@ export default async function SettingsPage({ searchParams }: { searchParams: Fla
   const { LONG_SETTING_ACTION, parseLongPerWeek } = await import("@/lib/content/long-videos-core");
   const { data: longRows } = await supabase.from("audit_logs").select("details").eq("brand_id", active.id).eq("action", LONG_SETTING_ACTION).order("id", { ascending: false }).limit(1);
   const longPerWeek = parseLongPerWeek((longRows?.[0] as { details?: unknown } | undefined)?.details ?? null);
+  const { readWritingMode } = await import("@/lib/content/batch");
+  const writing = await readWritingMode(supabase, active.id);
   const { SEASONAL_ACTION, parseSeasonalSetting } = await import("@/lib/campaigns/seasonal");
   const { liveEvents } = await import("@/lib/campaigns/seasonal-server");
   const { data: seasonalRows } = await supabase.from("audit_logs").select("details").eq("brand_id", active.id).eq("action", SEASONAL_ACTION).order("id", { ascending: false }).limit(1);
@@ -126,6 +128,7 @@ export default async function SettingsPage({ searchParams }: { searchParams: Fla
             ["posting", "Posting schedule"],
             ["voice", "Voice (hear and choose)"],
             ["video-style", "Video style and scene rules"],
+            ["writing", "How posts are written"],
             ["long-videos", "Long YouTube videos"],
             ["events", "Festivals and events"],
             ["hindi", "Hindi videos"],
@@ -320,6 +323,47 @@ export default async function SettingsPage({ searchParams }: { searchParams: Fla
               two moving texts pull attention apart; captions stay on every other scene, and YouTube also gets a caption track).</span>
             </span>
           </label>
+          {active.role === "owner" && <button className="btn-secondary">Save</button>}
+        </form>
+      </section>
+
+      <section className="card mb-6" id="writing">
+        <h2 className="text-lg font-semibold">How posts are written</h2>
+        <p className="hint mt-1">
+          Choose who writes the words of planned posts. Whoever writes them, every post gets the same brief, is checked by the rules, and waits
+          for your approval; the video, schedule and publishing stay the same.
+        </p>
+        <form action={saveWritingMode} className="mt-3 space-y-3">
+          <fieldset disabled={active.role !== "owner"} className="space-y-3">
+            <label className="flex items-start gap-2 text-sm">
+              <input type="radio" name="mode" value="app" defaultChecked={writing.mode === "app"} className="mt-1" />
+              <span>
+                <span className="font-medium">By the app&apos;s AI</span>, as soon as a post is planned (the providers in AI Gateway).
+              </span>
+            </label>
+            <label className="flex items-start gap-2 text-sm">
+              <input type="radio" name="mode" value="batch" defaultChecked={writing.mode === "batch"} className="mt-1" />
+              <span>
+                <span className="font-medium">In writing batches</span>: for a week or a whole month at once, in any free chat app (ChatGPT, Gemini,
+                Claude, Copilot) under <a href="/content/batch" className="text-accent hover:underline">Posts → Writing batches</a>. No AI cost.
+              </span>
+            </label>
+            <label className="flex items-start gap-2 text-sm">
+              <input type="checkbox" name="worker" defaultChecked={writing.worker} className="mt-1" />
+              <span>
+                The open model on the video worker writes English posts due within a week that are still unwritten (free, no key, no limit;
+                slower and plainer than the big models; it runs once a night).
+              </span>
+            </label>
+            <div>
+              <label className="label" htmlFor="appWithinDays">In writing batches: if a post is still unwritten this many days before its date, the app&apos;s AI writes it</label>
+              <select className="input w-auto" id="appWithinDays" name="appWithinDays" defaultValue={String(writing.appWithinDays)}>
+                {[0, 1, 2, 3, 5, 7].map((n) => (
+                  <option key={n} value={n}>{n === 0 ? "Never" : `${n} day${n === 1 ? "" : "s"}${n === 2 ? " (recommended)" : ""}`}</option>
+                ))}
+              </select>
+            </div>
+          </fieldset>
           {active.role === "owner" && <button className="btn-secondary">Save</button>}
         </form>
       </section>

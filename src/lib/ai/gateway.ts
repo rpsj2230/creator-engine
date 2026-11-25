@@ -4,6 +4,7 @@ import "server-only";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { ContextIncompleteError, loadBrandContext } from "./context";
+import { compactContext, compactInput, needsCompact } from "./compact";
 import { chat, listModels, ProviderError } from "./openai-compatible";
 import { deferProvider, estimateCostUsd, extendRoute, freeFirst, guessFamily, guessTier, healthKey, healthRank, isFreeChatModel, isPaid, isStrongFreeModel, modelHealth, paidTurnNow, planAgentRoute, planRoute, rankByHealth, withSameFamily, type RecentCall, type Skipped } from "./router";
 import type { Agent, ChatMessage, Model, Provider, ProviderUsage } from "./types";
@@ -52,6 +53,9 @@ export type AgentRequest = {
 };
 
 type ProviderRow = Omit<Provider, "has_key"> & { secret_id: string | null };
+
+const compactMessages = (messages: ChatMessage[]): ChatMessage[] =>
+  messages.map((m) => (typeof m.content !== "string" ? m : m.role === "system" ? { ...m, content: compactContext(m.content) } : m.role === "user" ? { ...m, content: compactInput(m.content) } : m));
 
 // A model's recent failures count against it for this long, then it is given
 // a fresh start.
@@ -264,9 +268,12 @@ export async function runAgent(request: AgentRequest): Promise<GatewayResult> {
     try {
       const { data: secret, error: secretError } = await admin.rpc("get_ai_provider_secret", { p_provider: candidate.provider.id });
       if (secretError || !secret) throw new ProviderError("API key could not be read", null, false);
+      // Free plans with small per-minute limits, and local models, get the
+      // same request in short form (compact.ts).
+      const sent = needsCompact(candidate.provider) ? compactMessages(messages) : messages;
       const result = isAnthropic(candidate.provider.base_url)
         ? await anthropicChat(secret as string, candidate.model.model_id, messages, { timeoutMs, effort: request.effort, cachePrefix: request.cachePrefix })
-        : await chat(candidate.provider.base_url, secret as string, candidate.model.model_id, messages, {
+        : await chat(candidate.provider.base_url, secret as string, candidate.model.model_id, sent, {
             temperature: Number(agent.temperature),
             maxTokens: request.maxTokens,
             timeoutMs,

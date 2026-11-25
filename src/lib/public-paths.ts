@@ -1,6 +1,6 @@
 // Paths the sign-in guard lets through without a session.
 //
-// "/api/cron" and "/api/render" are called by machines that have no session:
+// "/api/cron", "/api/render" and "/api/batch" are called by machines that have no session:
 // Vercel Cron and the GitHub Actions workers (content, video, publishing,
 // evergreen). Every route under them checks the CRON_SECRET itself, so letting
 // them past the guard does not make them open. Leaving one out sends the
@@ -11,7 +11,7 @@
 // to have data deleted. Google's review of an app that connects to YouTube
 // requires them to be public, and Meta asks for the data-deletion address. "/api/public" serves
 // the brand's logo for those pages and nothing else.
-export const PUBLIC_PATHS = ["/login", "/auth", "/api/cron", "/api/render", "/api/health", "/welcome", "/policy", "/privacy", "/terms", "/data-deletion", "/api/public"];
+export const PUBLIC_PATHS = ["/login", "/auth", "/api/cron", "/api/render", "/api/batch", "/api/health", "/welcome", "/policy", "/privacy", "/terms", "/data-deletion", "/api/public"];
 
 // The address a signed-out visitor to the app's root is shown: the public
 // home page, in place of the dashboard.

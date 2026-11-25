@@ -85,6 +85,20 @@ export async function processQueue(limit = 2, hardStop?: number, opts: { atOnce?
 
   const jobs = await dueJobs(admin, limit, now);
   const results: { content: string; outcome: string }[] = [];
+  // Writing batches (Settings → How posts are written): posts left for a
+  // batch, or copied into a chat app by the owner, wait here.
+  const { holdForBatch } = await import("./batch-core");
+  const { claimedIds, readWritingMode } = await import("./batch");
+  const today = now.toISOString().slice(0, 10);
+  const batchState = new Map<string, Promise<{ mode: Awaited<ReturnType<typeof readWritingMode>>; claimed: Set<string> }>>();
+  const stateFor = (brandId: string) => {
+    let state = batchState.get(brandId);
+    if (!state) {
+      state = Promise.all([readWritingMode(admin, brandId), claimedIds(admin, brandId)]).then(([mode, claimed]) => ({ mode, claimed }));
+      batchState.set(brandId, state);
+    }
+    return state;
+  };
 
   // One post, start to finish.
   const work = async (job: DueJob): Promise<void> => {
@@ -100,6 +114,17 @@ export async function processQueue(limit = 2, hardStop?: number, opts: { atOnce?
         .update({ status: "waiting", next_attempt_at: new Date(now.getTime() + ONE_HOUR).toISOString(), last_error: "AI work is paused for this brand." })
         .eq("id", job.id);
       results.push({ content: job.content_id, outcome: "paused" });
+      return;
+    }
+
+    const batch = await stateFor(job.brand_id).catch(() => null);
+    const date = (Array.isArray(job.content_items) ? job.content_items[0] : job.content_items)?.proposed_date ?? null;
+    if (batch && holdForBatch(batch.mode, date, today, batch.claimed.has(job.content_id))) {
+      await admin
+        .from("generation_jobs")
+        .update({ status: "waiting", next_attempt_at: new Date(now.getTime() + 6 * ONE_HOUR).toISOString(), last_error: "Waiting to be written in a writing batch (Posts → Writing batches)." })
+        .eq("id", job.id);
+      results.push({ content: job.content_id, outcome: "left for a writing batch" });
       return;
     }
 

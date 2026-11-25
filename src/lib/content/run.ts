@@ -13,21 +13,18 @@ import { parsePersonalQuestionsMode, PERSONAL_QUESTIONS_ACTION } from "./owner-q
 
 export type ProductionOutcome = { ok: boolean; message: string; retryable?: boolean };
 
-// Runs the write-review-revise loop for one content item and stores every
-// draft and review. Agents can never approve: the best outcome is "ready
-// for the owner's approval".
-export async function produceForItem(contentId: string, ownerId: string, opts: { deadline?: number } = {}): Promise<ProductionOutcome> {
-  const admin = createAdminClient();
+// Everything the writer is told about one post: the brief (topic, format,
+// campaign, sources, the brand's own examples, playbook, voice) and what was
+// used to make it. Shared by the app's own writer and by writing batches
+// (a free chat app, or the local model on the worker), so every writer gets
+// the same brief.
+export async function loadBrief(admin: ReturnType<typeof createAdminClient>, contentId: string) {
   const { data: item } = await admin
     .from("content_items")
     .select("id, brand_id, title, format, language, status, idea_id, pillar_id, campaign_id, revision_note, sources, content_pillars(name), ideas(angle, source_url, research_items(title, url, published_at))")
     .eq("id", contentId)
     .single();
-  if (!item) return { ok: false, message: "Content not found." };
-  if (item.status === "approved" || item.status === "published") {
-    return { ok: false, message: "Approved or published content is not regenerated. Send it back for changes first." };
-  }
-
+  if (!item) return null;
   const one = <T,>(value: T | T[] | null): T | null => (Array.isArray(value) ? (value[0] ?? null) : value);
 
   // The campaign's brief, and the Brand Brain media attached to it.
@@ -145,6 +142,21 @@ export async function produceForItem(contentId: string, ownerId: string, opts: {
     narrator: narratorGender(identity, item.language),
     revisionNote: (item as { revision_note?: string | null }).revision_note ?? null,
   };
+  const knowledgeFocus = [item.title, idea?.angle, brief.pillar, campaign?.name, campaign?.keyPoints].filter(Boolean).join(" \n ").slice(0, 2000);
+  return { item, brief, media, sources, personalQuestions, knowledgeFocus };
+}
+
+// Runs the write-review-revise loop for one content item and stores every
+// draft and review. Agents can never approve: the best outcome is "ready
+// for the owner's approval".
+export async function produceForItem(contentId: string, ownerId: string, opts: { deadline?: number } = {}): Promise<ProductionOutcome> {
+  const admin = createAdminClient();
+  const loaded = await loadBrief(admin, contentId);
+  if (!loaded) return { ok: false, message: "Content not found." };
+  const { item, brief, media, sources, personalQuestions, knowledgeFocus } = loaded;
+  if (item.status === "approved" || item.status === "published") {
+    return { ok: false, message: "Approved or published content is not regenerated. Send it back for changes first." };
+  }
 
   const previousStatus = item.status;
   await admin.from("content_items").update({ status: "in_review" }).eq("id", contentId);
@@ -153,9 +165,6 @@ export async function produceForItem(contentId: string, ownerId: string, opts: {
   const { data: lastReview } = await admin.from("content_reviews").select("attempt").eq("content_id", contentId).order("attempt", { ascending: false }).limit(1);
   const attemptOffset = lastReview?.[0]?.attempt ?? 0;
 
-  // What this post is about, so that with many Personal knowledge facts the
-  // agents get the ones that matter for it.
-  const knowledgeFocus = [item.title, idea?.angle, brief.pillar, campaign?.name, campaign?.keyPoints].filter(Boolean).join(" \n ").slice(0, 2000);
   const result = await produceContent(brief, (request) => runAgent({ brandId: item.brand_id, ownerId, knowledgeFocus, ...request }), { deadline: opts.deadline });
 
   if (result.drafts.length > 0) {
