@@ -38,6 +38,8 @@ jobs:
           # torch and torchaudio from the same CPU build, so their libraries match.
           python3 -m pip install --quiet torch torchaudio --index-url https://download.pytorch.org/whl/cpu > out/parler-install.log 2>&1
           python3 -m pip install --quiet git+https://github.com/huggingface/parler-tts.git >> out/parler-install.log 2>&1
+          # The tokenizer needs a newer protobuf than the one parler-tts brings.
+          python3 -m pip install --quiet -U "protobuf>=5.26" sentencepiece >> out/parler-install.log 2>&1
           python3 scripts/voice_samples.py parler out > out/parler-run.log 2>&1
           code=$?
           tail -c 3000 out/parler-install.log > out/parler-install-tail.log; rm -f out/parler-install.log
