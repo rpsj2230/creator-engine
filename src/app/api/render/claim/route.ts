@@ -85,7 +85,7 @@ export async function POST(request: NextRequest) {
       topic = typeof pillarRow?.name === "string" ? pillarRow.name : "";
     }
     try {
-      visuals = (await ensureVisualPlan(admin, { id: candidate.id, brand_id: candidate.brand_id, title: candidate.title ?? null, pillarName: topic, scene_plan: candidate.scene_plan })) ?? visuals;
+      visuals = (await ensureVisualPlan(admin, { id: candidate.id, brand_id: candidate.brand_id, title: candidate.title ?? null, pillarName: topic, scene_plan: candidate.scene_plan, language: (candidate as { language?: string | null }).language ?? null })) ?? visuals;
     } catch (error) {
       console.error(`visual plan ${candidate.id}: ${error instanceof Error ? error.message : "failed"}`);
     }

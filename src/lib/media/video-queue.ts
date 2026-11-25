@@ -24,7 +24,7 @@ export type VideoWork = {
 export async function waitingVideos(admin: SupabaseClient, limit = 5, now = new Date()): Promise<VideoWork[]> {
   const { data } = await admin
     .from("content_items")
-    .select("id, brand_id, pillar_id, title, hook, script, voiceover_asset_id, scene_plan, render_error, updated_at, format, slide_asset_ids, slides_status")
+    .select("id, brand_id, pillar_id, title, hook, script, voiceover_asset_id, scene_plan, render_error, updated_at, format, slide_asset_ids, slides_status, language")
     .eq("render_status", "voiced")
     .not("voiceover_asset_id", "is", null)
     .order("updated_at", { ascending: true })

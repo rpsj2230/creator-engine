@@ -8,7 +8,21 @@ import { assColor, assText } from "./slides";
 import { DISPLAY_FONT, displayWidth, fitDisplay, onColor } from "./cover";
 import type { Board } from "./visual-plan";
 
-export type BoardTheme = { accent: string; text: string; font: string };
+export type BoardTheme = { accent: string; text: string; font: string; hindiFont?: string };
+
+// Hindi words are drawn in the Hindi font (the display font has no Hindi
+// letters), a little smaller, without letter spacing, wrapping when needed.
+const DEVANAGARI = /[\u0900-\u097F]/;
+function withHindiFont(event: string, theme: BoardTheme): string {
+  const text = event.slice(event.lastIndexOf("}") + 1);
+  if (!DEVANAGARI.test(text)) return event;
+  const hindi = theme.hindiFont ?? "Noto Sans Devanagari";
+  return event
+    .replace(new RegExp(`\\\\fn(${DISPLAY_FONT}|${theme.font})`, "g"), `\\fn${hindi}\\b1`)
+    .replace(/\\fsp\d+/g, "\\fsp0")
+    .replace(/\\q2/g, "\\q0")
+    .replace(/\\fs(\d+)/g, (_, n: string) => `\\fs${Math.round(Number(n) * 0.72)}`);
+}
 type Frame = { width: number; height: number };
 
 // The board area: from below the top edge to above the captions, as shares of the height.
@@ -169,5 +183,5 @@ export function boardEvents(board: Board, opts: { start: number; end: number; fr
       break;
     }
   }
-  return out;
+  return out.map((e) => withHindiFont(e, opts.theme));
 }

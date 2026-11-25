@@ -32,9 +32,11 @@ export function planKey(narrations: string[]): string {
   return `${narrations.length}:${h.toString(36)}`;
 }
 
-export function visualPrompt(opts: { title: string; pillar: string; technical: boolean; scenes: string[] }): string {
+export function visualPrompt(opts: { title: string; pillar: string; technical: boolean; scenes: string[]; language?: string }): string {
+  const hindi = /hindi/i.test(opts.language ?? "") || /[\u0900-\u097F]/.test(opts.scenes.join(" "));
   return [
     `Plan the visuals of a short vertical video, scene by scene. Title: "${opts.title}". Topic area: ${opts.pillar || "general"}.`,
+    ...(hindi ? ["The video is in Hindi: write board text in Devanagari Hindi, as the narration says it. Footage search phrases are always in English."] : []),
     "",
     "For each scene choose ONE:",
     '- a "board": a clean explainer drawn on screen, like a good teacher or a finance explainer channel. Types:',

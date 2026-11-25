@@ -315,3 +315,17 @@ export async function saveKeeper(formData: FormData) {
   revalidatePath("/settings");
   go("notice", settings.enabled ? `Saved. The next ${settings.planDays} days are kept planned, ${settings.shelfSize} approved posts are kept on the reserve shelf, and a posting time with no scheduled post is filled from the shelf ${settings.fillHours} hours ahead.` : "Saved. The slot keeper is off: empty posting times are not filled.");
 }
+
+// How many Hindi versions of the best English posts are made a week.
+export async function saveHindiVersions(formData: FormData) {
+  const user = await getUser();
+  const brand = await getActiveBrand();
+  if (brand.role !== "owner") go("error", "Only the brand owner can change this.");
+  const { HINDI_SETTING_ACTION, parseHindiPerWeek } = await import("@/lib/content/hindi-versions-core");
+  const perWeek = parseHindiPerWeek({ perWeek: Number(formData.get("perWeek")) });
+  const supabase = await createClient();
+  const { error } = await supabase.from("audit_logs").insert({ brand_id: brand.id, actor_id: user.id, actor_type: "user", action: HINDI_SETTING_ACTION, entity_type: "brand", entity_id: brand.id, details: { perWeek } });
+  if (error) go("error", error.message);
+  revalidatePath("/settings");
+  go("notice", perWeek === 0 ? "Saved. No Hindi versions are made." : `Saved. ${perWeek} Hindi version${perWeek === 1 ? " is" : "s are"} made a week from your best approved English videos; each waits for your approval.`);
+}

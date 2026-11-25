@@ -11,7 +11,7 @@ const textOf = (r: Row) => (typeof r.narration === "string" && r.narration.trim(
 // when the words change. One short AI request (the writer's model, low
 // effort); without an answer the scenes fall back to footage searched by
 // their own words, and the plan is asked for again next time.
-export async function ensureVisualPlan(admin: SupabaseClient, post: { id: string; brand_id: string; title: string | null; pillarName: string; scene_plan: unknown }): Promise<SceneVisual[] | null> {
+export async function ensureVisualPlan(admin: SupabaseClient, post: { id: string; brand_id: string; title: string | null; pillarName: string; scene_plan: unknown; language?: string | null }): Promise<SceneVisual[] | null> {
   const rows = (Array.isArray(post.scene_plan) ? post.scene_plan : []) as Row[];
   if (rows.length === 0) return null;
   const narrations = rows.map(textOf);
@@ -28,7 +28,7 @@ export async function ensureVisualPlan(admin: SupabaseClient, post: { id: string
     ownerId,
     agentKey: "scriptwriter",
     task: "visual_plan",
-    input: visualPrompt({ title: post.title ?? "", pillar: post.pillarName, technical: isTechnical(post.pillarName, post.title ?? ""), scenes: narrations }),
+    input: visualPrompt({ title: post.title ?? "", pillar: post.pillarName, technical: isTechnical(post.pillarName, post.title ?? ""), scenes: narrations, language: post.language ?? undefined }),
     maxTokens: 3000,
     budgetMs: 30_000,
     effort: "low",

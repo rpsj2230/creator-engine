@@ -51,6 +51,16 @@ export async function GET(request: NextRequest) {
       // The keeper runs again on the next pass.
     }
   }
+  // Hindi versions of the best English posts, as many a week as Settings say.
+  let hindi: string[] = [];
+  if (Date.now() < started + 200_000) {
+    try {
+      const { keepHindiVersions } = await import("@/lib/content/hindi-versions");
+      hindi = await keepHindiVersions(createAdminClient());
+    } catch {
+      // Tried again on the next pass.
+    }
+  }
   let suggested = null;
   if (Date.now() < started + 190_000) {
     try {
@@ -90,5 +100,5 @@ export async function GET(request: NextRequest) {
     const stillDue = await dueJobs(createAdminClient(), 1);
     if (stillDue.length > 0) continued = await kickApp("/api/cron/worker");
   }
-  return NextResponse.json({ ran_at: new Date().toISOString(), results, probe, suggested, kept, built, continued });
+  return NextResponse.json({ ran_at: new Date().toISOString(), results, probe, suggested, kept, built, hindi, continued });
 }

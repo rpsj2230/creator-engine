@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import { headers } from "next/headers";
-import { checkCollaboratorsAction, saveAppUrl, saveKeeper, saveBackupUrl, saveCollaborators, savePersonalQuestions, saveVectorMode, saveDefaultChannels, savePostingSchedule, savePublicPages, saveTechTopics, saveVoiceChoice, updateBrandSettings } from "@/app/settings-actions";
+import { checkCollaboratorsAction, saveAppUrl, saveKeeper, saveBackupUrl, saveCollaborators, savePersonalQuestions, saveHindiVersions, saveVectorMode, saveDefaultChannels, savePostingSchedule, savePublicPages, saveTechTopics, saveVoiceChoice, updateBrandSettings } from "@/app/settings-actions";
 import { readCollaborators } from "@/lib/social/collaborators-server";
 import { MAX_COLLABORATORS } from "@/lib/social/collaborators";
 import { CollaboratorRows } from "@/components/collaborator-rows";
@@ -53,6 +53,9 @@ export default async function SettingsPage({ searchParams }: { searchParams: Fla
     supabase.from("audit_logs").select("details").eq("brand_id", active.id).eq("action", PERSONAL_QUESTIONS_ACTION).order("id", { ascending: false }).limit(1),
     readInstagramStory(supabase, active.id),
   ]);
+  const { HINDI_SETTING_ACTION, parseHindiPerWeek } = await import("@/lib/content/hindi-versions-core");
+  const { data: hindiRows } = await supabase.from("audit_logs").select("details").eq("brand_id", active.id).eq("action", HINDI_SETTING_ACTION).order("id", { ascending: false }).limit(1);
+  const hindiPerWeek = parseHindiPerWeek((hindiRows?.[0] as { details?: unknown } | undefined)?.details ?? null);
   const questionMode = parsePersonalQuestionsMode((questionModeRows.data?.[0] as { details?: unknown } | undefined)?.details ?? null);
   // Personal knowledge meaning search: setting, database step, progress.
   const { readVectorMode, vectorsInstalled } = await import("@/lib/knowledge/vectors");
@@ -238,6 +241,26 @@ export default async function SettingsPage({ searchParams }: { searchParams: Fla
             </select>
           </div>
           {active.role === "owner" && <button className="btn-secondary sm:col-span-2 sm:justify-self-start">Save</button>}
+        </form>
+      </section>
+
+      <section className="card mb-6" id="hindi">
+        <h2 className="text-lg font-semibold">Hindi videos</h2>
+        <p className="hint mt-1">
+          Hindi versions of your best approved English videos: adapted into natural spoken Hindi in Devanagari (keeping the English words
+          people say, like “AI agent”), with the Hindi voice, Hindi captions and cover. Each goes through the same reviews and waits for
+          your approval.
+        </p>
+        <form action={saveHindiVersions} className="mt-3 flex flex-wrap items-end gap-3">
+          <div>
+            <label className="label" htmlFor="hindiPerWeek">Hindi versions a week</label>
+            <select className="input w-auto" id="hindiPerWeek" name="perWeek" defaultValue={String(hindiPerWeek)} disabled={active.role !== "owner"}>
+              {[0, 1, 2, 3, 4, 7].map((n) => (
+                <option key={n} value={n}>{n === 0 ? "None" : n === 2 ? "2 (recommended)" : String(n)}</option>
+              ))}
+            </select>
+          </div>
+          {active.role === "owner" && <button className="btn-secondary">Save</button>}
         </form>
       </section>
 

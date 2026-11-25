@@ -615,7 +615,7 @@ async function renderJob(job: RenderJob): Promise<void> {
       const events = boards.flatMap(({ index, board }) => {
         const start = index === 0 && job.cover?.line ? Math.max(sceneStarts[0], TITLE_CARD.seconds + 0.1) : sceneStarts[index];
         const end = sceneStarts[index] + scenes[index].seconds;
-        return end - start > 0.6 ? boardEvents(board, { start, end, frame: job.frame, theme: { accent: job.colors.accent, text: job.colors.text, font: CAPTION_FONT } }) : [];
+        return end - start > 0.6 ? boardEvents(board, { start, end, frame: job.frame, theme: { accent: job.colors.accent, text: job.colors.text, font: CAPTION_FONT, hindiFont: CAPTION_FONT_HINDI } }) : [];
       });
       return `${ass.replace(/\s*$/, "")}\n${events.join("\n")}\n`;
     };

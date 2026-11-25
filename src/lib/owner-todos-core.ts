@@ -107,7 +107,7 @@ export const QUALITY_ROADMAP: RoadmapItem[] = [
   { title: "Hook tournament", detail: "Five hooks written with different proven formulas; an independent judge picks the strongest for each post.", status: "done" },
   { title: "Tighter 40–55 second scripts", detail: "Shorter scripts hold attention better, and fit an Instagram Story as a video.", status: "done" },
   { title: "Stock video library", detail: "Clips found for your topics saved to the Media library, tagged and reused, so the best footage builds up over time.", status: "next" },
-  { title: "Hindi videos", detail: "Hindi versions of the best English posts, voiced and captioned in Hindi (the voice and captions already support Hindi).", status: "next" },
+  { title: "Hindi videos", detail: "2 a week (Settings → Hindi videos): Hindi versions of the best approved English videos, in Devanagari, with the Hindi voice, captions, cover and boards.", status: "done" },
   { title: "Faster editing", detail: "Shorter cuts, punch-in zooms on key words and soft transition sounds, like the best explainer channels.", status: "next" },
   { title: "Learning from results", detail: "Hooks and topics that hold viewers longest (from YouTube and Instagram insights) shape the next posts.", status: "next" },
   { title: "Series formats", detail: "Recurring formats such as “AI in 60 seconds” and “NRI money myths”, so viewers come back for the next one.", status: "next" },
