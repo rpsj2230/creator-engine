@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import { headers } from "next/headers";
-import { checkCollaboratorsAction, saveAppUrl, saveBackupUrl, saveCollaborators, savePersonalQuestions, saveVectorMode, saveDefaultChannels, savePostingSchedule, savePublicPages, saveTechTopics, saveVoiceChoice, updateBrandSettings } from "@/app/settings-actions";
+import { checkCollaboratorsAction, saveAppUrl, saveKeeper, saveBackupUrl, saveCollaborators, savePersonalQuestions, saveVectorMode, saveDefaultChannels, savePostingSchedule, savePublicPages, saveTechTopics, saveVoiceChoice, updateBrandSettings } from "@/app/settings-actions";
 import { readCollaborators } from "@/lib/social/collaborators-server";
 import { MAX_COLLABORATORS } from "@/lib/social/collaborators";
 import { CollaboratorRows } from "@/components/collaborator-rows";
@@ -61,6 +61,8 @@ export default async function SettingsPage({ searchParams }: { searchParams: Fla
     supabase.from("personal_knowledge").select("id", { count: "exact", head: true }).eq("brand_id", active.id).eq("verified", true),
   ]);
   const factCount = factCountR.count ?? 0;
+  const { readKeeper } = await import("@/lib/content/keeper");
+  const keeper = await readKeeper(supabase, active.id);
   const embeddedCount = vectorReady ? ((await supabase.from("personal_knowledge").select("id", { count: "exact", head: true }).eq("brand_id", active.id).eq("verified", true).not("embedded_at", "is", null)).count ?? 0) : 0;
   const pillars = ((pillarRows.data ?? []) as { id: string; name: string; parent_id: string | null; status: string }[]).filter((p) => p.status === "approved" && !p.parent_id);
   // The last "Check these accounts" result.
@@ -184,6 +186,47 @@ export default async function SettingsPage({ searchParams }: { searchParams: Fla
             </span>
           </label>
           {active.role === "owner" && <button className="btn-secondary">Save the default channels</button>}
+        </form>
+      </section>
+
+      <section className="card mb-6" id="keeper">
+        <h2 className="text-lg font-semibold">Never an empty posting time</h2>
+        <p className="hint mt-1">
+          Three layers keep every posting time filled, and only posts you approved are ever published: the coming days are kept planned
+          (written early, from your ideas or the evergreen bank); a reserve shelf of posts that are written, built (voice, video, slides)
+          and approved, with no date; and shortly before a posting time that has no scheduled post, a shelf post takes it and is scheduled.
+          Needs me shows the coming days.
+        </p>
+        <form action={saveKeeper} className="mt-3 grid gap-3 sm:grid-cols-2">
+          <label className="flex items-center gap-2 text-sm sm:col-span-2">
+            <input type="checkbox" name="enabled" defaultChecked={keeper.enabled} disabled={active.role !== "owner"} /> Keep every posting time filled
+          </label>
+          <div>
+            <label className="label" htmlFor="perDay">Posts each posting day</label>
+            <select className="input" id="perDay" name="perDay" defaultValue={String(keeper.perDay)} disabled={active.role !== "owner"}>
+              <option value="schedule">Every posting time ({schedule.weekdayTimes.length} on weekdays, {schedule.weekendTimes.length} at weekends)</option>
+              <option value="1">1 a day</option>
+              <option value="2">2 a day</option>
+              <option value="3">3 a day</option>
+            </select>
+          </div>
+          <div>
+            <label className="label" htmlFor="planDays">Keep planned ahead</label>
+            <select className="input" id="planDays" name="planDays" defaultValue={String(keeper.planDays)} disabled={active.role !== "owner"}>
+              {[7, 14, 21, 30].map((d) => <option key={d} value={d}>{d} days</option>)}
+            </select>
+          </div>
+          <div>
+            <label className="label" htmlFor="shelfSize">Approved posts on the reserve shelf</label>
+            <input className="input" id="shelfSize" name="shelfSize" type="number" min={0} max={20} defaultValue={keeper.shelfSize} disabled={active.role !== "owner"} />
+          </div>
+          <div>
+            <label className="label" htmlFor="fillHours">Fill an empty posting time</label>
+            <select className="input" id="fillHours" name="fillHours" defaultValue={String(keeper.fillHours)} disabled={active.role !== "owner"}>
+              {[12, 24, 48].map((h) => <option key={h} value={h}>{h} hours before it</option>)}
+            </select>
+          </div>
+          {active.role === "owner" && <button className="btn-secondary sm:col-span-2 sm:justify-self-start">Save</button>}
         </form>
       </section>
 

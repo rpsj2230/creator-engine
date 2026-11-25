@@ -293,3 +293,24 @@ export async function checkCollaboratorsAction() {
   const bad = lines.filter((l) => !l.ok).length;
   go(bad === 0 ? "notice" : "error", lines.length === 0 ? "Nothing to check: no Instagram, Facebook or YouTube account is filled in." : bad === 0 ? `All ${lines.length} accounts checked and found. See the result under Collaborators.` : `${bad} of ${lines.length} accounts need attention. See the result under Collaborators.`);
 }
+
+// Never an empty posting time: the slot keeper's settings.
+export async function saveKeeper(formData: FormData) {
+  const user = await getUser();
+  const brand = await getActiveBrand();
+  if (brand.role !== "owner") go("error", "Only the brand owner can change this.");
+  const { KEEPER_ACTION, parseKeeper } = await import("@/lib/content/keeper-core");
+  const perDayRaw = String(formData.get("perDay") ?? "schedule");
+  const settings = parseKeeper({
+    enabled: formData.get("enabled") === "on",
+    perDay: perDayRaw === "schedule" ? "schedule" : Number(perDayRaw),
+    planDays: Number(formData.get("planDays")),
+    shelfSize: Number(formData.get("shelfSize")),
+    fillHours: Number(formData.get("fillHours")),
+  });
+  const supabase = await createClient();
+  const { error } = await supabase.from("audit_logs").insert({ brand_id: brand.id, actor_id: user.id, actor_type: "user", action: KEEPER_ACTION, entity_type: "brand", entity_id: brand.id, details: settings });
+  if (error) go("error", error.message);
+  revalidatePath("/settings");
+  go("notice", settings.enabled ? `Saved. The next ${settings.planDays} days are kept planned, ${settings.shelfSize} approved posts are kept on the reserve shelf, and a posting time with no scheduled post is filled from the shelf ${settings.fillHours} hours ahead.` : "Saved. The slot keeper is off: empty posting times are not filled.");
+}

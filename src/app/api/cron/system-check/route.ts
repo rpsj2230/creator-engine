@@ -298,6 +298,14 @@ export async function GET(request: NextRequest) {
     return NextResponse.json({ runs: (logs ?? []).length, merges: ((logs ?? []) as { details: { merged?: { into: string; from: string[] }[] } | null; created_at: string }[]).flatMap((l) => (l.details?.merged ?? []).map((m) => ({ at: l.created_at.slice(11, 19), into: m.into, from: m.from }))) });
   }
 
+  // ?keeper=1: runs the slot keeper for this brand now and shows its report.
+  if (params.get("keeper") === "1") {
+    const { keepSlots } = await import("@/lib/content/keeper");
+    const { data: full } = await admin.from("brands").select("id, created_by, timezone, primary_language").eq("id", brand.id).single();
+    const report = await keepSlots(admin, full as { id: string; created_by: string; timezone: string | null; primary_language: string | null }, Date.now() + 250_000);
+    return NextResponse.json(report ?? { off: true });
+  }
+
   // ?mergeknowledge=1: proposes possible duplicates now (nothing is merged;
   // the owner reviews them on Personal knowledge) and lists them.
   if (params.get("mergeknowledge") === "1") {

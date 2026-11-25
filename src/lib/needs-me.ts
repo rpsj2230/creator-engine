@@ -29,6 +29,9 @@ export type NeedsMe = {
   // Facts that can change (prices, rules) recorded over a year ago: no
   // longer used in posts until the owner updates them.
   knowledgeToRefresh: number;
+  // The next 3 days: posting times, and how many have a scheduled post.
+  coming: { date: string; slots: number; scheduled: number; approved: number; planned: number }[];
+  shelf: { approved: number; waiting: number };
   constitution: { version: number } | null;
   total: number;
 };
@@ -118,6 +121,21 @@ export const readNeedsMe = cache(async (db: SupabaseClient, brand: { id: string;
     posts: p.payload.targetCount ?? 0,
   }));
 
+  // The coming days and the reserve shelf (slot keeper).
+  let coming: NeedsMe["coming"] = [];
+  let shelf = { approved: 0, waiting: 0 };
+  try {
+    const { comingDays, readKeeper } = await import("@/lib/content/keeper");
+    const settings = await readKeeper(db, brand.id);
+    const { state } = await comingDays(db, { id: brand.id, timezone: brand.timezone ?? null }, settings, 3);
+    coming = state.map(({ date, slots, scheduled, approved, planned }) => ({ date, slots, scheduled, approved, planned }));
+    const { data: undated } = await db.from("content_items").select("status").eq("brand_id", brand.id).is("proposed_date", null).in("status", ["approved", "ready_for_approval"]).limit(500);
+    const rows = (undated ?? []) as { status: string }[];
+    shelf = { approved: rows.filter((r) => r.status === "approved").length, waiting: rows.filter((r) => r.status === "ready_for_approval").length };
+  } catch {
+    // The panel is a convenience; Needs me works without it.
+  }
+
   const result: NeedsMe = {
     approve: owner ? ((approveR.data ?? []) as PostRow[]).map(post) : [],
     schedule: owner ? schedule : [],
@@ -128,6 +146,8 @@ export const readNeedsMe = cache(async (db: SupabaseClient, brand: { id: string;
     channels: owner ? channels : [],
     knowledgeToConfirm: owner ? (knowledgeR.count ?? 0) : 0,
     knowledgeToRefresh: owner ? (staleR.count ?? 0) : 0,
+    coming,
+    shelf,
     constitution: owner && (docsR.data ?? [])[0] ? { version: Number((docsR.data ?? [])[0].version) } : null,
     total: 0,
   };

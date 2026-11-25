@@ -69,6 +69,30 @@ export default async function NeedsMePage({ searchParams }: { searchParams: Prom
       <p className="hint mb-4">Only what is waiting for you. Each item leaves this page once it is done.</p>
       <Flash {...(flash as Awaited<FlashParams>)} />
 
+      {needs.coming.length > 0 && (
+        <section className="card mb-6" id="coming">
+          <h2 className="font-semibold">Coming days</h2>
+          <ul className="mt-2 grid gap-2 sm:grid-cols-3">
+            {needs.coming.map((d) => {
+              const ok = d.slots === 0 || d.scheduled >= d.slots;
+              return (
+                <li key={d.date} className={`rounded-lg border px-3 py-2 text-sm ${ok ? "border-ok" : "border-warn"}`}>
+                  <p className="font-medium">{day(d.date)}</p>
+                  <p className="hint">
+                    {d.slots === 0
+                      ? "No posting times"
+                      : `${d.scheduled} of ${d.slots} posting time${d.slots === 1 ? "" : "s"} scheduled${d.approved > 0 ? ` · ${d.approved} approved, not scheduled` : ""}${d.planned - d.scheduled - d.approved > 0 ? ` · ${d.planned - d.scheduled - d.approved} being written or waiting` : ""}`}
+                  </p>
+                </li>
+              );
+            })}
+          </ul>
+          <p className="hint mt-2">
+            Reserve shelf: {needs.shelf.approved} approved post{needs.shelf.approved === 1 ? "" : "s"} ready{needs.shelf.waiting > 0 ? `, ${needs.shelf.waiting} waiting for your approval` : ""}. A posting time with no scheduled post is filled from it automatically
+            (Settings → Never an empty posting time).
+          </p>
+        </section>
+      )}
       {needs.total === 0 && <p className="card text-sm">Nothing needs you right now. New items appear here by themselves, and the menu shows how many are waiting.</p>}
       {needs.total > 0 && (
         <nav className="card mb-6 flex flex-wrap gap-x-4 gap-y-2 text-sm" aria-label="What is waiting">

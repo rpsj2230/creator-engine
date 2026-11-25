@@ -28,6 +28,17 @@ export async function GET(request: NextRequest) {
   const results = await processQueue(WRITE_AT_ONCE * 3, started + 255_000, { atOnce: WRITE_AT_ONCE });
   // Time left over drafts suggested answers for the owner's open questions,
   // so they can review and confirm instead of typing from scratch.
+  // Never an empty posting time: plan ahead, stock the reserve shelf, fill
+  // close gaps from it (at most every 30 minutes).
+  let kept = 0;
+  if (Date.now() < started + 150_000) {
+    try {
+      const { keepAllSlots } = await import("@/lib/content/keeper");
+      kept = await keepAllSlots(createAdminClient(), started + 230_000);
+    } catch {
+      // The keeper runs again on the next pass.
+    }
+  }
   let suggested = null;
   if (Date.now() < started + 190_000) {
     try {
@@ -67,5 +78,5 @@ export async function GET(request: NextRequest) {
     const stillDue = await dueJobs(createAdminClient(), 1);
     if (stillDue.length > 0) continued = await kickApp("/api/cron/worker");
   }
-  return NextResponse.json({ ran_at: new Date().toISOString(), results, probe, suggested, continued });
+  return NextResponse.json({ ran_at: new Date().toISOString(), results, probe, suggested, kept, continued });
 }
