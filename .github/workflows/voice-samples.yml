@@ -39,7 +39,8 @@ jobs:
           python3 scripts/voice_samples.py parler out || echo '{"engine":"parler","error":"failed, see the log"}' > out/parler-error.json
       - name: Note when Indic Parler-TTS was skipped
         if: env.HAS_HF != 'true'
-        run: echo '{"engine":"parler","error":"skipped: no HF_TOKEN secret"}' > out/parler-error.json
+        run: |
+          echo '{"engine":"parler","error":"skipped: no HF_TOKEN secret"}' > out/parler-error.json
       - name: Save the samples to the voice-samples-out branch
         run: |
           cd out
