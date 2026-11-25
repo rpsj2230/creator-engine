@@ -275,6 +275,20 @@ export async function GET(request: NextRequest) {
     return NextResponse.json({ queued: params.get("go") === "1", posts: pick.map((r) => `${r.quality_score} ${r.status} ${r.title}`), waitingForOwner: rows.length - pick.length });
   }
 
+  // ?routes=1: each agent's own model order (first three), as Model routing shows it.
+  if (params.get("routes") === "1") {
+    const { data: agentRows } = await admin.from("ai_agents").select("key, name").or(`brand_id.is.null,brand_id.eq.${brand.id}`).order("sort_order");
+    const { data: order } = await admin.from("agent_routes").select("agent_key, position, ai_models(model_id)").eq("brand_id", brand.id).order("position", { ascending: true });
+    const view: Record<string, string[]> = {};
+    for (const row of (order ?? []) as unknown as { agent_key: string; ai_models: { model_id: string } | { model_id: string }[] | null }[]) {
+      const m = Array.isArray(row.ai_models) ? row.ai_models[0] : row.ai_models;
+      (view[row.agent_key] ??= []).push(m?.model_id ?? "?");
+    }
+    const seen = new Set<string>();
+    const agents = ((agentRows ?? []) as { key: string; name: string }[]).filter((a) => !seen.has(a.key) && seen.add(a.key));
+    return NextResponse.json(Object.fromEntries(agents.map((a) => [`${a.name} (${a.key})`, (view[a.key] ?? ["automatic"]).slice(0, 3)])));
+  }
+
   // ?questionlog=1: where the owner's questions come from: every question
   // record of the last hours, per post, in order (created, suggested,
   // answered, skipped), to see posts asked more than once.
