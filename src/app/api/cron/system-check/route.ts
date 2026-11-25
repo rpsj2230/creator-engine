@@ -404,16 +404,19 @@ export async function GET(request: NextRequest) {
   // (and Supabase Storage), how many files of each kind and how much space.
   if (params.get("storagemap") === "1") {
     const { data: targets } = await admin.from("storage_targets").select("id, provider, name, enabled, capacity_bytes, priority").eq("brand_id", brand.id);
-    const where = new Map<string, { place: string; enabled: boolean | null; capacityGB: number | null; files: number; GB: number; kinds: Record<string, number> }>();
-    where.set("supabase", { place: "Supabase Storage", enabled: null, capacityGB: null, files: 0, GB: 0, kinds: {} });
+    const where = new Map<string, { place: string; enabled: boolean | null; capacityGB: number | null; files: number; GB: number; kinds: Record<string, number>; oldest: string | null; newest: string | null; newestTitles: string[] }>();
+    where.set("supabase", { place: "Supabase Storage", enabled: null, capacityGB: null, files: 0, GB: 0, kinds: {}, oldest: null, newest: null, newestTitles: [] });
     for (const t of (targets ?? []) as { id: string; provider: string; name: string; enabled: boolean; capacity_bytes: number }[]) {
-      where.set(t.id, { place: `${t.provider}: ${t.name}`, enabled: t.enabled, capacityGB: Math.round((Number(t.capacity_bytes) / 1e9) * 100) / 100, files: 0, GB: 0, kinds: {} });
+      where.set(t.id, { place: `${t.provider}: ${t.name}`, enabled: t.enabled, capacityGB: Math.round((Number(t.capacity_bytes) / 1e9) * 100) / 100, files: 0, GB: 0, kinds: {}, oldest: null, newest: null, newestTitles: [] });
     }
     for (let from = 0; from < 20_000; from += 1000) {
-      const { data: rows } = await admin.from("media_assets").select("storage_target_id, kind, size_bytes, created_at").eq("brand_id", brand.id).order("created_at", { ascending: true }).range(from, from + 999);
-      const list = (rows ?? []) as { storage_target_id: string | null; kind: string; size_bytes: number | null }[];
+      const { data: rows } = await admin.from("media_assets").select("storage_target_id, kind, size_bytes, created_at, title").eq("brand_id", brand.id).order("created_at", { ascending: true }).range(from, from + 999);
+      const list = (rows ?? []) as { storage_target_id: string | null; kind: string; size_bytes: number | null; created_at: string; title: string }[];
       for (const r of list) {
         const slot = where.get(r.storage_target_id ?? "supabase") ?? where.get("supabase")!;
+        slot.oldest ??= r.created_at;
+        slot.newest = r.created_at;
+        slot.newestTitles = [...slot.newestTitles, `${r.created_at.slice(0, 16)} ${r.kind} ${r.title}`.slice(0, 90)].slice(-6);
         slot.files += 1;
         slot.GB += Number(r.size_bytes ?? 0) / 1e9;
         slot.kinds[r.kind] = (slot.kinds[r.kind] ?? 0) + 1;
