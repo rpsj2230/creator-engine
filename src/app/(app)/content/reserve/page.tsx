@@ -83,6 +83,7 @@ export default async function ReservePage({ searchParams }: { searchParams: Prom
         <Link href="/settings#keeper" className="text-accent hover:underline">Settings → Never an empty posting time</Link>.
       </p>
 
+      <p className="hint mb-2">Counts below are for posts without a date only. Posts with a date are on the calendar, not on the shelf.</p>
       <div className="mb-6 grid gap-3 sm:grid-cols-4">
         {[
           ["Ready", ready.length],

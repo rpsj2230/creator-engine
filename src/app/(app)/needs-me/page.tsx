@@ -68,6 +68,9 @@ export default async function NeedsMePage({ searchParams }: { searchParams: Prom
   const factsPage = slicePage(needs.facts, params.fp, 15);
   const toSchedule = slicePage(needs.schedule, params.sp);
   const onShelf = slicePage(needs.reserve, params.rp);
+  // Videos being made: for dated posts (then Ready to schedule) and for the shelf.
+  const buildingUndated = needs.building.filter((p) => !p.date).length;
+  const buildingDated = needs.building.length - buildingUndated;
   const toApprove = slicePage(needs.approve, params.ap);
   const toEdit = slicePage(needs.edit, params.ep);
 
@@ -244,13 +247,20 @@ export default async function NeedsMePage({ searchParams }: { searchParams: Prom
       {needs.building.length > 0 && (
         <details className="card mb-8 text-sm" id="building">
           <summary className="cursor-pointer">
-            <span className="font-semibold">Being made: {needs.building.length} approved post{needs.building.length === 1 ? "" : "s"}</span>
-            <span className="text-muted"> — nothing to do. The video or slides are made by themselves (usually within 30 minutes), and each post moves to Ready to schedule when it is finished.</span>
+            <span className="font-semibold">
+              Video being made: {needs.building.length} approved post{needs.building.length === 1 ? "" : "s"} in all
+              {buildingDated > 0 && buildingUndated > 0 ? ` (${buildingDated} with a date, ${buildingUndated} for the reserve shelf)` : buildingUndated > 0 ? " (all for the reserve shelf)" : " (all with a date)"}
+            </span>
+            <span className="text-muted">
+              {" "}— nothing to do. The video or slides are made by themselves (usually within 30 minutes). Then a post with a date moves to Ready to
+              schedule, and one without a date joins the Reserve shelf (the shelf page counts only these).
+            </span>
           </summary>
           <ul className="mt-3 space-y-1">
             {needs.building.map((post) => (
               <li key={post.id} className="flex flex-wrap items-center gap-2">
                 <Link href={`/content/${post.id}?from=nm-building`} className="hover:underline">{post.title}</Link>
+                <span className="hint">{post.date ?? "no date: for the reserve shelf"}</span>
                 <span className="badge">{post.output}</span>
               </li>
             ))}

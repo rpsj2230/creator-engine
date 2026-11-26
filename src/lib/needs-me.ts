@@ -80,7 +80,7 @@ export const readNeedsMe = cache(async (db: SupabaseClient, brand: { id: string;
   type ApprovedRow = PostRow & { video_asset_id: string | null; render_status: string | null; render_error: string | null; slides_status: string | null; slide_asset_ids: string[] | null };
   const approvedRows = (approvedR.data ?? []) as ApprovedRow[];
   const { data: jobRows } = approvedRows.length
-    ? await db.from("publish_jobs").select("content_id").in("content_id", approvedRows.map((r) => r.id)).in("status", ["queued", "running", "published"])
+    ? await db.from("publish_jobs").select("content_id").in("content_id", approvedRows.map((r) => r.id)).in("status", ["queued", "publishing", "published"])
     : { data: [] };
   const sent = new Set(((jobRows ?? []) as { content_id: string }[]).map((j) => j.content_id));
   const unsent = approvedRows.filter((r) => !sent.has(r.id));
