@@ -1,0 +1,180 @@
+import "server-only";
+import type { SupabaseClient } from "@supabase/supabase-js";
+import { runSystemCheck } from "./system-check";
+import type { Check } from "./system-check-core";
+import { aiRows, fromCheck, type ConnRow } from "./connections-core";
+
+type Brand = { id: string; name: string; created_by: string; timezone?: string | null };
+
+const gb = (n: number) => `${(n / 1024 ** 3).toFixed(1)} GB`;
+
+// Whether the storage's daily download allowance is used up right now: one
+// one-byte read of a small file (Backblaze answers 403 "cap exceeded").
+async function downloadsBlocked(admin: SupabaseClient, brandId: string, targetIds: string[]): Promise<boolean | null> {
+  if (targetIds.length === 0) return null;
+  const { data } = await admin.from("media_assets").select("id").eq("brand_id", brandId).in("storage_target_id", targetIds).eq("kind", "image").limit(1);
+  const id = (data ?? [])[0]?.id as string | undefined;
+  if (!id) return null;
+  const { signedAssetUrl } = await import("./storage/fetch");
+  const { isStorageCapError } = await import("./media/pictures");
+  const url = await signedAssetUrl(admin, id, 300).catch(() => null);
+  if (!url) return null;
+  try {
+    const res = await fetch(url, { headers: { Range: "bytes=0-0" }, signal: AbortSignal.timeout(10_000) });
+    if (res.status === 403) return isStorageCapError(await res.text());
+    return false;
+  } catch {
+    return null;
+  }
+}
+
+export async function readConnections(admin: SupabaseClient, brand: Brand): Promise<ConnRow[]> {
+  const report = await runSystemCheck(admin, brand);
+  const check = new Map<string, Check>(report.checks.map((c) => [c.id, c]));
+  const rows: ConnRow[] = [];
+  const fromSystem = (id: string, group: ConnRow["group"], purpose: string, opts: { name?: string; optional?: boolean } = {}) => {
+    const c = check.get(id);
+    if (!c) return;
+    rows.push({ key: id, group, name: opts.name ?? c.label, purpose, state: fromCheck(c.state, opts.optional), detail: c.detail, fix: c.fix, href: c.href });
+  };
+
+  // ------------------------------------------------------------ channels
+  fromSystem("youtube", "channels", "Videos and long videos", { name: "YouTube" });
+  fromSystem("meta", "channels", "Reels, carousels and Stories", { name: "Facebook and Instagram" });
+  fromSystem("linkedin", "channels", "Posts on LinkedIn", { name: "LinkedIn", optional: true });
+
+  // ------------------------------------------------------------ storage
+  const { loadTargets, usageByTarget } = await import("./storage");
+  const { isArchiveProvider, isS3Provider, KIND_TEXT } = await import("./storage/terabox-core");
+  const targets = await loadTargets(admin, brand.id).catch(() => []);
+  const used = await usageByTarget(admin, brand.id).catch(() => new Map<string, number>());
+  const LABEL: Record<string, string> = { backblaze_b2: "Backblaze B2", cloudflare_r2: "Cloudflare R2", s3_compatible: "S3-compatible", google_drive: "Google Drive", box: "Box" };
+  const main = targets.filter((t) => !isArchiveProvider(t.provider));
+  const firstForVideos = main.find((t) => t.enabled && isS3Provider(t.provider) && Number(t.capacity_bytes) > (used.get(t.id) ?? 0));
+  for (const t of main) {
+    const u = used.get(t.id) ?? 0;
+    const cap = Number(t.capacity_bytes);
+    const share = cap > 0 ? u / cap : 0;
+    const role = t.id === firstForVideos?.id ? " New videos are saved here." : isS3Provider(t.provider) ? "" : " Holds your uploads (not new videos).";
+    rows.push({
+      key: `storage:${t.id}`,
+      group: "storage",
+      name: `${t.name} (${LABEL[t.provider] ?? t.provider})`,
+      purpose: "Keeps the app's files",
+      state: !t.enabled ? "off" : share >= 0.95 ? "needs" : share >= 0.8 ? "warn" : "ok",
+      detail: `${t.enabled ? "" : "Paused. "}${gb(u)} of ${gb(cap)} used (${Math.round(share * 100)}%).${role}`,
+      fix: share >= 0.8 ? "Storage → Free up space, or add more storage." : undefined,
+      href: share >= 0.8 ? "/storage#free-up" : "/storage",
+    });
+  }
+  if (main.length === 0) fromSystem("storage", "storage", "Keeps the app's files", { name: "Built-in storage" });
+
+  // The free daily download allowance (Backblaze B2: 1 GB a day).
+  const b2 = main.filter((t) => t.enabled && t.provider === "backblaze_b2").map((t) => t.id);
+  if (b2.length > 0) {
+    const blocked = await downloadsBlocked(admin, brand.id, b2);
+    const { STORAGE_CAP_NOTE } = await import("./media/pictures");
+    const { STORAGE_WAIT_NOTE } = await import("./social/publish");
+    const [{ count: videosWaiting }, { count: postsWaiting }] = await Promise.all([
+      admin.from("content_items").select("id", { count: "exact", head: true }).eq("brand_id", brand.id).eq("render_status", "voiced").like("render_error", `${STORAGE_CAP_NOTE.slice(0, 40)}%`),
+      admin.from("publish_jobs").select("id", { count: "exact", head: true }).eq("brand_id", brand.id).eq("status", "queued").like("error", `${STORAGE_WAIT_NOTE.slice(0, 40)}%`),
+    ]);
+    const waiting = [(videosWaiting ?? 0) > 0 ? `${videosWaiting} video(s) wait to be made` : "", (postsWaiting ?? 0) > 0 ? `${postsWaiting} channel post(s) wait to go out` : ""].filter(Boolean).join("; ");
+    rows.push({
+      key: "downloads",
+      group: "storage",
+      name: "Backblaze daily download allowance",
+      purpose: "Reading files to make and publish videos",
+      state: blocked ? "needs" : waiting ? "warn" : blocked === null ? "warn" : "ok",
+      detail: blocked
+        ? `Used up for today (the free plan allows 1 GB of downloads a day). It renews at midnight UTC (5:30 am in India); everything waiting continues by itself then.${waiting ? ` ${waiting}.` : ""}`
+        : blocked === null
+          ? "Could not be checked just now."
+          : `Available.${waiting ? ` ${waiting}.` : ""}`,
+      fix: blocked || waiting ? "Backblaze → Caps & Alerts: add a card and raise the daily download cap (downloads up to three times what you store each month are free), or connect Cloudflare R2, which has no download limit." : undefined,
+      href: "/storage",
+    });
+  }
+
+  // The TeraBox archive (published videos).
+  const archive = targets.find((t) => isArchiveProvider(t.provider));
+  if (archive) {
+    const { readArchiveHealth } = await import("./storage/archive");
+    const h = await readArchiveHealth(admin, brand.id).catch(() => null);
+    rows.push({
+      key: "terabox",
+      group: "storage",
+      name: "TeraBox archive",
+      purpose: "Keeps published videos",
+      state: h?.state === "broken" ? "needs" : h?.state === "ok" ? "ok" : "warn",
+      detail: h?.state === "broken" && h.kind ? `${KIND_TEXT[h.kind].title}. ${h.message ?? ""}`.trim() : `${gb(used.get(archive.id) ?? 0)} of published videos kept there. Checked once a day.`,
+      fix: h?.state === "broken" && h.kind ? KIND_TEXT[h.kind].fix : undefined,
+      href: "/storage#terabox",
+    });
+  } else {
+    const probe = await admin.from("storage_targets").select("id").eq("provider", "terabox").limit(1);
+    const needsUpdate = Boolean(probe.error && /enum/i.test(probe.error.message));
+    rows.push({
+      key: "terabox",
+      group: "storage",
+      name: "TeraBox archive",
+      purpose: "Keeps published videos (optional)",
+      state: "optional",
+      detail: needsUpdate ? "Not connected. The database needs one update before it can be." : "Not connected.",
+      fix: needsUpdate ? "Supabase → SQL Editor → run: alter type public.storage_provider add value if not exists 'terabox'; then connect on the Storage page." : undefined,
+      href: "/storage#terabox",
+    });
+  }
+  const has = (p: string) => targets.some((t) => t.provider === p);
+  if (!has("cloudflare_r2")) rows.push({ key: "r2", group: "storage", name: "Cloudflare R2", purpose: "More room, no download limit (optional)", state: "optional", detail: "Not connected. 10 GB free (asks for a card), and downloads are never limited or charged.", href: "/storage" });
+  if (!has("google_drive")) rows.push({ key: "drive", group: "storage", name: "Google Drive", purpose: "Room for your own uploads (optional)", state: "optional", detail: "Not connected. 15 GB free; holds uploads, not new videos.", href: "/storage" });
+  if (!has("box")) rows.push({ key: "box", group: "storage", name: "Box", purpose: "Room for your own uploads (optional)", state: "optional", detail: "Not connected. 10 GB free; holds uploads, not new videos.", href: "/storage" });
+
+  // ------------------------------------------------------------ AI
+  const { PROVIDER_PRESETS } = await import("./ai/presets");
+  const { data: providers } = await admin.from("ai_providers").select("name, base_url, enabled, secret_id, last_status, last_error").eq("owner_id", brand.created_by);
+  rows.push(
+    ...aiRows(
+      PROVIDER_PRESETS,
+      ((providers ?? []) as { name: string; base_url: string; enabled: boolean; secret_id: string | null; last_status: string | null; last_error: string | null }[]).map((p) => ({ ...p, has_key: Boolean(p.secret_id) })),
+    ),
+  );
+
+  // ------------------------------------------------------------ pictures, voice, alerts
+  const { WORKER_CAPABILITIES_ACTION } = await import("./owner-todos-core");
+  const { data: caps } = await admin.from("audit_logs").select("details").eq("brand_id", brand.id).eq("action", WORKER_CAPABILITIES_ACTION).order("id", { ascending: false }).limit(1);
+  const cap = ((caps ?? [])[0] as { details?: { stockVideoKey?: boolean; aiPictures?: boolean } } | undefined)?.details ?? null;
+  const stockKey = Boolean(process.env.PIXABAY_API_KEY || process.env.PEXELS_API_KEY || process.env.COVERR_API_KEY) || cap?.stockVideoKey === true;
+  rows.push({ key: "stock", group: "media", name: "Stock clips and photos (Pexels, Pixabay, Coverr)", purpose: "Real footage in videos", state: stockKey ? "ok" : cap ? "needs" : "warn", detail: stockKey ? "A key is set on the video worker." : cap ? "No key on the video worker: videos use pictures and boards only." : "Not reported by the video worker yet.", fix: stockKey ? undefined : "See To-do → stock video key.", href: "/todo" });
+  rows.push({ key: "ai_pictures", group: "media", name: "AI pictures", purpose: "Pictures drawn for scenes without footage", state: cap?.aiPictures ? "ok" : "optional", detail: cap?.aiPictures ? "Available on the video worker (a free daily allowance)." : "Not available on the video worker.", href: "/todo" });
+  fromSystem("voice", "media", "Reads the scripts", { name: "Voice" });
+  fromSystem("own_voice", "media", "Posts read in your own voice", { name: "Your own voice", optional: true });
+  const { activeSubscriptions, PUSH_SUB_ACTION } = await import("./push-core");
+  const { data: subs } = await admin.from("audit_logs").select("details").eq("brand_id", brand.id).eq("action", PUSH_SUB_ACTION).order("id", { ascending: false }).limit(200);
+  const devices = activeSubscriptions((subs ?? []) as { details: unknown }[]).length;
+  rows.push({
+    key: "push",
+    group: "media",
+    name: "Alerts on your devices",
+    purpose: "A notification when something needs you",
+    state: devices > 0 ? "ok" : "warn",
+    detail: devices > 0 ? `${devices} device${devices === 1 ? "" : "s"} get alerts.` : "No device gets alerts yet, so nothing appears on your phone or the app's icon.",
+    fix: devices > 0 ? undefined : "Open the installed app → Notifications → Turn on alerts → Send a test alert.",
+    href: "/notifications",
+  });
+
+  // ------------------------------------------------------------ runs by itself
+  fromSystem("timer", "auto", "Starts the work every 10 minutes (Supabase)", { name: "Database timer" });
+  fromSystem("github_timer", "auto", "Starts the work if the database timer stops (GitHub)", { name: "GitHub backup timer" });
+  fromSystem("autostart", "auto", "Records voices, makes videos and slides (GitHub Actions)", { name: "Video and slide worker" });
+  fromSystem("queue", "auto", "Writes and checks posts with AI", { name: "Writing worker" });
+  fromSystem("publish_jobs", "auto", "Sends posts out at their time", { name: "Publisher" });
+  fromSystem("voice_engines", "auto", "The voices installed on the video worker", { name: "Voice engines" });
+  fromSystem("backup", "auto", "Copies the database every night (GitHub Actions)", { name: "Nightly backup" });
+
+  // ------------------------------------------------------------ set once
+  fromSystem("database", "setup", "The app's data (Supabase)", { name: "Database" });
+  fromSystem("password", "setup", "Lets the timers and workers in (Vercel and GitHub)", { name: "Worker password" });
+  fromSystem("address", "setup", "Links in alerts and for the channels (Vercel)", { name: "App address" });
+  return rows;
+}

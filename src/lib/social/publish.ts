@@ -1,8 +1,10 @@
 import "server-only";
+import type { SupabaseClient } from "@supabase/supabase-js";
 import { youtubeChapters, type ChapterScene } from "./chapters";
 import { COLLAB_TODO_ACTION } from "./collab-todo";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { fetchAssetBytes, signedAssetUrl } from "@/lib/storage/fetch";
+import { isStorageCapError } from "@/lib/media/pictures";
 import { srtFromScenes } from "@/lib/media/srt";
 import { linkedinCommentary, parseTokens, PLATFORM_LABEL, postLink, slidesSentId, SLIDES_SENT, socialCaption, tokenExpired, youtubeSnippet, type SocialPlatform } from "./core";
 import { markEnded } from "./health";
@@ -425,6 +427,27 @@ async function releaseInterrupted(admin: Admin): Promise<void> {
   await admin.from("publish_jobs").update({ status: "failed", error: INTERRUPTED_MESSAGE }).eq("status", "publishing").lt("updated_at", before);
 }
 
+// The storage's daily download allowance (Backblaze B2's free plan: 1 GB a
+// day) is used up: Instagram and Facebook cannot fetch the video, and YouTube
+// cannot be sent it. The post waits until the allowance renews (midnight UTC)
+// instead of failing. One one-byte read tells.
+export const STORAGE_WAIT_NOTE = "Waiting for storage: today's download allowance of your file storage (Backblaze B2) is used up, so the channels cannot fetch the video. It goes out by itself when the allowance renews (midnight UTC, 5:30 am in India).";
+async function storageCapped(admin: SupabaseClient, contentId: string): Promise<boolean> {
+  const { data: item } = await admin.from("content_items").select("video_asset_id, slide_asset_ids").eq("id", contentId).maybeSingle();
+  const id = (item?.video_asset_id as string | null) ?? ((item?.slide_asset_ids as string[] | null) ?? [])[0] ?? null;
+  if (!id) return false;
+  const url = await signedAssetUrl(admin, id).catch(() => null);
+  if (!url) return false;
+  try {
+    const res = await fetch(url, { headers: { Range: "bytes=0-0" }, signal: AbortSignal.timeout(15_000) });
+    if (res.status === 403) return isStorageCapError(await res.text());
+  } catch {
+    // Unreachable for another reason: the publish attempt says what is wrong.
+  }
+  return false;
+}
+const nextRenewal = (now = new Date()) => new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() + 1, 0, 10)).toISOString();
+
 // Drains due publish jobs. Each job is claimed, attempted, and marked
 // published or failed. Called on a schedule by /api/cron/publish.
 export async function processPublishQueue(limit = 3, opts: { contentId?: string } = {}): Promise<{ attempted: number; published: number; failed: number }> {
@@ -453,6 +476,12 @@ export async function processPublishQueue(limit = 3, opts: { contentId?: string 
       .select("id")
       .maybeSingle();
     if (!claimed) continue;
+
+    if (await storageCapped(admin, job.content_id)) {
+      // Not an attempt: it goes out when the allowance renews.
+      await admin.from("publish_jobs").update({ status: "queued", attempts: job.attempts, scheduled_at: nextRenewal(), error: STORAGE_WAIT_NOTE }).eq("id", job.id);
+      continue;
+    }
 
     try {
       const result = await publishOne(admin, job);

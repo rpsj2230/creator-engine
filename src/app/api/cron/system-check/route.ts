@@ -266,6 +266,79 @@ export async function GET(request: NextRequest) {
     return NextResponse.json({ devices: active.length, services: active.map((s) => new URL(s.endpoint).host), lastPushed: (sent ?? [])[0]?.created_at ?? null, unreadAlerts: unreadAlerts ?? 0 });
   }
 
+  // ?downloads=YYYY-MM-DD: an estimate of what was read from the storage on a
+  // (UTC) day, by cause: video builds (voiceover, attached clips/pictures per
+  // scene, watermark, music) and publishing (one read per channel, plus the
+  // Instagram Story). Browsing in the app is not counted (not recorded).
+  if (/^\d{4}-\d{2}-\d{2}$/.test(params.get("downloads") ?? "")) {
+    const day = params.get("downloads")!;
+    const next = new Date(Date.parse(`${day}T00:00:00Z`) + 86_400_000).toISOString();
+    const mb = (n: number) => Math.round((n / 1048576) * 10) / 10;
+    const { data: builds } = await admin.from("media_assets").select("title, size_bytes").eq("brand_id", brand.id).contains("tags", ["generated-video"]).gte("created_at", `${day}T00:00:00Z`).lt("created_at", next).limit(2000);
+    const buildRows = (builds ?? []) as { title: string; size_bytes: number | null }[];
+    const ids = buildRows.map((b) => /video-([0-9a-f-]{36})\.mp4/.exec(b.title)?.[1]).filter((x): x is string => Boolean(x));
+    const perPost = new Map<string, number>();
+    for (const id of ids) perPost.set(id, (perPost.get(id) ?? 0) + 1);
+    const postIds = [...perPost.keys()];
+    const { data: posts } = postIds.length ? await admin.from("content_items").select("id, voiceover_asset_id, scene_plan").in("id", postIds) : { data: [] };
+    const { data: links } = postIds.length ? await admin.from("content_assets").select("content_id, sort_order, media_assets!inner(id, kind, size_bytes)").in("content_id", postIds).in("media_assets.kind", ["image", "video"]).order("sort_order") : { data: [] };
+    const { data: kit } = await admin.from("brand_kits").select("watermark_asset_id, watermark_enabled, music_asset_id").eq("brand_id", brand.id).maybeSingle();
+    const sizeIds = [...new Set([...((posts ?? []) as { voiceover_asset_id: string | null }[]).map((p) => p.voiceover_asset_id), kit?.watermark_asset_id, kit?.music_asset_id].filter((x): x is string => Boolean(x)))];
+    const { data: sized } = sizeIds.length ? await admin.from("media_assets").select("id, size_bytes").in("id", sizeIds) : { data: [] };
+    const sizeOf = new Map(((sized ?? []) as { id: string; size_bytes: number | null }[]).map((r) => [r.id, Number(r.size_bytes ?? 0)]));
+    const attached = new Map<string, number[]>();
+    for (const l of (links ?? []) as { content_id: string; media_assets: { size_bytes: number | null } | { size_bytes: number | null }[] }[]) {
+      const m = Array.isArray(l.media_assets) ? l.media_assets[0] : l.media_assets;
+      attached.set(l.content_id, [...(attached.get(l.content_id) ?? []), Number(m?.size_bytes ?? 0)]);
+    }
+    let voice = 0, scenes = 0, marks = 0, music = 0, sceneReads = 0;
+    const markSize = kit?.watermark_enabled && kit?.watermark_asset_id ? sizeOf.get(kit.watermark_asset_id) ?? 0 : 0;
+    const musicSize = kit?.music_asset_id ? sizeOf.get(kit.music_asset_id) ?? 0 : 0;
+    for (const p of (posts ?? []) as { id: string; voiceover_asset_id: string | null; scene_plan: { visual?: { kind?: string } | null }[] | null }[]) {
+      const n = perPost.get(p.id) ?? 0;
+      voice += n * (p.voiceover_asset_id ? sizeOf.get(p.voiceover_asset_id) ?? 0 : 0);
+      const media = attached.get(p.id) ?? [];
+      const plan = Array.isArray(p.scene_plan) ? p.scene_plan : [];
+      const withMedia = media.length ? plan.filter((s) => s?.visual?.kind !== "board").length : 0;
+      let perBuild = 0;
+      for (let i = 0; i < withMedia; i++) perBuild += media[i % media.length];
+      scenes += n * perBuild;
+      sceneReads += n * withMedia;
+      marks += n * markSize;
+      music += n * musicSize;
+    }
+    const { data: jobs } = await admin.from("publish_jobs").select("content_id, platform, status").eq("brand_id", brand.id).gte("updated_at", `${day}T00:00:00Z`).lt("updated_at", next).in("status", ["published", "failed"]).limit(2000);
+    const jobRows = (jobs ?? []) as { content_id: string; platform: string; status: string }[];
+    const { data: videos } = jobRows.length ? await admin.from("content_items").select("id, video_asset_id, voice_seconds").in("id", [...new Set(jobRows.map((j) => j.content_id))]) : { data: [] };
+    const vids = (videos ?? []) as { id: string; video_asset_id: string | null; voice_seconds: number | null }[];
+    const { data: vsz } = vids.length ? await admin.from("media_assets").select("id, size_bytes").in("id", vids.map((v) => v.video_asset_id).filter((x): x is string => Boolean(x))) : { data: [] };
+    const vSize = new Map(((vsz ?? []) as { id: string; size_bytes: number | null }[]).map((r) => [r.id, Number(r.size_bytes ?? 0)]));
+    const videoOf = new Map(vids.map((v) => [v.id, { size: v.video_asset_id ? vSize.get(v.video_asset_id) ?? 0 : 0, short: Number(v.voice_seconds ?? 0) <= 60 }]));
+    let publishing = 0;
+    const byPlatform: Record<string, number> = {};
+    for (const j of jobRows) {
+      const v = videoOf.get(j.content_id);
+      const reads = (v?.size ?? 0) * (j.platform === "instagram" && v?.short ? 2 : 1);
+      publishing += reads;
+      byPlatform[j.platform] = (byPlatform[j.platform] ?? 0) + reads;
+    }
+    const total = voice + scenes + marks + music + publishing;
+    return NextResponse.json({
+      day,
+      estimateMb: mb(total),
+      videoBuilds: { builds: buildRows.length, posts: postIds.length, voiceoverMb: mb(voice), attachedClipsMb: mb(scenes), attachedClipReads: sceneReads, watermarkMb: mb(marks), musicMb: mb(music) },
+      publishing: { channelPosts: jobRows.length, mb: mb(publishing), byPlatformMb: Object.fromEntries(Object.entries(byPlatform).map(([k, v]) => [k, mb(v)])) },
+      notCounted: "Videos and pictures opened in the app (Media page tiles, previews), and files read by AI picture descriptions.",
+    });
+  }
+
+  // ?connections=1: the Connections page's rows.
+  if (params.get("connections") === "1") {
+    const { readConnections } = await import("@/lib/connections");
+    const rows = await readConnections(admin, brand as never);
+    return NextResponse.json(rows.map((r) => ({ group: r.group, name: r.name, state: r.state, detail: r.detail.slice(0, 160) })));
+  }
+
   // ?bucketsize=1: what the storage bucket itself holds under the brand's
   // folder, counting hidden data (deleted files the storage still keeps).
   if (params.get("bucketsize") === "1") {

@@ -9,7 +9,7 @@
  * Env:       APP_URL, CRON_SECRET, [RENDER_FONT], [RENDER_MAX_JOBS]
  */
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdtempSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -363,7 +363,35 @@ async function claim(): Promise<{ job?: RenderJob; empty?: boolean; error?: stri
 // (Backblaze B2 or Supabase), followed here without the app's secret, so the
 // file comes straight from the storage; Drive and Box files come through the
 // app itself.
+// Each file is read from the storage once per run: the logo, the music, a
+// voiceover or an attached clip used by several scenes (or several videos in
+// this run) is copied from the first download. Every read counts against the
+// storage's daily download allowance (1 GB a day on Backblaze B2's free plan).
+// Kept for this run only; nothing is stored between runs.
+const ASSET_CACHE_DIR = mkdtempSync(join(tmpdir(), "asset-cache-"));
+const assetCache = new Map<string, string>();
+let assetReads = 0;
+let assetReuses = 0;
+
 async function downloadAsset(id: string, dest: string): Promise<void> {
+  const cached = assetCache.get(id);
+  if (cached && existsSync(cached)) {
+    copyFileSync(cached, dest);
+    assetReuses += 1;
+    return;
+  }
+  await fetchAsset(id, dest);
+  assetReads += 1;
+  const keep = join(ASSET_CACHE_DIR, id.replace(/[^\w-]/g, ""));
+  try {
+    copyFileSync(dest, keep);
+    assetCache.set(id, keep);
+  } catch {
+    // Not kept: the next use downloads it again.
+  }
+}
+
+async function fetchAsset(id: string, dest: string): Promise<void> {
   let res = await fetch(`${APP_URL}/api/render/asset/${id}`, { headers: auth, redirect: "manual" });
   const location = res.headers.get("location");
   if (res.status >= 300 && res.status < 400 && location) res = await fetch(location);
@@ -1307,6 +1335,8 @@ async function main(): Promise<void> {
     slideSets++;
   }
   console.log(`worker finished: ${voiced} voiced, ${rendered - videosWaitingForPictures} rendered, ${edited} footage edit(s), ${slideSets} slide set(s) drawn.${videosWaitingForPictures > 0 ? ` ${videosWaitingForPictures} video(s) waiting for the picture allowance to renew.` : ""}`);
+  console.log(`storage reads: ${assetReads} file(s) downloaded, ${assetReuses} reused from this run's earlier downloads.`);
+  rmSync(ASSET_CACHE_DIR, { recursive: true, force: true });
 }
 
 main().catch((error) => die(error instanceof Error ? error.message : String(error)));

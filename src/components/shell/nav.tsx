@@ -17,6 +17,7 @@ import {
   Megaphone,
   Send,
   Settings,
+  Plug,
   type LucideIcon,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
@@ -32,6 +33,7 @@ const ITEMS: { href: string; label: string; icon: LucideIcon }[] = [
   { href: "/publish", label: "Channels", icon: Send },
   { href: "/ai", label: "AI Gateway", icon: Bot },
   { href: "/notifications", label: "Notifications", icon: Bell },
+  { href: "/connections", label: "Connections", icon: Plug },
   { href: "/system-check", label: "System check", icon: Activity },
   { href: "/settings", label: "Settings", icon: Settings },
   { href: "/todo", label: "To-do and quality plan", icon: ListChecks },

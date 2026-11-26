@@ -91,8 +91,11 @@ export async function sweepAlerts(admin: SupabaseClient, deadline: number): Prom
     }
     const { STORAGE_CAP_NOTE } = await import("./media/pictures");
     const { count: capWait } = await admin.from("content_items").select("id", { count: "exact", head: true }).eq("brand_id", brand.id).eq("render_status", "voiced").like("render_error", `${STORAGE_CAP_NOTE.slice(0, 40)}%`);
-    if ((capWait ?? 0) > 0) {
-      if (await raiseAlert(admin, brand.id, { key: ALERT_KEYS.storage, title: `${ALERT_KEYS.storage} ${capWait} video${capWait === 1 ? "" : "s"} waiting`, body: "The file storage's daily download cap was reached. They are made by themselves when it renews; see the To-do page to raise the cap.", link: "/todo#storage-cap", everyHours: 24 })) raised += 1;
+    const { STORAGE_WAIT_NOTE } = await import("./social/publish");
+    const { count: postWait } = await admin.from("publish_jobs").select("id", { count: "exact", head: true }).eq("brand_id", brand.id).eq("status", "queued").like("error", `${STORAGE_WAIT_NOTE.slice(0, 40)}%`);
+    if ((capWait ?? 0) > 0 || (postWait ?? 0) > 0) {
+      const parts = [(capWait ?? 0) > 0 ? `${capWait} video${capWait === 1 ? "" : "s"} waiting to be made` : "", (postWait ?? 0) > 0 ? `${postWait} channel post${postWait === 1 ? "" : "s"} waiting to go out` : ""].filter(Boolean).join(", ");
+      if (await raiseAlert(admin, brand.id, { key: ALERT_KEYS.storage, title: `${ALERT_KEYS.storage} ${parts}`, body: "Backblaze's free daily download allowance (1 GB) is used up. Everything continues by itself when it renews at midnight UTC (5:30 am in India). To avoid it: add a card in Backblaze and raise the daily download cap (downloads up to three times what you store each month are free), or connect Cloudflare R2, which has no download limit.", link: "/storage", everyHours: 12 })) raised += 1;
     } else await clearAlert(admin, brand.id, ALERT_KEYS.storage);
     // The storage itself filling up: past 80%, new videos soon cannot be saved.
     try {
