@@ -130,7 +130,7 @@ async function publishWith(admin: Admin, job: JobRow, noteConnection: (id: strin
 
   // Collaborators who join posts in this pillar (set in Settings). A channel
   // that refuses them never stops the post; the owner is told.
-  const collaborators = await postCollaborators(admin, job.brand_id, (item as { pillar_id?: string | null }).pillar_id ?? null);
+  const collaborators = await postCollaborators(admin, job.brand_id, (item as { pillar_id?: string | null }).pillar_id ?? null, item as { id: string; title: string; caption?: string | null; hashtags?: string[] | null });
   const notes: string[] = [];
   const withNotes = (published: Published): Published => {
     const all = [published.note, ...notes].filter(Boolean);
@@ -330,9 +330,17 @@ async function publishWith(admin: Admin, job: JobRow, noteConnection: (id: strin
 }
 
 // What each channel gets from the collaborators of a post in this pillar.
-async function postCollaborators(admin: Admin, brandId: string, pillarId: string | null) {
+async function postCollaborators(admin: Admin, brandId: string, pillarId: string | null, post?: { id: string; title: string; caption?: string | null; hashtags?: string[] | null }) {
   const list = await readCollaborators(admin, brandId);
   if (list.length === 0) return collaboratorPlan([]);
+  // A post with no pillar gets one from its own words first (and keeps it),
+  // so the collaborators of that pillar join it.
+  if (!pillarId && post) {
+    const { data: pillars } = await admin.from("content_pillars").select("id, name, parent_id").eq("brand_id", brandId);
+    const { guessPillar } = await import("@/lib/content/pillar-guess");
+    pillarId = guessPillar(post, (pillars ?? []) as { id: string; name: string; parent_id: string | null }[]);
+    if (pillarId) await admin.from("content_items").update({ pillar_id: pillarId }).eq("id", post.id).is("pillar_id", null);
+  }
   let parentId: string | null = null;
   if (pillarId) {
     const { data } = await admin.from("content_pillars").select("parent_id").eq("id", pillarId).maybeSingle();

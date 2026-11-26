@@ -6,6 +6,7 @@ import { markNotificationsRead } from "@/app/actions";
 import { getActiveBrand } from "@/lib/brand";
 import { createClient } from "@/lib/supabase/server";
 import { ALERT_FILTER, isAlert } from "@/lib/alerts";
+import { PushToggle } from "@/components/push-toggle";
 
 export const metadata: Metadata = { title: "Notifications" };
 
@@ -76,6 +77,7 @@ export default async function NotificationsPage({ searchParams }: { searchParams
         Alerts are what needs you: something broke, or a post is due and not ready. Only alerts are counted on the bell, in the menu and on the app&apos;s
         icon. Activity is a log of what the app did by itself (a video made, a post published), with no count.
       </p>
+      {brand.role === "owner" && <PushToggle />}
       <div className="mb-4 flex overflow-hidden rounded-lg border border-border text-sm font-medium" role="tablist">
         <Link href="/notifications" role="tab" aria-selected={tab === "alerts"} className={`min-h-9 px-4 leading-9 ${tab === "alerts" ? "bg-accent text-accent-text" : "bg-surface hover:bg-surface-2"}`}>
           Alerts{unreadAlerts > 0 ? ` (${unreadAlerts})` : ""}

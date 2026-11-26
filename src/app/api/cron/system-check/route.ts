@@ -169,6 +169,21 @@ export async function GET(request: NextRequest) {
     return NextResponse.json({ added, skipped });
   }
 
+  // ?nopillar=1: posts from today on without a pillar (they get no pillar's
+  // collaborators), by campaign and how they were made (idea, evergreen…).
+  if (params.get("nopillar") === "1") {
+    const { data: rows } = await admin.from("content_items").select("id, title, status, campaign_id, idea_id, proposed_date, created_at").eq("brand_id", brand.id).is("pillar_id", null).neq("status", "rejected").gte("created_at", new Date(Date.now() - 45 * 86_400_000).toISOString()).limit(500);
+    const list = (rows ?? []) as { id: string; title: string; status: string; campaign_id: string | null; idea_id: string | null; proposed_date: string | null; created_at: string }[];
+    const { data: camps } = await admin.from("campaigns").select("id, name, pillar_id").eq("brand_id", brand.id);
+    const campName = new Map(((camps ?? []) as { id: string; name: string; pillar_id: string | null }[]).map((c) => [c.id, `${c.name.slice(0, 40)}${c.pillar_id ? " (has pillar)" : " (no pillar)"}`]));
+    const by = new Map<string, number>();
+    for (const r of list) {
+      const key = `${r.campaign_id ? `campaign: ${campName.get(r.campaign_id) ?? "?"}` : "no campaign"} | ${r.idea_id ? "from an idea" : "no idea"} | ${r.status}`;
+      by.set(key, (by.get(key) ?? 0) + 1);
+    }
+    return NextResponse.json({ total: list.length, groups: Object.fromEntries([...by].sort((a, b) => b[1] - a[1])), sample: list.slice(0, 12).map((r) => `${r.proposed_date ?? "no date"} ${r.status}: ${r.title.slice(0, 60)}`) });
+  }
+
   // ?collabcheck=<words of a title>: why a post has (or has not) collaborators:
   // its pillar and parent, each collaborator's scope (names only), the match,
   // and its channel jobs.

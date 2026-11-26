@@ -109,10 +109,22 @@ export async function GET(request: NextRequest) {
   // details, failed videos, the storage limit and the backup. Then the new
   // alerts are pushed to the owner's devices.
   let alerts = 0;
+  let pushed = 0;
+  let pillars = 0;
   if (Date.now() < started + 270_000) {
+    try {
+      // Posts without a pillar get one (their campaign's, or from their words),
+      // so the content mix counts them and the pillar's collaborators join.
+      const { fillMissingPillars } = await import("@/lib/content/pillar-fill");
+      pillars = await fillMissingPillars(createAdminClient());
+    } catch (error) {
+      console.error(`pillars: ${error instanceof Error ? error.message : "failed"}`);
+    }
     try {
       const { sweepAlerts } = await import("@/lib/alerts-server");
       alerts = await sweepAlerts(createAdminClient(), started + 275_000);
+      const { pushNewAlerts } = await import("@/lib/push-server");
+      pushed = await pushNewAlerts(createAdminClient());
     } catch (error) {
       console.error(`alerts: ${error instanceof Error ? error.message : "failed"}`);
     }
@@ -122,5 +134,5 @@ export async function GET(request: NextRequest) {
     const stillDue = await dueJobs(createAdminClient(), 1);
     if (stillDue.length > 0) continued = await kickApp("/api/cron/worker");
   }
-  return NextResponse.json({ ran_at: new Date().toISOString(), results, probe, suggested, kept, built, hindi, long, alerts, continued });
+  return NextResponse.json({ ran_at: new Date().toISOString(), results, probe, suggested, kept, built, hindi, long, alerts, pushed, pillars, continued });
 }
