@@ -36,3 +36,24 @@ export async function importBatchAnswers(formData: FormData): Promise<{ ok: bool
     message: `${result.written.length} post${result.written.length === 1 ? "" : "s"} saved: ${ready} ready for your approval${result.written.length - ready ? `, ${result.written.length - ready} under Fix and approve (the rules found points to check)` : ""}.${result.skipped.length ? ` Skipped: ${result.skipped.slice(0, 3).join("; ")}.` : ""}`,
   };
 }
+
+// The GitHub worker's open model on or off (its row under AI Gateway →
+// Providers). The rest of the writing choice is kept.
+export async function setWorkerActive(active: boolean): Promise<{ ok: boolean; message: string }> {
+  const brand = await getActiveBrand();
+  if (brand.role !== "owner") return { ok: false, message: "Only the brand owner can do this." };
+  const user = await getUser();
+  const supabase = await createClient();
+  const { readWritingMode } = await import("@/lib/content/batch");
+  const { WRITING_MODE_ACTION } = await import("@/lib/content/batch-core");
+  const mode = await readWritingMode(supabase, brand.id);
+  const { error } = await supabase.from("audit_logs").insert({ brand_id: brand.id, actor_id: user.id, actor_type: "user", action: WRITING_MODE_ACTION, entity_type: "brand", entity_id: brand.id, details: { ...mode, worker: active } });
+  if (error) return { ok: false, message: error.message };
+  revalidatePath("/", "layout");
+  return {
+    ok: true,
+    message: active
+      ? "GitHub worker on: each night it writes English posts due within 7 days that still have no words. They wait for your approval like any post."
+      : "GitHub worker off.",
+  };
+}

@@ -142,7 +142,7 @@ export default async function BatchPage({ searchParams }: { searchParams: Promis
       )}
       {mode.mode === "batch" && (
         <p className="hint">
-          {mode.worker ? "The open model on the video worker writes English posts due within a week that are still unwritten, once a night. " : ""}
+          {mode.worker ? "The GitHub worker writes, each night, English posts due within a week that are still unwritten. " : ""}
           {mode.appWithinDays > 0 ? `A post still unwritten ${mode.appWithinDays} day${mode.appWithinDays === 1 ? "" : "s"} before its date is written by the app's AI.` : "The app's AI never writes them."}{" "}
           <Link href="/settings#writing" className="text-accent hover:underline">Change this</Link>.
         </p>

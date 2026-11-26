@@ -11,6 +11,8 @@ import { readAiTask } from "@/lib/ai-task";
 import { isRunning } from "@/lib/ai-task-core";
 import { AiTaskStatus } from "@/components/ai-task-status";
 import { ProviderSwitch } from "@/components/provider-switch";
+import { WorkerSwitch } from "@/components/worker-switch";
+import { writerOrder } from "@/lib/content/batch-core";
 
 export const metadata: Metadata = { title: "AI Gateway" };
 // "Test every model now" asks each model in turn, which can take a minute.
@@ -56,6 +58,16 @@ export default async function AiPage({ searchParams }: { searchParams: FlashPara
   const spend = calls.reduce((sum, c) => sum + Number(c.cost_usd), 0);
   const ok = calls.filter((c) => c.status === "ok").length;
   const failed = calls.filter((c) => c.status === "error" || c.status === "rate_limited").length;
+  // Who writes the posts, in order: the providers ready now, the GitHub
+  // worker, and the no-AI fallbacks.
+  const { readWritingMode } = await import("@/lib/content/batch");
+  const weekAgo = new Date(Date.now() - 7 * 86_400_000).toISOString();
+  const [writing, workerWrote] = await Promise.all([
+    readWritingMode(supabase, brand.id),
+    supabase.from("content_items").select("id", { count: "exact", head: true }).eq("brand_id", brand.id).like("quality_summary", "Written by the open model on the video worker%").gte("updated_at", weekAgo),
+  ]);
+  const readyNames = providers.filter((p) => p.enabled && p.secret_id && p.ai_models.some((m) => m.enabled)).map((p) => p.name);
+  const order = writerOrder(writing, readyNames);
 
   return (
     <div>
@@ -86,6 +98,26 @@ export default async function AiPage({ searchParams }: { searchParams: FlashPara
           <p className="hint">for {brand.name}</p>
         </div>
       </div>
+
+      <section className="card mb-6">
+        <h2 className="mb-1 text-lg font-semibold">Who writes your posts, in order</h2>
+        <p className="hint mb-3">If one cannot write a post, the next one does. Every post still waits for your approval before anything is published.</p>
+        <ol className="space-y-2">
+          {order.map((step, i) => (
+            <li key={step.key} className={`flex gap-3 ${step.on ? "" : "opacity-60"}`}>
+              <span className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-xs font-bold ${step.on ? "bg-accent text-accent-text" : "bg-surface-2 text-muted"}`}>{i + 1}</span>
+              <span className="min-w-0 text-sm">
+                <span className="font-medium">{step.title}</span>
+                {!step.on && <span className="badge ml-2">Off</span>}
+                <span className="hint block">{step.detail}</span>
+              </span>
+            </li>
+          ))}
+        </ol>
+        <p className="hint mt-3">
+          The first choice (AI providers or you) is set in <Link href="/settings#writing" className="text-accent hover:underline">Settings → How posts are written</Link>.
+        </p>
+      </section>
 
       <section className="mb-6">
         <h2 className="mb-2 text-lg font-semibold">Providers</h2>
@@ -130,6 +162,23 @@ export default async function AiPage({ searchParams }: { searchParams: FlashPara
             })}
           </ul>
         )}
+        <div className={`card mt-2 flex flex-wrap items-center justify-between gap-3 ${writing.worker ? "" : "opacity-70"}`}>
+          <div>
+            <h3 className="font-semibold">
+              GitHub worker (open model){" "}
+              {writing.worker ? <span className="badge ml-1">Ready</span> : <span className="badge ml-1 border-warn text-warn">Deactivated</span>}
+            </h3>
+            <p className="hint">
+              Free · no key · no limit · writes once a night · {workerWrote.count ?? 0} post{(workerWrote.count ?? 0) === 1 ? "" : "s"} written in the last 7 days
+            </p>
+            <p className="hint">
+              An open model (Qwen 2.5, 7B) on the free GitHub computer that also makes your videos. It cannot be asked instantly like the providers
+              above, so it works on its own: each night it writes English posts due within 7 days that still have no words. Slower and plainer than the
+              big models; good as a backup that never runs out.
+            </p>
+          </div>
+          {brand.role === "owner" && <WorkerSwitch active={writing.worker} />}
+        </div>
       </section>
 
       {brand.role === "owner" && (

@@ -105,3 +105,17 @@ describe("short requests for free and local models", () => {
     expect(cut.endsWith("Reply with only a JSON object.")).toBe(true);
   });
 });
+
+describe("who writes the posts, in order", () => {
+  it("puts the AI providers first by default, the owner first in writing batches", async () => {
+    const { writerOrder } = await import("@/lib/content/batch-core");
+    const app = writerOrder(parseWritingMode({ mode: "app", worker: true }), ["Google Gemini", "Groq"]);
+    expect(app.map((s) => s.key)).toEqual(["providers", "worker", "owner", "evergreen", "reserve"]);
+    expect(app[0].detail).toContain("Google Gemini → Groq");
+    expect(app[2].on).toBe(false);
+    const batch = writerOrder(parseWritingMode({ mode: "batch", worker: false, appWithinDays: 2 }), []);
+    expect(batch.map((s) => s.key)).toEqual(["owner", "worker", "providers", "evergreen", "reserve"]);
+    expect(batch[1].on).toBe(false);
+    expect(batch[2].detail).toContain("None ready");
+  });
+});

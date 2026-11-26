@@ -384,15 +384,18 @@ export async function saveWritingMode(formData: FormData) {
   const brand = await getActiveBrand();
   if (brand.role !== "owner") go("error", "Only the brand owner can change this.");
   const { WRITING_MODE_ACTION, parseWritingMode } = await import("@/lib/content/batch-core");
-  const mode = parseWritingMode({ mode: formData.get("mode"), worker: formData.get("worker") === "on", appWithinDays: Number(formData.get("appWithinDays")) });
   const supabase = await createClient();
+  // The GitHub worker is switched in AI Gateway; its choice is kept here.
+  const { readWritingMode } = await import("@/lib/content/batch");
+  const current = await readWritingMode(supabase, brand.id);
+  const mode = parseWritingMode({ mode: formData.get("mode"), worker: current.worker, appWithinDays: Number(formData.get("appWithinDays")) });
   const { error } = await supabase.from("audit_logs").insert({ brand_id: brand.id, actor_id: user.id, actor_type: "user", action: WRITING_MODE_ACTION, entity_type: "brand", entity_id: brand.id, details: mode });
   if (error) go("error", error.message);
   revalidatePath("/", "layout");
   go(
     "notice",
     mode.mode === "app"
-      ? `Saved. The app's AI writes each post as soon as it is planned.${mode.worker ? " The open model on the video worker also writes posts due within a week that are still unwritten." : ""}`
-      : `Saved. Posts wait to be written in batches (Posts → Writing batches).${mode.worker ? " The open model on the video worker writes those due within a week." : ""}${mode.appWithinDays > 0 ? ` A post still unwritten ${mode.appWithinDays} day${mode.appWithinDays === 1 ? "" : "s"} before its date is written by the app's AI.` : " The app's AI never writes them."}`,
+      ? `Saved. The AI providers write each post as soon as it is planned.${mode.worker ? " The GitHub worker writes, each night, any post due within a week that is still unwritten." : ""}`
+      : `Saved. Posts wait to be written in batches (Posts → Writing batches).${mode.worker ? " The GitHub worker writes, each night, those due within a week." : ""}${mode.appWithinDays > 0 ? ` A post still unwritten ${mode.appWithinDays} day${mode.appWithinDays === 1 ? "" : "s"} before its date is written by the app's AI.` : " The app's AI never writes them."}`,
   );
 }

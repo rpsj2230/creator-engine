@@ -348,13 +348,10 @@ export default async function SettingsPage({ searchParams }: { searchParams: Fla
                 Claude, Copilot) under <a href="/content/batch" className="text-accent hover:underline">Posts → Writing batches</a>. No AI cost.
               </span>
             </label>
-            <label className="flex items-start gap-2 text-sm">
-              <input type="checkbox" name="worker" defaultChecked={writing.worker} className="mt-1" />
-              <span>
-                The open model on the video worker writes English posts due within a week that are still unwritten (free, no key, no limit;
-                slower and plainer than the big models; it runs once a night).
-              </span>
-            </label>
+            <p className="hint">
+              The GitHub worker (a free open model that writes once a night) is {writing.worker ? "on" : "off"}: switch it on or off in its row
+              under <a href="/ai" className="text-accent hover:underline">AI Gateway → Providers</a>, where the full order of who writes your posts is shown.
+            </p>
             <div>
               <label className="label" htmlFor="appWithinDays">In writing batches: if a post is still unwritten this many days before its date, the app&apos;s AI writes it</label>
               <select className="input w-auto" id="appWithinDays" name="appWithinDays" defaultValue={String(writing.appWithinDays)}>

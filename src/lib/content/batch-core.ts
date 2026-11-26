@@ -226,3 +226,38 @@ export function parseAnswers(text: string): { code: string; draft: Draft }[] {
 export function importStatus(score: number, blocking: boolean): "ready_for_approval" | "needs_revision" {
   return !blocking && score >= 85 ? "ready_for_approval" : "needs_revision";
 }
+
+// Who writes a post, in the order they are asked, for the AI Gateway page.
+// The AI providers answer at once when asked; the GitHub worker cannot be
+// called (it is a computer that runs on a schedule), so it writes once a
+// night whatever is still unwritten. Pure.
+export type WriterStep = { key: "owner" | "providers" | "worker" | "evergreen" | "reserve"; title: string; detail: string; on: boolean };
+export function writerOrder(mode: WritingMode, providers: string[]): WriterStep[] {
+  const providerStep: WriterStep = {
+    key: "providers",
+    title: "AI providers (instant, in order)",
+    detail: providers.length
+      ? `${providers.join(" → ")}. Each agent tries its own order first, then every other provider switched on; one that fails, is slow or has used its free limit is skipped in seconds.${mode.mode === "batch" ? (mode.appWithinDays > 0 ? ` In writing batches they write only posts still unwritten ${mode.appWithinDays} day${mode.appWithinDays === 1 ? "" : "s"} before their date.` : " In writing batches they never write posts." ) : ""}`
+      : "None ready: save a key and switch on a model under Providers below.",
+    on: providers.length > 0 && !(mode.mode === "batch" && mode.appWithinDays === 0),
+  };
+  const worker: WriterStep = {
+    key: "worker",
+    title: "GitHub worker (open model, once a night)",
+    detail: mode.worker
+      ? "Free, no key, no limit. Each night it writes English posts due within 7 days that still have no words."
+      : "Off. Free, no key, no limit; switch it on in its row under Providers below.",
+    on: mode.worker,
+  };
+  const owner: WriterStep = {
+    key: "owner",
+    title: "You, in writing batches (any free chat app)",
+    detail: mode.mode === "batch" ? "On: planned posts wait for you under Posts → Writing batches." : "Off: the AI providers write each post as soon as it is planned (Settings → How posts are written).",
+    on: mode.mode === "batch",
+  };
+  const tail: WriterStep[] = [
+    { key: "evergreen", title: "Evergreen bank (no AI)", detail: "Close to the date, a post nobody could write is replaced by a ready-written timeless post.", on: true },
+    { key: "reserve", title: "Reserve shelf (no AI)", detail: "A posting time about to go empty is filled with an approved post from the shelf.", on: true },
+  ];
+  return mode.mode === "batch" ? [owner, worker, providerStep, ...tail] : [providerStep, worker, owner, ...tail];
+}
