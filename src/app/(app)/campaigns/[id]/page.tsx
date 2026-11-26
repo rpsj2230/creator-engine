@@ -73,9 +73,17 @@ export default async function CampaignPage({ params, searchParams }: { params: P
   const posts = (postsR.data ?? []) as Post[];
   // Each post's stage (Video being made, Ready to schedule, Scheduled…) needs its channels.
   const approvedIds = posts.filter((p) => p.status === "approved" || p.status === "published").map((p) => p.id);
-  const { data: jobRows } = approvedIds.length ? await supabase.from("publish_jobs").select("content_id, status").in("content_id", approvedIds) : { data: [] };
-  const jobsOf = new Map<string, { status: string }[]>();
-  for (const j of (jobRows ?? []) as { content_id: string; status: string }[]) jobsOf.set(j.content_id, [...(jobsOf.get(j.content_id) ?? []), j]);
+  const { data: jobRows } = approvedIds.length ? await supabase.from("publish_jobs").select("content_id, platform, status, scheduled_at, published_at, updated_at").in("content_id", approvedIds) : { data: [] };
+  type JobRow = { content_id: string; platform: string; status: string; scheduled_at: string | null; published_at: string | null; updated_at: string | null };
+  const jobsOf = new Map<string, JobRow[]>();
+  for (const j of (jobRows ?? []) as JobRow[]) jobsOf.set(j.content_id, [...(jobsOf.get(j.content_id) ?? []), j]);
+  // Each post's time (published, or scheduled on its channels), and the
+  // list in the order the posts go out: date, then time.
+  const { postTime, timeText } = await import("@/lib/content/post-time");
+  // The audience's time zone, as the posting schedule sets it.
+  const zone = (await (await import("@/lib/social/queue-publishing")).brandSchedule(supabase, brand.id, brand.timezone)).timezone;
+  const timeOfPost = (id: string) => postTime(jobsOf.get(id) ?? []);
+  posts.sort((a, b) => (a.proposed_date ?? "9999").localeCompare(b.proposed_date ?? "9999") || (timeOfPost(a.id).at ?? "9999").localeCompare(timeOfPost(b.id).at ?? "9999"));
   const stageOf = (p: Post) => postStage(p, p.status === "approved" || p.status === "published" ? (jobsOf.get(p.id) ?? []) : undefined);
   const sources = (sourcesR.data ?? []) as PanelSource[];
   const ideas = (ideasR.data ?? []) as PanelIdea[];
@@ -329,7 +337,12 @@ export default async function CampaignPage({ params, searchParams }: { params: P
                       {editable && <input type="checkbox" name="ids" value={p.id} disabled={p.status === "published"} aria-label={`Select ${p.title}`} title={p.status === "published" ? "Published posts cannot be removed here" : undefined} />}
                       <Link href={`/content/${p.id}?from=campaign-${id}`} className="min-w-0 flex-1 font-medium hover:underline">{p.title}</Link>
                       <span className="flex items-center gap-2">
-                        {p.proposed_date && <span className="hint">{p.proposed_date}</span>}
+                        {p.proposed_date && (
+                          <span className="hint">
+                            {new Date(`${p.proposed_date}T00:00:00Z`).toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short", timeZone: "UTC" })}
+                            {timeOfPost(p.id).at ? ` · ${timeText(timeOfPost(p.id), zone)}` : ""}
+                          </span>
+                        )}
                         {chat && p.status === "draft" ? (
                           <span className="badge border-warn text-warn">Needs a script</span>
                         ) : (

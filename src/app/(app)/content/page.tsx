@@ -173,7 +173,8 @@ export default async function ContentPage({
   };
   const pillarName = (id: string | null) => pillars.find((p) => p.id === id)?.name ?? "No pillar";
   const counted = items.filter((i) => i.status !== "rejected");
-  const awaiting = [...items, ...undated].filter((i) => i.status === "ready_for_approval");
+  // Waiting for approval, in the order they go out (date, then time; no date last).
+  const awaiting = [...items, ...undated].filter((i) => i.status === "ready_for_approval").sort((a, b) => (a.proposed_date ?? "9999").localeCompare(b.proposed_date ?? "9999") || (timeOf.get(a.id)?.at ?? "9999").localeCompare(timeOf.get(b.id)?.at ?? "9999"));
   const editable = canEdit(brand.role);
   const monthLabel = new Date(Date.UTC(year, monthNumber - 1, 1)).toLocaleDateString("en-SG", { month: "long", year: "numeric", timeZone: "UTC" });
   const qs = (over: Record<string, string>) => {
