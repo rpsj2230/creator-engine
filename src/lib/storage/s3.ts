@@ -1,5 +1,5 @@
 import "server-only";
-import { DeleteObjectCommand, GetObjectCommand, ListBucketsCommand, PutBucketCorsCommand, PutObjectCommand, S3Client } from "@aws-sdk/client-s3";
+import { DeleteObjectCommand, GetObjectCommand, ListBucketsCommand, ListObjectVersionsCommand, PutBucketCorsCommand, PutObjectCommand, S3Client } from "@aws-sdk/client-s3";
 import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
 
 export type S3Credentials = {
@@ -47,6 +47,39 @@ export function presignRead(c: S3Credentials, key: string, now = Date.now()): Pr
 
 export async function deleteObject(c: S3Credentials, key: string): Promise<void> {
   await clientFor(c).send(new DeleteObjectCommand({ Bucket: c.bucket, Key: key }));
+}
+
+// What the bucket holds under a folder, counting every stored version: the
+// files in use (latest versions) and what is only hidden (a deleted file whose
+// data is still kept, or an older version of a file written again). Hidden data
+// still takes space on storage that keeps all versions, such as Backblaze B2.
+export type VersionSummary = { current: { files: number; bytes: number }; hidden: { files: number; bytes: number }; hiddenKeys: string[]; truncated: boolean };
+export async function versionSummary(c: S3Credentials, prefix: string, maxPages = 40): Promise<VersionSummary> {
+  const client = clientFor(c);
+  const out: VersionSummary = { current: { files: 0, bytes: 0 }, hidden: { files: 0, bytes: 0 }, hiddenKeys: [], truncated: false };
+  let keyMarker: string | undefined;
+  let versionMarker: string | undefined;
+  for (let page = 0; page < maxPages; page++) {
+    const res = await client.send(new ListObjectVersionsCommand({ Bucket: c.bucket, Prefix: prefix, KeyMarker: keyMarker, VersionIdMarker: versionMarker, MaxKeys: 1000 }));
+    for (const v of res.Versions ?? []) {
+      const bytes = Number(v.Size ?? 0);
+      if (v.IsLatest) {
+        out.current.files++;
+        out.current.bytes += bytes;
+      } else {
+        out.hidden.files++;
+        out.hidden.bytes += bytes;
+        if (v.Key && out.hiddenKeys.length < 2000) out.hiddenKeys.push(v.Key);
+      }
+    }
+    // A key whose latest entry is a delete marker: every stored version of it is hidden data.
+    for (const m of res.DeleteMarkers ?? []) if (m.IsLatest && m.Key && out.hiddenKeys.length < 2000) out.hiddenKeys.push(m.Key);
+    if (!res.IsTruncated) return out;
+    keyMarker = res.NextKeyMarker;
+    versionMarker = res.NextVersionIdMarker;
+  }
+  out.truncated = true;
+  return out;
 }
 
 // Proves the credentials and bucket work: writes a tiny file under the brand's

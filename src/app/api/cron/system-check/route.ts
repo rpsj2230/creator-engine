@@ -226,6 +226,25 @@ export async function GET(request: NextRequest) {
     return NextResponse.json({ added, skipped });
   }
 
+  // ?bucketsize=1: what the storage bucket itself holds under the brand's
+  // folder, counting hidden data (deleted files the storage still keeps).
+  if (params.get("bucketsize") === "1") {
+    const { loadTargets, credentialsFor } = await import("@/lib/storage");
+    const { versionSummary } = await import("@/lib/storage/s3");
+    const targets = (await loadTargets(admin, brand.id)).filter((t) => t.provider !== "google_drive" && t.provider !== "box" && Boolean(t.bucket));
+    const mb = (n: number) => Math.round((n / 1048576) * 10) / 10;
+    const out = [];
+    for (const t of targets) {
+      try {
+        const v = await versionSummary(await credentialsFor(t), `${brand.id}/`);
+        out.push({ target: t.name, provider: t.provider, capacityMb: t.capacity_bytes ? mb(Number(t.capacity_bytes)) : null, inUse: { files: v.current.files, mb: mb(v.current.bytes) }, hidden: { files: v.hidden.files, mb: mb(v.hidden.bytes) }, hiddenExamples: v.hiddenKeys.slice(0, 3).map((k) => k.split("/").slice(1).join("/")), truncated: v.truncated });
+      } catch (error) {
+        out.push({ target: t.name, provider: t.provider, error: error instanceof Error ? error.message.slice(0, 200) : "could not list" });
+      }
+    }
+    return NextResponse.json({ targets: out });
+  }
+
   // ?storagesize=1: what the stored files weigh: by kind, the app's own files
   // against the owner's uploads, and how much belongs to posts already published
   // (and published more than 30 days ago). Counts and sizes only.
