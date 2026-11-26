@@ -210,7 +210,8 @@ export async function readDashboard(db: SupabaseClient, brand: Brand, userId: st
   // 8. Brand setup, folded.
   const [{ loadDiscovery }, { readOwnerTodos }, { needsMeCount }] = await Promise.all([import("@/lib/discovery"), import("@/lib/owner-todos"), import("@/lib/needs-me")]);
   const [{ stages }, docsR, knowledgeR, todos, needsYou] = await Promise.all([
-    loadDiscovery(brand.id),
+    // A part that cannot be read (for example without a signed-in member) shows as empty.
+    loadDiscovery(brand.id).catch(() => ({ stages: [] as { answered: number; total: number }[] })),
     db.from("brand_documents").select("version, status").eq("brand_id", brand.id).eq("kind", "constitution"),
     db.from("personal_knowledge").select("id", { count: "exact", head: true }).eq("brand_id", brand.id),
     brand.role === "owner" ? readOwnerTodos(db, brand.id).catch(() => []) : Promise.resolve([]),
