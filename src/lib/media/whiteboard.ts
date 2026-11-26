@@ -4,6 +4,7 @@
 // and the accent, on an off-white board). Drawn with libass into the video's
 // caption file: no extra tools, no AI. Kalam (bundled) writes English and
 // Hindi. Pure: tested directly. Frames are 1080 wide (the app's vertical size).
+import { writeTimes } from "./board-timing";
 import type { Board } from "./visual-plan";
 
 export type WhiteboardTheme = { ink: string; accent: string; font: string; hindiFont: string };
@@ -72,13 +73,12 @@ function penParts(): { tip: string; body: string; cap: string } {
   };
 }
 
-export function whiteboardEvents(board: Board, opts: { start: number; end: number; theme: Theme; style?: string }): string[] {
+export function whiteboardEvents(board: Board, opts: { start: number; end: number; theme: Theme; style?: string; cues?: (number | undefined)[] }): string[] {
   const { theme } = opts;
   const style = opts.style ?? "Cap";
   const ink = assColor(theme.ink);
   const accent = assColor(theme.accent);
   const out: string[] = [];
-  const dur = opts.end - opts.start;
   const parts = penParts();
   const penAt = (t0: number, t1: number, x0: number, y0: number, x1: number, y1: number) => {
     for (const [shape, colour, layer] of [[parts.body, "&H3A3A3A&", 4], [parts.cap, accent, 5], [parts.tip, accent, 5]] as const) {
@@ -132,43 +132,53 @@ export function whiteboardEvents(board: Board, opts: { start: number; end: numbe
   const arrow = (x: number, y0: number, y1: number) => `${line(x, y0, x, y1 - 18, 7)} m ${x - 22} ${y1 - 26} l ${x + 22} ${y1 - 26} l ${x} ${y1}`;
 
   const room = W - 2 * 100;
-  const step = (i: number, n: number) => opts.start + 0.2 + (i * Math.min(1.5, (dur * 0.75) / n));
+  // One thing written at a time, at a readable pace, each list point when
+  // the voice reaches it, all finished before the screen changes (board-timing.ts).
+  const cues = opts.cues ?? [];
   switch (board.type) {
     case "term": {
       const term = board.term;
       const size = fit(term, 230, room);
       const tw = width(term, size);
       const x = (W - tw) / 2;
-      write(term, x, 640, size, ink, step(0, 3), step(0, 3) + 1.1);
-      sketch(line(x - 10, 640 + size * 0.42, x + tw + 10, 640 + size * 0.42, 13), Math.round(x - 12), Math.round(640 + size * 0.3), Math.round(x + tw + 14), Math.round(640 + size * 0.55), step(1, 3), step(1, 3) + 0.5, accent);
+      const [a, b, c] = writeTimes([term.length, 6, board.meaning.length], opts.start, opts.end);
+      write(term, x, 640, size, ink, a[0], a[1]);
+      sketch(line(x - 10, 640 + size * 0.42, x + tw + 10, 640 + size * 0.42, 13), Math.round(x - 12), Math.round(640 + size * 0.3), Math.round(x + tw + 14), Math.round(640 + size * 0.55), b[0], b[1], accent);
       const msize = fit(board.meaning, 110, room);
       const mw = width(board.meaning, msize);
-      write(board.meaning, (W - mw) / 2, 640 + size * 0.95, msize, ink, step(1, 3) + 0.5, step(2, 3) + 0.6, false);
+      write(board.meaning, (W - mw) / 2, 640 + size * 0.95, msize, ink, c[0], c[1], false);
       break;
     }
     case "stat": {
       const size = fit(board.value, 380, room * 0.8);
       const vw = width(board.value, size);
-      write(board.value, (W - vw) / 2, 620, size, accent, step(0, 3), step(0, 3) + 1);
-      sketch(ring(W / 2, 600, vw / 2 + 70, size * 0.5 + 40, 10), Math.round(W / 2 - vw / 2 - 80), Math.round(600 - size * 0.5 - 50), Math.round(W / 2 + vw / 2 + 80), Math.round(600 + size * 0.5 + 50), step(1, 3), step(1, 3) + 0.8, ink);
+      const [a, b, c] = writeTimes([board.value.length, 8, board.label.length], opts.start, opts.end);
+      write(board.value, (W - vw) / 2, 620, size, accent, a[0], a[1]);
+      sketch(ring(W / 2, 600, vw / 2 + 70, size * 0.5 + 40, 10), Math.round(W / 2 - vw / 2 - 80), Math.round(600 - size * 0.5 - 50), Math.round(W / 2 + vw / 2 + 80), Math.round(600 + size * 0.5 + 50), b[0], b[1], ink);
       const ls = fit(board.label, 104, room);
-      write(board.label, (W - width(board.label, ls)) / 2, 620 + size * 0.9, ls, ink, step(2, 3), step(2, 3) + 1.2, false);
+      write(board.label, (W - width(board.label, ls)) / 2, 620 + size * 0.9, ls, ink, c[0], c[1], false);
       break;
     }
     case "steps": {
       let y = 360;
-      if (board.title) {
-        const ts = fit(board.title, 130, room);
-        const tw = width(board.title, ts);
-        write(board.title, (W - tw) / 2, y, ts, accent, step(0, board.items.length + 1), step(0, board.items.length + 1) + 0.9);
+      const title = board.title ?? "";
+      const lengths = [...(title ? [title.length] : []), ...board.items.map((item) => item.length)];
+      const times = writeTimes(lengths, opts.start, opts.end, {
+        cues: [...(title ? [0] : []), ...board.items.map((_, i) => cues[i])],
+        extra: [...(title ? [0] : []), ...board.items.map(() => 0.35)],
+      });
+      if (title) {
+        const ts = fit(title, 130, room);
+        const tw = width(title, ts);
+        write(title, (W - tw) / 2, y, ts, accent, times[0][0], times[0][1]);
         y += 220;
       }
       board.items.forEach((item, i) => {
-        const at = step(i + 1, board.items.length + 1);
-        sketch(ring(160, y - 10, 54, 54, 8), 100, y - 70, 220, y + 50, at, at + 0.4, accent);
-        write(String(i + 1), 143, y, 92, accent, at + 0.1, at + 0.4);
+        const [t0, t1] = times[i + (title ? 1 : 0)];
+        sketch(ring(160, y - 10, 54, 54, 8), 100, y - 70, 220, y + 50, t0, t0 + 0.15, accent);
+        write(String(i + 1), 143, y, 92, accent, t0 + 0.16, t0 + 0.33);
         const s = fit(item, 100, W - 250 - 60);
-        write(item, 245, y, s, ink, at + 0.4, at + 1.3, false);
+        write(item, 245, y, s, ink, t0 + 0.35, Math.max(t0 + 0.6, t1), false);
         y += 200;
       });
       break;
@@ -176,15 +186,17 @@ export function whiteboardEvents(board: Board, opts: { start: number; end: numbe
     case "flow": {
       let y = 340;
       const n = board.items.length;
+      const times = writeTimes(board.items.map((item) => item.length), opts.start, opts.end, { cues: board.items.map((_, i) => cues[i]), extra: board.items.map(() => 0.4) });
       board.items.forEach((item, i) => {
-        const at = step(i, n);
+        const [t0, t1] = times[i];
         const s = fit(item, 120, room - 120);
         const tw = width(item, s);
         const bw = tw + 120;
         const x0 = Math.round((W - bw) / 2);
-        sketch(rect(x0, y - 70, x0 + bw, y + 70, 7), x0 - 6, y - 76, x0 + bw + 6, y + 76, at, at + 0.6, i === n - 1 ? accent : ink);
-        write(item, (W - tw) / 2, y + 8, s, i === n - 1 ? accent : ink, at + 0.5, at + 1.2);
-        if (i < n - 1) sketch(arrow(W / 2, y + 80, y + 190), W / 2 - 26, y + 78, W / 2 + 26, y + 192, at + 1.2, at + 1.5, accent);
+        sketch(rect(x0, y - 70, x0 + bw, y + 70, 7), x0 - 6, y - 76, x0 + bw + 6, y + 76, t0, t0 + 0.35, i === n - 1 ? accent : ink);
+        write(item, (W - tw) / 2, y + 8, s, i === n - 1 ? accent : ink, t0 + 0.4, Math.max(t0 + 0.65, t1));
+        // The arrow to the next box is drawn just before that box.
+        if (i < n - 1) sketch(arrow(W / 2, y + 80, y + 190), W / 2 - 26, y + 78, W / 2 + 26, y + 192, Math.max(t1, times[i + 1][0] - 0.25), times[i + 1][0], accent);
         y += 270;
       });
       break;
@@ -192,30 +204,43 @@ export function whiteboardEvents(board: Board, opts: { start: number; end: numbe
     case "math": {
       const size = fit(board.expression, 170, room);
       const ew = width(board.expression, size);
-      write(board.expression, (W - ew) / 2, 620, size, ink, step(0, 2), step(0, 2) + 1.4);
-      sketch(line((W - ew) / 2 - 10, 620 + size * 0.42, (W + ew) / 2 + 10, 620 + size * 0.42, 12), Math.round((W - ew) / 2 - 12), Math.round(620 + size * 0.3), Math.round((W + ew) / 2 + 14), Math.round(620 + size * 0.55), step(0, 2) + 1.4, step(0, 2) + 1.8, accent);
-      if (board.note) {
+      const [a, b, c] = writeTimes([board.expression.length, 6, ...(board.note ? [board.note.length] : [])], opts.start, opts.end);
+      write(board.expression, (W - ew) / 2, 620, size, ink, a[0], a[1]);
+      sketch(line((W - ew) / 2 - 10, 620 + size * 0.42, (W + ew) / 2 + 10, 620 + size * 0.42, 12), Math.round((W - ew) / 2 - 12), Math.round(620 + size * 0.3), Math.round((W + ew) / 2 + 14), Math.round(620 + size * 0.55), b[0], b[1], accent);
+      if (board.note && c) {
         const ns = fit(board.note, 96, room);
-        write(board.note, (W - width(board.note, ns)) / 2, 620 + size * 1.0, ns, accent, step(1, 2), step(1, 2) + 1, false);
+        write(board.note, (W - width(board.note, ns)) / 2, 620 + size * 1.0, ns, accent, c[0], c[1], false);
       }
       break;
     }
     case "compare": {
       const colX = [100, 580];
-      sketch(line(540, 330, 540, 1050, 7), 532, 320, 548, 1060, opts.start + 0.2, opts.start + 0.8, ink);
-      [board.left, board.right].forEach((side, c) => {
-        const at = step(c * 2 + 1, 5);
+      // In order: the dividing line, the left side (title, points), "VS",
+      // the right side (title, points).
+      const sides = [board.left, board.right];
+      const lengths = [4, ...sides.flatMap((side, c) => [side.title.length, ...side.points.map((p) => p.length + 2), ...(c === 0 ? [2] : [])])];
+      const times = writeTimes(lengths, opts.start, opts.end);
+      let k = 0;
+      const next = () => times[k++];
+      const [d0, d1] = next();
+      sketch(line(540, 330, 540, 1050, 7), 532, 320, 548, 1060, d0, d1, ink);
+      sides.forEach((side, c) => {
         const ts = fit(side.title, 104, 400);
         const tw = width(side.title, ts);
         const x = colX[c] + (400 - tw) / 2;
-        write(side.title, x, 400, ts, c === 1 ? accent : ink, at, at + 0.8);
-        sketch(line(x, 440, x + tw, 440, 8), Math.round(x - 4), 428, Math.round(x + tw + 4), 452, at + 0.8, at + 1.1, c === 1 ? accent : ink);
+        const [t0, t1] = next();
+        write(side.title, x, 400, ts, c === 1 ? accent : ink, t0, Math.max(t0 + 0.4, t1 - 0.2));
+        sketch(line(x, 440, x + tw, 440, 8), Math.round(x - 4), 428, Math.round(x + tw + 4), 452, Math.max(t0 + 0.4, t1 - 0.2), t1, c === 1 ? accent : ink);
         side.points.forEach((p, j) => {
           const s = fit(`• ${p}`, 84, 420);
-          write(`• ${p}`, colX[c] + 10, 560 + j * 130, s, ink, at + 1.1 + j * 0.7, at + 1.7 + j * 0.7, false);
+          const [p0, p1] = next();
+          write(`• ${p}`, colX[c] + 10, 560 + j * 130, s, ink, p0, p1, false);
         });
+        if (c === 0) {
+          const [v0, v1] = next();
+          write("VS", 505, 640, 64, accent, v0, v1);
+        }
       });
-      write("VS", 505, 640, 64, accent, opts.start + 0.9, opts.start + 1.2);
       break;
     }
   }

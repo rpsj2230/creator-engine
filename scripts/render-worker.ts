@@ -29,6 +29,7 @@ import { allowedVisuals, safePicturePrompt, safeQuery, visualTerms } from "../sr
 import { COVER_FRAME, COVER_MAX_BYTES, coverArgs, coverAss, THUMBNAIL_FRAME, TITLE_CARD, titleCardEvent, withTitleCard, type CoverTheme } from "../src/lib/media/cover";
 import { boardEvents } from "../src/lib/media/boards";
 import { WHITEBOARD_PAPER, whiteboardEvents, whiteboardTheme } from "../src/lib/media/whiteboard";
+import { spanListBoards } from "../src/lib/media/board-timing";
 import { dropCaptionsDuring, sceneWindows } from "../src/lib/media/video-style";
 import type { Board } from "../src/lib/media/visual-plan";
 import { clipArgs, clipsFor, cutsFor, editedWords, flagSentences, footageCutArgs, isTalk, keptScript, parseSceneTimes, settlePlan, toSentences, type Flag, type HeardWord } from "../src/lib/media/footage";
@@ -483,7 +484,11 @@ async function renderJob(job: RenderJob): Promise<void> {
     // and the video ends when the narration does.
     const voiceSeconds = probeSeconds(audioPath);
     const plannedSeconds = job.scenes.reduce((sum, s) => sum + s.seconds, 0);
-    const scenes = fitScenesToAudio(job.scenes, voiceSeconds);
+    // A list board stays on screen while the voice goes through its points,
+    // each point written as it is said (board-timing.ts).
+    const spanned = spanListBoards(fitScenesToAudio(job.scenes, voiceSeconds));
+    const scenes = spanned.scenes;
+    if (spanned.cues.size > 0) console.log(`list boards kept on screen through their points: ${spanned.cues.size}`);
     console.log(`voice ${voiceSeconds.toFixed(1)} s, planned ${plannedSeconds.toFixed(1)} s, video ${scenes.reduce((sum, s) => sum + s.seconds, 0).toFixed(1)} s`);
 
     const scenePaths: (string | null)[] = [];
@@ -689,9 +694,11 @@ async function renderJob(job: RenderJob): Promise<void> {
         const start = index === 0 && job.cover?.line ? Math.max(sceneStarts[0], TITLE_CARD.seconds + 0.1) : sceneStarts[index];
         const end = sceneStarts[index] + scenes[index].seconds;
         if (end - start <= 0.6) return [];
+        // The moments the voice reaches each point, from the scene's start.
+        const cues = (spanned.cues.get(index) ?? []).map((c) => (c === undefined ? undefined : Math.max(0, sceneStarts[index] + c - start)));
         return style === "whiteboard"
-          ? whiteboardEvents(board, { start, end, theme: whiteboardTheme({ accent: job.colors.accent }) })
-          : boardEvents(board, { start, end, frame: job.frame, theme: { accent: job.colors.accent, text: job.colors.text, font: CAPTION_FONT, hindiFont: CAPTION_FONT_HINDI } });
+          ? whiteboardEvents(board, { start, end, theme: whiteboardTheme({ accent: job.colors.accent }), cues })
+          : boardEvents(board, { start, end, frame: job.frame, theme: { accent: job.colors.accent, text: job.colors.text, font: CAPTION_FONT, hindiFont: CAPTION_FONT_HINDI }, cues });
       });
       return `${ass.replace(/\s*$/, "")}\n${events.join("\n")}\n`;
     };

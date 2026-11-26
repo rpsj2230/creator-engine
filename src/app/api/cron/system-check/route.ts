@@ -417,8 +417,11 @@ export async function GET(request: NextRequest) {
   const rerender = params.get("rerender");
   if (rerender === "approved" || rerender === "ready") {
     const statuses = rerender === "approved" ? ["approved"] : ["ready_for_approval"];
-    const { data: rows } = await admin.from("content_items").select("id, title, format").eq("brand_id", brand.id).in("status", statuses).eq("render_status", "ready").not("video_asset_id", "is", null).not("voiceover_asset_id", "is", null).limit(300);
-    const candidates = ((rows ?? []) as { id: string; title: string; format: string | null }[]).filter((r) => !["carousel", "image"].includes(String(r.format ?? "")));
+    const { data: rows } = await admin.from("content_items").select("id, title, format, scene_plan").eq("brand_id", brand.id).in("status", statuses).eq("render_status", "ready").not("video_asset_id", "is", null).not("voiceover_asset_id", "is", null).limit(300);
+    // &lists=1: only videos with a list board (steps or a flow), to be drawn
+    // again one point at a time, as the voice says each one.
+    const hasList = (plan: unknown) => Array.isArray(plan) && plan.some((s) => { const v = (s as { visual?: { kind?: string; board?: { type?: string } } } | null)?.visual; return v?.kind === "board" && (v.board?.type === "steps" || v.board?.type === "flow"); });
+    const candidates = ((rows ?? []) as { id: string; title: string; format: string | null; scene_plan: unknown }[]).filter((r) => !["carousel", "image"].includes(String(r.format ?? "")) && (params.get("lists") !== "1" || hasList(r.scene_plan)));
     const { data: footage } = candidates.length ? await admin.from("content_assets").select("content_id").in("content_id", candidates.map((c) => c.id)).eq("role", "footage") : { data: [] };
     const fromFootage = new Set(((footage ?? []) as { content_id: string }[]).map((f) => f.content_id));
     // &cut=1: only posts whose title was too long for the cover, so the old

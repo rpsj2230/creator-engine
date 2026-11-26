@@ -65,7 +65,7 @@ function arrowDown(cx: number, y0: number, y1: number): string {
   return `m ${cx - 6} ${y0} l ${cx + 6} ${y0} l ${cx + 6} ${y1 - head} l ${cx + 24} ${y1 - head} l ${cx} ${y1} l ${cx - 24} ${y1 - head} l ${cx - 6} ${y1 - head}`;
 }
 
-export function boardEvents(board: Board, opts: { start: number; end: number; frame: Frame; theme: BoardTheme; style?: string }): string[] {
+export function boardEvents(board: Board, opts: { start: number; end: number; frame: Frame; theme: BoardTheme; style?: string; cues?: (number | undefined)[] }): string[] {
   const { width: W, height: H } = opts.frame;
   // Laid out for the vertical frame; on a landscape frame (a long YouTube
   // video) the same board is scaled to the height and centred, with a wider
@@ -86,6 +86,11 @@ export function boardEvents(board: Board, opts: { start: number; end: number; fr
   const dur = Math.max(0.8, opts.end - opts.start);
   // When each part appears: spread over the first part of the scene.
   const at = (i: number, n: number) => opts.start + 0.15 + (n <= 1 ? 0 : i * Math.min(1.6, (dur * 0.7) / n));
+  // A list's point appears when the voice reaches it, when that is known.
+  const cueOr = (i: number, n: number) => {
+    const cue = opts.cues?.[i];
+    return cue !== undefined && Number.isFinite(cue) ? Math.min(opts.end - 0.8, opts.start + cue) : at(i, n);
+  };
   const out: string[] = [];
   // Wrapped text keeps to the board's width (the middle of a landscape frame).
   const sideMargin = landscape ? Math.round((W - Math.min(W - 2 * px(SIDE), Math.round(W * 0.72))) / 2) : px(SIDE);
@@ -147,7 +152,7 @@ export function boardEvents(board: Board, opts: { start: number; end: number; fr
       let y = Math.round(mid - (n * rowH + titleH) / 2 + titleH);
       if (board.title) ev(2, at(0, n + 1), `{\\an5\\q2\\pos(${cx},${y - px(85)})${fade}${big(px(74), accent, "\\fsp3")}}${assText(board.title.toUpperCase())}`);
       board.items.forEach((item, i) => {
-        const t = at(i, n);
+        const t = cueOr(i, n);
         const r = px(46);
         const nx = left + r;
         const ry = y + Math.round(rowH / 2);
@@ -165,7 +170,7 @@ export function boardEvents(board: Board, opts: { start: number; end: number; fr
       const total = n * boxH + (n - 1) * gap;
       let y = Math.round(mid - total / 2);
       board.items.forEach((item, i) => {
-        const t = at(i, n);
+        const t = cueOr(i, n);
         const label = item.toUpperCase();
         const size = Math.min(px(78), fit(label, px(78), avail - px(120)));
         const w = Math.min(avail, displayWidth(label, size) + px(120));
@@ -173,7 +178,7 @@ export function boardEvents(board: Board, opts: { start: number; end: number; fr
         ev(1, t, `{${draw(i === n - 1 ? accent : "&H241A10&", i === n - 1 ? "&H00&" : "&H30&")}${fade}${pop}}${box(cx, cy, w, boxH, px(22))}{\\p0}`);
         if (i < n - 1) ev(1, t, `{${draw(accent)}${fade}${pop}}${outline(cx, cy, w, boxH, px(22), px(5))}{\\p0}`);
         ev(2, t, `{\\an5\\q2\\pos(${cx},${cy - px(4)})${fade}${pop}\\fn${DISPLAY_FONT}\\fs${size}\\fsp2\\b0\\c${i === n - 1 ? onAccent : white}\\bord0\\shad0}${assText(label)}`);
-        if (i < n - 1) ev(1, at(i + 1, n) - 0.1, `{${draw(accent)}${fade}}${arrowDown(cx, y + boxH + px(10), y + boxH + gap - px(10))}{\\p0}`);
+        if (i < n - 1) ev(1, cueOr(i + 1, n) - 0.1, `{${draw(accent)}${fade}}${arrowDown(cx, y + boxH + px(10), y + boxH + gap - px(10))}{\\p0}`);
         y += boxH + gap;
       });
       break;
