@@ -42,6 +42,64 @@ const TOPICS: [RegExp, string[]][] = [
 // Used when a scene names nothing above; rotated so neighbouring scenes differ.
 const GENERAL = ["working laptop", "desk", "notebook", "coffee cup", "business people", "laptop office"];
 
+// Specific stock-video searches for what this brand's scenes talk about
+// (Singapore, NRI life, money, work, AI), so a sentence about the MRT gets
+// an MRT clip, not a skyline. Video libraries find these longer phrases;
+// the short TOPICS above stay for photographs. Checked in this order; a
+// sentence can match several, the first ones it mentions come first.
+const FOOTAGE: [RegExp, string[]][] = [
+  [/\b(mrt|metro|subway|train)\b/i, ["singapore mrt train", "commuters subway train"]],
+  [/\b(bus(es)?|commut\w*|traffic)\b/i, ["city bus commute", "morning commute city"]],
+  [/\b(hdb|flat|apartments?|condo|rent(al|ing)?|landlord|tenancy|room)\b/i, ["apartment building singapore", "apartment keys handover"]],
+  [/\b(hawker|food court|kopitiam)\b/i, ["hawker centre food", "street food stall"]],
+  [/\b(marina bay|skyline|cbd|downtown)\b/i, ["marina bay skyline", "city skyline night"]],
+  [/\b(little india|serangoon)\b/i, ["little india singapore street", "indian street market"]],
+  [/\b(gardens by the bay|park|nature|weekend)\b/i, ["gardens by the bay", "city park walk"]],
+  [/\b(diwali|deepavali|diya)\b/i, ["diwali lights", "diya lamps festival"]],
+  [/\b(holi)\b/i, ["holi colours festival"]],
+  [/\b(chinese new year|lunar new year|red packets?|ang pao)\b/i, ["chinese new year lanterns", "red envelope gift"]],
+  [/\b(christmas|orchard road)\b/i, ["christmas lights street", "orchard road shopping"]],
+  [/\b(scams?|fraud|fake|red flags?|phishing)\b/i, ["suspicious phone call", "phone scam warning"]],
+  [/\b(remit\w*|send(ing)? money|money transfer|transfer money|exchange rate|forex)\b/i, ["sending money phone app", "currency exchange"]],
+  [/\b(salary|payslip|pay ?check|bonus|raise|increment)\b/i, ["counting money", "payslip document"]],
+  [/\b(tax(es)?|itr|filing|returns?)\b/i, ["tax forms calculator", "filling forms desk"]],
+  [/\b(savings?|invest\w*|stocks?|mutual funds?|portfolio|cpf|retirement)\b/i, ["stock market chart", "saving coins jar"]],
+  [/\b(bank|card|payment|loan|budget|expenses?|bills?|cost of living|prices?)\b/i, ["card payment shop", "budget planning notebook"]],
+  [/\b(interviews?|job offers?|recruiters?|hiring|cv|resume|linkedin|job (hunt|search|ads?))\b/i, ["job interview", "resume on desk"]],
+  [/\b(visa|work pass|employment pass|passport|immigration|permanent residen\w*|\bpr\b)\b/i, ["passport stamp", "visa application form"]],
+  [/\b(airport|flights?|flying|plane|boarding|changi)\b/i, ["airport departure hall", "airplane window view"]],
+  [/\b(moving|relocat\w*|packing|suitcase|first (week|month|year))\b/i, ["packing suitcase", "moving boxes new home"]],
+  [/\b(video calls?|calls? home|parents?|mother|father|mum|dad|family)\b/i, ["family video call laptop", "indian family home"]],
+  [/\b(kids?|children|school|daughter|son)\b/i, ["children going to school", "child studying at home"]],
+  [/\b(friends?|community|lonely|loneliness|circle|meetups?)\b/i, ["friends having coffee", "community gathering"]],
+  [/\b(chai|tea|cook(ing)?|kitchen|recipe|meals?|dinner|lunch|grocer\w*)\b/i, ["making chai tea", "indian cooking kitchen"]],
+  [/\b(gym|fitness|run(ning)?|walk(ing)?|health|doctor|clinic|hospital|insurance)\b/i, ["jogging city park", "doctor consultation"]],
+  [/\b(rain|weather|heat|humid\w*|monsoon)\b/i, ["tropical rain city", "hot sunny street"]],
+  [/\b(meetings?|team|colleagues?|manager|boss|office culture|workplace)\b/i, ["team meeting office", "colleagues discussing laptop"]],
+  [/\b(e-?mails?|inbox|newsletter)\b/i, ["email inbox laptop", "typing email"]],
+  [/\b(calendar|schedule|planner|plan(ning)?|deadline|to-?do)\b/i, ["calendar planning", "writing to do list"]],
+  [/\b(notes?|notebook|journal|writing)\b/i, ["writing notes notebook", "handwriting journal"]],
+  [/\b(learn(ing)?|course|stud(y|ying)|skills?|certificat\w*|exam|tutorial)\b/i, ["student studying laptop", "online course laptop"]],
+  [/\b(whatsapp|messages?|texts?|chat(ting)?|phone|smartphone|apps?|notifications?)\b/i, ["texting on smartphone", "phone notifications"]],
+  [/\b(hindi|translat\w*|language|voice notes?|speech)\b/i, ["person recording voice note", "speaking into phone"]],
+  [/\b(photos?|images?|camera|scan\w*|documents?|pdf|receipts?)\b/i, ["scanning document phone", "taking photo of document"]],
+  [/\b(spreadsheets?|excel|data|reports?|charts?|dashboards?)\b/i, ["spreadsheet on screen", "data dashboard screen"]],
+  [/\b(code|coding|developer|programm\w*|api|software)\b/i, ["coding on laptop", "developer screen code"]],
+  [/\b(agents?|automat\w*|workflows?|bots?|tools?)\b/i, ["workflow on computer screen", "typing on laptop close up"]],
+  [/\b(ai|chatgpt|gemini|claude|copilot|llm|models?|prompts?|chatbots?)\b/i, ["ai chatbot on screen", "person using ai on laptop"]],
+  [/\b(security|password|privacy|hack\w*|accounts?)\b/i, ["password login screen", "cyber security laptop"]],
+];
+
+// The stock-video searches for a scene, best first: the specific subjects
+// the sentence mentions (in the order it mentions them), then the general
+// ones. Rotated by the scene's place, so neighbouring scenes differ.
+export function footageQueries(text: string, index = 0): string[] {
+  const t = text.replace(/\s+/g, " ").trim();
+  const hits = FOOTAGE.map(([pattern, queries]) => ({ at: t.search(pattern), queries })).filter((h) => h.at >= 0).sort((a, b) => a.at - b.at);
+  const specific = hits.slice(0, 2).flatMap((h) => [h.queries[index % h.queries.length], ...h.queries.filter((_, k) => k !== index % h.queries.length)]);
+  return [...new Set([...specific, ...stockQueries(text, index)])];
+}
+
 // The searches to try for a scene, best first, from its caption.
 export function stockQueries(caption: string, index = 0): string[] {
   const text = caption.replace(/\s+/g, " ").trim();

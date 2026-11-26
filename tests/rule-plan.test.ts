@@ -32,3 +32,34 @@ describe("boards without AI", () => {
     expect(rulePlan(["Hello there.", "Living abroad is a trade-off."], fallback).every((v) => v.kind === "footage")).toBe(true);
   });
 });
+
+describe("search phrases written with the script", () => {
+  it("gives each scene the phrase that shares its words, each phrase as few times as possible", async () => {
+    const { phrasePlan } = await import("@/lib/media/visual-plan");
+    const plan = phrasePlan(
+      ["A wrong payment can hurt.", "I take the MRT to work every day.", "My parents call every Sunday.", "Then I plan the week.", "That is all."],
+      ["singapore mrt train crowd", "indian family video call", "writing to do list", "hawker centre lunch"],
+      (i) => `fallback ${i}`,
+    );
+    const q = plan.map((v) => (v.kind === "footage" ? v.query : "board"));
+    expect(q[1]).toBe("singapore mrt train crowd");
+    expect(q[2]).toBe("indian family video call");
+    // Every phrase is used before any is used twice (four phrases, five scenes).
+    expect(new Set(q).size).toBe(4);
+  });
+
+  it("finds specific stock-video subjects in a sentence, in the order they are said", async () => {
+    const { footageQueries } = await import("@/lib/media/stock");
+    expect(footageQueries("I took the MRT to the hawker centre for lunch.", 0).slice(0, 2)).toEqual(["singapore mrt train", "commuters subway train"]);
+    expect(footageQueries("Sending money home to my parents every month.", 0)[0]).toBe("sending money phone app");
+    expect(footageQueries("Nothing specific here.", 0)[0]).toBe("working laptop");
+  });
+});
+
+describe("ChatGPT replies carry search phrases", () => {
+  it("reads the visuals of each post", async () => {
+    const { parseAnswers } = await import("@/lib/content/batch-core");
+    const [a] = parseAnswers('[{"id": "P-ABCDEF", "hook": "Hi.", "script": "Hi there.", "caption": "", "hashtags": [], "visuals": ["singapore mrt train", "  x ", "indian family video call"]}]');
+    expect(a.visuals).toEqual(["singapore mrt train", "indian family video call"]);
+  });
+});

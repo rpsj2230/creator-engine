@@ -218,3 +218,47 @@ export function rulePlan(narrations: string[], fallback: (i: number) => string):
   }
   return plan;
 }
+
+// A plan from search phrases written with the script (ChatGPT gives 6 to 8
+// with each post): every scene without a board gets the phrase that shares
+// most words with what it says, each phrase used as few times as it can be;
+// a scene that shares no word takes the next phrase in order (they follow
+// the script). Boards come from the same rules as rulePlan. No AI. Pure.
+const phraseWords = (text: string) => new Set(text.toLowerCase().split(/[^a-z0-9ऀ-ॿ]+/).filter((w) => w.length >= 3).map((w) => w.replace(/(ies)$/, "y").replace(/(es|s)$/, "")));
+
+export function phrasePlan(narrations: string[], phrases: string[], fallback: (i: number) => string): SceneVisual[] {
+  const pool = [...new Set(phrases.map((p) => p.replace(/\s+/g, " ").trim()).filter((p) => p.length >= 3))].slice(0, 12);
+  if (pool.length === 0) return rulePlan(narrations, fallback);
+  const used = new Map<string, number>();
+  let cursor = 0;
+  const pick = (i: number): string => {
+    const said = phraseWords(narrations[i] ?? "");
+    let best: string | null = null;
+    let bestScore = 0;
+    for (const p of pool) {
+      let shared = 0;
+      for (const w of phraseWords(p)) if (said.has(w)) shared += 1;
+      const score = shared - (used.get(p) ?? 0) * 0.75;
+      if (shared > 0 && score > bestScore) {
+        best = p;
+        bestScore = score;
+      }
+    }
+    if (!best) {
+      // The least used phrase from the current place in the list.
+      const fewest = Math.min(...pool.map((p) => used.get(p) ?? 0));
+      for (let k = 0; k < pool.length; k++) {
+        const p = pool[(cursor + k) % pool.length];
+        if ((used.get(p) ?? 0) === fewest) {
+          best = p;
+          cursor = (cursor + k + 1) % pool.length;
+          break;
+        }
+      }
+    }
+    const chosen = best ?? fallback(i);
+    used.set(chosen, (used.get(chosen) ?? 0) + 1);
+    return chosen;
+  };
+  return rulePlan(narrations, pick);
+}

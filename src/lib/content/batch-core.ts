@@ -96,7 +96,8 @@ export function postBrief(p: BatchPost, today: string): string {
 
 export const OUTPUT_RULES = [
   "Reply with ONLY a JSON array, no other words and no code fences. One object per post, in the same order:",
-  '[{"id": "P-XXXXXX", "hook": "the first sentence", "script": "the full spoken script (it starts with the hook)", "caption": "the post caption", "hashtags": ["5 to 8 tags without #"], "title": "only if you give the post a better title"}]',
+  '[{"id": "P-XXXXXX", "hook": "the first sentence", "script": "the full spoken script (it starts with the hook)", "caption": "the post caption", "hashtags": ["5 to 8 tags without #"], "visuals": ["6 to 8 stock-video search phrases"], "title": "only if you give the post a better title"}]',
+  '"visuals": 6 to 8 search phrases for stock video clips that show what the script says, in the order the script needs them, 2 to 5 words each, concrete and filmable (people, places, objects, actions), for example "singapore mrt train crowd", "indian family video call", "hawker centre lunch". Never abstract words ("success", "technology", "AI concept"), and nothing the brand\'s visual rules exclude.',
   "For a carousel, put each slide in \"script\" on its own line, with a line containing only --- between slides.",
   "Keep each post's id exactly as given.",
 ].join("\n");
@@ -197,7 +198,7 @@ function jsonValues(text: string): unknown[] {
 }
 
 // The posts in a pasted answer: each with its code and a usable draft.
-export function parseAnswers(text: string): { code: string; draft: Draft }[] {
+export function parseAnswers(text: string): { code: string; draft: Draft; visuals: string[] }[] {
   const objects: Record<string, unknown>[] = [];
   const collect = (v: unknown) => {
     if (Array.isArray(v)) v.forEach(collect);
@@ -209,7 +210,7 @@ export function parseAnswers(text: string): { code: string; draft: Draft }[] {
   };
   jsonValues(text).forEach(collect);
   const seen = new Set<string>();
-  const out: { code: string; draft: Draft }[] = [];
+  const out: { code: string; draft: Draft; visuals: string[] }[] = [];
   for (const o of objects) {
     const code = normalizeCode(String(o.id ?? o.code ?? ""));
     if (!code || seen.has(code)) continue;
@@ -217,7 +218,7 @@ export function parseAnswers(text: string): { code: string; draft: Draft }[] {
     if (!draft) continue;
     if (!draft.hook) draft.hook = draft.script.split(/(?<=[.!?])\s/)[0]?.slice(0, 200) ?? "";
     seen.add(code);
-    out.push({ code, draft });
+    out.push({ code, draft, visuals: parseVisuals(o.visuals ?? o.visual ?? o.footage) });
   }
   return out;
 }
@@ -260,4 +261,11 @@ export function writerOrder(mode: WritingMode, providers: string[]): WriterStep[
     { key: "reserve", title: "Reserve shelf (no AI)", detail: "A posting time about to go empty is filled with an approved post from the shelf.", on: true },
   ];
   return mode.mode === "batch" ? [owner, worker, providerStep, ...tail] : [providerStep, worker, owner, ...tail];
+}
+
+// The search phrases a post's script came with (for its video's scenes).
+export const VISUAL_PHRASES_ACTION = "content.visual_phrases";
+export function parseVisuals(raw: unknown): string[] {
+  if (!Array.isArray(raw)) return [];
+  return [...new Set(raw.filter((v): v is string => typeof v === "string").map((v) => v.replace(/\s+/g, " ").trim().slice(0, 60)).filter((v) => v.length >= 3))].slice(0, 10);
 }

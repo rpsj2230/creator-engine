@@ -1,7 +1,7 @@
 import "server-only";
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { isTechnical, parseVisualPlan, planKey, rulePlan, visualPrompt, type SceneVisual } from "./visual-plan";
-import { stockQueries } from "./stock";
+import { isTechnical, parseVisualPlan, phrasePlan, planKey, rulePlan, visualPrompt, type SceneVisual } from "./visual-plan";
+import { footageQueries } from "./stock";
 import { safeQuery } from "./visual-rules";
 
 type Row = { caption?: unknown; narration?: unknown; visual?: unknown; visualKey?: unknown; visualNote?: unknown };
@@ -23,7 +23,19 @@ export async function ensureVisualPlan(admin: SupabaseClient, post: { id: string
   const withinRules = (plan: SceneVisual[]) => plan.map((v, i) => (v.kind === "footage" ? { ...v, query: safeQuery(v.query, blocked, i) } : v));
   if (rows[0]?.visualKey === key && rows.every((r) => r.visual && typeof r.visual === "object")) return withinRules(rows.map((r) => r.visual as SceneVisual));
 
-  const fallback = (i: number) => stockQueries(typeof rows[i]?.caption === "string" ? (rows[i].caption as string) : narrations[i], i)[0] ?? "city street people";
+  // Without a plan from a model: the specific subject each sentence names
+  // (MRT, hawker centre, payslip…), else a general shot.
+  const fallback = (i: number) => footageQueries(narrations[i] || (typeof rows[i]?.caption === "string" ? (rows[i].caption as string) : ""), i)[0] ?? "city street people";
+  // Search phrases written with the script (ChatGPT): the plan is made from
+  // them, with no AI request.
+  const { VISUAL_PHRASES_ACTION } = await import("@/lib/content/batch-core");
+  const { data: phraseRows } = await admin.from("audit_logs").select("details").eq("action", VISUAL_PHRASES_ACTION).eq("entity_id", post.id).order("id", { ascending: false }).limit(1);
+  const phrases = ((phraseRows?.[0] as { details?: { phrases?: unknown } } | undefined)?.details?.phrases ?? []) as unknown[];
+  if (Array.isArray(phrases) && phrases.length > 0 && !(typeof rows[0]?.visualNote === "string" && rows[0].visualNote)) {
+    const plan = withinRules(phrasePlan(narrations, phrases.filter((p): p is string => typeof p === "string"), fallback));
+    await admin.from("content_items").update({ scene_plan: rows.map((r, i) => ({ ...r, visual: plan[i], ...(i === 0 ? { visualKey: key } : {}) })) }).eq("id", post.id);
+    return plan;
+  }
   const { data: brand } = await admin.from("brands").select("created_by").eq("id", post.brand_id).maybeSingle();
   const ownerId = (brand as { created_by?: string } | null)?.created_by;
   if (!ownerId) return null;

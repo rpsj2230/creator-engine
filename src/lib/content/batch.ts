@@ -152,7 +152,7 @@ export async function workerPrompts(db: SupabaseClient, brand: { id: string; nam
     posts: posts.map((p) => ({
       code: p.code,
       format: p.format,
-      prompt: `${postBrief(p, today)}\n\nReply with ONLY a JSON object, no other words: {"id": "${p.code}", "hook": string, "script": string, "caption": string, "hashtags": string[], "title"?: string}. For a carousel, put each slide in "script" on its own line with a line containing only --- between slides.`,
+      prompt: `${postBrief(p, today)}\n\nReply with ONLY a JSON object, no other words: {"id": "${p.code}", "hook": string, "script": string, "caption": string, "hashtags": string[], "visuals": string[], "title"?: string}. "visuals" are 6 to 8 stock-video search phrases (2 to 5 concrete words each, e.g. "singapore mrt train crowd") for what the script shows, in order. For a carousel, put each slide in "script" on its own line with a line containing only --- between slides.`,
     })),
   };
 }
@@ -190,7 +190,8 @@ export async function importAnswers(db: SupabaseClient, brandId: string, text: s
   const identity = parseIdentity((kit as { identity?: unknown } | null)?.identity);
   const avoidWords = [...identity.avoidWords, ...identity.wordSwaps.map((w) => w.from)];
   let others: { id: string; title: string; status: string; proposed_date: string | null; campaign_id: string | null }[] | undefined;
-  for (const { code, draft: raw } of answers) {
+  const { VISUAL_PHRASES_ACTION } = await import("./batch-core");
+  for (const { code, draft: raw, visuals } of answers) {
     const matches = byCode.get(code) ?? [];
     if (matches.length !== 1) {
       result.skipped.push(`${code}: ${matches.length === 0 ? "no post waiting for words has this code (already written, or not in this brand)" : "two posts share this code"}`);
@@ -235,6 +236,8 @@ export async function importAnswers(db: SupabaseClient, brandId: string, text: s
     // Its place in the app's writing queue is no longer needed.
     await db.from("generation_jobs").update({ status: "done", last_error: WRITER_NOTE[by], updated_at: new Date().toISOString() }).eq("content_id", post.id).in("status", ["queued", "waiting", "failed"]);
     result.written.push({ id: post.id, title, status, score: lint.score });
+    // The search phrases for its video's scenes (used instead of an AI plan).
+    if (visuals.length > 0) await db.from("audit_logs").insert({ brand_id: brandId, actor_type: "system", action: VISUAL_PHRASES_ACTION, entity_type: "content_item", entity_id: post.id, details: { phrases: visuals, by } });
     // A script that came back under a title like another post's is shown to
     // the owner under Possible repeats (checked by words, no AI).
     try {
