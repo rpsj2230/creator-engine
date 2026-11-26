@@ -235,7 +235,7 @@ export default async function ContentPage({
           {item.campaign_id && campaignById.has(item.campaign_id) ? ` · ${campaignById.get(item.campaign_id)!.name}` : ""}
         </p>
       </div>
-      <span className="flex items-center gap-2">
+      <span className="flex min-w-0 flex-wrap items-center gap-2">
         {item.written_by && WRITTEN_BY_SHORT[item.written_by] && <span className="badge">{WRITTEN_BY_SHORT[item.written_by]}</span>}
         {item.quality_score !== null && <span className="badge">{item.quality_score}/100</span>}
         {item.quality_blocked && !awaitingAnswers.has(item.id) && <span className="badge border-danger text-danger">Blocking issue</span>}
@@ -319,7 +319,7 @@ export default async function ContentPage({
             <span className="min-w-36 bg-surface px-3 text-center text-sm font-semibold leading-9">{monthLabel}</span>
             <Link href={qs({ month: shift(month, 1) })} className="flex min-h-9 items-center bg-surface px-2 hover:bg-surface-2" aria-label="Next month"><ChevronRight className="h-4 w-4" /></Link>
           </div>
-          <div className="flex items-center overflow-hidden rounded-lg border border-border text-sm font-semibold">
+          <div className="flex max-w-full items-center overflow-x-auto whitespace-nowrap rounded-lg border border-border text-sm font-semibold">
             <Link href={qs({ view: "calendar" })} className={`min-h-9 px-3 leading-9 ${view === "calendar" ? "bg-accent text-accent-text" : "bg-surface hover:bg-surface-2"}`}>Calendar</Link>
             <Link href={qs({ view: "list" })} className={`min-h-9 px-3 leading-9 ${view === "list" ? "bg-accent text-accent-text" : "bg-surface hover:bg-surface-2"}`}>List</Link>
             <Link href={qs({ view: "published" })} className={`min-h-9 px-3 leading-9 ${view === "published" ? "bg-accent text-accent-text" : "bg-surface hover:bg-surface-2"}`}>Published</Link>

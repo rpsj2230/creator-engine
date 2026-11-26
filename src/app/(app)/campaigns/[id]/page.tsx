@@ -336,7 +336,7 @@ export default async function CampaignPage({ params, searchParams }: { params: P
                     <li key={p.id} className="card flex flex-wrap items-center gap-3">
                       {editable && <input type="checkbox" name="ids" value={p.id} disabled={p.status === "published"} aria-label={`Select ${p.title}`} title={p.status === "published" ? "Published posts cannot be removed here" : undefined} />}
                       <Link href={`/content/${p.id}?from=campaign-${id}`} className="min-w-0 flex-1 font-medium hover:underline">{p.title}</Link>
-                      <span className="flex items-center gap-2">
+                      <span className="flex min-w-0 flex-wrap items-center gap-2">
                         {p.proposed_date && (
                           <span className="hint">
                             {new Date(`${p.proposed_date}T00:00:00Z`).toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short", timeZone: "UTC" })}
