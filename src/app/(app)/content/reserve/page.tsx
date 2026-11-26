@@ -10,6 +10,10 @@ import { PostNoteFields, PostRowActions } from "@/components/post-row-actions";
 import { ListNavScope } from "@/components/detail-nav";
 import { createClient } from "@/lib/supabase/server";
 import { readKeeper } from "@/lib/content/keeper";
+import { canEdit } from "@/lib/brand";
+import { InPlaceForm } from "@/components/in-place-form";
+import { createReservePost } from "@/app/reserve-actions";
+import { pillarOptions } from "@/lib/pillar-options";
 
 export const metadata: Metadata = { title: "Reserve shelf" };
 
@@ -58,6 +62,8 @@ export default async function ReservePage({ searchParams }: { searchParams: Prom
   const waiting = group(["ready_for_approval", "needs_revision"]);
   const writing = group(["draft", "in_review"]);
   const page = slicePage(ready, params.rp);
+  const { data: pillarRows } = await supabase.from("content_pillars").select("id, name, parent_id, status, sort_order").eq("brand_id", brand.id).order("sort_order");
+  const pillars = (pillarRows ?? []) as { id: string; name: string; parent_id: string | null; status: string; sort_order: number }[];
 
   const line = (r: (typeof withStage)[number]) => (
     <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-3 gap-y-1">
@@ -84,6 +90,60 @@ export default async function ReservePage({ searchParams }: { searchParams: Prom
       </p>
 
       <p className="hint mb-2">Counts below are for posts without a date only. Posts with a date are on the calendar, not on the shelf.</p>
+      {canEdit(brand.role) && (
+        <details className="card mb-6">
+          <summary className="cursor-pointer font-semibold">Add a reserve post (no AI)</summary>
+          <p className="hint mt-1">
+            Your own words, or ChatGPT&apos;s pasted. The post has no date: once approved, its video is made and it joins the shelf by itself. Leave the
+            script empty to get it from ChatGPT later (Posts → Write with ChatGPT); the app&apos;s AI never writes it.
+          </p>
+          <InPlaceForm action={createReservePost} className="mt-3 space-y-3" submitLabel="Add to the reserve" resetOnSuccess>
+            <div className="grid gap-3 sm:grid-cols-[1fr_12rem_14rem]">
+              <div>
+                <label className="label" htmlFor="rp_title">Title</label>
+                <input className="input" id="rp_title" name="title" required minLength={4} maxLength={200} placeholder="e.g. Five things I wish I knew before moving to Singapore" />
+              </div>
+              <div>
+                <label className="label" htmlFor="rp_format">Format</label>
+                <select className="input" id="rp_format" name="format" defaultValue="short_video">
+                  <option value="short_video">Short video</option>
+                  <option value="carousel">Carousel</option>
+                  <option value="long_video">Long YouTube video</option>
+                </select>
+              </div>
+              <div>
+                <label className="label" htmlFor="rp_pillar">Pillar</label>
+                <select className="input" id="rp_pillar" name="pillar_id" defaultValue="">
+                  <option value="">From the words (automatic)</option>
+                  {pillarOptions(pillars).map(({ pillar: p, sub }) => (
+                    <option key={p.id} value={p.id}>{sub ? `— ${p.name}` : p.name}</option>
+                  ))}
+                </select>
+              </div>
+            </div>
+            <div>
+              <label className="label" htmlFor="rp_hook">Hook (first line; optional, else the script&apos;s first sentence)</label>
+              <input className="input" id="rp_hook" name="hook" maxLength={300} />
+            </div>
+            <div>
+              <label className="label" htmlFor="rp_script">Script (optional; for a carousel, a line with only --- between slides)</label>
+              <textarea className="input" id="rp_script" name="script" rows={8} maxLength={6000} placeholder="What the voice says, starting with the hook. 45 to 60 seconds for a short video (about 110 to 150 words)." />
+            </div>
+            <div className="grid gap-3 sm:grid-cols-2">
+              <div>
+                <label className="label" htmlFor="rp_caption">Caption (optional)</label>
+                <textarea className="input" id="rp_caption" name="caption" rows={3} maxLength={2200} />
+              </div>
+              <div>
+                <label className="label" htmlFor="rp_tags">Hashtags (optional, separated by spaces)</label>
+                <input className="input" id="rp_tags" name="hashtags" maxLength={400} placeholder="nri singapore careers" />
+              </div>
+            </div>
+            <p className="hint">The words are checked by the rules only (length, hook, call to action, words your brand avoids). Pictures come from the script&apos;s own words.</p>
+          </InPlaceForm>
+        </details>
+      )}
+
       <div className="mb-6 grid gap-3 sm:grid-cols-4">
         {[
           ["Ready", ready.length],

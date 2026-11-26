@@ -24,7 +24,8 @@ export default async function BatchPage({ searchParams }: { searchParams: Promis
   const valid = (v: string | undefined) => (v && /^\d{4}-\d{2}-\d{2}$/.test(v) ? v : null);
   const from = valid(params.from) ?? today;
   const to = valid(params.to) ?? iso(new Date(Date.now() + 30 * 86_400_000));
-  const undated = params.undated === "1";
+  // Posts without a date (reserve posts waiting for a script) are listed unless turned off.
+  const undated = params.undated !== "0";
   const size = Math.min(10, Math.max(1, Number(params.size) || 5));
   const knowledge = params.knowledge !== "0";
   // ?campaign=<id>: only that campaign's posts (from its page).
@@ -106,7 +107,8 @@ export default async function BatchPage({ searchParams }: { searchParams: Promis
           </select>
         </div>
         <label className="flex items-center gap-2 pb-2 text-sm">
-          <input type="checkbox" name="undated" value="1" defaultChecked={undated} /> Also posts without a date
+          <input type="hidden" name="undated" value="0" />
+          <input type="checkbox" name="undated" value="1" defaultChecked={undated} /> Also posts without a date (reserve)
         </label>
         <label className="flex items-center gap-2 pb-2 text-sm">
           <input type="hidden" name="knowledge" value="0" />

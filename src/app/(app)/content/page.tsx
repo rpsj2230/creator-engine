@@ -183,7 +183,7 @@ export default async function ContentPage({
   // Posts in the next 30 days still without a script: what the "Write with
   // ChatGPT" tab would list. The tab shows only when there is something.
   const soon = new Date(Date.now() + 30 * 86_400_000).toISOString().slice(0, 10);
-  const { data: unwrittenRows } = await supabase.from("content_items").select("id, script").eq("brand_id", brand.id).eq("status", "draft").gte("proposed_date", new Date().toISOString().slice(0, 10)).lte("proposed_date", soon).limit(500);
+  const { data: unwrittenRows } = await supabase.from("content_items").select("id, script").eq("brand_id", brand.id).eq("status", "draft").or(`proposed_date.is.null,and(proposed_date.gte.${new Date().toISOString().slice(0, 10)},proposed_date.lte.${soon})`).limit(500);
   const toWrite = ((unwrittenRows ?? []) as { script: string | null }[]).filter((r) => !(r.script ?? "").trim()).length;
   const byChat = (i: Item) => (i.campaign_id ? campaignWriting.get(i.campaign_id) === "chat" : false) || writingMode.mode === "batch";
   const PIPELINE: { key: string; label: string; match: (i: Item) => boolean; optional?: boolean }[] = [
