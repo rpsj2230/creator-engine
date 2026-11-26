@@ -303,7 +303,15 @@ export async function GET(request: NextRequest) {
   // and its channel jobs.
   const collabQuery = params.get("collabcheck");
   if (collabQuery) {
-    const { data: found } = await admin.from("content_items").select("id, title, status, pillar_id, campaign_id, proposed_date, format, render_status, video_asset_id, updated_at").eq("brand_id", brand.id).ilike("title", `%${collabQuery.slice(0, 80)}%`).limit(3);
+    // "today": the posts that went out in the last 24 hours.
+    let foundIds: string[] | null = null;
+    if (collabQuery === "today") {
+      const { data: out } = await admin.from("publish_jobs").select("content_id").eq("brand_id", brand.id).eq("status", "published").gte("updated_at", new Date(Date.now() - 24 * 3_600_000).toISOString()).limit(100);
+      foundIds = [...new Set(((out ?? []) as { content_id: string }[]).map((j) => j.content_id))];
+    }
+    const { data: found } = foundIds
+      ? await admin.from("content_items").select("id, title, status, pillar_id, campaign_id, proposed_date, format, render_status, video_asset_id, updated_at").in("id", foundIds.length ? foundIds : ["00000000-0000-0000-0000-000000000000"])
+      : await admin.from("content_items").select("id, title, status, pillar_id, campaign_id, proposed_date, format, render_status, video_asset_id, updated_at").eq("brand_id", brand.id).ilike("title", `%${collabQuery.slice(0, 80)}%`).limit(3);
     const { readCollaborators } = await import("@/lib/social/collaborators-server");
     const { collaboratorsFor } = await import("@/lib/social/collaborators");
     const list = await readCollaborators(admin, brand.id);
@@ -324,6 +332,8 @@ export async function GET(request: NextRequest) {
         parent: nameOf(parent),
         matched: collaboratorsFor(list, post.pillar_id, parent).map((c) => c.name),
         render: post.render_status,
+        // What each channel said when it went out (collaborators accepted, refused…).
+        notes: (((await admin.from("notifications").select("title, body").eq("brand_id", brand.id).like("title", "Published to%").like("link", `%${post.id}%`).order("created_at", { ascending: false }).limit(4)).data ?? []) as { title: string; body: string | null }[]).map((n) => `${n.title}: ${(n.body ?? "").replace(/https?:\/\/\S+/g, "<link>").slice(0, 300)}`),
         videoMadeAt: (asset as { created_at?: string } | null)?.created_at ?? null,
         jobs: ((jobs ?? []) as { platform: string; status: string; error: string | null }[]).map((j) => `${j.platform}: ${j.status}${j.error ? ` (${j.error.slice(0, 120)})` : ""}`),
       });
