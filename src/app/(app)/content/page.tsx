@@ -362,14 +362,24 @@ export default async function ContentPage({
       {!dayKey && (<>
       <details className="card mb-6">
         <summary className="cursor-pointer">
-          <span className="font-semibold">{selectedCampaign ? `${campaignById.get(selectedCampaign)!.name} — pipeline` : "This month's pipeline"}</span>
+          <span className="font-semibold">{selectedCampaign ? `${campaignById.get(selectedCampaign)!.name}: ${monthLabel}` : `${monthLabel}: where the posts are`}</span>
           <span className="hint">
-            {" "}· {shownPipeline.filter((st) => st.key !== "planned" && pipelineCount(st.key) > 0).map((st) => `${pipelineCount(st.key)} ${st.label.toLowerCase()}`).join(" · ") || "nothing planned"}
+            {" "}· {pipelineCount("planned")} post{pipelineCount("planned") === 1 ? "" : "s"}
+            {pipelineCount("planned") > 0 ? `: ${shownPipeline.filter((st) => st.key !== "planned" && pipelineCount(st.key) > 0).map((st) => `${pipelineCount(st.key)} ${st.label.toLowerCase()}`).join(" · ")}` : ""}
           </span>
         </summary>
-        <div className="mt-3" />
-        <ol className="flex flex-wrap items-center gap-2 text-sm">
-          {shownPipeline.map((stage, index) => {
+        <p className="mt-3 text-sm">
+          {pipelineCount("planned") > 0 ? (
+            <Link href={qs({ view: "list" })} className="font-semibold hover:underline">
+              {pipelineCount("planned")} post{pipelineCount("planned") === 1 ? "" : "s"} in {monthLabel}
+            </Link>
+          ) : (
+            <span className="font-semibold">No posts in {monthLabel}</span>
+          )}
+          <span className="hint"> · each post is in one of these steps:</span>
+        </p>
+        <ol className="mt-2 flex flex-wrap items-center gap-2 text-sm">
+          {shownPipeline.filter((stage) => stage.key !== "planned").map((stage, index, steps) => {
             const n = pipelineCount(stage.key);
             const active = stageKey === stage.key;
             const chip = (
@@ -391,7 +401,7 @@ export default async function ContentPage({
                 ) : (
                   <span className="flex items-center gap-2 rounded-lg border border-border bg-surface-2 px-3 py-1.5 opacity-60">{chip}</span>
                 )}
-                {index < shownPipeline.length - 1 && <ChevronRight className="h-4 w-4 text-muted" />}
+                {index < steps.length - 1 && <ChevronRight className="h-4 w-4 text-muted" />}
               </li>
             );
           })}

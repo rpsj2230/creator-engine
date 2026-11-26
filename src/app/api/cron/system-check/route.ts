@@ -237,6 +237,25 @@ export async function GET(request: NextRequest) {
     return NextResponse.json({ settings, earlier: sum("earlier"), rejected: sum("rejected"), published: sum("published") });
   }
 
+  // ?monthstages=YYYY-MM: how many posts of a month are at each step (as the Posts page counts them).
+  if (/^\d{4}-\d{2}$/.test(params.get("monthstages") ?? "")) {
+    const m = params.get("monthstages")!;
+    const [y, mo] = m.split("-").map(Number);
+    const last = new Date(Date.UTC(y, mo, 0)).getUTCDate();
+    const { data: rows } = await admin.from("content_items").select("id, status, format, video_asset_id, render_status, slide_asset_ids, slides_status, proposed_date").eq("brand_id", brand.id).gte("proposed_date", `${m}-01`).lte("proposed_date", `${m}-${String(last).padStart(2, "0")}`).neq("status", "rejected").limit(2000);
+    const list = (rows ?? []) as { id: string; status: string; proposed_date: string }[];
+    const { data: jobs } = list.length ? await admin.from("publish_jobs").select("content_id, platform, status, scheduled_at, published_at, updated_at").in("content_id", list.map((r) => r.id)) : { data: [] };
+    const { postStage } = await import("@/lib/content/stage");
+    const jobsOf = new Map<string, unknown[]>();
+    for (const j of (jobs ?? []) as { content_id: string }[]) jobsOf.set(j.content_id, [...(jobsOf.get(j.content_id) ?? []), j]);
+    const stages: Record<string, number> = {};
+    for (const r of list) {
+      const st = postStage(r as never, (r.status === "approved" || r.status === "published" ? jobsOf.get(r.id) : undefined) as never);
+      stages[st] = (stages[st] ?? 0) + 1;
+    }
+    return NextResponse.json({ month: m, posts: list.length, stages, firstDay: list.map((r) => r.proposed_date).sort()[0] ?? null, lastDay: list.map((r) => r.proposed_date).sort().at(-1) ?? null });
+  }
+
   // ?bucketsize=1: what the storage bucket itself holds under the brand's
   // folder, counting hidden data (deleted files the storage still keeps).
   if (params.get("bucketsize") === "1") {
