@@ -55,45 +55,39 @@ export default async function BatchPage({ searchParams }: { searchParams: Promis
   }
   const isOwner = brand.role === "owner";
 
+  const steps = (
+    <ol className="card mb-6 list-decimal space-y-1 pl-8 text-sm">
+      <li>Press <span className="font-medium">Copy prompt</span> on a prompt below.</li>
+      <li>Paste it into a new chat in ChatGPT (or Gemini, Claude, Copilot) and send it.</li>
+      <li>Copy ChatGPT&apos;s whole reply, paste it in the box under that prompt, and press <span className="font-medium">Save the scripts</span>.</li>
+      <li className="hint">
+        The app checks each script; the post then waits for your approval in Needs me. After you approve, its video is made, with pictures found from
+        the search phrases in the script.
+      </li>
+    </ol>
+  );
+
   return (
     <div className="max-w-4xl">
-      <Link href="/content" className="hint">← Posts</Link>
-      <h1 className="mb-2 mt-2 text-2xl font-bold">Write with ChatGPT</h1>
+      {campaign ? (
+        <Link href={`/campaigns/${campaign.id}`} className="hint">← {campaign.name}</Link>
+      ) : (
+        <Link href="/content" className="hint">← Posts</Link>
+      )}
+      <h1 className="mb-1 mt-2 text-2xl font-bold">{campaign ? (again ? "Get the scripts again" : "Get the scripts") : "Write with ChatGPT"}</h1>
       <p className="hint mb-4">
-        Get the scripts of your planned posts from ChatGPT (or Gemini, Claude, Copilot), free: copy a prompt, paste ChatGPT&apos;s reply back.
-        Each prompt carries everything the app&apos;s own writer is given (your brand, voice and the post&apos;s topic). The scripts are checked
-        when they come back, and the posts go on as usual: you approve the script, the video is made, you schedule it.
+        {campaign
+          ? `${campaign.name} · ${posts.length} post${posts.length === 1 ? "" : "s"}${batch.parts.length > 0 ? ` in ${batch.parts.length} prompt${batch.parts.length === 1 ? "" : "s"} of up to ${size}` : ""}${again ? " · posts not approved yet: saving replaces each script (the old one is kept as a version)" : ""}`
+          : "Get the scripts of your planned posts from a free chat app: copy a prompt, paste the reply back."}
       </p>
-      {mode.mode === "app" && (
+      {!campaign && mode.mode === "app" && (
         <p className="mb-4 rounded-lg border border-warn px-4 py-3 text-sm">
-          The app&apos;s AI writes most posts as soon as they are planned, so few wait here. To write all of them with ChatGPT, choose{" "}
-          <Link href="/settings#writing" className="font-medium text-accent hover:underline">Settings → How posts are written → You, with ChatGPT</Link>; for one
-          campaign only, choose “You, with ChatGPT” in that campaign&apos;s settings.
+          The app&apos;s AI writes most posts as soon as they are planned, so few wait here.{" "}
+          <Link href="/settings#writing" className="text-accent hover:underline">Change who writes in Settings</Link>.
         </p>
       )}
+      {posts.length > 0 && steps}
 
-      <ol className="card mb-6 list-decimal space-y-1 pl-8 text-sm">
-        <li>Press <span className="font-medium">Copy prompt 1</span> below.</li>
-        <li>Paste it into a new chat in ChatGPT and send it.</li>
-        <li>Copy ChatGPT&apos;s whole reply, paste it in the box at the bottom, and press <span className="font-medium">Save the scripts</span>.</li>
-        <li>Do the same with prompt 2, 3… (a new chat for each works best). The posts then wait for your approval in Needs me.</li>
-        <li className="hint">
-          Listed here: every planned post that has no script yet. To plan new posts with ChatGPT, create a campaign and choose “You, with ChatGPT”{" "}
-          (<Link href="/campaigns/new" className="text-accent hover:underline">Campaigns → New campaign</Link>).
-        </li>
-      </ol>
-      {campaign && (
-        <p className="mb-4 rounded-lg border border-accent px-4 py-3 text-sm">
-          Showing only the campaign <Link href={`/campaigns/${campaign.id}`} className="font-medium text-accent hover:underline">{campaign.name}</Link>
-          {again ? ": every post not approved yet, to get its script again. Saving replaces the script (the old one is kept as a version)." : "."}{" "}
-          {again ? (
-            <Link href={`/content/batch?campaign=${campaign.id}`} className="text-accent hover:underline">Only posts without a script</Link>
-          ) : (
-            <Link href={`/content/batch?campaign=${campaign.id}&again=1`} className="text-accent hover:underline">Get the scripts again (posts not yet approved)</Link>
-          )}{" "}
-          · <Link href="/content/batch" className="text-accent hover:underline">All campaigns</Link>
-        </p>
-      )}
       {!campaign && <form className="card mb-6 flex flex-wrap items-end gap-3" method="get">
         <div>
           <label className="label" htmlFor="from">From</label>
@@ -104,7 +98,7 @@ export default async function BatchPage({ searchParams }: { searchParams: Promis
           <input className="input" type="date" id="to" name="to" defaultValue={to} />
         </div>
         <div>
-          <label className="label" htmlFor="size">Posts per part</label>
+          <label className="label" htmlFor="size">Posts per prompt</label>
           <select className="input w-auto" id="size" name="size" defaultValue={String(size)}>
             {[3, 5, 8, 10].map((n) => (
               <option key={n} value={n}>{n}{n === 5 ? " (recommended)" : ""}</option>
@@ -124,14 +118,25 @@ export default async function BatchPage({ searchParams }: { searchParams: Promis
       {error && <p className="mb-6 rounded-lg border border-danger px-4 py-3 text-sm text-danger">{error}</p>}
 
       <section className="mb-8">
-        <h2 className="mb-2 text-lg font-semibold">
-          {posts.length} post{posts.length === 1 ? "" : "s"} {again ? "to get the script for again" : "without a script"}{campaign ? ` in ${campaign.name}` : `, ${day(from)} to ${day(to)}`}
-          {batch.parts.length > 0 ? ` · ${batch.parts.length} prompt${batch.parts.length === 1 ? "" : "s"}` : ""}
-        </h2>
+        {!campaign && (
+          <h2 className="mb-2 text-lg font-semibold">
+            {posts.length} post{posts.length === 1 ? "" : "s"} without a script, {day(from)} to {day(to)}
+            {batch.parts.length > 0 ? ` · ${batch.parts.length} prompt${batch.parts.length === 1 ? "" : "s"}` : ""}
+          </h2>
+        )}
         {posts.length === 0 ? (
-          <p className="card hint">{campaign ? "Every post of this campaign already has its script, or none is planned yet: get its topics on the campaign's page (step 1)." : "Nothing to write in these dates: every planned post already has its script. Plan more posts from Campaigns, or widen the dates."}</p>
+          <div className="card space-y-2">
+            <p className="hint">
+              {campaign
+                ? again
+                  ? "No post of this campaign is waiting for approval."
+                  : "Every post of this campaign has its script. Approve them on the campaign's page or in Needs me."
+                : "Nothing to write in these dates: every planned post already has its script. Plan more posts from Campaigns, or widen the dates."}
+            </p>
+            {campaign && <Link href={`/campaigns/${campaign.id}`} className="btn-secondary inline-flex min-h-9">Back to the campaign</Link>}
+          </div>
         ) : (
-          <ul className="space-y-3">
+          <ul className="space-y-4">
             {batch.parts.map((part, i) => {
               const kept = part.posts.every((p) => claimed.has(p.id));
               return (
@@ -139,17 +144,24 @@ export default async function BatchPage({ searchParams }: { searchParams: Promis
                   <div className="flex flex-wrap items-center gap-3">
                     <h3 className="min-w-0 flex-1 font-semibold">
                       Prompt {i + 1} of {batch.parts.length} · {part.posts.length} post{part.posts.length === 1 ? "" : "s"}
-                      {kept && <span className="badge ml-2">Kept for you</span>}
+                      {kept && <span className="badge ml-2" title="Copied: these posts are kept for you for 3 days, so the app's AI does not write them meanwhile">Copied</span>}
                     </h3>
                     {isOwner && <CopyPart guide={batch.guide} body={part.body} ids={part.posts.map((p) => p.id)} label={`Prompt ${i + 1}`} />}
                   </div>
                   <ul className="mt-2 space-y-0.5 text-sm">
                     {part.posts.map((p) => (
                       <li key={p.id}>
-                        <span className="hint">{day(p.date)} · {FORMAT_LABEL[p.format] ?? p.format} · {p.language} ·</span> {p.title}
+                        <span className="hint">{day(p.date)} · {FORMAT_LABEL[p.format] ?? p.format} ·</span> {p.title}
                       </li>
                     ))}
                   </ul>
+                  {isOwner && (
+                    <InPlaceForm action={importBatchAnswers} className="mt-3 space-y-2 border-t border-border pt-3" submitLabel="Save the scripts" resetOnSuccess>
+                      {again && <input type="hidden" name="again" value="1" />}
+                      <label className="label" htmlFor={`answers-${i}`}>ChatGPT&apos;s reply to prompt {i + 1}</label>
+                      <textarea className="input font-mono text-xs" id={`answers-${i}`} name="answers" rows={4} placeholder='Paste the whole reply here. It starts with [{"id": "P-…"' required />
+                    </InPlaceForm>
+                  )}
                   <details className="mt-2">
                     <summary className="hint cursor-pointer">Show the prompt</summary>
                     <textarea className="input mt-2 font-mono text-xs" rows={10} readOnly defaultValue={`${batch.guide}\n\n${part.body}`} />
@@ -159,26 +171,38 @@ export default async function BatchPage({ searchParams }: { searchParams: Promis
             })}
           </ul>
         )}
+        {posts.length > 0 && (
+          <p className="hint mt-3">
+            Any box takes any reply: each script finds its post by its code (P-…). Once saved, those posts leave this list and the other prompts are
+            numbered again.
+          </p>
+        )}
       </section>
 
-      {isOwner && (
-        <section className="mb-8" id="paste">
-          <h2 className="mb-2 text-lg font-semibold">Paste ChatGPT&apos;s reply</h2>
-          <InPlaceForm action={importBatchAnswers} className="card space-y-3" submitLabel="Save the scripts" resetOnSuccess>
-            {again && <input type="hidden" name="again" value="1" />}
-            <textarea className="input font-mono text-xs" name="answers" rows={10} placeholder='Paste ChatGPT&apos;s whole reply here. It looks like: [{"id": "P-…", "hook": "…", "script": "…", …}]' required />
-            <p className="hint">
-              Replies to several prompts can be pasted together. Each script is matched to its post by its code (P-…), checked, and saved; a
-              post that already has a script is left as it is.
-            </p>
-          </InPlaceForm>
-        </section>
-      )}
-      {mode.mode === "batch" && (
+      {campaign && (
         <p className="hint">
-          {mode.worker ? "The GitHub worker writes, each night, English posts due within a week that are still unwritten. " : ""}
-          {mode.appWithinDays > 0 ? `A post still unwritten ${mode.appWithinDays} day${mode.appWithinDays === 1 ? "" : "s"} before its date is written by the app's AI.` : "The app's AI never writes them."}{" "}
-          <Link href="/settings#writing" className="text-accent hover:underline">Change this</Link>.
+          {again ? (
+            <Link href={`/content/batch?campaign=${campaign.id}`} className="text-accent hover:underline">Back to the posts without a script</Link>
+          ) : (
+            <>
+              Already have scripts but want new ones (for posts not approved yet)?{" "}
+              <Link href={`/content/batch?campaign=${campaign.id}&again=1`} className="text-accent hover:underline">Get the scripts again</Link>.
+            </>
+          )}
+        </p>
+      )}
+      {!campaign && (
+        <p className="hint">
+          To plan new posts with ChatGPT, create a campaign and choose “You, with ChatGPT” (
+          <Link href="/campaigns/new" className="text-accent hover:underline">Campaigns → New campaign</Link>).
+          {mode.mode === "batch" && (
+            <>
+              {" "}
+              {mode.worker ? "The GitHub worker writes, each night, English posts due within a week that are still unwritten. " : ""}
+              {mode.appWithinDays > 0 ? `A post still unwritten ${mode.appWithinDays} day${mode.appWithinDays === 1 ? "" : "s"} before its date is written by the app's AI.` : "The app's AI never writes them."}{" "}
+              <Link href="/settings#writing" className="text-accent hover:underline">Change this</Link>.
+            </>
+          )}
         </p>
       )}
     </div>
