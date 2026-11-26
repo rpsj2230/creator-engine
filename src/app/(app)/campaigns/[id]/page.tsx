@@ -145,16 +145,24 @@ export default async function CampaignPage({ params, searchParams }: { params: P
 
       {chat && (
         <section className="card mb-6 border-accent">
-          <h2 className="mb-1 text-lg font-semibold">Planned and written by you, in a free chat app</h2>
-          <p className="hint mb-3">No AI cost in the app: two copy-and-paste steps in ChatGPT, Gemini, Claude or Copilot. The app keeps the dates, checks the words and makes the videos.</p>
+          <h2 className="mb-1 text-lg font-semibold">Write this campaign with ChatGPT</h2>
+          <p className="hint mb-3">
+            Free: you copy a prompt into ChatGPT (or Gemini, Claude, Copilot) and paste its reply back here. Two steps: first the topics, then
+            the scripts. The app keeps the dates, checks the scripts and makes the videos.
+          </p>
           {planning && (
-            <InPlaceForm action={addIdeasFromChat} className="space-y-3" submitLabel="Create the posts from these ideas">
+            <InPlaceForm action={addIdeasFromChat} className="space-y-3" submitLabel="Create the posts">
               <input type="hidden" name="campaign_id" value={c.id} />
               <input type="hidden" name="name" value={c.name} />
               <input type="hidden" name="from" value={c.starts_on ?? new Date().toISOString().slice(0, 10)} />
               <input type="hidden" name="to" value={c.ends_on ?? new Date(Date.now() + 29 * 86_400_000).toISOString().slice(0, 10)} />
               <input type="hidden" name="brief" value={[c.objective, c.brief].filter(Boolean).join(". ")} />
-              <p className="text-sm font-medium">Step 1: the post ideas</p>
+              <p className="text-sm font-semibold">Step 1 · Get the topics</p>
+              <ol className="list-decimal space-y-1 pl-5 text-sm">
+                <li>Choose how many posts, then press <span className="font-medium">Copy the topics prompt</span>.</li>
+                <li>Paste it into a new chat in ChatGPT and send it.</li>
+                <li>Copy ChatGPT&apos;s whole reply, paste it in the box below, and press <span className="font-medium">Create the posts</span>.</li>
+              </ol>
               <div className="flex flex-wrap items-end gap-3">
                 <div>
                   <label className="label" htmlFor="plan_count">How many posts</label>
@@ -163,17 +171,24 @@ export default async function CampaignPage({ params, searchParams }: { params: P
                 <PlanCopyButton context={planning.context} pillars={planning.pillars.map((p) => p.name)} recent={planning.recent} />
               </div>
               <div>
-                <label className="label" htmlFor="plan_ideas">Paste the chat app&apos;s answer (the list of post ideas)</label>
-                <textarea className="input font-mono text-xs" id="plan_ideas" name="ideas" rows={5} placeholder='[{"title": "…", "angle": "…", "format": "short_video", "pillar": "…"}]' required />
+                <label className="label" htmlFor="plan_ideas">ChatGPT&apos;s reply (the list of topics)</label>
+                <textarea className="input font-mono text-xs" id="plan_ideas" name="ideas" rows={5} placeholder='Paste the whole reply here. It looks like: [{"title": "…", "angle": "…", "format": "short_video", "pillar": "…"}]' required />
               </div>
-              <p className="hint">The request uses this campaign&apos;s name, dates and brief. Posts are dated between its dates (at most your posting times a day, around your other posts); ideas that repeat a post you already have are left out.</p>
+              <p className="hint">
+                The prompt already contains this campaign&apos;s name, dates and brief, and your past posts so none is repeated. Each topic becomes a
+                post on your calendar between the campaign&apos;s dates (at most your posting times a day).
+              </p>
             </InPlaceForm>
           )}
-          <div className="mt-4 flex flex-wrap items-center gap-3 border-t border-border pt-3">
-            <p className="min-w-0 flex-1 text-sm">
-              <span className="font-medium">Step 2: the words.</span> {unwritten} post{unwritten === 1 ? "" : "s"} of this campaign {unwritten === 1 ? "has" : "have"} no words yet.
-            </p>
-            <Link href={`/content/batch?campaign=${c.id}`} className="btn min-h-9">Write them in Writing batches</Link>
+          <div className="mt-4 space-y-2 border-t border-border pt-3">
+            <p className="text-sm font-semibold">Step 2 · Get the scripts</p>
+            <div className="flex flex-wrap items-center gap-3">
+              <p className="min-w-0 flex-1 text-sm">
+                {unwritten} post{unwritten === 1 ? "" : "s"} of this campaign {unwritten === 1 ? "needs" : "need"} a script. The next page gives you a prompt for
+                every 5 posts: copy each into ChatGPT and paste the reply back, the same way as step 1.
+              </p>
+              <Link href={`/content/batch?campaign=${c.id}`} className="btn min-h-9">Get the scripts</Link>
+            </div>
           </div>
         </section>
       )}

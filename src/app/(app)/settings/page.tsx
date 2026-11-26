@@ -330,22 +330,23 @@ export default async function SettingsPage({ searchParams }: { searchParams: Fla
       <section className="card mb-6" id="writing">
         <h2 className="text-lg font-semibold">How posts are written</h2>
         <p className="hint mt-1">
-          Choose who writes the words of planned posts. Whoever writes them, every post gets the same brief, is checked by the rules, and waits
-          for your approval; the video, schedule and publishing stay the same.
+          Who writes the scripts of planned posts. Whoever writes them, every post gets the same brief, is checked when it comes back, and waits
+          for your approval; the video, schedule and publishing stay the same. A campaign can also choose for itself (in its settings).
         </p>
         <form action={saveWritingMode} className="mt-3 space-y-3">
           <fieldset disabled={active.role !== "owner"} className="space-y-3">
             <label className="flex items-start gap-2 text-sm">
               <input type="radio" name="mode" value="app" defaultChecked={writing.mode === "app"} className="mt-1" />
               <span>
-                <span className="font-medium">By the app&apos;s AI</span>, as soon as a post is planned (the providers in AI Gateway).
+                <span className="font-medium">The app&apos;s AI (automatic)</span>: as soon as a post is planned, by the providers in AI Gateway.
               </span>
             </label>
             <label className="flex items-start gap-2 text-sm">
               <input type="radio" name="mode" value="batch" defaultChecked={writing.mode === "batch"} className="mt-1" />
               <span>
-                <span className="font-medium">In writing batches</span>: for a week or a whole month at once, in any free chat app (ChatGPT, Gemini,
-                Claude, Copilot) under <a href="/content/batch" className="text-accent hover:underline">Posts → Writing batches</a>. No AI cost.
+                <span className="font-medium">You, with ChatGPT (copy and paste, free)</span>: planned posts wait for you under{" "}
+                <a href="/content/batch" className="text-accent hover:underline">Write with ChatGPT</a>, where each prompt covers 5 posts (a week or a whole
+                month at once). Works with Gemini, Claude or Copilot too.
               </span>
             </label>
             <p className="hint">
@@ -353,7 +354,7 @@ export default async function SettingsPage({ searchParams }: { searchParams: Fla
               under <a href="/ai" className="text-accent hover:underline">AI Gateway → Providers</a>, where the full order of who writes your posts is shown.
             </p>
             <div>
-              <label className="label" htmlFor="appWithinDays">In writing batches: if a post is still unwritten this many days before its date, the app&apos;s AI writes it</label>
+              <label className="label" htmlFor="appWithinDays">Safety net: if a post still has no script this many days before its date, the app&apos;s AI writes it</label>
               <select className="input w-auto" id="appWithinDays" name="appWithinDays" defaultValue={String(writing.appWithinDays)}>
                 {[0, 1, 2, 3, 5, 7].map((n) => (
                   <option key={n} value={n}>{n === 0 ? "Never" : `${n} day${n === 1 ? "" : "s"}${n === 2 ? " (recommended)" : ""}`}</option>

@@ -159,7 +159,7 @@ export async function workerPrompts(db: SupabaseClient, brand: { id: string; nam
 
 export type ImportResult = { written: { id: string; title: string; status: string; score: number }[]; skipped: string[] };
 
-const WRITER_NOTE = { chat: "Written in a free chat app (writing batch)", worker: "Written by the open model on the video worker" } as const;
+const WRITER_NOTE = { chat: "Written with ChatGPT (copy and paste)", worker: "Written by the open model on the GitHub worker" } as const;
 
 // Reads pasted answers and saves each post it recognises: words checked and
 // tidied by the rules, a version kept, ready for the owner's approval (or
@@ -220,7 +220,7 @@ export async function importAnswers(db: SupabaseClient, brandId: string, text: s
     await db.from("notifications").insert({
       brand_id: brandId,
       type: "approval",
-      title: `${result.written.length} post${result.written.length === 1 ? "" : "s"} written (${by === "chat" ? "writing batch" : "video worker"})`,
+      title: `${result.written.length} post${result.written.length === 1 ? "" : "s"} written (${by === "chat" ? "with ChatGPT" : "GitHub worker"})`,
       body: `${ready} ready for your approval${result.written.length - ready > 0 ? `, ${result.written.length - ready} under Fix and approve (the rules found points to check)` : ""}.`,
       link: "/needs-me",
     });
@@ -257,7 +257,7 @@ export async function postsFromIdeas(
 ): Promise<{ ok: boolean; message: string; count: number }> {
   const { parseIdeas, matchPillar } = await import("./plan-core");
   const ideas = parseIdeas(text);
-  if (ideas.length === 0) return { ok: false, count: 0, message: "No post ideas were found in that text. Paste the chat app's whole answer, including the [ and ] around it." };
+  if (ideas.length === 0) return { ok: false, count: 0, message: "No topics were found in that text. Paste ChatGPT's whole reply, including the [ and ] around it." };
   const { data: pillarRows } = await db.from("content_pillars").select("id, name").eq("brand_id", brand.id).eq("status", "approved");
   const pillars = (pillarRows ?? []) as { id: string; name: string }[];
   const { data: ideaRows, error: ideaError } = await db
@@ -268,7 +268,7 @@ export async function postsFromIdeas(
   const formatOf = new Map(ideas.map((i) => [i.title, i.format]));
   const { dropRepeatIdeas } = await import("./repeats-server");
   const { keep, dropped } = await dropRepeatIdeas(db, brand.id, (ideaRows ?? []) as { id: string; title: string; pillar_id: string | null }[], { meaning: false });
-  if (keep.length === 0) return { ok: false, count: 0, message: `All ${dropped.length} ideas repeat posts you already have. Ask the chat app for different topics.` };
+  if (keep.length === 0) return { ok: false, count: 0, message: `All ${dropped.length} topics repeat posts you already have. Ask ChatGPT for different topics.` };
   const { defaultWindow } = await import("@/lib/campaigns/schedule");
   const window = defaultWindow(new Date(), campaign.starts_on, campaign.ends_on);
   const { datesForPosts } = await import("@/lib/campaigns/calendar");
@@ -286,6 +286,6 @@ export async function postsFromIdeas(
   return {
     ok: true,
     count: ids.length,
-    message: `${ids.length} post${ids.length === 1 ? "" : "s"} added to “${campaign.name}”, dated ${window.start} to ${window.end}${dropped.length ? ` (${dropped.length} left out: they repeat posts you already have)` : ""}. Next: Write the posts (step 2).`,
+    message: `${ids.length} post${ids.length === 1 ? "" : "s"} added to “${campaign.name}”, dated ${window.start} to ${window.end}${dropped.length ? ` (${dropped.length} left out: they repeat posts you already have)` : ""}. Next: step 2, get their scripts.`,
   };
 }

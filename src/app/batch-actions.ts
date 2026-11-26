@@ -15,7 +15,7 @@ export async function claimBatchPart(ids: string[]): Promise<{ ok: boolean; mess
   const user = await getUser();
   const { claimPosts } = await import("@/lib/content/batch");
   await claimPosts(await createClient(), brand.id, user.id, clean);
-  return { ok: true, message: `Copied. Paste it into a new chat in ChatGPT, Gemini, Claude or Copilot, then paste the whole answer below. These ${clean.length} posts are kept for you for 3 days.` };
+  return { ok: true, message: `Copied. Paste it into a new chat in ChatGPT (or Gemini, Claude, Copilot), then paste its whole reply below. These ${clean.length} posts are kept for you for 3 days.` };
 }
 
 // The answers pasted back from a chat app (any number of parts at once).
@@ -23,17 +23,17 @@ export async function importBatchAnswers(formData: FormData): Promise<{ ok: bool
   const brand = await getActiveBrand();
   if (brand.role !== "owner") return { ok: false, message: "Only the brand owner can do this." };
   const text = String(formData.get("answers") ?? "");
-  if (text.trim().length < 20) return { ok: false, message: "Paste the chat app's answer first." };
+  if (text.trim().length < 20) return { ok: false, message: "Paste ChatGPT's reply first." };
   const { importAnswers } = await import("@/lib/content/batch");
   const result = await importAnswers(await createClient(), brand.id, text.slice(0, 400_000), "chat");
   revalidatePath("/", "layout");
   if (result.written.length === 0) {
-    return { ok: false, message: result.skipped.length ? `Nothing was saved: ${result.skipped.slice(0, 4).join("; ")}.` : "No posts were found in that text. Paste the whole answer, including the [ and ] around it." };
+    return { ok: false, message: result.skipped.length ? `Nothing was saved: ${result.skipped.slice(0, 4).join("; ")}.` : "No scripts were found in that text. Paste ChatGPT's whole reply, including the [ and ] around it." };
   }
   const ready = result.written.filter((w) => w.status === "ready_for_approval").length;
   return {
     ok: true,
-    message: `${result.written.length} post${result.written.length === 1 ? "" : "s"} saved: ${ready} ready for your approval${result.written.length - ready ? `, ${result.written.length - ready} under Fix and approve (the rules found points to check)` : ""}.${result.skipped.length ? ` Skipped: ${result.skipped.slice(0, 3).join("; ")}.` : ""}`,
+    message: `Scripts saved for ${result.written.length} post${result.written.length === 1 ? "" : "s"}: ${ready} ready for your approval${result.written.length - ready ? `, ${result.written.length - ready} under Fix and approve (the rules found points to check)` : ""}.${result.skipped.length ? ` Skipped: ${result.skipped.slice(0, 3).join("; ")}.` : ""}`,
   };
 }
 

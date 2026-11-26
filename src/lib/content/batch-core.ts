@@ -237,7 +237,7 @@ export function writerOrder(mode: WritingMode, providers: string[]): WriterStep[
     key: "providers",
     title: "AI providers (instant, in order)",
     detail: providers.length
-      ? `${providers.join(" → ")}. Each agent tries its own order first, then every other provider switched on; one that fails, is slow or has used its free limit is skipped in seconds.${mode.mode === "batch" ? (mode.appWithinDays > 0 ? ` In writing batches they write only posts still unwritten ${mode.appWithinDays} day${mode.appWithinDays === 1 ? "" : "s"} before their date.` : " In writing batches they never write posts." ) : ""}`
+      ? `${providers.join(" → ")}. Each agent tries its own order first, then every other provider switched on; one that fails, is slow or has used its free limit is skipped in seconds.${mode.mode === "batch" ? (mode.appWithinDays > 0 ? ` With ChatGPT chosen, they write only posts still without a script ${mode.appWithinDays} day${mode.appWithinDays === 1 ? "" : "s"} before their date.` : " With ChatGPT chosen, they never write posts." ) : ""}`
       : "None ready: save a key and switch on a model under Providers below.",
     on: providers.length > 0 && !(mode.mode === "batch" && mode.appWithinDays === 0),
   };
@@ -251,8 +251,8 @@ export function writerOrder(mode: WritingMode, providers: string[]): WriterStep[
   };
   const owner: WriterStep = {
     key: "owner",
-    title: "You, in writing batches (any free chat app)",
-    detail: mode.mode === "batch" ? "On: planned posts wait for you under Posts → Writing batches." : "Off: the AI providers write each post as soon as it is planned (Settings → How posts are written).",
+    title: "You, with ChatGPT (copy and paste, free)",
+    detail: mode.mode === "batch" ? "On: planned posts wait for you under Write with ChatGPT." : "Off for most posts: the AI providers write each one as soon as it is planned (Settings → How posts are written). Campaigns set to “You, with ChatGPT” wait for you.",
     on: mode.mode === "batch",
   };
   const tail: WriterStep[] = [

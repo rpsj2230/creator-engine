@@ -30,7 +30,7 @@ const ITEMS: { href: string; label: string; icon: LucideIcon }[] = [
   { href: "/brain", label: "Brand Brain", icon: BrainCircuit },
   { href: "/campaigns", label: "Campaigns", icon: Megaphone },
   { href: "/content", label: "Posts", icon: CalendarDays },
-  { href: "/content/batch", label: "Writing batches", icon: PenLine },
+  { href: "/content/batch", label: "Write with ChatGPT", icon: PenLine },
   { href: "/content/reserve", label: "Reserve shelf", icon: Archive },
   { href: "/publish", label: "Channels", icon: Send },
   { href: "/ai", label: "AI Gateway", icon: Bot },

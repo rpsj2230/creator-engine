@@ -396,6 +396,6 @@ export async function saveWritingMode(formData: FormData) {
     "notice",
     mode.mode === "app"
       ? `Saved. The AI providers write each post as soon as it is planned.${mode.worker ? " The GitHub worker writes, each night, any post due within a week that is still unwritten." : ""}`
-      : `Saved. Posts wait to be written in batches (Posts → Writing batches).${mode.worker ? " The GitHub worker writes, each night, those due within a week." : ""}${mode.appWithinDays > 0 ? ` A post still unwritten ${mode.appWithinDays} day${mode.appWithinDays === 1 ? "" : "s"} before its date is written by the app's AI.` : " The app's AI never writes them."}`,
+      : `Saved. Planned posts wait for you to write them with ChatGPT (menu → Write with ChatGPT).${mode.worker ? " The GitHub worker writes, each night, those due within a week." : ""}${mode.appWithinDays > 0 ? ` A post still unwritten ${mode.appWithinDays} day${mode.appWithinDays === 1 ? "" : "s"} before its date is written by the app's AI.` : " The app's AI never writes them."}`,
   );
 }

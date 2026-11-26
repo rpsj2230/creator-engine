@@ -7,18 +7,18 @@ export function CampaignFields({ campaign, pillars, writing = "app" }: { campaig
   return (
     <>
       <fieldset className="rounded-lg border border-border p-3">
-        <legend className="px-1 text-sm font-semibold">Who plans and writes this campaign&apos;s posts</legend>
+        <legend className="px-1 text-sm font-semibold">Who writes this campaign</legend>
         <label className="flex items-start gap-2 text-sm">
           <input type="radio" name="writing" value="app" defaultChecked={writing !== "chat"} className="mt-1" />
           <span>
-            <span className="font-medium">The app&apos;s AI</span>: post ideas and words are written automatically (the providers in AI Gateway).
+            <span className="font-medium">The app&apos;s AI (automatic)</span>: topics and scripts are written for you by the providers in AI Gateway.
           </span>
         </label>
         <label className="mt-2 flex items-start gap-2 text-sm">
           <input type="radio" name="writing" value="chat" defaultChecked={writing === "chat"} className="mt-1" />
           <span>
-            <span className="font-medium">You, in a free chat app</span> (ChatGPT, Gemini, Claude, Copilot), no AI cost: this campaign&apos;s page gives
-            you a request to copy for the post ideas, and its posts wait in Writing batches to be written the same way.
+            <span className="font-medium">You, with ChatGPT (copy and paste, free)</span>: the campaign&apos;s page gives you a prompt to copy into ChatGPT
+            (or Gemini, Claude, Copilot) for the topics, then prompts for the scripts. No AI cost in the app.
           </span>
         </label>
       </fieldset>

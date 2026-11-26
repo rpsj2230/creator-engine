@@ -19,7 +19,7 @@ export function CopyPart({ guide, body, ids, label }: { guide: string; body: str
           try {
             await navigator.clipboard.writeText(`${guide}\n\n${body}`);
           } catch {
-            showActionToast(false, "The browser did not allow copying. Open the part below and copy its text by hand.");
+            showActionToast(false, "The browser did not allow copying. Open the prompt below and copy its text by hand.");
             return;
           }
           setCopied(true);
@@ -27,7 +27,7 @@ export function CopyPart({ guide, body, ids, label }: { guide: string; body: str
             const result = await claimBatchPart(ids);
             showActionToast(result.ok, result.message);
           } catch {
-            showActionToast(true, "Copied. Paste it into a new chat, then paste the whole answer below.");
+            showActionToast(true, "Copied. Paste it into a new chat in ChatGPT, then paste its whole reply below.");
           }
         })
       }

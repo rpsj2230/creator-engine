@@ -29,13 +29,13 @@ export function PlanCopyButton({ context, pillars, recent }: { context: string; 
         try {
           await navigator.clipboard.writeText(text);
           setCopied(true);
-          showActionToast(true, "Copied. Paste it into a new chat in ChatGPT, Gemini, Claude or Copilot, then paste the answer in the box below.");
+          showActionToast(true, "Copied. Paste it into a new chat in ChatGPT (or Gemini, Claude, Copilot), then paste ChatGPT's reply in the box below.");
         } catch {
           showActionToast(false, "The browser did not allow copying. Try again, or use another browser.");
         }
       }}
     >
-      {copied ? "Planning request copied ✓" : "Copy the planning request"}
+      {copied ? "Topics prompt copied ✓" : "Copy the topics prompt"}
     </button>
   );
 }
