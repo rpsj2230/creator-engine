@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import { headers } from "next/headers";
 import { checkCollaboratorsAction, saveAppUrl, saveKeeper, saveBackupUrl, saveCollaborators, savePersonalQuestions, saveHindiVersions, saveLongVideos, saveSeasonalEvents, saveWritingMode, saveVideoStyle, saveVectorMode, saveDefaultChannels, savePostingSchedule, savePublicPages, saveTechTopics, saveVoiceChoice, updateBrandSettings } from "@/app/settings-actions";
 import { readCollaborators } from "@/lib/social/collaborators-server";
+import { setCollabReminders } from "@/app/content-actions";
 import { MAX_COLLABORATORS } from "@/lib/social/collaborators";
 import { CollaboratorRows } from "@/components/collaborator-rows";
 import { parsePersonalQuestionsMode, PERSONAL_QUESTIONS_ACTION } from "@/lib/content/owner-questions-core";
@@ -84,6 +85,7 @@ export default async function SettingsPage({ searchParams }: { searchParams: Fla
   const pillars = ((pillarRows.data ?? []) as { id: string; name: string; parent_id: string | null; status: string }[]).filter((p) => p.status === "approved" && !p.parent_id);
   // The last "Check these accounts" result.
   const { data: checkRows } = await supabase.from("audit_logs").select("details").eq("brand_id", active.id).eq("action", "brand.collaborators_check").order("id", { ascending: false }).limit(1);
+  const collabReminders = await (await import("@/lib/social/collab-todo")).collabRemindersOn(supabase, active.id);
   const collabCheck = (checkRows?.[0] as { details?: { at: string; lines: { name: string; channel: string; ok: boolean; detail: string }[] } } | undefined)?.details ?? null;
   const techTopics = parseTechTopics((techRows.data?.[0] as { details?: unknown } | undefined)?.details ?? null);
   const nextTechTopics = techTopicsFor(nextMonthWindow(new Date().toISOString().slice(0, 10)).start.slice(0, 7), techTopics);
@@ -502,7 +504,15 @@ export default async function SettingsPage({ searchParams }: { searchParams: Fla
         <ul className="hint mt-1 list-disc space-y-1 pl-5">
           <li><span className="font-medium">Instagram</span>: a “Collab” post on reels, carousels and image posts, up to 3 accounts. They accept the invite in Instagram and the post then shows on both profiles.</li>
           <li><span className="font-medium">Facebook</span>: their Page is invited to share the video. It needs the Page ID (on the Page: About → Page transparency). They accept on their Page. Videos only; at most 10 invitations a day.</li>
-          <li><span className="font-medium">YouTube</span>: “Collabs” can only be added in YouTube Studio, so their @handle is named in the description and you are reminded to add the Collab there.</li>
+          <li>
+            <span className="font-medium">YouTube</span>: their @handle is written in the description by itself. A “Collab” can only be added by hand in
+            YouTube Studio; reminders for it in Needs me are {collabReminders ? "on" : "off"}.{" "}
+            {active.role === "owner" && (
+              <form action={setCollabReminders.bind(null, !collabReminders)} className="inline">
+                <button className="font-medium text-accent hover:underline">{collabReminders ? "Turn reminders off" : "Turn reminders on"}</button>
+              </form>
+            )}
+          </li>
           <li><span className="font-medium">LinkedIn</span>: has no collaborator posts; their name is added at the end of the text.</li>
         </ul>
         <form action={saveCollaborators} className="mt-4 space-y-4">

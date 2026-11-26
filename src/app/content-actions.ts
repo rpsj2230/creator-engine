@@ -1100,3 +1100,16 @@ export async function markCollabDone(videoId: string) {
   revalidatePath("/", "layout");
   go(back, "notice", "Marked done.");
 }
+
+// "Stop reminding me" (or "Remind me again") for YouTube Collabs.
+export async function setCollabReminders(on: boolean) {
+  const back = on ? "/settings#collaborators" : "/needs-me";
+  const brand = await getActiveBrand();
+  if (brand.role !== "owner") go(back, "error", "Only the brand owner can do this.");
+  const supabase = await createClient();
+  const user = await getUser();
+  const { COLLAB_REMIND_ACTION } = await import("@/lib/social/collab-todo");
+  await supabase.from("audit_logs").insert({ brand_id: brand.id, actor_id: user.id, actor_type: "user", action: COLLAB_REMIND_ACTION, entity_type: "brand", entity_id: brand.id, details: { on } });
+  revalidatePath("/", "layout");
+  go(back, "notice", on ? "You will be reminded to add your collaborator to each video on YouTube." : "No more YouTube reminders. Your collaborator's @handle is still written in each video's description, and Instagram invites them by itself.");
+}

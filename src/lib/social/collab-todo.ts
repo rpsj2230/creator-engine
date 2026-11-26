@@ -7,10 +7,18 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 
 export const COLLAB_TODO_ACTION = "youtube.collab_todo";
 export const COLLAB_DONE_ACTION = "youtube.collab_done";
+// The owner's choice to be reminded or not (latest wins). Off: YouTube gets
+// only the collaborator's @handle in the description, and nothing waits here.
+export const COLLAB_REMIND_ACTION = "youtube.collab_reminders";
+export async function collabRemindersOn(db: SupabaseClient, brandId: string): Promise<boolean> {
+  const { data } = await db.from("audit_logs").select("details").eq("brand_id", brandId).eq("action", COLLAB_REMIND_ACTION).order("id", { ascending: false }).limit(1);
+  return (data?.[0] as { details?: { on?: unknown } } | undefined)?.details?.on !== false;
+}
 
 export type CollabTodo = { contentId: string; videoId: string; title: string; who: string; at: string; studioUrl: string };
 
 export async function openCollabTodos(db: SupabaseClient, brandId: string): Promise<CollabTodo[]> {
+  if (!(await collabRemindersOn(db, brandId))) return [];
   const [{ data: todos }, { data: done }] = await Promise.all([
     db.from("audit_logs").select("entity_id, details").eq("brand_id", brandId).eq("action", COLLAB_TODO_ACTION).order("id", { ascending: false }).limit(200),
     db.from("audit_logs").select("details").eq("brand_id", brandId).eq("action", COLLAB_DONE_ACTION).order("id", { ascending: false }).limit(1000),

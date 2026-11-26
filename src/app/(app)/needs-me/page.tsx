@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import type { ReactNode } from "react";
-import { answerCommonQuestionsInPlace, approveContent, markCollabDone, fixSelectedWithAI, scheduleSelected, writeManyWithoutDetails } from "@/app/content-actions";
+import { answerCommonQuestionsInPlace, approveContent, markCollabDone, setCollabReminders, fixSelectedWithAI, scheduleSelected, writeManyWithoutDetails } from "@/app/content-actions";
 import { acceptProposal, rejectProposal } from "@/app/campaign-proposal-actions";
 import { InPlaceBulkBar } from "@/components/in-place-bulk-bar";
 import { InPlaceForm } from "@/components/in-place-form";
@@ -390,8 +390,11 @@ export default async function NeedsMePage({ searchParams }: { searchParams: Prom
         title="Add your collaborator on YouTube"
         id="collabs"
         count={needs.collabs.length}
-        hint="YouTube does not let apps do this, so it takes two clicks per video: open it in YouTube, add the name shown under Collaborations and press Save there. Then press the second button here."
+        hint="Optional. YouTube does not let apps add a Collab, so it takes two clicks per video: open it in YouTube, add the name shown under Collaborations and press Save there, then press the second button here. Their @handle is already in the description either way."
       >
+        <form action={setCollabReminders.bind(null, false)} className="mb-3">
+          <button className="text-sm font-medium text-accent hover:underline">Stop reminding me (keep only the @handle in the description)</button>
+        </form>
         <ul className="space-y-2">
           {needs.collabs.map((c) => (
             <li key={c.videoId} className="card flex flex-wrap items-center gap-3">
