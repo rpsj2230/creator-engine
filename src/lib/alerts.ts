@@ -36,6 +36,7 @@ export const ALERT_KEYS = {
   videosFailed: "Videos could not be made:",
   storage: "Storage limit reached:",
   storageFull: "Storage nearly full:",
+  terabox: "TeraBox archive stopped:",
   backup: "Backup missing:",
 } as const;
 

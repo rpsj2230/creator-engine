@@ -440,7 +440,7 @@ export default async function NeedsMePage({ searchParams }: { searchParams: Prom
         </ul>
       </Group>
 
-      <Group title="Channels" count={needs.channels.length} hint="A post that a channel refused, or a connection that has ended or ends soon.">
+      <Group title="Channels" count={needs.channels.length} hint="A post that a channel refused, a connection that has ended or ends soon, or the TeraBox archive when it stops.">
         <ul className="space-y-2">
           {needs.channels.map((c) => (
             <li key={c.key} className="card flex flex-wrap items-center gap-3">

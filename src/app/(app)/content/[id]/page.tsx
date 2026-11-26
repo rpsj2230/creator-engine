@@ -29,6 +29,8 @@ import { isPictureInfo, isWaitingForPictures, missingPicturesLine, stockCredits 
 import { readCoverRecord } from "@/lib/media/cover-line-server";
 import { coverLineKey, savedCoverLine } from "@/lib/media/cover-line";
 import { coverLine } from "@/lib/media/cover";
+import { InPlaceForm } from "@/components/in-place-form";
+import { bringBackVideo } from "@/app/archive-actions";
 
 export const metadata: Metadata = { title: "Content" };
 // AI production runs several model calls in one request.
@@ -113,6 +115,16 @@ export default async function ContentItemPage({ params, searchParams }: { params
   const goingOut = publishingNow(publishJobs, new Date());
   // The cover drawn with the video (sent to each channel as its thumbnail).
   const coverId = (coverRows?.[0]?.id as string | undefined) ?? null;
+  // A published video moved to the TeraBox archive: it still plays (streamed
+  // from TeraBox); posting it again needs it back in the main storage.
+  let archivedVideo: { broken: boolean } | null = null;
+  if (item.video_asset_id && item.status === "published") {
+    const { data: videoRow } = await supabase.from("media_assets").select("tags").eq("id", item.video_asset_id).maybeSingle();
+    if (((videoRow?.tags ?? []) as string[]).includes("archived")) {
+      const { readArchiveHealth } = await import("@/lib/storage/archive");
+      archivedVideo = { broken: (await readArchiveHealth(supabase, brand.id).catch(() => null))?.state === "broken" };
+    }
+  }
   // Channels a published post has not reached: cancelled, failed, or chosen
   // but never sent. "Publish to the rest now" sends it there.
   const sentOrGoing = new Set(publishJobs.filter((j) => j.status === "published" || j.status === "queued" || j.status === "publishing").map((j) => j.platform));
@@ -567,6 +579,21 @@ export default async function ContentItemPage({ params, searchParams }: { params
               This post&apos;s video file was removed from storage to save space (Storage → Free up space). It is still on the channels it went out on,
               and its words and cover stay here.
             </p>
+          )}
+          {archivedVideo && (
+            <div className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border px-3 py-2 text-sm">
+              <span className={archivedVideo.broken ? "text-danger" : "hint"}>
+                {archivedVideo.broken
+                  ? "This video is kept in your TeraBox archive, which has stopped (see Needs me), so it may not play until that is fixed."
+                  : "This video is kept in your TeraBox archive and plays from there (a moment slower to start)."}
+              </span>
+              {isOwner && (
+                <InPlaceForm action={bringBackVideo} submitLabel="Bring back to main storage">
+                  <input type="hidden" name="assetId" value={item.video_asset_id ?? ""} />
+                  <input type="hidden" name="postId" value={id} />
+                </InPlaceForm>
+              )}
+            </div>
           )}
           {/* The current video is always shown, also while a newer version is being made. */}
           {item.video_asset_id && (

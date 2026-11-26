@@ -130,10 +130,21 @@ export async function GET(request: NextRequest) {
       console.error(`clean-up: ${error instanceof Error ? error.message : "failed"}`);
     }
   }
+  // The TeraBox archive: published videos due to move, and a health check
+  // every few hours (an expired login raises an alert even with nothing to move).
+  let archived = 0;
+  if (Date.now() < started + 230_000) {
+    try {
+      const { archiveSweep } = await import("@/lib/storage/archive");
+      archived = (await archiveSweep(createAdminClient(), started + 285_000)).moved;
+    } catch (error) {
+      console.error(`archive: ${error instanceof Error ? error.message : "failed"}`);
+    }
+  }
   let continued = false;
   if (results.some((r) => r.outcome === "done" || r.outcome === "failed" || r.outcome.startsWith("waiting"))) {
     const stillDue = await dueJobs(createAdminClient(), 1);
     if (stillDue.length > 0) continued = await kickApp("/api/cron/worker");
   }
-  return NextResponse.json({ ran_at: new Date().toISOString(), results, probe, suggested, kept, built, hindi, long, alerts, pushed, freed, continued });
+  return NextResponse.json({ ran_at: new Date().toISOString(), results, probe, suggested, kept, built, hindi, long, alerts, pushed, freed, archived, continued });
 }

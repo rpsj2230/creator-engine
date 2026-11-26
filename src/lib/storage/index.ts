@@ -8,6 +8,14 @@ import { accessTokenFor, deleteFile, fileMeta, folderCheck, startUpload } from "
 import { isSafeDriveId, metadataMatches } from "./drive-core";
 import { basename, boxMetadataMatches, isSafeBoxId, uploadModeFor } from "./box-core";
 import { boxFileMeta, boxFolderCheck, deleteBoxFile, refreshBox } from "./box";
+import { isArchiveProvider, isS3Provider } from "./terabox-core";
+import { TeraboxClient } from "./terabox";
+
+async function teraboxClient(target: TargetRow): Promise<TeraboxClient> {
+  const secret = await secretFor(target);
+  if (!secret.cookie) throw new Error("No TeraBox login is saved. Connect TeraBox again in Storage.");
+  return new TeraboxClient(secret.cookie);
+}
 
 export type TargetRow = {
   id: string;
@@ -125,6 +133,10 @@ export async function allowBrowserUploads(target: TargetRow): Promise<boolean> {
 }
 
 export async function testTarget(target: TargetRow): Promise<void> {
+  if (isArchiveProvider(target.provider)) {
+    await (await teraboxClient(target)).probe();
+    return;
+  }
   if (target.provider === "google_drive") {
     await folderCheck(await driveToken(target), target.bucket);
     return;
@@ -179,7 +191,8 @@ export async function prepareUpload(
   mime: string,
   size: number,
 ): Promise<UploadPlan> {
-  const targets = await loadTargets(supabase, brandId);
+  // The TeraBox archive only keeps published videos moved there; new files never go to it.
+  const targets = (await loadTargets(supabase, brandId)).filter((t) => !isArchiveProvider(t.provider));
   const key = objectKey(brandId, name, mime, crypto.randomUUID());
 
   if (targets.length === 0) {
@@ -247,6 +260,10 @@ export async function removeStored(supabase: SupabaseClient, brandId: string, re
   }
   if (target.provider === "box") {
     if (ref.external_id && isSafeBoxId(ref.external_id)) await deleteBoxFile(await boxAccessToken(target), ref.external_id);
+    return;
+  }
+  if (isArchiveProvider(target.provider)) {
+    await (await teraboxClient(target)).remove([ref.storage_path]);
     return;
   }
   await deleteObject(await credentialsFor(target), ref.storage_path);
@@ -326,7 +343,7 @@ export async function prepareGeneratedUpload(
   const targets = await loadTargets(supabase, brandId);
   const used = await usageByTarget(supabase, brandId);
   const s3 = targets.find(
-    (t) => t.enabled && t.provider !== "google_drive" && t.provider !== "box" && Number(t.capacity_bytes) - (used.get(t.id) ?? 0) > 0,
+    (t) => t.enabled && isS3Provider(t.provider) && Number(t.capacity_bytes) - (used.get(t.id) ?? 0) > 0,
   );
   if (s3) {
     const url = await presignUpload(await credentialsFor(s3), key, mime);

@@ -97,7 +97,8 @@ export async function sweepAlerts(admin: SupabaseClient, deadline: number): Prom
     // The storage itself filling up: past 80%, new videos soon cannot be saved.
     try {
       const { loadTargets, usageByTarget } = await import("./storage");
-      const targets = (await loadTargets(admin, brand.id)).filter((t) => t.enabled);
+      const { isArchiveProvider } = await import("./storage/terabox-core");
+      const targets = (await loadTargets(admin, brand.id)).filter((t) => t.enabled && !isArchiveProvider(t.provider));
       const capacity = targets.reduce((sum, t) => sum + Number(t.capacity_bytes ?? 0), 0);
       if (capacity > 0) {
         const used = await usageByTarget(admin, brand.id);

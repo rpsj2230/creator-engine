@@ -2,6 +2,7 @@ import "server-only";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { credentialsFor, loadTargets, removeStored, type TargetRow } from "./index";
 import { deleteObject, purgeHidden } from "./s3";
+import { isS3Provider } from "./terabox-core";
 import {
   AUTO_EVERY_HOURS,
   CLEANUP_RUN_ACTION,
@@ -78,7 +79,7 @@ export async function runCleanup(admin: SupabaseClient, brandId: string, opts: {
   await inBatches(chosen, 8, opts.deadline, async (a) => {
     try {
       const target = a.storage_target_id ? byId.get(a.storage_target_id) : undefined;
-      if (target && target.provider !== "google_drive" && target.provider !== "box") {
+      if (target && isS3Provider(target.provider)) {
         if (!creds.has(target.id)) creds.set(target.id, await credentialsFor(target));
         await deleteObject(creds.get(target.id)!, a.storage_path as string);
       } else {
@@ -98,7 +99,7 @@ export async function runCleanup(admin: SupabaseClient, brandId: string, opts: {
   // Then the hidden data: files deleted earlier that the storage only hid.
   for (const t of targets) {
     if (Date.now() > opts.deadline - 5_000) break;
-    if (t.provider === "google_drive" || t.provider === "box" || !t.bucket) continue;
+    if (!isS3Provider(t.provider) || !t.bucket) continue;
     try {
       const freed = await purgeHidden(creds.get(t.id) ?? (await credentialsFor(t)), `${brandId}/`, opts.deadline - 2_000);
       result.hiddenBytes += freed.bytes;

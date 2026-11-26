@@ -146,6 +146,17 @@ export const readNeedsMe = cache(async (db: SupabaseClient, brand: { id: string;
       if (notice.tone === "ended" || notice.tone === "soon") channels.push({ key: `conn:${c.id}`, title: `${PLATFORM_LABEL[c.platform]}: ${notice.tone === "ended" ? "connect again" : "connect again soon"}`, detail: notice.text, href: "/publish" });
     }
   }
+  // The TeraBox archive, when it has stopped (an expired login, or TeraBox changed).
+  if (owner && adminConfigured()) {
+    const admin = createAdminClient();
+    const { count: hasArchive } = await admin.from("storage_targets").select("id", { count: "exact", head: true }).eq("brand_id", brand.id).eq("provider", "terabox");
+    if ((hasArchive ?? 0) > 0) {
+      const { readArchiveHealth } = await import("@/lib/storage/archive");
+      const { KIND_TEXT } = await import("@/lib/storage/terabox-core");
+      const archive = await readArchiveHealth(admin, brand.id).catch(() => null);
+      if (archive?.state === "broken" && archive.kind) channels.push({ key: "terabox", title: `TeraBox archive stopped: ${KIND_TEXT[archive.kind].title}`, detail: `${KIND_TEXT[archive.kind].fix} Videos already in TeraBox are safe; new ones stay in your main storage meanwhile.`, href: "/storage#terabox" });
+    }
+  }
 
   const proposals = ((proposalsR.data ?? []) as { id: string; payload: { name?: string; objective?: string; startDate?: string; endDate?: string; targetCount?: number } }[]).map((p) => ({
     id: p.id,

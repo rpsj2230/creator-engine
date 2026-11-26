@@ -9,7 +9,7 @@ import { isSafeBoxId } from "@/lib/storage/box-core";
 
 // Serves one library file to a signed-in member of its brand. Row-level
 // security decides who may see the file; the storage location stays private.
-export async function GET(_request: NextRequest, { params }: { params: Promise<{ id: string }> }) {
+export async function GET(request: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
   const supabase = await createClient();
   const { data: asset } = await supabase
@@ -47,6 +47,32 @@ export async function GET(_request: NextRequest, { params }: { params: Promise<{
     return new Response(upstream.body, {
       headers: { "Content-Type": asset.mime_type ?? "application/octet-stream", "Cache-Control": "private, max-age=600" },
     });
+  }
+
+  // The TeraBox archive: the app asks TeraBox for a short-lived link and
+  // streams the video, passing on the player's byte range so seeking works.
+  if (row.provider === "terabox") {
+    const { teraboxFor, readArchiveHealth } = await import("@/lib/storage/archive");
+    try {
+      const link = await (await teraboxFor(row)).playLink(asset.external_id ?? null, asset.storage_path);
+      const range = request.headers.get("range");
+      const upstream = await fetch(link.url, { headers: { ...link.headers, ...(range ? { Range: range } : {}) } });
+      if (!upstream.ok && upstream.status !== 206) throw new Error(`TeraBox answered HTTP ${upstream.status}`);
+      const headers: Record<string, string> = { "Content-Type": asset.mime_type ?? "video/mp4", "Cache-Control": "private, max-age=600", "Accept-Ranges": "bytes" };
+      for (const h of ["content-length", "content-range"]) {
+        const v = upstream.headers.get(h);
+        if (v) headers[h] = v;
+      }
+      return new Response(upstream.body, { status: upstream.status, headers });
+    } catch (error) {
+      const { recordArchiveHealth } = await import("@/lib/storage/archive");
+      const { createAdminClient } = await import("@/lib/supabase/admin");
+      const { TeraboxError } = await import("@/lib/storage/terabox-core");
+      if (error instanceof TeraboxError) await recordArchiveHealth(createAdminClient(), row.brand_id, { ok: false, error }).catch(() => undefined);
+      const health = await readArchiveHealth(createAdminClient(), row.brand_id).catch(() => null);
+      const note = health?.state === "broken" ? "The TeraBox archive is not connected right now; see Needs me." : "The video could not be read from TeraBox just now; try again in a minute.";
+      return new NextResponse(note, { status: 503, headers: { "Cache-Control": "no-store" } });
+    }
   }
 
   const url = await presignRead(await credentialsFor(row), asset.storage_path);

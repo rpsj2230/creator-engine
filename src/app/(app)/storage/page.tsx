@@ -4,6 +4,8 @@ import { addStorageTarget, cleanUpStorageNow, removeStorageTarget, saveCleanupSe
 import { InPlaceForm } from "@/components/in-place-form";
 import { loadCleanupPlan, lastCleanup, readCleanupSettings } from "@/lib/storage/cleanup";
 import { NEW_FILE_GRACE_HOURS, PUBLISHED_DAY_CHOICES, REJECTED_GRACE_DAYS, mbText } from "@/lib/storage/cleanup-core";
+import { isArchiveProvider } from "@/lib/storage/terabox-core";
+import { TeraboxArchivePanel } from "@/components/terabox-archive-panel";
 import { Flash, type FlashParams } from "@/components/flash";
 import { BrainNav } from "@/components/brain-nav";
 import { canEdit, getActiveBrand } from "@/lib/brand";
@@ -45,7 +47,9 @@ export default async function StoragePage({ searchParams }: { searchParams: Flas
     );
   }
 
-  const targets: TargetRow[] = await loadTargets(supabase, brand.id);
+  const allTargets: TargetRow[] = await loadTargets(supabase, brand.id);
+  // The TeraBox archive has its own section; the rest is the main storage.
+  const targets = allTargets.filter((t) => !isArchiveProvider(t.provider));
   const used = await usageByTarget(supabase, brand.id);
   const capacity = targets.reduce((sum, t) => sum + Number(t.capacity_bytes), 0);
   const totalUsed = targets.reduce((sum, t) => sum + (used.get(t.id) ?? 0), 0);
@@ -220,6 +224,8 @@ export default async function StoragePage({ searchParams }: { searchParams: Flas
           </p>
         </section>
       )}
+
+      <TeraboxArchivePanel db={supabase} brandId={brand.id} targets={allTargets} used={used} isOwner={isOwner} zone={brand.timezone || "Asia/Kolkata"} />
 
       {editable && !isOwner && <p className="hint mb-6">Only the brand owner can connect or change storage.</p>}
 

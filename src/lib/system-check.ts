@@ -63,16 +63,45 @@ export async function runSystemCheck(admin: SupabaseClient, brand: Brand, opts: 
 
   const { data: sizes } = await admin.from("media_assets").select("size_bytes").eq("brand_id", brand.id).not("size_bytes", "is", null).limit(5000);
   const usedBytes = ((sizes ?? []) as { size_bytes: number }[]).reduce((sum, r) => sum + Number(r.size_bytes ?? 0), 0);
-  const targets = await count(admin.from("storage_targets").select("id", { head: true, count: "exact" }));
+  const targets = await count(admin.from("storage_targets").select("id", { head: true, count: "exact" }).neq("provider", "terabox"));
   const usedMb = Math.round(usedBytes / (1024 * 1024));
   const share = usedBytes / BUILT_IN_STORAGE_BYTES;
+  // The main storage's room (the TeraBox archive is counted on its own below).
+  const { loadTargets, usageByTarget } = await import("./storage");
+  const { isArchiveProvider } = await import("./storage/terabox-core");
+  const allTargets = await loadTargets(admin, brand.id).catch(() => []);
+  const mainTargets = allTargets.filter((t) => t.enabled && !isArchiveProvider(t.provider));
+  const usage = mainTargets.length ? await usageByTarget(admin, brand.id).catch(() => new Map<string, number>()) : new Map<string, number>();
+  const mainCap = mainTargets.reduce((sum, t) => sum + Number(t.capacity_bytes), 0);
+  const mainUsed = mainTargets.reduce((sum, t) => sum + (usage.get(t.id) ?? 0), 0);
+  const mainShare = mainCap > 0 ? mainUsed / mainCap : 0;
+  const gb = (n: number) => `${(n / 1024 ** 3).toFixed(1)} GB`;
   add(
     targets > 0
-      ? { id: "storage", stage: "foundations", label: "File storage", state: "ok", detail: `${usedMb} MB of files stored. ${plural(targets, "extra storage target")} connected.`, href: "/storage" }
+      ? mainShare >= 0.8
+        ? { id: "storage", stage: "foundations", label: "File storage", state: mainShare >= 0.95 ? "problem" : "attention", detail: `${gb(mainUsed)} of ${gb(mainCap)} used (${Math.round(mainShare * 100)}%). When it is full, new videos cannot be saved.`, fix: "Storage → Free up space (earlier builds and rejected posts' videos), move published videos to the TeraBox archive, or add Cloudflare R2.", href: "/storage#free-up" }
+        : { id: "storage", stage: "foundations", label: "File storage", state: "ok", detail: `${gb(mainUsed)} of ${gb(mainCap)} used (${Math.round(mainShare * 100)}%). ${plural(targets, "storage target")} connected.`, href: "/storage" }
       : share < 0.8
         ? { id: "storage", stage: "foundations", label: "File storage", state: "ok", detail: `${usedMb} MB of the built-in 1 GB is used. Extra storage is optional until this fills up.`, href: "/storage" }
         : { id: "storage", stage: "foundations", label: "File storage", state: "attention", detail: `${usedMb} MB of the built-in 1 GB is used.`, fix: "Add a free storage target (Cloudflare R2 or Backblaze B2, 10 GB each) under Storage, or delete videos you no longer need.", href: "/storage" },
   );
+
+  // The TeraBox archive for published videos (unofficial connection): shown
+  // once connected, with what stopped it and what to do.
+  const archive = allTargets.find((t) => isArchiveProvider(t.provider));
+  if (archive) {
+    const { readArchiveHealth } = await import("./storage/archive");
+    const { KIND_TEXT } = await import("./storage/terabox-core");
+    const h = await readArchiveHealth(admin, brand.id).catch(() => null);
+    const inArchive = usage.size ? (usage.get(archive.id) ?? 0) : (await usageByTarget(admin, brand.id).catch(() => new Map<string, number>())).get(archive.id) ?? 0;
+    add(
+      h?.state === "broken" && h.kind
+        ? { id: "archive", stage: "foundations", label: "TeraBox archive", state: "problem", detail: `${KIND_TEXT[h.kind].title}${h.since ? ` (first seen ${ago(h.since)})` : ""}. ${h.message ?? ""} Videos already there are safe; new ones wait in the main storage.`.trim(), fix: KIND_TEXT[h.kind].fix, href: "/storage#terabox" }
+        : h?.state === "ok"
+          ? { id: "archive", stage: "foundations", label: "TeraBox archive", state: "ok", detail: `Working${h.lastOk ? `; last good check ${ago(h.lastOk)}` : ""}. ${gb(inArchive)} of published videos kept there.`, href: "/storage#terabox" }
+          : { id: "archive", stage: "foundations", label: "TeraBox archive", state: "attention", detail: "Connected, not checked yet. It is checked every 6 hours.", fix: "Storage → TeraBox archive → Check the connection.", href: "/storage#terabox" },
+    );
+  }
 
   // ---------------------------------------------------------------- 2. brand brain
   const [{ data: constitution }, pillars, { data: kit }] = await Promise.all([

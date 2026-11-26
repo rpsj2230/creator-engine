@@ -53,6 +53,18 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
     return new Response(upstream.body, { headers: { "Content-Type": contentType } });
   }
 
+  if (row.provider === "terabox") {
+    const { teraboxFor } = await import("@/lib/storage/archive");
+    try {
+      const link = await (await teraboxFor(row)).playLink(asset.external_id ?? null, asset.storage_path);
+      const upstream = await fetch(link.url, { headers: link.headers });
+      if (!upstream.ok) return new NextResponse("Not available", { status: 503 });
+      return new Response(upstream.body, { headers: { "Content-Type": contentType } });
+    } catch {
+      return new NextResponse("Not available", { status: 503 });
+    }
+  }
+
   // S3-compatible storage (Backblaze B2): the worker is sent straight to the
   // file with a short-lived signed link, so the bytes never pass through
   // the app (no app bandwidth, nothing kept anywhere but the storage).

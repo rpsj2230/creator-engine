@@ -2,6 +2,7 @@ import "server-only";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { credentialsFor, loadTargets, usageByTarget } from "./index";
 import { presignUpload } from "./s3";
+import { isS3Provider } from "./terabox-core";
 
 // Moves files kept in Supabase Storage (from before an S3-compatible target
 // such as Backblaze B2 was connected) to that target, one at a time:
@@ -27,7 +28,7 @@ export async function moveSupabaseFilesToTarget(admin: SupabaseClient, brandId: 
   const targets = await loadTargets(admin, brandId);
   const used = await usageByTarget(admin, brandId);
   const needed = rows.reduce((sum, r) => sum + Number(r.size_bytes ?? 0), 0);
-  const target = targets.find((t) => t.enabled && t.provider !== "google_drive" && t.provider !== "box" && Number(t.capacity_bytes) - (used.get(t.id) ?? 0) > needed);
+  const target = targets.find((t) => t.enabled && isS3Provider(t.provider) && Number(t.capacity_bytes) - (used.get(t.id) ?? 0) > needed);
   const result: MoveResult = { target: target ? `${target.provider}: ${target.name}` : null, moved: [], failed: [], left: total };
   if (!target || !opts.go) return result;
   const creds = await credentialsFor(target);

@@ -242,7 +242,7 @@ export async function GET(request: NextRequest) {
   if (params.get("bucketsize") === "1") {
     const { loadTargets, credentialsFor } = await import("@/lib/storage");
     const { versionSummary } = await import("@/lib/storage/s3");
-    const targets = (await loadTargets(admin, brand.id)).filter((t) => t.provider !== "google_drive" && t.provider !== "box" && Boolean(t.bucket));
+    const targets = (await loadTargets(admin, brand.id)).filter((t) => ["cloudflare_r2", "backblaze_b2", "s3_compatible"].includes(t.provider) && Boolean(t.bucket));
     const mb = (n: number) => Math.round((n / 1048576) * 10) / 10;
     const out = [];
     for (const t of targets) {

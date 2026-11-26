@@ -26,7 +26,7 @@ export async function signedAssetUrl(supabase: SupabaseClient, assetId: string, 
   const { data: target } = await supabase.from("storage_targets").select(TARGET_COLUMNS).eq("id", asset.storage_target_id).maybeSingle();
   if (!target) return null;
   const row = target as unknown as TargetRow;
-  if (row.provider === "google_drive" || row.provider === "box") return null;
+  if (row.provider === "google_drive" || row.provider === "box" || row.provider === "terabox") return null;
   return presignRead(await credentialsFor(row), asset.storage_path);
 }
 
@@ -64,6 +64,15 @@ export async function fetchAssetBytes(supabase: SupabaseClient, assetId: string)
     if (!asset.external_id || !isSafeBoxId(asset.external_id)) return null;
     const upstream = await downloadBoxFile(await boxAccessToken(row), asset.external_id);
     return { bytes: await new Response(upstream.body).arrayBuffer(), mime };
+  }
+  if (row.provider === "terabox") {
+    const { teraboxFor } = await import("./archive");
+    try {
+      const bytes = await (await teraboxFor(row)).download(asset.external_id ?? null, asset.storage_path);
+      return { bytes: bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer, mime };
+    } catch {
+      return null;
+    }
   }
 
   const url = await presignRead(await credentialsFor(row), asset.storage_path);
