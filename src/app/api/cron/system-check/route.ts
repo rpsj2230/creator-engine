@@ -169,6 +169,28 @@ export async function GET(request: NextRequest) {
     return NextResponse.json({ added, skipped });
   }
 
+  // ?dashboard=1: the Dashboard's data, read with the server role, to check
+  // every query works (counts only).
+  if (params.get("dashboard") === "1") {
+    const { readDashboard } = await import("@/lib/dashboard");
+    const { data: owner } = await admin.from("brands").select("created_by, timezone").eq("id", brand.id).maybeSingle();
+    try {
+      const d = await readDashboard(admin, { id: brand.id, role: "owner", timezone: (owner as { timezone?: string | null } | null)?.timezone ?? null }, (owner as { created_by: string } | null)?.created_by ?? "");
+      return NextResponse.json({
+        today: d.today, needsYou: d.needsYou, alerts: d.alerts, week: d.week, published: d.published, reserveReady: d.reserveReady,
+        days: d.days.map((x) => `${x.label}: ${x.posts.length}/${x.capacity}`),
+        pipeline: d.pipeline.filter((p) => p.count).map((p) => `${p.label} ${p.count}`),
+        campaigns: d.campaigns.map((c) => `${c.name.slice(0, 30)}: ${c.published}/${c.total} · ${c.timing} · needs you ${c.needsYou}`),
+        mix: d.mix.map((m) => `${m.name}: ${m.actual}% (target ${m.target}%)`),
+        production: d.production,
+        recent: d.recent.map((r) => `${r.title.slice(0, 40)} · ${r.channels.map((c) => `${c.platform}${c.url ? "+link" : ""}`).join(",")}`),
+        setup: d.setup,
+      });
+    } catch (error) {
+      return NextResponse.json({ error: error instanceof Error ? error.message : String(error) }, { status: 500 });
+    }
+  }
+
   // ?campaigndates=<campaign id>: its dates, every post's date and status,
   // what the date check finds, and the owner's recent choices.
   const datesFor = params.get("campaigndates");
