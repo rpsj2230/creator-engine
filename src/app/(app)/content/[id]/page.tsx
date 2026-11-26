@@ -562,6 +562,12 @@ export default async function ContentItemPage({ params, searchParams }: { params
               <p className="mb-3 rounded-lg border border-danger px-3 py-2 text-sm text-danger">{item.render_error}</p>
             ))}
 
+          {!item.video_asset_id && item.status === "published" && item.render_status === "ready" && (
+            <p className="hint mb-3">
+              This post&apos;s video file was removed from storage to save space (Storage → Free up space). It is still on the channels it went out on,
+              and its words and cover stay here.
+            </p>
+          )}
           {/* The current video is always shown, also while a newer version is being made. */}
           {item.video_asset_id && (
             <div className="mb-3">

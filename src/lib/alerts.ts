@@ -35,6 +35,7 @@ export const ALERT_KEYS = {
   details: "Your details are needed:",
   videosFailed: "Videos could not be made:",
   storage: "Storage limit reached:",
+  storageFull: "Storage nearly full:",
   backup: "Backup missing:",
 } as const;
 

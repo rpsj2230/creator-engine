@@ -45,8 +45,62 @@ export function presignRead(c: S3Credentials, key: string, now = Date.now()): Pr
   });
 }
 
+// Removes a file for good. Storage that keeps every version of a file (such
+// as Backblaze B2, where buckets keep all versions unless told otherwise) only
+// hides a file deleted by name, and the hidden data still takes space, so each
+// stored version is deleted by its version id. A key that may not list
+// versions, or storage without versions, gets the plain delete.
 export async function deleteObject(c: S3Credentials, key: string): Promise<void> {
-  await clientFor(c).send(new DeleteObjectCommand({ Bucket: c.bucket, Key: key }));
+  const client = clientFor(c);
+  let versions: string[] = [];
+  try {
+    const res = await client.send(new ListObjectVersionsCommand({ Bucket: c.bucket, Prefix: key, MaxKeys: 100 }));
+    versions = [...(res.Versions ?? []), ...(res.DeleteMarkers ?? [])].filter((v) => v.Key === key && v.VersionId).map((v) => v.VersionId as string);
+  } catch {
+    // Listing versions is not allowed or not supported: the plain delete below.
+  }
+  if (versions.length === 0) {
+    await client.send(new DeleteObjectCommand({ Bucket: c.bucket, Key: key }));
+    return;
+  }
+  for (const versionId of versions) await client.send(new DeleteObjectCommand({ Bucket: c.bucket, Key: key, VersionId: versionId }));
+}
+
+// Deletes the hidden data under a folder for good: every version of a file
+// that was deleted by name (its latest entry is a hide marker), and the older
+// versions of files written again. Files in use are not touched. Stops at the
+// deadline; returns what was freed.
+export async function purgeHidden(c: S3Credentials, prefix: string, deadline: number): Promise<{ files: number; bytes: number }> {
+  const client = clientFor(c);
+  const freed = { files: 0, bytes: 0 };
+  const doomed: { key: string; versionId: string; bytes: number }[] = [];
+  let keyMarker: string | undefined;
+  let versionMarker: string | undefined;
+  for (let page = 0; page < 40 && Date.now() < deadline; page++) {
+    const res = await client.send(new ListObjectVersionsCommand({ Bucket: c.bucket, Prefix: prefix, KeyMarker: keyMarker, VersionIdMarker: versionMarker, MaxKeys: 1000 }));
+    const hiddenKeys = new Set((res.DeleteMarkers ?? []).filter((m) => m.IsLatest && m.Key).map((m) => m.Key as string));
+    for (const v of res.Versions ?? []) if (v.Key && v.VersionId && !v.IsLatest) doomed.push({ key: v.Key, versionId: v.VersionId, bytes: Number(v.Size ?? 0) });
+    // The hide markers go too, once the data behind them is deleted.
+    for (const m of res.DeleteMarkers ?? []) if (m.Key && m.VersionId && hiddenKeys.has(m.Key)) doomed.push({ key: m.Key, versionId: m.VersionId, bytes: 0 });
+    if (!res.IsTruncated) break;
+    keyMarker = res.NextKeyMarker;
+    versionMarker = res.NextVersionIdMarker;
+  }
+  // Data first, markers last, so a stop at the deadline never leaves a hidden file reappearing.
+  doomed.sort((a, b) => b.bytes - a.bytes);
+  for (const d of doomed) {
+    if (Date.now() > deadline) break;
+    try {
+      await client.send(new DeleteObjectCommand({ Bucket: c.bucket, Key: d.key, VersionId: d.versionId }));
+      if (d.bytes > 0) {
+        freed.files += 1;
+        freed.bytes += d.bytes;
+      }
+    } catch {
+      // Left for the next clean-up.
+    }
+  }
+  return freed;
 }
 
 // What the bucket holds under a folder, counting every stored version: the

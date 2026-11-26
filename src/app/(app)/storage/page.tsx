@@ -1,6 +1,9 @@
 import type { Metadata } from "next";
 import { HardDrive } from "lucide-react";
-import { addStorageTarget, removeStorageTarget, testStorageTarget, toggleStorageTarget } from "@/app/storage-actions";
+import { addStorageTarget, cleanUpStorageNow, removeStorageTarget, saveCleanupSettings, testStorageTarget, toggleStorageTarget } from "@/app/storage-actions";
+import { InPlaceForm } from "@/components/in-place-form";
+import { loadCleanupPlan, lastCleanup, readCleanupSettings } from "@/lib/storage/cleanup";
+import { NEW_FILE_GRACE_HOURS, PUBLISHED_DAY_CHOICES, REJECTED_GRACE_DAYS, mbText } from "@/lib/storage/cleanup-core";
 import { Flash, type FlashParams } from "@/components/flash";
 import { BrainNav } from "@/components/brain-nav";
 import { canEdit, getActiveBrand } from "@/lib/brand";
@@ -10,6 +13,8 @@ import { createClient } from "@/lib/supabase/server";
 import { formatBytes } from "@/lib/campaigns/types";
 
 export const metadata: Metadata = { title: "Storage" };
+// "Clean up now" removes a few hundred files in one go.
+export const maxDuration = 300;
 
 const PROVIDER_LABEL: Record<string, string> = {
   cloudflare_r2: "Cloudflare R2",
@@ -45,6 +50,9 @@ export default async function StoragePage({ searchParams }: { searchParams: Flas
   const capacity = targets.reduce((sum, t) => sum + Number(t.capacity_bytes), 0);
   const totalUsed = targets.reduce((sum, t) => sum + (used.get(t.id) ?? 0), 0);
   const pct = (u: number, c: number) => (c > 0 ? Math.min(100, Math.round((u / c) * 100)) : 0);
+  const cleanupSettings = await readCleanupSettings(supabase, brand.id);
+  const [plan, lastClean] = targets.length > 0 ? await Promise.all([loadCleanupPlan(supabase, brand.id, cleanupSettings), lastCleanup(supabase, brand.id)]) : [null, null];
+  const when = (iso: string) => new Date(iso).toLocaleString("en-GB", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", timeZone: brand.timezone || "Asia/Kolkata" });
 
   return (
     <div>
@@ -119,6 +127,98 @@ export default async function StoragePage({ searchParams }: { searchParams: Flas
             );
           })}
         </ul>
+      )}
+
+      {plan && (
+        <section id="free-up" className="card mb-6 space-y-4">
+          <div>
+            <h2 className="font-semibold">Free up space</h2>
+            <p className="hint mt-1 text-sm">
+              Each video is made by the app and kept here until it goes out. Once a post is out, YouTube, Instagram and Facebook keep their own
+              copies: the copy here is only used to play it in the app and to send it to a channel you add later. When a video is made again,
+              its earlier build stays here unused.
+            </p>
+          </div>
+          <table className="w-full text-sm">
+            <tbody>
+              <tr className="border-b border-border">
+                <td className="py-2 pr-3">
+                  <p className="font-medium">Earlier builds no post uses</p>
+                  <p className="hint text-xs">Videos and voiceovers made again since; nothing plays or posts them.</p>
+                </td>
+                <td className="py-2 text-right tabular-nums">{plan.earlier.assets.length} files · {mbText(plan.earlier.bytes)}</td>
+              </tr>
+              <tr className="border-b border-border">
+                <td className="py-2 pr-3">
+                  <p className="font-medium">Rejected posts</p>
+                  <p className="hint text-xs">Their videos and voiceovers, {REJECTED_GRACE_DAYS} days after you rejected them.</p>
+                </td>
+                <td className="py-2 text-right tabular-nums">{plan.rejected.assets.length} files · {mbText(plan.rejected.bytes)}</td>
+              </tr>
+              <tr className="border-b border-border">
+                <td className="py-2 pr-3">
+                  <p className="font-medium">Published posts</p>
+                  <p className="hint text-xs">
+                    {cleanupSettings.publishedDays
+                      ? `Their videos and voiceovers, ${cleanupSettings.publishedDays} days after going out on every channel.`
+                      : "Kept: choose below if they may go some days after going out."}
+                  </p>
+                </td>
+                <td className="py-2 text-right tabular-nums">{cleanupSettings.publishedDays ? `${plan.published.assets.length} files · ${mbText(plan.published.bytes)}` : "Kept"}</td>
+              </tr>
+            </tbody>
+          </table>
+          <p className="hint text-xs">
+            Never removed: your own uploads, the Brand Kit, covers, slide pictures, and every post not published yet. Files made in the last{" "}
+            {NEW_FILE_GRACE_HOURS} hours are left alone. Each clean-up also deletes the hidden data the storage keeps of files deleted earlier.
+          </p>
+          {isOwner ? (
+            <>
+              <InPlaceForm action={cleanUpStorageNow} submitLabel="Clean up now" className="space-y-2 rounded-lg border border-border p-3">
+                <p className="text-sm font-medium">Remove now</p>
+                <label className="flex items-center gap-2 text-sm">
+                  <input type="checkbox" name="earlier" defaultChecked /> Earlier builds ({mbText(plan.earlier.bytes)})
+                </label>
+                <label className="flex items-center gap-2 text-sm">
+                  <input type="checkbox" name="rejected" defaultChecked /> Rejected posts ({mbText(plan.rejected.bytes)})
+                </label>
+                {cleanupSettings.publishedDays && (
+                  <label className="flex items-center gap-2 text-sm">
+                    <input type="checkbox" name="published" /> Published posts ({mbText(plan.published.bytes)})
+                  </label>
+                )}
+                <p className="hint text-xs">Removed files cannot be brought back. The posts, their words, covers and the copies on your channels stay.</p>
+              </InPlaceForm>
+              <InPlaceForm action={saveCleanupSettings} submitLabel="Save" className="space-y-2 rounded-lg border border-border p-3">
+                <p className="text-sm font-medium">Automatic clean-up</p>
+                <label className="flex items-start gap-2 text-sm">
+                  <input type="checkbox" name="auto" defaultChecked={cleanupSettings.auto} className="mt-1" />
+                  <span>Clean up by itself every 6 hours: earlier builds, rejected posts after {REJECTED_GRACE_DAYS} days, and published posts if chosen below.</span>
+                </label>
+                <label className="block text-sm">
+                  Published posts&apos; videos and voiceovers:{" "}
+                  <select name="publishedDays" defaultValue={cleanupSettings.publishedDays ? String(cleanupSettings.publishedDays) : "keep"} className="input mt-1 w-auto">
+                    <option value="keep">Keep them</option>
+                    {PUBLISHED_DAY_CHOICES.map((d) => (
+                      <option key={d} value={String(d)}>
+                        Remove {d} days after going out on every channel
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <p className="hint text-xs">A post that has not gone out on every channel (one failed or is still scheduled) always keeps its video.</p>
+              </InPlaceForm>
+            </>
+          ) : (
+            <p className="hint text-sm">Only the brand owner can remove files or change the clean-up.</p>
+          )}
+          <p className="hint text-xs">
+            {lastClean
+              ? `Last clean-up: ${when(lastClean.at)}${lastClean.by === "owner" ? " (by you)" : " (automatic)"}, freed ${mbText(lastClean.bytes + lastClean.hiddenBytes)}.`
+              : "No clean-up has run yet."}{" "}
+            Automatic clean-up is {cleanupSettings.auto ? "on" : "off"}.
+          </p>
+        </section>
       )}
 
       {editable && !isOwner && <p className="hint mb-6">Only the brand owner can connect or change storage.</p>}

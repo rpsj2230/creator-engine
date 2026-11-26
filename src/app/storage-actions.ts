@@ -4,7 +4,7 @@ import { redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { createClient } from "@/lib/supabase/server";
-import { getActiveBrand } from "@/lib/brand";
+import { getActiveBrand, getUser } from "@/lib/brand";
 import { BUCKET_NAME_PATTERN, GB } from "@/lib/storage/keys";
 import { TARGET_COLUMNS, allowBrowserUploads, secretFor, testTarget, type TargetRow } from "@/lib/storage";
 import { explainStorageError, normalizeTarget } from "@/lib/storage/target-input";
@@ -171,4 +171,44 @@ export async function removeStorageTarget(formData: FormData) {
   if (error) go("error", error.message);
   revalidatePath("/storage");
   go("notice", "Target removed.");
+}
+
+// The owner's clean-up choices: the automatic clean-up switch, and how long a
+// published post keeps its video and voiceover.
+export async function saveCleanupSettings(formData: FormData): Promise<{ ok: boolean; message: string }> {
+  const brand = await getActiveBrand();
+  if (brand.role !== "owner") return { ok: false, message: "Only the brand owner can change the clean-up." };
+  const { CLEANUP_SETTINGS_ACTION, parseCleanupSettings } = await import("@/lib/storage/cleanup-core");
+  const days = String(formData.get("publishedDays") ?? "keep");
+  const settings = parseCleanupSettings({ auto: formData.get("auto") === "on", publishedDays: days === "keep" ? null : Number(days) });
+  const supabase = await createClient();
+  const user = await getUser();
+  const { error } = await supabase.from("audit_logs").insert({ brand_id: brand.id, actor_id: user.id, actor_type: "user", action: CLEANUP_SETTINGS_ACTION, entity_type: "brand", entity_id: brand.id, details: settings });
+  if (error) return { ok: false, message: error.message };
+  revalidatePath("/storage");
+  const published = settings.publishedDays ? ` Published posts' videos are removed ${settings.publishedDays} days after they went out on every channel.` : " Published posts keep their videos.";
+  return { ok: true, message: settings.auto ? `Automatic clean-up is on: it runs every 6 hours.${published}` : `Automatic clean-up is off. Use “Clean up now” when you want space back.${published}` };
+}
+
+// "Clean up now": removes the chosen groups at once, then the hidden data the
+// storage still keeps. Files removed this way cannot be brought back.
+export async function cleanUpStorageNow(formData: FormData): Promise<{ ok: boolean; message: string }> {
+  const brand = await getActiveBrand();
+  if (brand.role !== "owner") return { ok: false, message: "Only the brand owner can remove files." };
+  const { CLEANUP_GROUPS, mbText } = await import("@/lib/storage/cleanup-core");
+  const groups = CLEANUP_GROUPS.filter((g) => formData.get(g) === "on");
+  if (groups.length === 0) return { ok: false, message: "Tick at least one group to remove." };
+  const { readCleanupSettings, runCleanup } = await import("@/lib/storage/cleanup");
+  const { createAdminClient } = await import("@/lib/supabase/admin");
+  const admin = createAdminClient();
+  const settings = await readCleanupSettings(admin, brand.id);
+  const r = await runCleanup(admin, brand.id, { groups, settings, deadline: Date.now() + 240_000, by: "owner" });
+  revalidatePath("/storage");
+  const total = r.bytes + r.hiddenBytes;
+  if (r.files === 0 && r.hiddenBytes === 0) return { ok: r.failed === 0, message: r.failed > 0 ? `${r.failed} files could not be removed. Try again in a few minutes.` : "Nothing to remove right now." };
+  const parts = [`Freed ${mbText(total)}: ${r.files} file${r.files === 1 ? "" : "s"}`];
+  if (r.hiddenBytes > 0) parts.push(`plus ${mbText(r.hiddenBytes)} of hidden data`);
+  if (r.left > 0) parts.push(`${r.left} more are left; press again to finish`);
+  if (r.failed > 0) parts.push(`${r.failed} could not be removed and are tried again next time`);
+  return { ok: true, message: `${parts.join(", ")}.` };
 }

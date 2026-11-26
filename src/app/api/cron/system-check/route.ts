@@ -226,6 +226,17 @@ export async function GET(request: NextRequest) {
     return NextResponse.json({ added, skipped });
   }
 
+  // ?cleanupplan=1(&days=30): what "Clean up now" would remove, without removing anything.
+  if (params.get("cleanupplan") === "1") {
+    const { loadCleanupPlan, readCleanupSettings } = await import("@/lib/storage/cleanup");
+    const { mbText, parseCleanupSettings } = await import("@/lib/storage/cleanup-core");
+    const saved = await readCleanupSettings(admin, brand.id);
+    const settings = params.get("days") ? parseCleanupSettings({ auto: saved.auto, publishedDays: Number(params.get("days")) }) : saved;
+    const plan = await loadCleanupPlan(admin, brand.id, settings);
+    const sum = (g: keyof typeof plan) => ({ files: plan[g].assets.length, size: mbText(plan[g].bytes), posts: plan[g].posts.length, kinds: [...new Set(plan[g].assets.map((a) => a.kind))] });
+    return NextResponse.json({ settings, earlier: sum("earlier"), rejected: sum("rejected"), published: sum("published") });
+  }
+
   // ?bucketsize=1: what the storage bucket itself holds under the brand's
   // folder, counting hidden data (deleted files the storage still keeps).
   if (params.get("bucketsize") === "1") {

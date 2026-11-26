@@ -120,10 +120,20 @@ export async function GET(request: NextRequest) {
       console.error(`alerts: ${error instanceof Error ? error.message : "failed"}`);
     }
   }
+  // The automatic storage clean-up, for owners who switched it on (every 6 hours).
+  let freed = 0;
+  if (Date.now() < started + 240_000) {
+    try {
+      const { cleanupSweep } = await import("@/lib/storage/cleanup");
+      freed = await cleanupSweep(createAdminClient(), started + 280_000);
+    } catch (error) {
+      console.error(`clean-up: ${error instanceof Error ? error.message : "failed"}`);
+    }
+  }
   let continued = false;
   if (results.some((r) => r.outcome === "done" || r.outcome === "failed" || r.outcome.startsWith("waiting"))) {
     const stillDue = await dueJobs(createAdminClient(), 1);
     if (stillDue.length > 0) continued = await kickApp("/api/cron/worker");
   }
-  return NextResponse.json({ ran_at: new Date().toISOString(), results, probe, suggested, kept, built, hindi, long, alerts, pushed, continued });
+  return NextResponse.json({ ran_at: new Date().toISOString(), results, probe, suggested, kept, built, hindi, long, alerts, pushed, freed, continued });
 }

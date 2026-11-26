@@ -94,6 +94,22 @@ export async function sweepAlerts(admin: SupabaseClient, deadline: number): Prom
     if ((capWait ?? 0) > 0) {
       if (await raiseAlert(admin, brand.id, { key: ALERT_KEYS.storage, title: `${ALERT_KEYS.storage} ${capWait} video${capWait === 1 ? "" : "s"} waiting`, body: "The file storage's daily download cap was reached. They are made by themselves when it renews; see the To-do page to raise the cap.", link: "/todo#storage-cap", everyHours: 24 })) raised += 1;
     } else await clearAlert(admin, brand.id, ALERT_KEYS.storage);
+    // The storage itself filling up: past 80%, new videos soon cannot be saved.
+    try {
+      const { loadTargets, usageByTarget } = await import("./storage");
+      const targets = (await loadTargets(admin, brand.id)).filter((t) => t.enabled);
+      const capacity = targets.reduce((sum, t) => sum + Number(t.capacity_bytes ?? 0), 0);
+      if (capacity > 0) {
+        const used = await usageByTarget(admin, brand.id);
+        const total = targets.reduce((sum, t) => sum + (used.get(t.id) ?? 0), 0);
+        const { mbText } = await import("./storage/cleanup-core");
+        if (total / capacity >= 0.8) {
+          if (await raiseAlert(admin, brand.id, { key: ALERT_KEYS.storageFull, title: `${ALERT_KEYS.storageFull} ${mbText(total)} of ${mbText(capacity)} used`, body: "When it is full, new videos cannot be saved. Free up space on the Storage page: earlier builds no post uses and rejected posts' videos can go.", link: "/storage#free-up", everyHours: 24 })) raised += 1;
+        } else await clearAlert(admin, brand.id, ALERT_KEYS.storageFull);
+      }
+    } catch (error) {
+      console.error(`alerts (storage) ${brand.id}: ${error instanceof Error ? error.message : "failed"}`);
+    }
     const { lastBackup } = await import("./system-check");
     const backup = await lastBackup().catch(() => ({ at: null, known: false }));
     // Only a backup that used to run and stopped: never set up is a to-do, not an alert.
