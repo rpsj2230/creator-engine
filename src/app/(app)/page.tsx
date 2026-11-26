@@ -120,7 +120,7 @@ export default async function DashboardPage() {
       <section className="card mt-6">
         <div className="mb-3 flex items-center justify-between gap-2">
           <h2 className="font-semibold">This month&apos;s posts ({d.pipelineTotal})</h2>
-          <Link href="/content" className="text-sm text-accent hover:underline">Open Posts</Link>
+          <Link href="/content/overview" className="text-sm text-accent hover:underline">All time overview</Link>
         </div>
         {d.pipelineTotal === 0 ? (
           <p className="hint">No posts planned this month yet.</p>

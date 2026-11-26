@@ -311,6 +311,7 @@ export default async function ContentPage({
                 Write with ChatGPT{toWrite > 0 && <span className="ml-1.5 rounded-full bg-warn px-1.5 py-0.5 text-xs font-semibold text-bg">{toWrite}</span>}
               </Link>
             )}
+            <Link href="/content/overview" className="min-h-9 bg-surface px-3 leading-9 hover:bg-surface-2" title="Every post, all time: by stage, month by month and per channel">Overview</Link>
             <Link href="/content/reserve" className="min-h-9 bg-surface px-3 leading-9 hover:bg-surface-2">Reserve shelf</Link>
           </div>
           <a href={`/api/export/schedule?month=${month}`} className="btn-secondary min-h-9 px-3" title="A spreadsheet of this month's posts, for planning or for scheduling in each platform's own tools">
