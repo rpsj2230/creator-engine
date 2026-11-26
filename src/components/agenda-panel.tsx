@@ -14,13 +14,20 @@ const CHANNEL_STATE: Record<string, { text: string; tone: string }> = {
 
 // Today's and tomorrow's posts in the order they go out: the time, the post,
 // where it is in the flow, and each channel's state.
-export function AgendaPanel({ days, zone, zoneName }: { days: AgendaDay[]; zone: string; zoneName: string }) {
-  return (
-    <section className="card mb-6">
-      <h2 className="mb-3 font-semibold">
-        Today and tomorrow <span className="hint font-normal">· times in {zoneName}</span>
-      </h2>
-      <div className="grid gap-4 lg:grid-cols-2">
+// `folded`: shown as one summary line until opened (on pages where it is not the main thing).
+export function AgendaPanel({ days, zone, zoneName, folded = false }: { days: AgendaDay[]; zone: string; zoneName: string; folded?: boolean }) {
+  const summary = days
+    .map((d) => {
+      const published = d.posts.filter((p) => p.time.kind === "published").length;
+      const scheduled = d.posts.filter((p) => p.time.kind === "scheduled").length;
+      const other = d.posts.length - published - scheduled;
+      const parts = [published ? `${published} published` : "", scheduled ? `${scheduled} scheduled` : "", other ? `${other} not scheduled yet` : ""].filter(Boolean);
+      return `${d.label.split(" ")[0]}: ${parts.join(", ") || "nothing"}`;
+    })
+    .join(" · ");
+  const body = (
+    <>
+      <div className="mt-3 grid gap-4 lg:grid-cols-2">
         {days.map((day) => (
           <div key={day.date}>
             <p className="mb-1.5 text-sm font-semibold">{day.label}</p>
@@ -60,6 +67,15 @@ export function AgendaPanel({ days, zone, zoneName }: { days: AgendaDay[]; zone:
         A bold time is scheduled on the channels. “About” is the planned posting time of a post not scheduled yet (approve it, and schedule it after
         watching). Green: already published.
       </p>
-    </section>
+    </>
+  );
+  return (
+    <details className="card mb-6" open={!folded}>
+      <summary className="cursor-pointer">
+        <span className="font-semibold">Today and tomorrow</span>
+        <span className="hint"> · {summary} · times in {zoneName}</span>
+      </summary>
+      {body}
+    </details>
   );
 }

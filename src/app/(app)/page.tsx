@@ -75,7 +75,7 @@ export default async function DashboardPage() {
 
       {/* Today and tomorrow: each post's time and channels */}
       <div className="mt-6">
-        <AgendaPanel days={agenda.days} zone={agenda.zone} zoneName={zoneLabel(agenda.zone)} />
+        <AgendaPanel days={agenda.days} zone={agenda.zone} zoneName={zoneLabel(agenda.zone)} folded />
       </div>
 
       {/* 2. The next 7 days */}

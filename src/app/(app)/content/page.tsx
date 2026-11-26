@@ -357,11 +357,17 @@ export default async function ContentPage({
         </div>
       )}
 
-      {!dayKey && <AgendaPanel days={agenda.days} zone={agenda.zone} zoneName={zoneLabel(agenda.zone)} />}
+      {!dayKey && <AgendaPanel days={agenda.days} zone={agenda.zone} zoneName={zoneLabel(agenda.zone)} folded />}
 
       {!dayKey && (<>
-      <section className="card mb-6">
-        <h2 className="mb-3 font-semibold">{selectedCampaign ? `${campaignById.get(selectedCampaign)!.name} — pipeline` : "This month's pipeline"}</h2>
+      <details className="card mb-6">
+        <summary className="cursor-pointer">
+          <span className="font-semibold">{selectedCampaign ? `${campaignById.get(selectedCampaign)!.name} — pipeline` : "This month's pipeline"}</span>
+          <span className="hint">
+            {" "}· {shownPipeline.filter((st) => st.key !== "planned" && pipelineCount(st.key) > 0).map((st) => `${pipelineCount(st.key)} ${st.label.toLowerCase()}`).join(" · ") || "nothing planned"}
+          </span>
+        </summary>
+        <div className="mt-3" />
         <ol className="flex flex-wrap items-center gap-2 text-sm">
           {shownPipeline.map((stage, index) => {
             const n = pipelineCount(stage.key);
@@ -395,10 +401,16 @@ export default async function ContentPage({
           by you, its video made from that script, watched and scheduled by you, then published at its time. Approved posts with no date wait on
           the reserve shelf ({onShelf} ready now; see the Reserve shelf tab). Use the month arrows and the campaign picker above to change what is counted.
         </p>
-      </section>
+      </details>
 
-      <section className="card mb-6">
-        <h2 className="mb-3 font-semibold">Content mix this month ({counted.length} pieces)</h2>
+      <details className="card mb-6">
+        <summary className="cursor-pointer">
+          <span className="font-semibold">Content mix this month</span>
+          <span className="hint">
+            {" "}· {top.length === 0 ? "no pillars yet" : top.map((pl) => `${pl.name} ${counted.length ? Math.round((counted.filter((i) => topOf(i.pillar_id) === pl.id).length / counted.length) * 100) : 0}% (target ${Number(pl.target_share)}%)`).join(" · ")}
+          </span>
+        </summary>
+        <div className="mt-3" />
         {top.length === 0 ? (
           <p className="hint">Approve the Brand Constitution to set the target mix.</p>
         ) : (
@@ -418,7 +430,7 @@ export default async function ContentPage({
             })}
           </ul>
         )}
-      </section>
+      </details>
       </>)}
 
       {editable && counted.length === 0 && !selectedCampaign && !dayKey && (
