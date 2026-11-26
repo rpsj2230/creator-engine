@@ -10,7 +10,7 @@ self.addEventListener("fetch", (event) => {
     fetch(event.request).catch(
       () =>
         new Response(
-          "<!doctype html><meta charset=utf-8><meta name=viewport content='width=device-width,initial-scale=1'><title>Offline</title><body style='font-family:system-ui;padding:2rem'><h1>You are offline</h1><p>Creator Engine needs a connection. Reconnect and try again.</p>",
+          "<!doctype html><meta charset=utf-8><meta name=viewport content='width=device-width,initial-scale=1'><title>Offline</title><body style='font-family:system-ui;padding:2rem'><h1>You are offline</h1><p>Social Media needs a connection. Reconnect and try again.</p>",
           { headers: { "Content-Type": "text/html; charset=utf-8" } },
         ),
     ),

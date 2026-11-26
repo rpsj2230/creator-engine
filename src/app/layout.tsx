@@ -3,10 +3,10 @@ import "./globals.css";
 import { ServiceWorker } from "@/components/service-worker";
 
 export const metadata: Metadata = {
-  title: { default: "Creator Engine", template: "%s · Creator Engine" },
+  title: { default: "Social Media", template: "%s · Social Media" },
   description: "AI-powered creator business engine: brand brain, content, publishing and growth.",
-  applicationName: "Creator Engine",
-  appleWebApp: { capable: true, title: "Creator Engine", statusBarStyle: "default" },
+  applicationName: "Social Media",
+  appleWebApp: { capable: true, title: "Social Media", statusBarStyle: "default" },
   };
 
 export const viewport: Viewport = {

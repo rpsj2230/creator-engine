@@ -55,7 +55,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
         <header className="flex items-center justify-between border-b border-border bg-surface px-4 py-3">
           <span className="flex items-center gap-2 font-bold">
             <span className="logo h-6" aria-hidden="true" />
-            Creator Engine
+            Social Media
           </span>
           {signOutButton}
         </header>
@@ -69,7 +69,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
       <aside className="hidden w-60 shrink-0 flex-col border-r border-border bg-surface md:flex">
         <Link href="/" className="flex h-14 items-center gap-2 border-b border-border px-5 text-base font-bold">
           <span className="logo h-6" aria-hidden="true" />
-          Creator Engine
+          Social Media
         </Link>
         <div className="flex-1 overflow-y-auto p-3">
           <SidebarNav unread={unread} needsMe={needsMe} />

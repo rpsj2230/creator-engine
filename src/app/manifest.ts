@@ -2,9 +2,9 @@ import type { MetadataRoute } from "next";
 
 export default function manifest(): MetadataRoute.Manifest {
   return {
-    name: "Creator Engine",
-    short_name: "Creator",
-    description: "AI-powered creator business engine.",
+    name: "Social Media",
+    short_name: "Social Media",
+    description: "Plan, write, make and publish your social media posts.",
     start_url: "/",
     display: "standalone",
     background_color: "#f6f7f9",

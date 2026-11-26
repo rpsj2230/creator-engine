@@ -24,7 +24,7 @@ export function MobileNav({ unread, needsMe = 0 }: { unread: number; needsMe?: n
             <div className="mb-3 flex items-center justify-between px-2">
               <span className="flex items-center gap-2 font-bold">
                 <span className="logo h-6" aria-hidden="true" />
-                Creator Engine
+                Social Media
               </span>
               <button type="button" className="btn-secondary min-h-0 px-2 py-2" aria-label="Close menu" onClick={() => setOpen(false)}>
                 <X className="h-5 w-5" />

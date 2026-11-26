@@ -12,7 +12,7 @@ export default async function LoginPage({ searchParams }: { searchParams: FlashP
   return (
     <main className="mx-auto flex min-h-screen max-w-sm flex-col justify-center px-4 py-10">
       <span className="logo mb-4 h-12 self-start" aria-hidden="true" />
-      <h1 className="text-2xl font-bold">Creator Engine</h1>
+      <h1 className="text-2xl font-bold">Social Media</h1>
       <p className="hint mb-6 mt-1">
         {firstRun ? "No account exists yet. Create the owner account to get started." : "Sign in to manage your brands."}
       </p>
