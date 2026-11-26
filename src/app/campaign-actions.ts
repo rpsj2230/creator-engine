@@ -210,3 +210,29 @@ export async function planCampaignPosts(formData: FormData) {
     `Made ${pick.length} post${pick.length === 1 ? "" : "s"} from ideas, spread over the campaign's dates. They are being written now; you are notified as each is ready for review.${dropped.length > 0 ? ` ${dropped.length} idea${dropped.length === 1 ? " was" : "s were"} left out as repeating a post you already have (for example “${dropped[0].title.slice(0, 60)}” ≈ “${dropped[0].like.slice(0, 60)}”).` : ""}${short > 0 ? ` Only ${pick.length} ideas were waiting, so ${short} more need ideas first (step 2).` : ""}`,
   );
 }
+
+// The owner's choice when a campaign's posts do not fit its dates: keep the
+// extra posts on full days (extra posting times), move them after the
+// campaign (its end date follows), bring posts dated outside back inside, or
+// extend the campaign to cover them. Answered in place.
+export async function campaignDatesChoice(formData: FormData): Promise<{ ok: boolean; message: string }> {
+  const brand = await getActiveBrand();
+  if (!canEdit(brand.role)) return { ok: false, message: "You do not have permission to change campaigns." };
+  const id = String(formData.get("campaign_id") ?? "");
+  const choice = String(formData.get("choice") ?? "");
+  if (!/^[0-9a-f-]{36}$/i.test(id)) return { ok: false, message: "That campaign was not found." };
+  const supabase = await createClient();
+  const { data: campaign } = await supabase.from("campaigns").select("id, name, starts_on, ends_on").eq("id", id).eq("brand_id", brand.id).maybeSingle();
+  if (!campaign) return { ok: false, message: "That campaign was not found." };
+  const cal = await import("@/lib/campaigns/calendar");
+  const fit = await cal.campaignDates(supabase, brand, campaign as { id: string; name: string; starts_on: string | null; ends_on: string | null });
+  const user = await getUser();
+  let message: string;
+  if (choice === "keep") message = await cal.keepExtraPosts(supabase, brand, fit, user.id);
+  else if (choice === "after") message = await cal.moveExtraAfter(supabase, brand, fit);
+  else if (choice === "inside") message = await cal.bringInside(supabase, brand, fit, user.id);
+  else if (choice === "extend") message = await cal.extendToFit(supabase, brand, fit);
+  else return { ok: false, message: "Choose one of the options." };
+  revalidatePath("/", "layout");
+  return { ok: true, message };
+}

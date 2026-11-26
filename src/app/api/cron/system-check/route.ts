@@ -169,6 +169,39 @@ export async function GET(request: NextRequest) {
     return NextResponse.json({ added, skipped });
   }
 
+  // ?collabcheck=<words of a title>: why a post has (or has not) collaborators:
+  // its pillar and parent, each collaborator's scope (names only), the match,
+  // and its channel jobs.
+  const collabQuery = params.get("collabcheck");
+  if (collabQuery) {
+    const { data: found } = await admin.from("content_items").select("id, title, status, pillar_id, campaign_id, proposed_date, format").eq("brand_id", brand.id).ilike("title", `%${collabQuery.slice(0, 80)}%`).limit(3);
+    const { readCollaborators } = await import("@/lib/social/collaborators-server");
+    const { collaboratorsFor } = await import("@/lib/social/collaborators");
+    const list = await readCollaborators(admin, brand.id);
+    const { data: pillarRows } = await admin.from("content_pillars").select("id, name, parent_id").eq("brand_id", brand.id);
+    const pillars = (pillarRows ?? []) as { id: string; name: string; parent_id: string | null }[];
+    const nameOf = (id: string | null) => pillars.find((p) => p.id === id)?.name ?? null;
+    const out = [];
+    for (const post of (found ?? []) as { id: string; title: string; status: string; pillar_id: string | null; campaign_id: string | null; proposed_date: string | null; format: string }[]) {
+      const parent = pillars.find((p) => p.id === post.pillar_id)?.parent_id ?? null;
+      const { data: jobs } = await admin.from("publish_jobs").select("platform, status, error").eq("content_id", post.id);
+      out.push({
+        title: post.title,
+        status: post.status,
+        format: post.format,
+        date: post.proposed_date,
+        pillar: nameOf(post.pillar_id),
+        parent: nameOf(parent),
+        matched: collaboratorsFor(list, post.pillar_id, parent).map((c) => c.name),
+        jobs: ((jobs ?? []) as { platform: string; status: string; error: string | null }[]).map((j) => `${j.platform}: ${j.status}${j.error ? ` (${j.error.slice(0, 120)})` : ""}`),
+      });
+    }
+    return NextResponse.json({
+      collaborators: list.map((c) => ({ name: c.name, enabled: c.enabled, scope: c.scope, pillars: c.pillarIds.map(nameOf), channels: { instagram: Boolean(c.instagram), facebook: Boolean(c.facebookPageId), youtube: Boolean(c.youtube), linkedin: Boolean(c.linkedin) } })),
+      posts: out,
+    });
+  }
+
   // ?alerts=1: unread alerts counted by the database filter and by the rule,
   // which must agree (the bell, the menu and the app icon use the filter).
   if (params.get("alerts") === "1") {

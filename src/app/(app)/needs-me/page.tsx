@@ -13,6 +13,7 @@ import { FORMAT_LABEL } from "@/lib/content/labels";
 import { readNeedsMe, type NeedPost } from "@/lib/needs-me";
 import { PostPreview } from "@/components/post-preview";
 import { KeepBothButton, PostNoteFields, PostRowActions, SkipTodoButton } from "@/components/post-row-actions";
+import { CampaignDatesPanel } from "@/components/campaign-dates-panel";
 import { ListNavScope } from "@/components/detail-nav";
 import { createClient } from "@/lib/supabase/server";
 
@@ -266,6 +267,18 @@ export default async function NeedsMePage({ searchParams }: { searchParams: Prom
             ))}
           </ul>
         </details>
+      )}
+
+      {needs.offDates.length > 0 && (
+        <section className="mb-8 scroll-mt-4" id="campaign-dates">
+          <h2 className="text-lg font-semibold">
+            Campaign dates <span className="badge ml-1">{needs.offDates.length}</span>
+          </h2>
+          <p className="hint mb-3">Posts that do not fit their campaign&apos;s dates. Choose for each campaign; nothing moves until you do.</p>
+          {needs.offDates.map((fit) => (
+            <CampaignDatesPanel key={fit.campaign.id} fit={fit} link />
+          ))}
+        </section>
       )}
 
       <Group title="Video could not be made" id="build-failed" count={needs.buildFailed.length} hint="Approved, but the video or slides failed several times by themselves. Open the post to see why, and press “Generate voiceover” (or change the script) to try again.">

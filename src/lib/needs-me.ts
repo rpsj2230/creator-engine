@@ -20,6 +20,8 @@ export type NeedGroup = "answer" | "approve" | "edit" | "channel" | "suggestion"
 export type NeedPost = { id: string; title: string; date: string | null; format: string; score: number | null };
 export type NeedsMe = {
   approve: NeedPost[];
+  // Campaigns whose posts do not fit their dates (the owner chooses).
+  offDates: import("@/lib/campaigns/calendar").CampaignDates[];
   // Approved, not yet sent to any channel: the owner watches the finished
   // video and slides, then schedules. `ready` is false while they are built.
   schedule: (NeedPost & { output: string; ready: boolean })[];
@@ -189,6 +191,8 @@ export const readNeedsMe = cache(async (db: SupabaseClient, brand: { id: string;
   }
 
   const collabs = owner ? await openCollabTodos(db, brand.id).catch(() => []) : [];
+  // Campaigns whose posts do not fit their dates: the owner chooses.
+  const offDates = owner ? await (await import("@/lib/campaigns/calendar")).campaignsOffDates(db, brand).catch(() => []) : [];
   const setup = owner ? (await readOwnerTodos(db, brand.id).catch(() => [])).filter((t) => t.state === "todo") : [];
   const result: NeedsMe = {
     approve: owner ? ((approveR.data ?? []) as PostRow[]).map(post) : [],
@@ -197,6 +201,7 @@ export const readNeedsMe = cache(async (db: SupabaseClient, brand: { id: string;
     building: owner ? building : [],
     buildFailed: owner ? buildFailed : [],
     collabs,
+    offDates,
     setup,
     answer: owner ? answer : [],
     facts: owner ? facts : [],
@@ -211,7 +216,7 @@ export const readNeedsMe = cache(async (db: SupabaseClient, brand: { id: string;
     constitution: owner && (docsR.data ?? [])[0] ? { version: Number((docsR.data ?? [])[0].version) } : null,
     total: 0,
   };
-  result.total = result.approve.length + result.schedule.length + result.buildFailed.length + result.collabs.length + result.setup.length + result.answer.length + result.edit.length + result.suggestions.length + result.channels.length + (result.scripts > 0 ? 1 : 0) + (result.knowledgeToConfirm > 0 ? 1 : 0) + (result.knowledgeToRefresh > 0 ? 1 : 0) + (result.constitution ? 1 : 0);
+  result.total = result.approve.length + result.schedule.length + result.buildFailed.length + result.collabs.length + result.offDates.length + result.setup.length + result.answer.length + result.edit.length + result.suggestions.length + result.channels.length + (result.scripts > 0 ? 1 : 0) + (result.knowledgeToConfirm > 0 ? 1 : 0) + (result.knowledgeToRefresh > 0 ? 1 : 0) + (result.constitution ? 1 : 0);
   return result;
 });
 

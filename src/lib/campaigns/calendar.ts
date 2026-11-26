@@ -3,7 +3,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { brandSchedule } from "@/lib/social/queue-publishing";
 import { dateInZone } from "@/lib/content/posting-schedule";
 import { readKeeper } from "@/lib/content/keeper";
-import { addDay, capacityFor, OWNER_DATE_ACTION, placeDates, rebalance, type CalendarPost, type Capacity, type Move } from "./calendar-core";
+import { addDay, campaignFit, capacityFor, firstFreeDays, OWNER_DATE_ACTION, placeDates, rebalance, type CalendarPost, type Capacity, type DatePost, type Move } from "./calendar-core";
 
 // The shared calendar (calendar-core.ts) read from the database: how many
 // posts each day can take, and how many it already has from every campaign.
@@ -30,12 +30,101 @@ async function takenFrom(db: SupabaseClient, brandId: string, from: string, exce
   return taken;
 }
 
-// Dates for new posts of one campaign, around everything already planned.
+// Dates for new posts of one campaign, around everything already planned,
+// always inside the campaign's dates: when they are full, the extra posts go
+// on the least crowded days and the owner chooses on the campaign's page
+// (keep them there, or move them after the campaign).
 export async function datesForPosts(db: SupabaseClient, brand: BrandRef, start: string, end: string, count: number, except: string[] = []): Promise<string[]> {
   const { capacity, today } = await readCapacity(db, brand);
   const notBefore = addDay(today, 1);
   const taken = await takenFrom(db, brand.id, start < notBefore ? start : notBefore, except);
-  return placeDates(start, end, count, capacity, taken, notBefore);
+  return placeDates(start, end, count, capacity, taken, notBefore, { inside: true });
+}
+
+// The owner chose to keep these posts on their days although the days are
+// over their posting times (they go out at extra times those days).
+export const CAMPAIGN_KEEP_ACTION = "campaign.keep_extra_posts";
+
+type CampaignRow = { id: string; name: string; starts_on: string | null; ends_on: string | null };
+export type CampaignDates = { campaign: CampaignRow; outside: DatePost[]; extra: DatePost[]; after: string[] };
+
+// Whether a campaign's posts fit its dates (see campaignFit), with the dates
+// its extra posts would get after the campaign if the owner moves them.
+export async function campaignDates(db: SupabaseClient, brand: BrandRef, campaign: CampaignRow): Promise<CampaignDates> {
+  const empty = { campaign, outside: [], extra: [], after: [] };
+  if (!campaign.starts_on && !campaign.ends_on) return empty;
+  const { capacity, today } = await readCapacity(db, brand);
+  const { data } = await db.from("content_items").select("id, status, proposed_date, created_at").eq("campaign_id", campaign.id).gte("proposed_date", today).neq("status", "rejected").limit(1000);
+  const rows = (data ?? []) as { id: string; status: string; proposed_date: string; created_at: string }[];
+  if (rows.length === 0) return empty;
+  const ids = rows.map((r) => r.id);
+  const [jobsR, keptR, taken] = await Promise.all([
+    db.from("publish_jobs").select("content_id").in("content_id", ids).in("status", FIXED_JOBS),
+    db.from("audit_logs").select("details").eq("brand_id", brand.id).eq("action", CAMPAIGN_KEEP_ACTION).eq("entity_id", campaign.id).limit(50),
+    takenFrom(db, brand.id, today),
+  ]);
+  const scheduled = new Set(((jobsR.data ?? []) as { content_id: string }[]).map((j) => j.content_id));
+  const kept = new Set(((keptR.data ?? []) as { details: { ids?: unknown } | null }[]).flatMap((r) => (Array.isArray(r.details?.ids) ? (r.details!.ids as string[]) : [])));
+  const posts: DatePost[] = rows.map((r) => ({ id: r.id, date: r.proposed_date, fixed: r.status === "published" || scheduled.has(r.id), createdAt: r.created_at }));
+  const fit = campaignFit(posts, { start: campaign.starts_on, end: campaign.ends_on }, taken, capacity, today, kept);
+  // Where the extra posts would go after the campaign (their own places freed).
+  const freed = new Map(taken);
+  for (const p of fit.extra) freed.set(p.date, (freed.get(p.date) ?? 1) - 1);
+  const after = fit.extra.length && campaign.ends_on ? firstFreeDays(campaign.ends_on, fit.extra.length, capacity, freed) : [];
+  return { campaign, ...fit, after };
+}
+
+// The campaigns whose posts do not fit their dates, for Needs me.
+export async function campaignsOffDates(db: SupabaseClient, brand: BrandRef): Promise<CampaignDates[]> {
+  const { today } = await readCapacity(db, brand);
+  const { data } = await db.from("campaigns").select("id, name, starts_on, ends_on").eq("brand_id", brand.id).or(`ends_on.gte.${today},ends_on.is.null`).limit(100);
+  const out: CampaignDates[] = [];
+  for (const c of (data ?? []) as CampaignRow[]) {
+    const fit = await campaignDates(db, brand, c);
+    if (fit.outside.length > 0 || fit.extra.length > 0) out.push(fit);
+  }
+  return out;
+}
+
+// The owner's four choices on the campaign's page.
+export async function keepExtraPosts(db: SupabaseClient, brand: BrandRef, fit: CampaignDates, userId: string): Promise<string> {
+  const ids = fit.extra.map((p) => p.id);
+  if (ids.length === 0) return "Nothing to keep: every post has a posting time.";
+  await db.from("audit_logs").insert({ brand_id: brand.id, actor_id: userId, action: CAMPAIGN_KEEP_ACTION, entity_type: "campaign", entity_id: fit.campaign.id, details: { ids } });
+  return `Kept ${ids.length} post${ids.length === 1 ? "" : "s"} inside the campaign's dates: on those days they go out at extra times, after the usual posting times.`;
+}
+
+export async function moveExtraAfter(db: SupabaseClient, brand: BrandRef, fit: CampaignDates): Promise<string> {
+  if (fit.extra.length === 0 || fit.after.length < fit.extra.length) return "There are no free posting times after the campaign to move them to.";
+  for (let i = 0; i < fit.extra.length; i += 1) await db.from("content_items").update({ proposed_date: fit.after[i] }).eq("id", fit.extra[i].id).eq("brand_id", brand.id);
+  const end = fit.after[fit.after.length - 1];
+  if (!fit.campaign.ends_on || end > fit.campaign.ends_on) await db.from("campaigns").update({ ends_on: end }).eq("id", fit.campaign.id).eq("brand_id", brand.id);
+  return `Moved ${fit.extra.length} post${fit.extra.length === 1 ? "" : "s"} after the campaign, to free posting times; the campaign now ends on ${end}.`;
+}
+
+export async function bringInside(db: SupabaseClient, brand: BrandRef, fit: CampaignDates, userId: string): Promise<string> {
+  const posts = fit.outside;
+  if (posts.length === 0 || !fit.campaign.ends_on) return "Every post is already inside the campaign's dates.";
+  const { capacity, today } = await readCapacity(db, brand);
+  const notBefore = addDay(today, 1);
+  const start = fit.campaign.starts_on && fit.campaign.starts_on > notBefore ? fit.campaign.starts_on : notBefore;
+  if (start > fit.campaign.ends_on) return "The campaign's dates have passed: extend the campaign instead.";
+  const taken = await takenFrom(db, brand.id, start, posts.map((p) => p.id));
+  const dates = placeDates(start, fit.campaign.ends_on, posts.length, capacity, taken, notBefore, { inside: true });
+  for (let i = 0; i < posts.length; i += 1) await db.from("content_items").update({ proposed_date: dates[i] }).eq("id", posts[i].id).eq("brand_id", brand.id);
+  // Bringing them in means accepting extra posting times on full days.
+  await db.from("audit_logs").insert({ brand_id: brand.id, actor_id: userId, action: CAMPAIGN_KEEP_ACTION, entity_type: "campaign", entity_id: fit.campaign.id, details: { ids: posts.map((p) => p.id) } });
+  return `Brought ${posts.length} post${posts.length === 1 ? "" : "s"} back inside the campaign's dates; on days already full they go out at extra times.`;
+}
+
+export async function extendToFit(db: SupabaseClient, brand: BrandRef, fit: CampaignDates): Promise<string> {
+  if (fit.outside.length === 0) return "Every post is already inside the campaign's dates.";
+  const first = fit.outside[0].date;
+  const last = fit.outside[fit.outside.length - 1].date;
+  const starts = fit.campaign.starts_on && first < fit.campaign.starts_on ? first : fit.campaign.starts_on;
+  const ends = fit.campaign.ends_on && last > fit.campaign.ends_on ? last : fit.campaign.ends_on;
+  await db.from("campaigns").update({ starts_on: starts, ends_on: ends }).eq("id", fit.campaign.id).eq("brand_id", brand.id);
+  return `The campaign now runs ${starts ?? "from now"} to ${ends ?? "no end"}, so all its posts are inside its dates.`;
 }
 
 const FIXED_JOBS = ["queued", "publishing", "published"];

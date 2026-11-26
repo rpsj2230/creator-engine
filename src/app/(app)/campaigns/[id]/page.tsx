@@ -12,6 +12,7 @@ import { CampaignFields } from "@/components/campaign-form";
 import { InPlaceForm } from "@/components/in-place-form";
 import { PlanCopyButton, ReplaceChoice } from "@/components/plan-copy";
 import { CampaignStages } from "@/components/campaign-stages";
+import { CampaignDatesPanel } from "@/components/campaign-dates-panel";
 import { countStages } from "@/lib/campaigns/overview";
 import { addIdeasFromChat } from "@/app/batch-actions";
 import { Flash, type FlashParams } from "@/components/flash";
@@ -115,6 +116,9 @@ export default async function CampaignPage({ params, searchParams }: { params: P
   const replaceable = posts.filter((p) => p.status === "draft" || p.status === "in_review" || p.status === "ready_for_approval" || p.status === "needs_revision");
   const addCount = planned === 0 ? (target ?? 30) : Math.max(1, (target ?? planned) - planned) || 5;
   const replaceCount = Math.max(1, (target ?? planned) - (planned - replaceable.length));
+  // Posts that do not fit the campaign's dates: the owner chooses (see the panel).
+  const { campaignDates } = await import("@/lib/campaigns/calendar");
+  const dateFit = await campaignDates(supabase, brand, { id: c.id, name: c.name, starts_on: c.starts_on, ends_on: c.ends_on }).catch(() => null);
   const fmt = (d: string) => new Date(`${d}T00:00:00Z`).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" });
   const dateRange = c.starts_on || c.ends_on ? `${c.starts_on ? fmt(c.starts_on) : "today"} – ${c.ends_on ? fmt(c.ends_on) : "30 days later"}` : "not set (posts are spread over the next 30 days)";
 
@@ -146,6 +150,7 @@ export default async function CampaignPage({ params, searchParams }: { params: P
           })()}
         </div>
       </div>
+      {dateFit && <CampaignDatesPanel fit={dateFit} editable={editable} />}
       <details className="card mb-6 text-sm">
         <summary className="cursor-pointer font-semibold">How this page works</summary>
         {chat ? (

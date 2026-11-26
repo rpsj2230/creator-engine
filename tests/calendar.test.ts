@@ -77,3 +77,46 @@ describe("shared calendar: crowded days", () => {
     expect(rebalance(["a", "b", "c"].map((id) => post(id, "2026-12-01")), three, "2026-11-25")).toEqual([]);
   });
 });
+
+describe("posts stay inside their campaign's dates", () => {
+  const three = () => 3;
+
+  it("places the extra posts on the least crowded days inside the dates, never after them", async () => {
+    const { placeDates } = await import("@/lib/campaigns/calendar-core");
+    const taken = new Map([["2026-11-27", 3], ["2026-11-28", 3], ["2026-11-29", 2]]);
+    const dates = placeDates("2026-11-27", "2026-11-29", 4, three, taken, undefined, { inside: true });
+    expect(dates.every((d) => d >= "2026-11-27" && d <= "2026-11-29")).toBe(true);
+    // One free time on the 29th, then extra posts spread over the full days.
+    expect(dates.filter((d) => d === "2026-11-29").length).toBeGreaterThanOrEqual(1);
+    // Without "inside", the old rule: after the end.
+    expect(placeDates("2026-11-27", "2026-11-29", 4, three, taken).some((d) => d > "2026-11-29")).toBe(true);
+  });
+
+  it("evening out never moves a post out of a campaign with an end date", async () => {
+    const { rebalance } = await import("@/lib/campaigns/calendar-core");
+    const posts = Array.from({ length: 5 }, (_, i) => ({ id: `p${i}`, date: "2026-11-28", fixed: false, approved: false, createdAt: `2026-11-0${i + 1}`, window: { start: "2026-11-27", end: "2026-11-28" } }));
+    const full = Array.from({ length: 3 }, (_, i) => ({ id: `o${i}`, date: "2026-11-27", fixed: true, approved: true, createdAt: "2026-11-01" }));
+    const moves = rebalance([...posts, ...full], three, "2026-11-26");
+    expect(moves.every((m) => m.to >= "2026-11-27" && m.to <= "2026-11-28")).toBe(true);
+    expect(moves).toHaveLength(0);
+    // Without an end date it may still move later.
+    const open = posts.map((p) => ({ ...p, window: { start: "2026-11-27", end: null } }));
+    expect(rebalance([...open, ...full], three, "2026-11-26").length).toBe(2);
+  });
+
+  it("finds posts outside the dates and posts over a day's times, and where they could go after", async () => {
+    const { campaignFit, firstFreeDays } = await import("@/lib/campaigns/calendar-core");
+    const posts = [
+      { id: "a", date: "2026-11-28", fixed: false, createdAt: "2026-11-01" },
+      { id: "b", date: "2026-11-28", fixed: false, createdAt: "2026-11-02" },
+      { id: "c", date: "2026-12-02", fixed: false, createdAt: "2026-11-03" },
+      { id: "d", date: "2026-12-03", fixed: true, createdAt: "2026-11-04" },
+    ];
+    const totals = new Map([["2026-11-28", 4], ["2026-12-02", 1], ["2026-12-03", 1]]);
+    const fit = campaignFit(posts, { start: "2026-11-26", end: "2026-11-30" }, totals, three, "2026-11-26");
+    expect(fit.outside.map((p) => p.id)).toEqual(["c"]);
+    expect(fit.extra.map((p) => p.id)).toEqual(["b"]);
+    expect(campaignFit(posts, { start: "2026-11-26", end: "2026-11-30" }, totals, three, "2026-11-26", new Set(["b"])).extra).toEqual([]);
+    expect(firstFreeDays("2026-11-30", 4, three, new Map([["2026-12-01", 2]]))).toEqual(["2026-12-01", "2026-12-02", "2026-12-02", "2026-12-02"]);
+  });
+});
