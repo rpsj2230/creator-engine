@@ -244,6 +244,44 @@ export class TeraboxClient {
     return link;
   }
 
+  // Reads an archived file the way the app's video player does (the same
+  // link, the same headers, an optional byte range): /api/media streams this
+  // response, and the checks after a move and once a day use it too.
+  async fetchArchived(fsId: string | null, path: string, range?: string): Promise<Response> {
+    const link = await this.playLink(fsId, path);
+    let res: Response;
+    try {
+      res = await fetch(link.url, { headers: { ...link.headers, ...(range ? { Range: range } : {}) }, signal: AbortSignal.timeout(120_000) });
+    } catch (error) {
+      linkCache.delete(`${fsId ?? ""}:${path}`);
+      throw new TeraboxError("network", `The archived video could not be read from TeraBox: ${errMessage(error)}`);
+    }
+    if (!res.ok && res.status !== 206) {
+      linkCache.delete(`${fsId ?? ""}:${path}`);
+      throw new TeraboxError(res.status === 403 || res.status === 404 ? "changed" : "network", `TeraBox refused to play the video (HTTP ${res.status}).`);
+    }
+    return res;
+  }
+
+  // Plays the start and the end of an archived video and compares them with
+  // the original bytes (after a move), or checks the size TeraBox reports
+  // (the daily check). Throws when it would not play in the app.
+  async verifyPlayback(fsId: string | null, path: string, expect: { size: number; head?: Uint8Array; tail?: Uint8Array }): Promise<void> {
+    const piece = 64 * 1024;
+    const headEnd = Math.min(piece, expect.size) - 1;
+    const head = await this.fetchArchived(fsId, path, `bytes=0-${headEnd}`);
+    const headBytes = new Uint8Array(await head.arrayBuffer());
+    const total = Number((head.headers.get("content-range") ?? "").split("/")[1] ?? (head.status === 200 ? headBytes.length : NaN));
+    if (Number.isFinite(total) && total !== expect.size) throw new TeraboxError("changed", `TeraBox plays ${total} bytes of the video instead of ${expect.size}.`);
+    const same = (a: Uint8Array, b: Uint8Array) => a.length === b.length && a.every((v, i) => v === b[i]);
+    if (expect.head && !same(headBytes.subarray(0, expect.head.length), expect.head)) throw new TeraboxError("changed", "The start of the video played from TeraBox differs from the original.");
+    if (expect.tail && expect.size > piece) {
+      const tail = await this.fetchArchived(fsId, path, `bytes=${expect.size - expect.tail.length}-${expect.size - 1}`);
+      const tailBytes = new Uint8Array(await tail.arrayBuffer());
+      if (!same(tailBytes.subarray(tailBytes.length - expect.tail.length), expect.tail)) throw new TeraboxError("changed", "The end of the video played from TeraBox differs from the original.");
+    }
+  }
+
   // Reads a whole file (bringing a video back, or a check).
   async download(fsId: string | null, path: string): Promise<Uint8Array> {
     const link = await this.playLink(fsId, path);

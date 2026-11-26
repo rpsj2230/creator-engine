@@ -175,6 +175,7 @@ export default async function ContentItemPage({ params, searchParams }: { params
           return <span className={`badge ${STAGE_TONE[stage] ?? ""}`}>{STAGE_LABEL[stage]}</span>;
         })()}
         {item.written_by && WRITTEN_BY_LABEL[item.written_by] && <span className="badge">{WRITTEN_BY_LABEL[item.written_by]}</span>}
+        {archivedVideo && <span className={`badge ${archivedVideo.broken ? "border-danger text-danger" : ""}`}>In TeraBox archive</span>}
       </div>
       <Flash {...flash} />
       <p className="hint mb-4">

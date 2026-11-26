@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState, useTransition } from "react";
-import { pushPublicKey, removePushSubscription, savePushSubscription } from "@/app/push-actions";
+import { pushPublicKey, removePushSubscription, savePushSubscription, sendTestPush } from "@/app/push-actions";
 import { showActionToast } from "./action-toast";
 
 type State = "checking" | "unsupported" | "denied" | "off" | "on";
@@ -65,6 +65,12 @@ export function PushToggle() {
       }
     });
 
+  const test = () =>
+    startTransition(async () => {
+      const result = await sendTestPush();
+      showActionToast(result.ok, result.message);
+    });
+
   if (state === "checking") return null;
   return (
     <div className="card mb-4 flex flex-wrap items-center gap-3">
@@ -72,11 +78,24 @@ export function PushToggle() {
         <p className="font-semibold">Alerts on this device {state === "on" && <span className="badge ml-1 border-ok text-ok">On</span>}</p>
         <p className="hint">
           {state === "unsupported"
-            ? "This browser cannot receive alerts. Open the installed app in Chrome (Windows or Mac) to turn them on."
+            ? "This browser cannot receive alerts. Open the app in Chrome (Android, Windows or Mac) to turn them on."
             : state === "denied"
               ? "Notifications are blocked for this app. Allow them in Chrome (the lock icon beside the address → Notifications), then come back."
-              : "A message from your computer when an alert arrives, and its number on the app's icon, even when the app is closed. Only alerts, never routine activity."}
+              : "A notification on this phone or computer when an alert arrives, even when the app is closed. Only alerts, never routine activity. Turn it on once on each device."}
         </p>
+        <details className="mt-1 text-xs">
+          <summary className="cursor-pointer text-accent">No dot or number on the app&apos;s icon?</summary>
+          <ul className="hint mt-1 list-disc space-y-0.5 pl-4">
+            <li>The icon only shows something while there is an unread alert. When nothing needs you, it stays plain.</li>
+            <li>
+              Android: the app must be <span className="font-medium">installed</span>. In Chrome, open the site, then ⋮ → <span className="font-medium">Install app</span>.
+              A home-screen <span className="font-medium">shortcut</span> sends notifications as Chrome, so its icon never shows a dot. Remove the shortcut first.
+            </li>
+            <li>Android shows a dot while the notification is in the notification shade. Some phones, such as Samsung, show a number. Phone settings → Notifications → App icon badges must be on.</li>
+            <li>Brave and some other browsers turn web notifications off by default. Install the app with Chrome.</li>
+            <li>Windows and Mac (installed from Chrome): the icon shows the number of unread alerts.</li>
+          </ul>
+        </details>
       </div>
       {state === "off" && (
         <button type="button" className="btn min-h-9 px-3" disabled={pending} onClick={turnOn}>
@@ -84,9 +103,14 @@ export function PushToggle() {
         </button>
       )}
       {state === "on" && (
-        <button type="button" className="btn-secondary min-h-9 px-3" disabled={pending} onClick={turnOff}>
-          {pending ? "Turning off…" : "Turn off"}
-        </button>
+        <div className="flex flex-wrap gap-2">
+          <button type="button" className="btn min-h-9 px-3" disabled={pending} onClick={test}>
+            {pending ? "Sending…" : "Send a test alert"}
+          </button>
+          <button type="button" className="btn-secondary min-h-9 px-3" disabled={pending} onClick={turnOff}>
+            {pending ? "Turning off…" : "Turn off"}
+          </button>
+        </div>
       )}
     </div>
   );

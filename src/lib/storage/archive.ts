@@ -4,6 +4,9 @@ import { credentialsFor, loadTargets, secretFor, usageByTarget, type TargetRow }
 import { deleteObject, presignRead, presignUpload } from "./s3";
 import { TeraboxClient } from "./terabox";
 import {
+  CHECK_EVERY_HOURS,
+  DEFAULT_ARCHIVE_DAYS,
+  RECHECK_AFTER_FAILURE_HOURS,
   ARCHIVE_HEALTH_ACTION,
   ARCHIVE_SETTINGS_ACTION,
   KIND_TEXT,
@@ -29,7 +32,6 @@ import {
 
 export const ARCHIVE_RUN_ACTION = "storage.archive";
 export const ARCHIVED_TAG = "archived";
-const CHECK_EVERY_HOURS = 6;
 
 export function archiveTarget(targets: TargetRow[]): TargetRow | null {
   return targets.find((t) => isArchiveProvider(t.provider)) ?? null;
@@ -44,7 +46,8 @@ export async function teraboxFor(target: TargetRow): Promise<TeraboxClient> {
 export async function readArchiveSettings(db: SupabaseClient, brandId: string): Promise<ArchiveSettings> {
   const { data } = await db.from("audit_logs").select("details").eq("brand_id", brandId).eq("action", ARCHIVE_SETTINGS_ACTION).order("id", { ascending: false }).limit(1);
   const row = (data ?? [])[0] as { details?: unknown } | undefined;
-  return parseArchiveSettings(row?.details ?? null);
+  // No choice saved yet: the default. A saved "paused" stays paused.
+  return row ? parseArchiveSettings(row.details) : { afterDays: DEFAULT_ARCHIVE_DAYS };
 }
 
 export async function readArchiveHealth(db: SupabaseClient, brandId: string): Promise<ArchiveHealth> {
@@ -77,10 +80,25 @@ export async function recordArchiveHealth(admin: SupabaseClient, brandId: string
   return health;
 }
 
-async function lastHealthAt(admin: SupabaseClient, brandId: string): Promise<number> {
-  const { data } = await admin.from("audit_logs").select("created_at").eq("brand_id", brandId).eq("action", ARCHIVE_HEALTH_ACTION).order("id", { ascending: false }).limit(1);
-  const at = (data ?? [])[0] as { created_at?: string } | undefined;
-  return at?.created_at ? Date.parse(at.created_at) : 0;
+async function lastHealth(admin: SupabaseClient, brandId: string): Promise<{ at: number; ok: boolean } | null> {
+  const { data } = await admin.from("audit_logs").select("created_at, details").eq("brand_id", brandId).eq("action", ARCHIVE_HEALTH_ACTION).order("id", { ascending: false }).limit(1);
+  const row = (data ?? [])[0] as { created_at?: string; details?: { ok?: boolean } } | undefined;
+  return row?.created_at ? { at: Date.parse(row.created_at), ok: row.details?.ok === true } : null;
+}
+
+// The daily check: the login works, and one archived video still plays in
+// the app (its start is read back the way the player reads it).
+export async function checkArchive(admin: SupabaseClient, brandId: string, box: TargetRow): Promise<{ passed: boolean; message?: string; health: ArchiveHealth }> {
+  try {
+    const client = await teraboxFor(box);
+    await client.checkLogin();
+    const { data } = await admin.from("media_assets").select("storage_path, external_id, size_bytes").eq("brand_id", brandId).eq("storage_target_id", box.id).not("size_bytes", "is", null).order("created_at", { ascending: false }).limit(1);
+    const sample = (data ?? [])[0] as { storage_path: string; external_id: string | null; size_bytes: number } | undefined;
+    if (sample) await client.verifyPlayback(sample.external_id, sample.storage_path, { size: Number(sample.size_bytes) });
+    return { passed: true, health: await recordArchiveHealth(admin, brandId, { ok: true }) };
+  } catch (error) {
+    return { passed: false, message: error instanceof Error ? error.message : String(error), health: await recordArchiveHealth(admin, brandId, { ok: false, error }) };
+  }
 }
 
 type AssetRow = { id: string; storage_path: string; storage_target_id: string; size_bytes: number | null; tags: string[] | null; mime_type: string | null };
@@ -127,6 +145,9 @@ export async function moveDueVideos(admin: SupabaseClient, brandId: string, opts
     return { ...result, failed: 1, error: error instanceof Error ? error.message : String(error) };
   }
   const byId = new Map(targets.map((t) => [t.id, t]));
+  const { brandSchedule } = await import("@/lib/social/queue-publishing");
+  const { dateInZone } = await import("@/lib/content/posting-schedule");
+  const zone = (await brandSchedule(admin, brandId, null)).timezone;
   for (const item of due.slice(0, opts.max ?? 20)) {
     if (Date.now() > opts.deadline - 30_000) break;
     const from = byId.get(item.asset.storage_target_id);
@@ -136,9 +157,18 @@ export async function moveDueVideos(admin: SupabaseClient, brandId: string, opts
       const read = await fetch(await presignRead(creds, item.asset.storage_path), { signal: AbortSignal.timeout(120_000) });
       if (!read.ok) throw new Error(`The video could not be read from ${from.name} (HTTP ${read.status}).`);
       const bytes = new Uint8Array(await read.arrayBuffer());
-      const saved = await client.upload(archivePath(item.post, item.outAt), bytes, opts.deadline - 10_000);
+      const saved = await client.upload(archivePath(item.post, dateInZone(new Date(item.firstOut), zone)), bytes, opts.deadline - 10_000);
       const check = await client.meta(saved.path);
       if (!check || check.size !== bytes.length) throw new TeraboxError("changed", `TeraBox holds ${check ? check.size : "no"} bytes of the video instead of ${bytes.length}.`);
+      // Played back from TeraBox the way the app's player does, before anything
+      // changes: the start and the end must match the original exactly.
+      try {
+        const piece = Math.min(64 * 1024, bytes.length);
+        await client.verifyPlayback(check.fsId, check.path, { size: bytes.length, head: bytes.subarray(0, piece), tail: bytes.subarray(bytes.length - piece) });
+      } catch (error) {
+        await client.remove([check.path]).catch(() => undefined);
+        throw error instanceof TeraboxError ? new TeraboxError(error.kind, `The video was saved in TeraBox but did not play back correctly, so it stays in your main storage. ${error.message}`) : error;
+      }
       const tags = [...new Set([...(item.asset.tags ?? []), ARCHIVED_TAG])];
       const { data: switched, error } = await admin
         .from("media_assets")
@@ -211,7 +241,9 @@ export async function archiveSweep(admin: SupabaseClient, deadline: number): Pro
   for (const brandId of brands) {
     if (Date.now() > deadline - 30_000) break;
     const health = await readArchiveHealth(admin, brandId);
-    const due = Date.now() - (await lastHealthAt(admin, brandId)) > CHECK_EVERY_HOURS * 3_600_000;
+    const last = await lastHealth(admin, brandId);
+    const waitHours = !last ? 0 : last.ok || health.state === "broken" ? CHECK_EVERY_HOURS : RECHECK_AFTER_FAILURE_HOURS;
+    const due = !last || Date.now() - last.at >= waitHours * 3_600_000;
     // A broken archive is only retried at the check interval, not every pass.
     if (health.state === "broken" && !due) continue;
     const settings = await readArchiveSettings(admin, brandId);
@@ -223,14 +255,7 @@ export async function archiveSweep(admin: SupabaseClient, deadline: number): Pro
     if (due) {
       checked += 1;
       const box = archiveTarget(await loadTargets(admin, brandId));
-      if (!box) continue;
-      try {
-        const client = await teraboxFor(box);
-        await client.checkLogin();
-        await recordArchiveHealth(admin, brandId, { ok: true });
-      } catch (error) {
-        await recordArchiveHealth(admin, brandId, { ok: false, error });
-      }
+      if (box) await checkArchive(admin, brandId, box);
     }
   }
   return { moved, checked };

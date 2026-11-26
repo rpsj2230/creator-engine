@@ -58,8 +58,9 @@ describe("chunks and paths", () => {
     expect(chunkRanges(100)).toEqual([{ start: 0, end: 100 }]);
   });
 
-  it("files a video by month with a readable, unique name", () => {
-    expect(archivePath({ id: "a1b2c3d4-0000", title: "Five things: your first week abroad!" }, "2026-11-20T10:00:00Z")).toBe("/Social Media archive/2026-11/Five-things-your-first-week-abroad-a1b2c3d4.mp4");
+  it("files a video by the month, then the day, it was published, with a readable, unique name", () => {
+    expect(archivePath({ id: "a1b2c3d4-0000", title: "Five things: your first week abroad!" }, "2026-11-25")).toBe("/Social Media archive/2026-11/2026-11-25/Five-things-your-first-week-abroad-a1b2c3d4.mp4");
+    expect(archivePath({ id: "a1b2c3d4-0000", title: "x" }, "")).toBe("/Social Media archive/undated/undated/x-a1b2c3d4.mp4");
   });
 
   it("tells storage kinds apart", () => {
@@ -100,7 +101,11 @@ describe("dueForArchive", () => {
 
   it("moves a video once every channel went out the chosen days ago", () => {
     const jobs = [job("a", "published", 40), job("a", "published", 35), job("b", "published", 40), job("b", "published", 3)];
-    expect(dueForArchive([post("a"), post("b")], jobs, onS3, 30, NOW).map((d) => d.post.id)).toEqual(["a"]);
+    const due = dueForArchive([post("a"), post("b")], jobs, onS3, 30, NOW);
+    expect(due.map((d) => d.post.id)).toEqual(["a"]);
+    // Filed under the day it was first published; moved after the last channel.
+    expect(due[0].firstOut).toBe(ago(40));
+    expect(due[0].outAt).toBe(ago(35));
   });
 
   it("never moves a video while a channel failed or is still scheduled, or one already moved", () => {

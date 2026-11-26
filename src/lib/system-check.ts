@@ -100,7 +100,7 @@ export async function runSystemCheck(admin: SupabaseClient, brand: Brand, opts: 
         ? { id: "archive", stage: "foundations", label: "TeraBox archive", state: "problem", detail: `${KIND_TEXT[h.kind].title}${h.since ? ` (first seen ${ago(h.since)})` : ""}. ${h.message ?? ""} Videos already there are safe; new ones wait in the main storage.`.trim(), fix: KIND_TEXT[h.kind].fix, href: "/storage#terabox" }
         : h?.state === "ok"
           ? { id: "archive", stage: "foundations", label: "TeraBox archive", state: "ok", detail: `Working${h.lastOk ? `; last good check ${ago(h.lastOk)}` : ""}. ${gb(inArchive)} of published videos kept there.`, href: "/storage#terabox" }
-          : { id: "archive", stage: "foundations", label: "TeraBox archive", state: "attention", detail: "Connected, not checked yet. It is checked every 6 hours.", fix: "Storage → TeraBox archive → Check the connection.", href: "/storage#terabox" },
+          : { id: "archive", stage: "foundations", label: "TeraBox archive", state: "attention", detail: "Connected, not checked yet. It is checked once a day (the login, and one archived video played back).", fix: "Storage → TeraBox archive → Check the connection.", href: "/storage#terabox" },
     );
   }
 

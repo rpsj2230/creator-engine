@@ -54,10 +54,7 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
   if (row.provider === "terabox") {
     const { teraboxFor, readArchiveHealth } = await import("@/lib/storage/archive");
     try {
-      const link = await (await teraboxFor(row)).playLink(asset.external_id ?? null, asset.storage_path);
-      const range = request.headers.get("range");
-      const upstream = await fetch(link.url, { headers: { ...link.headers, ...(range ? { Range: range } : {}) } });
-      if (!upstream.ok && upstream.status !== 206) throw new Error(`TeraBox answered HTTP ${upstream.status}`);
+      const upstream = await (await teraboxFor(row)).fetchArchived(asset.external_id ?? null, asset.storage_path, request.headers.get("range") ?? undefined);
       const headers: Record<string, string> = { "Content-Type": asset.mime_type ?? "video/mp4", "Cache-Control": "private, max-age=600", "Accept-Ranges": "bytes" };
       for (const h of ["content-length", "content-range"]) {
         const v = upstream.headers.get(h);

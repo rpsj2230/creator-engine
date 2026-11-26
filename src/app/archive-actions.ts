@@ -8,7 +8,7 @@ import { GB } from "@/lib/storage/keys";
 import { loadTargets } from "@/lib/storage";
 import { TeraboxClient } from "@/lib/storage/terabox";
 import { ARCHIVE_FOLDER, ARCHIVE_SETTINGS_ACTION, KIND_TEXT, TERABOX_BASE, TeraboxError, parseArchiveSettings, parseTeraboxCookie } from "@/lib/storage/terabox-core";
-import { archiveTarget, bringBack, moveDueVideos, readArchiveSettings, recordArchiveHealth, teraboxFor } from "@/lib/storage/archive";
+import { archiveTarget, bringBack, checkArchive, moveDueVideos, readArchiveSettings, recordArchiveHealth, teraboxFor } from "@/lib/storage/archive";
 
 type Result = { ok: boolean; message: string };
 
@@ -122,14 +122,15 @@ export async function checkTeraboxNow(): Promise<Result> {
   if (!target) return { ok: false, message: "TeraBox is not connected." };
   try {
     await (await teraboxFor(target)).probe();
-    await recordArchiveHealth(admin, brand.id, { ok: true });
-    revalidatePath("/storage");
-    return { ok: true, message: "TeraBox works: a test file was uploaded, found and deleted." };
   } catch (error) {
     await recordArchiveHealth(admin, brand.id, { ok: false, error });
     revalidatePath("/storage");
     return { ok: false, message: explain(error) };
   }
+  const check = await checkArchive(admin, brand.id, target);
+  revalidatePath("/storage");
+  if (check.passed) return { ok: true, message: "TeraBox works: a test file was uploaded, found and deleted, and an archived video (if any) plays back as the app plays it." };
+  return { ok: false, message: check.message ?? "TeraBox did not pass the check." };
 }
 
 export async function bringBackVideo(formData: FormData): Promise<Result> {

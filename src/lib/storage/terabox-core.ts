@@ -16,8 +16,14 @@ export const ARCHIVE_FOLDER = "/Social Media archive";
 export const ARCHIVE_SETTINGS_ACTION = "storage.archive_settings";
 export const ARCHIVE_HEALTH_ACTION = "terabox.health";
 export const ARCHIVE_DAY_CHOICES = [7, 30, 90] as const;
-// Off (null) until the owner picks a number of days.
+// null: paused by the owner. Until the owner chooses, videos move after 7 days.
 export type ArchiveSettings = { afterDays: number | null };
+export const DEFAULT_ARCHIVE_DAYS = 7;
+// The connection (login, and one archived video played back) is checked once
+// a day; after a failure, once more an hour later, so one blip raises nothing
+// and a real problem is reported within the hour.
+export const CHECK_EVERY_HOURS = 24;
+export const RECHECK_AFTER_FAILURE_HOURS = 1;
 
 export function isS3Provider(provider: string): boolean {
   return provider === "cloudflare_r2" || provider === "backblaze_b2" || provider === "s3_compatible";
@@ -68,11 +74,14 @@ export function chunkRanges(size: number, chunk = CHUNK_BYTES): { start: number;
   return out;
 }
 
-// A readable, unique place for a post's video in the archive.
-export function archivePath(post: { id: string; title: string }, publishedAt: string): string {
-  const month = publishedAt.slice(0, 7) || "undated";
+// A readable, unique place for a post's video in the archive, filed by the
+// day it was published (its first channel, in the brand's time zone):
+// /Social Media archive/2026-11/2026-11-25/<title>-<id>.mp4
+export function archivePath(post: { id: string; title: string }, publishedDay: string): string {
+  const day = /^\d{4}-\d{2}-\d{2}$/.test(publishedDay) ? publishedDay : "undated";
+  const month = day === "undated" ? "undated" : day.slice(0, 7);
   const name = post.title.normalize("NFKD").replace(/[^\w\s-]/g, "").trim().replace(/\s+/g, "-").slice(0, 60) || "post";
-  return `${ARCHIVE_FOLDER}/${month}/${name}-${post.id.slice(0, 8)}.mp4`;
+  return `${ARCHIVE_FOLDER}/${month}/${day}/${name}-${post.id.slice(0, 8)}.mp4`;
 }
 
 // What went wrong, in terms of what the owner (or a code update) can do.
@@ -131,18 +140,19 @@ export function parseArchiveSettings(details: unknown): ArchiveSettings {
 // `afterDays` ago, the video is the app's own, and it is still on S3 storage.
 export type ArchivePost = { id: string; title: string; status: string; video_asset_id: string | null };
 export type ArchiveJob = { content_id: string; status: string; published_at: string | null; updated_at: string | null };
-export function dueForArchive(posts: ArchivePost[], jobs: ArchiveJob[], onS3: Set<string>, afterDays: number, now: number): { post: ArchivePost; outAt: string }[] {
+export function dueForArchive(posts: ArchivePost[], jobs: ArchiveJob[], onS3: Set<string>, afterDays: number, now: number): { post: ArchivePost; outAt: string; firstOut: string }[] {
   const jobsOf = new Map<string, ArchiveJob[]>();
   for (const j of jobs) jobsOf.set(j.content_id, [...(jobsOf.get(j.content_id) ?? []), j]);
-  const out: { post: ArchivePost; outAt: string }[] = [];
+  const out: { post: ArchivePost; outAt: string; firstOut: string }[] = [];
   for (const p of posts) {
     if (p.status !== "published" || !p.video_asset_id || !onS3.has(p.video_asset_id)) continue;
     const list = jobsOf.get(p.id) ?? [];
     if (list.length === 0 || list.some((j) => j.status !== "published" && j.status !== "canceled")) continue;
     const times = list.filter((j) => j.status === "published").map((j) => j.published_at ?? j.updated_at ?? "");
     if (times.length === 0 || times.some((t) => Number.isNaN(Date.parse(t)))) continue;
-    const last = times.sort().at(-1)!;
-    if (now - Date.parse(last) >= afterDays * 86_400_000) out.push({ post: p, outAt: last });
+    const sorted = times.sort();
+    const last = sorted.at(-1)!;
+    if (now - Date.parse(last) >= afterDays * 86_400_000) out.push({ post: p, outAt: last, firstOut: sorted[0] });
   }
   return out.sort((a, b) => a.outAt.localeCompare(b.outAt));
 }

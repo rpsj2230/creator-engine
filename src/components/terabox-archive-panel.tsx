@@ -2,7 +2,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { InPlaceForm } from "@/components/in-place-form";
 import { checkTeraboxNow, connectTerabox, moveToArchiveNow, saveArchiveSettings, updateTeraboxLogin } from "@/app/archive-actions";
 import { archivePlan, archiveTarget, readArchiveHealth, readArchiveSettings } from "@/lib/storage/archive";
-import { ARCHIVE_DAY_CHOICES, ARCHIVE_FOLDER, KIND_TEXT } from "@/lib/storage/terabox-core";
+import { ARCHIVE_DAY_CHOICES, ARCHIVE_FOLDER, DEFAULT_ARCHIVE_DAYS, KIND_TEXT } from "@/lib/storage/terabox-core";
 import { mbText } from "@/lib/storage/cleanup-core";
 import type { TargetRow } from "@/lib/storage";
 
@@ -23,7 +23,7 @@ function CookieSteps() {
 
 function DaysSelect({ value }: { value: number | null }) {
   return (
-    <select name="afterDays" defaultValue={String(value ?? 30)} className="input mt-1 w-auto">
+    <select name="afterDays" defaultValue={String(value ?? DEFAULT_ARCHIVE_DAYS)} className="input mt-1 w-auto">
       {ARCHIVE_DAY_CHOICES.map((d) => (
         <option key={d} value={String(d)}>
           {d} days after going out on every channel
@@ -47,8 +47,10 @@ export async function TeraboxArchivePanel({ db, brandId, targets, used, isOwner,
           <h2 className="font-semibold">TeraBox archive for published videos</h2>
           <p className="hint mt-1 text-sm">
             Moves published videos from your main storage to your TeraBox account some days after they went out on every channel. They still play
-            in the app (streamed from TeraBox), and the TeraBox app shows them in “{ARCHIVE_FOLDER.slice(1)}”. Covers, words and voiceovers stay
-            here. New videos are never saved to TeraBox.
+            in the app (streamed from TeraBox), and the TeraBox app shows them in “{ARCHIVE_FOLDER.slice(1)}”, in a folder for the month and
+            inside it one for the day each video was published (for example 2026-11 → 2026-11-25). Covers, words and voiceovers stay here. New
+            videos are never saved to TeraBox. Each video is played back from TeraBox before its copy here is deleted, and the connection is checked
+            once a day.
           </p>
         </div>
         <p className="rounded-lg border border-warn px-3 py-2 text-sm">
@@ -65,7 +67,7 @@ export async function TeraboxArchivePanel({ db, brandId, targets, used, isOwner,
           </label>
           <label className="block text-sm">
             Move published videos
-            <DaysSelect value={30} />
+            <DaysSelect value={DEFAULT_ARCHIVE_DAYS} />
           </label>
           <p className="hint text-xs">Connecting uploads a tiny test file to TeraBox, checks it and deletes it.</p>
         </InPlaceForm>
@@ -101,7 +103,9 @@ export async function TeraboxArchivePanel({ db, brandId, targets, used, isOwner,
       </p>
       <p className="hint text-xs">
         Archived videos play in the app from TeraBox (a moment slower to start). To post one again, open the post and press “Bring back to main
-        storage”. In the TeraBox app they are in “{ARCHIVE_FOLDER.slice(1)}”: please do not rename or move them there, or they stop playing here.
+        storage”. In the TeraBox app they are in “{ARCHIVE_FOLDER.slice(1)}” → month → day published: please do not rename or move them there, or
+        they stop playing here. Before a copy here is deleted, the video is played back from TeraBox and compared with the original; the connection
+        and one archived video are checked again once a day.
       </p>
       {isOwner && (
         <div className="grid gap-3 md:grid-cols-2">

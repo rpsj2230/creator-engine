@@ -152,6 +152,14 @@ export default async function ContentPage({
   const timeLabel = (id: string) => timeText(timeOf.get(id), zone);
   // The posts waiting for the owner's answers about their own experience.
   const awaitingAnswers = await postsAwaitingAnswers(supabase, brand.id, [...items, ...undated].filter((i) => i.status !== "approved" && i.status !== "published").map((i) => i.id));
+  // Published posts whose video now lives in the TeraBox archive.
+  const publishedVideos = [...items, ...undated].filter((i) => i.status === "published" && i.video_asset_id).map((i) => i.video_asset_id as string);
+  const archivedVideos = new Set<string>();
+  if (publishedVideos.length > 0) {
+    const { data: tagged } = await supabase.from("media_assets").select("id").in("id", publishedVideos).contains("tags", ["archived"]);
+    for (const r of (tagged ?? []) as { id: string }[]) archivedVideos.add(r.id);
+  }
+  const archiveBadge = (item: Item) => (item.video_asset_id && archivedVideos.has(item.video_asset_id) ? <span className="badge whitespace-nowrap">In TeraBox archive</span> : null);
   const channelBadge = (id: string) => {
     const jobs = channelsOf.get(id);
     if (!jobs) return null;
@@ -241,6 +249,7 @@ export default async function ContentPage({
         {item.quality_blocked && !awaitingAnswers.has(item.id) && <span className="badge border-danger text-danger">Blocking issue</span>}
         {awaitingAnswers.has(item.id) && <Link href={`/content/${item.id}${from ? `?from=${from}` : ""}`} className="badge border-warn text-warn">Needs your answers</Link>}
         {channelBadge(item.id)}
+        {archiveBadge(item)}
         <span className={`badge ${STAGE_TONE[stageOf(item)] ?? ""}`}>{STAGE_LABEL[stageOf(item)]}</span>
       </span>
       {/* A post waiting for approval gets its own buttons (inside the list's form). */}

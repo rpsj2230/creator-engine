@@ -41,3 +41,21 @@ export async function removePushSubscription(endpoint: string): Promise<{ ok: bo
   await supabase.from("audit_logs").insert({ brand_id: brand.id, actor_id: user.id, action: PUSH_SUB_ACTION, entity_type: "device", details: { endpoint, removed: true } });
   return { ok: true, message: "Alerts are off for this device." };
 }
+
+// "Send a test alert": a message to every device with alerts on, to confirm
+// that alerts reach this phone or computer (and the dot on the app's icon).
+export async function sendTestPush(): Promise<{ ok: boolean; message: string }> {
+  const brand = await getActiveBrand();
+  if (brand.role !== "owner") return { ok: false, message: "Only the brand owner gets alerts." };
+  const { createAdminClient } = await import("@/lib/supabase/admin");
+  const { sendPush } = await import("@/lib/push-server");
+  const sent = await sendPush(createAdminClient(), brand.id, {
+    title: "Test alert",
+    body: "Alerts reach this device. While this message is in your notifications, the app's icon shows a dot (or a number on some phones).",
+    url: "/notifications",
+    count: 1,
+  }).catch(() => 0);
+  return sent > 0
+    ? { ok: true, message: `A test alert was sent to ${sent} device${sent === 1 ? "" : "s"}. It should appear within a minute.` }
+    : { ok: false, message: "No device has alerts turned on yet. Press “Turn on alerts” on this device first." };
+}

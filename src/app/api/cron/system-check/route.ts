@@ -256,6 +256,16 @@ export async function GET(request: NextRequest) {
     return NextResponse.json({ month: m, posts: list.length, stages, firstDay: list.map((r) => r.proposed_date).sort()[0] ?? null, lastDay: list.map((r) => r.proposed_date).sort().at(-1) ?? null });
   }
 
+  // ?push=1: how many devices get alerts (by push service, no addresses), and the last alert pushed.
+  if (params.get("push") === "1") {
+    const { activeSubscriptions, PUSH_SUB_ACTION, PUSH_SENT_ACTION } = await import("@/lib/push-core");
+    const { data: subs } = await admin.from("audit_logs").select("details").eq("brand_id", brand.id).eq("action", PUSH_SUB_ACTION).order("id", { ascending: false }).limit(200);
+    const active = activeSubscriptions((subs ?? []) as { details: unknown }[]);
+    const { data: sent } = await admin.from("audit_logs").select("created_at").eq("brand_id", brand.id).eq("action", PUSH_SENT_ACTION).order("id", { ascending: false }).limit(1);
+    const { count: unreadAlerts } = await admin.from("notifications").select("id", { count: "exact", head: true }).eq("brand_id", brand.id).is("read_at", null).or((await import("@/lib/alerts")).ALERT_FILTER);
+    return NextResponse.json({ devices: active.length, services: active.map((s) => new URL(s.endpoint).host), lastPushed: (sent ?? [])[0]?.created_at ?? null, unreadAlerts: unreadAlerts ?? 0 });
+  }
+
   // ?bucketsize=1: what the storage bucket itself holds under the brand's
   // folder, counting hidden data (deleted files the storage still keeps).
   if (params.get("bucketsize") === "1") {
