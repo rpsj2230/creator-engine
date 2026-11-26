@@ -499,11 +499,19 @@ export async function GET(request: NextRequest) {
   const rerender = params.get("rerender");
   if (rerender === "approved" || rerender === "ready") {
     const statuses = rerender === "approved" ? ["approved"] : ["ready_for_approval"];
-    const { data: rows } = await admin.from("content_items").select("id, title, format, scene_plan").eq("brand_id", brand.id).in("status", statuses).eq("render_status", "ready").not("video_asset_id", "is", null).not("voiceover_asset_id", "is", null).limit(300);
+    const { data: rows } = await admin.from("content_items").select("id, title, format, scene_plan, video_asset_id").eq("brand_id", brand.id).in("status", statuses).eq("render_status", "ready").not("video_asset_id", "is", null).not("voiceover_asset_id", "is", null).limit(300);
     // &lists=1: only videos with a list board (steps or a flow), to be drawn
     // again one point at a time, as the voice says each one.
     const hasList = (plan: unknown) => Array.isArray(plan) && plan.some((s) => { const v = (s as { visual?: { kind?: string; board?: { type?: string } } } | null)?.visual; return v?.kind === "board" && (v.board?.type === "steps" || v.board?.type === "flow"); });
-    const videos = ((rows ?? []) as { id: string; title: string; format: string | null; scene_plan: unknown }[]).filter((r) => !["carousel", "image"].includes(String(r.format ?? "")));
+    let videos = ((rows ?? []) as { id: string; title: string; format: string | null; scene_plan: unknown; video_asset_id: string | null }[]).filter((r) => !["carousel", "image"].includes(String(r.format ?? "")));
+    // &before=<ISO time>: only videos whose current file was made before then
+    // (made by older code), so videos already rebuilt are not made again.
+    const before = params.get("before");
+    if (before && !Number.isNaN(Date.parse(before)) && videos.length) {
+      const { data: assets } = await admin.from("media_assets").select("id, created_at").in("id", videos.map((v) => v.video_asset_id).filter((x): x is string => Boolean(x)));
+      const madeAt = new Map(((assets ?? []) as { id: string; created_at: string }[]).map((a) => [a.id, a.created_at]));
+      videos = videos.filter((v) => v.video_asset_id && (madeAt.get(v.video_asset_id) ?? "") < new Date(before).toISOString());
+    }
     // &oldcover=1: videos made before cover words were written for the topic
     // (no cover line recorded), whose cover may show a cut-off title.
     // With both &lists=1 and &oldcover=1, a video matching either is taken.
