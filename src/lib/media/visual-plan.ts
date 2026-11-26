@@ -158,3 +158,63 @@ export function placeMedia(plan: (SceneVisual | null)[], mediaCount: number): (n
   });
   return out;
 }
+
+// Boards without AI, for when no model answers the visual plan: a list the
+// voice goes through ("check these three things" … "One: …", "Two: …")
+// becomes a steps board on the scene that introduces it, and a scene that
+// states a figure ("90%", "S$1,500", "5 minutes") a number board. Every
+// other scene is footage searched by its own words. Only words and numbers
+// the narration says are drawn. Pure.
+const ORDINAL_START = /^(?:and\s+)?(?:(one|two|three|four|five|first|second|third|fourth|fifth|1|2|3|4|5)\b[\s:.,)-]+|step\s+(\d)\b[\s:.,)-]*)/i;
+const LIST_INTRO = /\b(two|three|four|five|2|3|4|5)\s+(things|steps|questions|ways|tips|checks|mistakes|reasons|habits|rules|signs|points|tools|ideas)\b/i;
+const FIGURE = /((?:S\$|\$|₹|Rs\.?\s?)\s?\d[\d,.]*\s?(?:k|lakh|crore|million)?|\d[\d,.]*\s?(?:%|percent|per cent|minutes?|hours?|days?|weeks?|months?|years?|lakh|crore))/i;
+
+const shortPoint = (sentence: string): string => {
+  const rest = sentence.replace(ORDINAL_START, "").replace(/^[\s:,-]+/, "");
+  const clause = rest.split(/[,.;:!?]|\s(?:so|because|and then|which|that)\s/i)[0] ?? rest;
+  const kept = clause.split(/\s+/).filter(Boolean).slice(0, 5);
+  // Never end on a small word ("Treat any promise of a").
+  while (kept.length > 2 && /^(a|an|the|of|to|for|on|in|at|by|with|and|or|as|your|my|any|is|are)$/i.test(kept[kept.length - 1])) kept.pop();
+  const words = kept.join(" ");
+  return words.charAt(0).toUpperCase() + words.slice(1, 30);
+};
+
+export function rulePlan(narrations: string[], fallback: (i: number) => string): SceneVisual[] {
+  const plan: SceneVisual[] = narrations.map((_, i) => ({ kind: "footage" as const, query: fallback(i) }));
+  const used = new Set<number>();
+  for (let i = 0; i < narrations.length; i++) {
+    if (i === 0 || used.has(i)) continue;
+    const intro = LIST_INTRO.exec(narrations[i]);
+    if (!intro) continue;
+    // The points: the sentences after the intro that start "One", "Two", …
+    const points: string[] = [];
+    for (let j = i + 1; j < narrations.length && points.length < 4; j++) {
+      if (!ORDINAL_START.test(narrations[j].trim())) {
+        if (points.length > 0) continue;
+        break;
+      }
+      const p = shortPoint(narrations[j].trim());
+      if (p) points.push(p);
+    }
+    if (points.length >= 2) {
+      const title = intro[0].charAt(0).toUpperCase() + intro[0].slice(1);
+      plan[i] = { kind: "board", board: { type: "steps", title: title.slice(0, 40), items: points } };
+      used.add(i);
+    }
+  }
+  // A figure the voice states, on a scene that is not already a board (not the opening).
+  let lastStat = -3;
+  for (let i = 1; i < narrations.length; i++) {
+    if (plan[i].kind === "board" || i - lastStat < 3) continue;
+    const m = FIGURE.exec(narrations[i]);
+    if (!m) continue;
+    const value = m[1].replace(/\s+/g, " ").trim().slice(0, 14);
+    const after = narrations[i].slice((m.index ?? 0) + m[0].length).replace(/^[\s,:-]+/, "");
+    const label = after.split(/[,.;:!?]/)[0].split(/\s+/).slice(0, 7).join(" ").slice(0, 60);
+    if (value && label.length >= 6) {
+      plan[i] = { kind: "board", board: { type: "stat", value, label } };
+      lastStat = i;
+    }
+  }
+  return plan;
+}

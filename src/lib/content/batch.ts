@@ -168,9 +168,21 @@ export async function importAnswers(db: SupabaseClient, brandId: string, text: s
   const answers = parseAnswers(text);
   const result: ImportResult = { written: [], skipped: [] };
   if (answers.length === 0) return result;
-  const { data: rows } = await db.from("content_items").select("id, title, format, language, status, script, sources, idea_id").eq("brand_id", brandId).in("status", ["draft", "needs_revision"]).limit(2000);
-  const byCode = new Map<string, { id: string; title: string; format: string; language: string; status: string; script: string | null; sources: unknown[] | null; idea_id: string | null }[]>();
-  for (const r of (rows ?? []) as { id: string; title: string; format: string; language: string; status: string; script: string | null; sources: unknown[] | null; idea_id: string | null }[]) {
+  const { data: rows } = await db.from("content_items").select("id, title, format, language, status, script, sources, idea_id, content_pillars(name)").eq("brand_id", brandId).in("status", ["draft", "needs_revision"]).limit(2000);
+  // The owner's own photos and clips that fit each post are attached, as
+  // the app's own writer does (matched by topic and tags, no AI); each is
+  // used once in the video, stock footage and boards fill the other scenes.
+  const [{ data: library }, { data: kitAssets }] = await Promise.all([
+    db.from("media_assets").select("id, kind, title, description, tags").eq("brand_id", brandId).in("kind", ["image", "video"]).order("created_at", { ascending: false }).limit(300),
+    db.from("brand_kits").select("logo_asset_id, watermark_asset_id, cover_asset_id, avatar_asset_id").eq("brand_id", brandId).maybeSingle(),
+  ]);
+  const refs = ((library ?? []) as { id: string; kind: string; title: string | null; description: string | null; tags: string[] | null }[]).map((m) => ({ id: m.id, kind: m.kind, title: m.title ?? "", description: m.description ?? null, tags: m.tags ?? [] }));
+  const marks = (kitAssets ?? {}) as Record<string, string | null>;
+  const { matchMedia } = await import("./media-match");
+  const { categoryFor } = await import("./templates");
+  type ImportRow = { id: string; title: string; format: string; language: string; status: string; script: string | null; sources: unknown[] | null; idea_id: string | null; content_pillars: { name: string } | { name: string }[] | null };
+  const byCode = new Map<string, ImportRow[]>();
+  for (const r of (rows ?? []) as ImportRow[]) {
     const code = postCode(r.id);
     byCode.set(code, [...(byCode.get(code) ?? []), r]);
   }
@@ -212,6 +224,14 @@ export async function importAnswers(db: SupabaseClient, brandId: string, text: s
     const { data: last } = await db.from("content_versions").select("version").eq("content_id", post.id).order("version", { ascending: false }).limit(1);
     await db.from("content_versions").insert({ content_id: post.id, brand_id: brandId, version: (last?.[0]?.version ?? 0) + 1, title, hook: words.hook, script: words.script, caption: words.caption, author: "agent", note: WRITER_NOTE[by] });
     await db.from("content_reviews").insert({ content_id: post.id, brand_id: brandId, attempt: 1, reviewer: "linter", model: "rules", score: lint.score, breakdown: {}, issues, blocking: lint.blocking });
+    if (refs.length > 0) {
+      const pillar = (Array.isArray(post.content_pillars) ? post.content_pillars[0] : post.content_pillars)?.name ?? "";
+      const picked = matchMedia({ title, hook: words.hook, script: words.script, hashtags: words.hashtags, category: categoryFor(pillar) }, refs, { max: 3, exclude: [marks.logo_asset_id, marks.watermark_asset_id, marks.cover_asset_id, marks.avatar_asset_id] });
+      if (picked.length > 0) {
+        await db.from("content_assets").delete().eq("content_id", post.id);
+        await db.from("content_assets").insert(picked.map((assetId, index) => ({ content_id: post.id, asset_id: assetId, sort_order: index })));
+      }
+    }
     // Its place in the app's writing queue is no longer needed.
     await db.from("generation_jobs").update({ status: "done", last_error: WRITER_NOTE[by], updated_at: new Date().toISOString() }).eq("content_id", post.id).in("status", ["queued", "waiting", "failed"]);
     result.written.push({ id: post.id, title, status, score: lint.score });

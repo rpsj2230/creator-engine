@@ -1,6 +1,6 @@
 import "server-only";
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { isTechnical, parseVisualPlan, planKey, visualPrompt, type SceneVisual } from "./visual-plan";
+import { isTechnical, parseVisualPlan, planKey, rulePlan, visualPrompt, type SceneVisual } from "./visual-plan";
 import { stockQueries } from "./stock";
 import { safeQuery } from "./visual-rules";
 
@@ -39,7 +39,9 @@ export async function ensureVisualPlan(admin: SupabaseClient, post: { id: string
     budgetMs: narrations.length > 25 ? 150_000 : 30_000,
     effort: "low",
   }).catch(() => null);
-  if (!reply?.ok) return withinRules(narrations.map((_, i) => ({ kind: "footage" as const, query: fallback(i) })));
+  // No model answered: boards by rules (numbered points, figures), footage
+  // for the rest; the AI plan is asked for again next time.
+  if (!reply?.ok) return withinRules(rulePlan(narrations, fallback));
   const plan = withinRules(parseVisualPlan(reply.text, narrations, fallback));
   await admin
     .from("content_items")
