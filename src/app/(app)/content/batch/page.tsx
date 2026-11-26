@@ -5,7 +5,8 @@ import { createClient } from "@/lib/supabase/server";
 import { FORMAT_LABEL } from "@/lib/content/labels";
 import { InPlaceForm } from "@/components/in-place-form";
 import { CopyPart } from "@/components/copy-part";
-import { importBatchAnswers } from "@/app/batch-actions";
+import { createCampaignFromChat, importBatchAnswers } from "@/app/batch-actions";
+import { PlanCopyButton } from "@/components/plan-copy";
 
 export const metadata: Metadata = { title: "Writing batches" };
 export const maxDuration = 120;
@@ -27,8 +28,13 @@ export default async function BatchPage({ searchParams }: { searchParams: Promis
   const undated = params.undated === "1";
   const size = Math.min(10, Math.max(1, Number(params.size) || 5));
   const knowledge = params.knowledge !== "0";
-  const { batchParts, claimedIds, postsToWrite, readWritingMode } = await import("@/lib/content/batch");
-  const [mode, claimed, posts] = await Promise.all([readWritingMode(supabase, brand.id), claimedIds(supabase, brand.id), postsToWrite(supabase, brand, { from, to, undated })]);
+  const { batchParts, claimedIds, planningContext, postsToWrite, readWritingMode } = await import("@/lib/content/batch");
+  const [mode, claimed, posts, planning] = await Promise.all([
+    readWritingMode(supabase, brand.id),
+    claimedIds(supabase, brand.id),
+    postsToWrite(supabase, brand, { from, to, undated }),
+    brand.role === "owner" ? planningContext(supabase, brand).catch(() => null) : Promise.resolve(null),
+  ]);
   let error: string | null = null;
   let batch: Awaited<ReturnType<typeof batchParts>> = { guide: "", parts: [], today };
   try {
@@ -55,12 +61,59 @@ export default async function BatchPage({ searchParams }: { searchParams: Promis
       )}
 
       <ol className="card mb-6 list-decimal space-y-1 pl-8 text-sm">
-        <li>Choose the dates below (a week, or the whole month).</li>
-        <li>Press <span className="font-medium">Copy part 1</span>, open a new chat in any chat app, paste it and send.</li>
-        <li>Copy the chat&apos;s whole answer, paste it in the box at the bottom and press <span className="font-medium">Import answers</span>. Several parts&apos; answers can be pasted together.</li>
-        <li>Repeat for each part (a new chat for each part works best). The posts then wait under <Link href="/needs-me#approve" className="text-accent hover:underline">Needs me → Approve posts</Link>.</li>
+        <li>
+          <span className="font-medium">Plan the posts</span>: posts already planned (from Campaigns or the monthly plan) appear in step 2 by
+          themselves. To plan a new campaign without AI cost, use step 1 below.
+        </li>
+        <li>
+          <span className="font-medium">Write them</span>: press Copy part 1, paste it into a new chat in any chat app, paste the whole answer back
+          and press Import answers. Repeat for each part.
+        </li>
+        <li>The posts then wait under <Link href="/needs-me#approve" className="text-accent hover:underline">Needs me → Approve posts</Link>; the video, schedule and publishing go on as usual.</li>
       </ol>
 
+      {planning && (
+        <section className="mb-8">
+          <h2 className="mb-2 text-lg font-semibold">Step 1 (optional): plan a new campaign in a chat app</h2>
+          <InPlaceForm action={createCampaignFromChat} className="card space-y-3" submitLabel="Create the campaign and its posts">
+            <div className="grid gap-3 sm:grid-cols-2">
+              <div>
+                <label className="label" htmlFor="plan_name">Campaign name</label>
+                <input className="input" id="plan_name" name="name" placeholder="December: money and family abroad" required minLength={2} maxLength={120} />
+              </div>
+              <div className="grid grid-cols-3 gap-2">
+                <div>
+                  <label className="label" htmlFor="plan_from">From</label>
+                  <input className="input" type="date" id="plan_from" name="from" defaultValue={iso(new Date(Date.now() + 86_400_000))} required />
+                </div>
+                <div>
+                  <label className="label" htmlFor="plan_to">To</label>
+                  <input className="input" type="date" id="plan_to" name="to" defaultValue={iso(new Date(Date.now() + 30 * 86_400_000))} required />
+                </div>
+                <div>
+                  <label className="label" htmlFor="plan_count">Posts</label>
+                  <input className="input" type="number" id="plan_count" name="count" min={1} max={90} defaultValue={30} />
+                </div>
+              </div>
+            </div>
+            <div>
+              <label className="label" htmlFor="plan_brief">What it is about (optional)</label>
+              <textarea className="input" id="plan_brief" name="brief" rows={2} maxLength={5000} placeholder="For example: practical money tips for Indians in Singapore in December: remittances, year-end bonuses, flights home, gifts." />
+            </div>
+            <PlanCopyButton context={planning.context} pillars={planning.pillars.map((p) => p.name)} recent={planning.recent} />
+            <div>
+              <label className="label" htmlFor="plan_ideas">Paste the chat app&apos;s answer (the list of post ideas)</label>
+              <textarea className="input font-mono text-xs" id="plan_ideas" name="ideas" rows={6} placeholder='[{"title": "…", "angle": "…", "format": "short_video", "pillar": "…"}]' required />
+            </div>
+            <p className="hint">
+              The campaign and its posts are created with dates on your calendar (at most your posting times a day, around your other posts).
+              Ideas that repeat a post you already have are left out. The new posts then appear in step 2.
+            </p>
+          </InPlaceForm>
+        </section>
+      )}
+
+      <h2 className="mb-2 text-lg font-semibold">Step 2: write the posts</h2>
       <form className="card mb-6 flex flex-wrap items-end gap-3" method="get">
         <div>
           <label className="label" htmlFor="from">From</label>
@@ -106,7 +159,7 @@ export default async function BatchPage({ searchParams }: { searchParams: Promis
                   <div className="flex flex-wrap items-center gap-3">
                     <h3 className="min-w-0 flex-1 font-semibold">
                       Part {i + 1} of {batch.parts.length} · {part.posts.length} post{part.posts.length === 1 ? "" : "s"}
-                      {kept && <span className="badge ml-2">Copied, kept for you</span>}
+                      {kept && <span className="badge ml-2">Kept for you</span>}
                     </h3>
                     {isOwner && <CopyPart guide={batch.guide} body={part.body} ids={part.posts.map((p) => p.id)} label={`Part ${i + 1}`} />}
                   </div>

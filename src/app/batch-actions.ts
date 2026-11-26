@@ -57,3 +57,20 @@ export async function setWorkerActive(active: boolean): Promise<{ ok: boolean; m
       : "GitHub worker off.",
   };
 }
+
+// Step 1 of a writing batch: a campaign planned in a chat app, created here.
+export async function createCampaignFromChat(formData: FormData): Promise<{ ok: boolean; message: string }> {
+  const brand = await getActiveBrand();
+  if (brand.role !== "owner") return { ok: false, message: "Only the brand owner can do this." };
+  const date = (v: FormDataEntryValue | null) => (typeof v === "string" && /^\d{4}-\d{2}-\d{2}$/.test(v) ? v : null);
+  const from = date(formData.get("from"));
+  const to = date(formData.get("to"));
+  const name = String(formData.get("name") ?? "").trim();
+  if (!from || !to || to < from) return { ok: false, message: "Choose the campaign's first and last day." };
+  if (name.length < 2) return { ok: false, message: "Give the campaign a name." };
+  const user = await getUser();
+  const { campaignFromIdeas } = await import("@/lib/content/batch");
+  const result = await campaignFromIdeas(await createClient(), brand, user.id, { name, brief: String(formData.get("brief") ?? "").trim(), from, to, text: String(formData.get("ideas") ?? "").slice(0, 200_000) });
+  revalidatePath("/", "layout");
+  return { ok: result.ok, message: result.message };
+}

@@ -421,7 +421,16 @@ export async function GET(request: NextRequest) {
     // &lists=1: only videos with a list board (steps or a flow), to be drawn
     // again one point at a time, as the voice says each one.
     const hasList = (plan: unknown) => Array.isArray(plan) && plan.some((s) => { const v = (s as { visual?: { kind?: string; board?: { type?: string } } } | null)?.visual; return v?.kind === "board" && (v.board?.type === "steps" || v.board?.type === "flow"); });
-    const candidates = ((rows ?? []) as { id: string; title: string; format: string | null; scene_plan: unknown }[]).filter((r) => !["carousel", "image"].includes(String(r.format ?? "")) && (params.get("lists") !== "1" || hasList(r.scene_plan)));
+    const videos = ((rows ?? []) as { id: string; title: string; format: string | null; scene_plan: unknown }[]).filter((r) => !["carousel", "image"].includes(String(r.format ?? "")));
+    // &oldcover=1: videos made before cover words were written for the topic
+    // (no cover line recorded), whose cover may show a cut-off title.
+    // With both &lists=1 and &oldcover=1, a video matching either is taken.
+    const { COVER_LINE_ACTION } = await import("@/lib/media/cover-line");
+    const { data: coverRows } = params.get("oldcover") === "1" && videos.length ? await admin.from("audit_logs").select("entity_id").eq("action", COVER_LINE_ACTION).in("entity_id", videos.map((v) => v.id)).limit(5000) : { data: [] };
+    const hasCover = new Set(((coverRows ?? []) as { entity_id: string }[]).map((r) => r.entity_id));
+    const wantLists = params.get("lists") === "1";
+    const wantOld = params.get("oldcover") === "1";
+    const candidates = videos.filter((r) => (!wantLists && !wantOld) || (wantLists && hasList(r.scene_plan)) || (wantOld && !hasCover.has(r.id)));
     const { data: footage } = candidates.length ? await admin.from("content_assets").select("content_id").in("content_id", candidates.map((c) => c.id)).eq("role", "footage") : { data: [] };
     const fromFootage = new Set(((footage ?? []) as { content_id: string }[]).map((f) => f.content_id));
     // &cut=1: only posts whose title was too long for the cover, so the old
