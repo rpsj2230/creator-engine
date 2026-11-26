@@ -13,8 +13,10 @@ Each night has three files and a checksum list:
 | `SHA256SUMS` | Checksums of the three files |
 
 **Every file is encrypted** (AES-256 with GnuPG) with the `BACKUP_PASSPHRASE` secret before it leaves GitHub's runner,
-because this repository is public. Without the passphrase the files cannot be opened, by anyone, including you: keep the
-passphrase in your password manager. Each night's files are decrypted once more before they are saved, to prove they open.
+because this repository is public. Without the passphrase the files cannot be opened by anyone. You do not need to type it
+to restore: the `database-restore` workflow decrypts with the GitHub secret, behind your GitHub sign-in (see Restoring).
+Keep a copy in your password manager anyway, in case the secret is ever deleted. Each night's files are decrypted once more
+before they are saved, to prove they open.
 
 Uploaded files (videos, photos, slides) are not in the database; they live in Supabase Storage and your Backblaze bucket.
 
@@ -32,6 +34,21 @@ Then **Actions → database-backup → Run workflow** once to check it. The Syst
 was made.
 
 ## Restoring
+
+### From GitHub, without the passphrase (recommended)
+
+1. Create the database to restore into: normally a new Supabase project. Copy its **Session pooler** connection string from
+   **Connect** and put its database password in it.
+2. In GitHub: **Settings → Secrets and variables → Actions → New repository secret**: `RESTORE_DB_URL` = that string.
+   (Putting the live project's string here restores over today's data instead.)
+3. **Actions → database-restore → Run workflow**: the night (`YYYY-MM-DD`, or `latest`), and type `RESTORE` to confirm.
+
+The runner checks the files' checksums, decrypts them with the `BACKUP_PASSPHRASE` secret, and loads them in one
+transaction: either everything is restored or nothing changes. Nothing decrypted leaves the runner, and the public log
+shows only counts. Only someone signed in to GitHub with write access to this repository can run it, so your GitHub
+sign-in (with its 2-step check) is what protects it. Then do step 4 below.
+
+### By hand, on your own computer
 
 1. Download one night's folder from the `backup` branch.
 2. Decrypt the three files (GnuPG asks for the passphrase):

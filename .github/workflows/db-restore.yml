@@ -1,0 +1,122 @@
+name: database-restore
+# Restores one night's backup (see database-backup) into a database. The
+# files are decrypted here, on GitHub's runner, with the BACKUP_PASSPHRASE
+# secret, so you never type or need the passphrase yourself. Only people who
+# can sign in to GitHub with write access to this repository can run it, so
+# your GitHub sign-in (and its 2-step check) protects it.
+#
+# This repository is public: nothing decrypted ever leaves the runner (no
+# artifact, no push), and the log shows only row counts, never the data.
+#
+# Where it restores: the RESTORE_DB_URL secret, the "Session pooler"
+# connection string (with its password) of the database to fill, normally a
+# new, empty Supabase project. Add it in Settings → Secrets and variables →
+# Actions just before restoring. To restore over the live project, put the
+# live project's string in RESTORE_DB_URL: that replaces today's data.
+#
+# Run: Actions → database-restore → Run workflow → the night (or "latest")
+# and type RESTORE to confirm. The steps after it are in docs/BACKUP.md.
+on:
+  workflow_dispatch:
+    inputs:
+      night:
+        description: "Night to restore, as YYYY-MM-DD, or latest"
+        required: true
+        default: latest
+      confirm:
+        description: "Type RESTORE to confirm"
+        required: true
+permissions:
+  contents: read
+concurrency:
+  group: database-restore
+  cancel-in-progress: false
+jobs:
+  restore:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      RESTORE_DB_URL: ${{ secrets.RESTORE_DB_URL }}
+      BACKUP_PASSPHRASE: ${{ secrets.BACKUP_PASSPHRASE }}
+      NIGHT: ${{ inputs.night }}
+      CONFIRM: ${{ inputs.confirm }}
+    steps:
+      - name: Check the confirmation and the secrets
+        run: |
+          if [ "$CONFIRM" != "RESTORE" ]; then
+            echo "::error::Type RESTORE in the confirm box to restore. Nothing was changed."
+            exit 1
+          fi
+          case "$RESTORE_DB_URL" in
+            postgres://*|postgresql://*) ;;
+            *) echo "::error::Add the RESTORE_DB_URL secret: the Session pooler connection string of the database to restore into."; exit 1 ;;
+          esac
+          if [ "${#BACKUP_PASSPHRASE}" -lt 20 ]; then
+            echo "::error::The BACKUP_PASSPHRASE secret is missing: it is the one the backups were made with."
+            exit 1
+          fi
+          case "$NIGHT" in
+            latest) ;;
+            [0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]) ;;
+            *) echo "::error::The night must be YYYY-MM-DD or latest."; exit 1 ;;
+          esac
+      - name: Get the backups (encrypted)
+        uses: actions/checkout@v5
+        with:
+          ref: backup
+          path: backups
+      - name: Choose the night and check its files are whole
+        id: night
+        run: |
+          cd backups/nightly
+          if [ "$NIGHT" = "latest" ]; then NIGHT=$(ls -1 | sort | tail -n 1); fi
+          if [ -z "$NIGHT" ] || [ ! -d "$NIGHT" ]; then
+            echo "::error::No backup for that night. Kept nights: $(ls -1 | tr '\n' ' ')"
+            exit 1
+          fi
+          cd "$NIGHT"
+          sha256sum -c SHA256SUMS
+          echo "dir=$PWD" >> "$GITHUB_OUTPUT"
+          echo "Restoring the backup of $NIGHT"
+      - name: Decrypt (on this runner only)
+        env:
+          DIR: ${{ steps.night.outputs.dir }}
+        run: |
+          work="$RUNNER_TEMP/restore"
+          mkdir -m 700 -p "$work"
+          for name in roles schema data; do
+            printf '%s' "$BACKUP_PASSPHRASE" | gpg --batch --quiet --pinentry-mode loopback --passphrase-fd 0 \
+              --decrypt "$DIR/$name.sql.gz.gpg" | gunzip > "$work/$name.sql"
+            test -s "$work/$name.sql"
+          done
+          # Lines Supabase's restore guide says to leave out on a new project.
+          sed -i -E 's/^(.*OWNER TO "?supabase_admin"?.*)$/-- \1/' "$work/schema.sql"
+          sed -i -E 's/^(GRANT "?postgres"? TO "?cli_login_postgres"?.*)$/-- \1/' "$work/roles.sql"
+          echo "Tables in the backup: $(grep -c '^COPY ' "$work/data.sql")"
+      - name: Restore
+        run: |
+          work="$RUNNER_TEMP/restore"
+          command -v psql > /dev/null || { sudo apt-get update -qq && sudo apt-get install -y -qq postgresql-client; }
+          set +e
+          psql --single-transaction --variable ON_ERROR_STOP=1 --quiet \
+            --file "$work/roles.sql" \
+            --file "$work/schema.sql" \
+            --command 'SET session_replication_role = replica' \
+            --file "$work/data.sql" \
+            --dbname "$RESTORE_DB_URL" > "$work/psql.log" 2>&1
+          status=$?
+          set -e
+          # Only counts and the error's kind are shown: an error line can quote
+          # a row, and this log is public.
+          echo "Rows loaded per table (COPY lines): $(grep -c '^COPY ' "$work/psql.log" || true)"
+          if [ "$status" -ne 0 ]; then
+            grep -m 3 -E 'ERROR' "$work/psql.log" | sed -E 's/\(.*\)/(…)/g; s/"[^"]*"/"…"/g' | cut -c1-160 || true
+            echo "::error::The restore stopped and nothing was saved (it runs as one transaction). See docs/BACKUP.md (Restoring) for the usual causes."
+            exit 1
+          fi
+          echo "Restored. Next: point the app at this database in Vercel (if it is a new project), then redeploy."
+      - name: Remove the decrypted files
+        if: always()
+        run: |
+          find "$RUNNER_TEMP/restore" -type f -exec shred -u {} + 2>/dev/null || true
+          rm -rf "$RUNNER_TEMP/restore"

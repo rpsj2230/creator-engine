@@ -15,8 +15,9 @@ name: database-backup
 #   SUPABASE_DB_URL    Supabase → Connect → "Session pooler" connection string,
 #                      with the database password in it. (GitHub's runners
 #                      have no IPv6, so the direct connection does not work.)
-#   BACKUP_PASSPHRASE  A long random passphrase (20+ characters). Keep a copy in
-#                      your password manager: without it no backup can be opened.
+#   BACKUP_PASSPHRASE  A long random passphrase (20+ characters). The
+#                      database-restore workflow decrypts with it, so it is never
+#                      typed; keep a copy in your password manager anyway.
 #
 # How to restore: see README.md on the backup branch (or docs/BACKUP.md).
 on:

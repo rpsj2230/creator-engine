@@ -100,7 +100,7 @@ export function ownerTodos(s: TodoSignals): OwnerTodo[] {
         "Supabase → Project Settings → Database → Reset database password → Generate a password (letters and numbers only) → save it in your password manager. Nothing else in the app uses this password.",
         "Supabase → Connect → Session pooler → copy the URI and put the new password in place of [YOUR-PASSWORD].",
         `GitHub ${REPO} → Settings → Secrets and variables → Actions → New repository secret: SUPABASE_DB_URL = that URI.`,
-        "Add another secret: BACKUP_PASSPHRASE = 20 or more characters, also saved in your password manager (needed to open a backup).",
+        "Add another secret: BACKUP_PASSPHRASE = 20 or more random characters (let your password manager generate it). You never need to type it again: to restore, GitHub → Actions → database-restore decrypts with this secret, behind your GitHub sign-in. Keep a copy anyway, in case the secret is ever deleted.",
         "GitHub → Actions → database-backup → Run workflow. This item ticks itself off once a backup exists.",
       ],
       state: backupFresh ? "done" : "todo",
