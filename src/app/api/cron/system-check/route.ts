@@ -169,6 +169,31 @@ export async function GET(request: NextRequest) {
     return NextResponse.json({ added, skipped });
   }
 
+  // ?campaigndates=<campaign id>: its dates, every post's date and status,
+  // what the date check finds, and the owner's recent choices.
+  const datesFor = params.get("campaigndates");
+  if (datesFor && /^[0-9a-f-]{36}$/i.test(datesFor)) {
+    const { data: camp } = await admin.from("campaigns").select("id, name, starts_on, ends_on").eq("id", datesFor).maybeSingle();
+    if (!camp) return NextResponse.json({ campaign: null });
+    const { data: rows } = await admin.from("content_items").select("id, title, status, proposed_date, updated_at").eq("campaign_id", datesFor).order("proposed_date");
+    const { campaignDates, CAMPAIGN_KEEP_ACTION, readCapacity } = await import("@/lib/campaigns/calendar");
+    const fit = await campaignDates(admin, { id: brand.id }, camp as { id: string; name: string; starts_on: string | null; ends_on: string | null });
+    const { capacity, today } = await readCapacity(admin, { id: brand.id });
+    const { data: kept } = await admin.from("audit_logs").select("created_at, details").eq("action", CAMPAIGN_KEEP_ACTION).eq("entity_id", datesFor).order("id", { ascending: false }).limit(5);
+    const days = [] as string[];
+    if (camp.starts_on && camp.ends_on) for (let d = camp.starts_on; d <= camp.ends_on; d = new Date(Date.parse(`${d}T00:00:00Z`) + 86_400_000).toISOString().slice(0, 10)) days.push(`${d}: ${capacity(d)} times`);
+    return NextResponse.json({
+      campaign: camp,
+      today,
+      capacity: days,
+      posts: ((rows ?? []) as { title: string; status: string; proposed_date: string | null; updated_at: string }[]).map((r) => `${r.proposed_date ?? "no date"} ${r.status} (changed ${r.updated_at.slice(0, 16)}): ${r.title.slice(0, 50)}`),
+      outside: fit.outside.map((p) => p.date),
+      extra: fit.extra.map((p) => p.date),
+      after: fit.after,
+      kept: (kept ?? []).map((k) => ({ at: (k as { created_at: string }).created_at, ids: ((k as { details: { ids?: unknown[] } }).details?.ids ?? []).length })),
+    });
+  }
+
   // ?fillpillars=1: once, every post not yet published that has no pillar
   // gets one (its campaign's, else from its own words); &go=1 saves them.
   if (params.get("fillpillars") === "1") {
@@ -199,7 +224,7 @@ export async function GET(request: NextRequest) {
   // and its channel jobs.
   const collabQuery = params.get("collabcheck");
   if (collabQuery) {
-    const { data: found } = await admin.from("content_items").select("id, title, status, pillar_id, campaign_id, proposed_date, format").eq("brand_id", brand.id).ilike("title", `%${collabQuery.slice(0, 80)}%`).limit(3);
+    const { data: found } = await admin.from("content_items").select("id, title, status, pillar_id, campaign_id, proposed_date, format, render_status, video_asset_id, updated_at").eq("brand_id", brand.id).ilike("title", `%${collabQuery.slice(0, 80)}%`).limit(3);
     const { readCollaborators } = await import("@/lib/social/collaborators-server");
     const { collaboratorsFor } = await import("@/lib/social/collaborators");
     const list = await readCollaborators(admin, brand.id);
@@ -207,7 +232,8 @@ export async function GET(request: NextRequest) {
     const pillars = (pillarRows ?? []) as { id: string; name: string; parent_id: string | null }[];
     const nameOf = (id: string | null) => pillars.find((p) => p.id === id)?.name ?? null;
     const out = [];
-    for (const post of (found ?? []) as { id: string; title: string; status: string; pillar_id: string | null; campaign_id: string | null; proposed_date: string | null; format: string }[]) {
+    for (const post of (found ?? []) as { id: string; title: string; status: string; pillar_id: string | null; campaign_id: string | null; proposed_date: string | null; format: string; render_status: string | null; video_asset_id: string | null; updated_at: string }[]) {
+      const { data: asset } = post.video_asset_id ? await admin.from("media_assets").select("created_at").eq("id", post.video_asset_id).maybeSingle() : { data: null };
       const parent = pillars.find((p) => p.id === post.pillar_id)?.parent_id ?? null;
       const { data: jobs } = await admin.from("publish_jobs").select("platform, status, error").eq("content_id", post.id);
       out.push({
@@ -218,6 +244,8 @@ export async function GET(request: NextRequest) {
         pillar: nameOf(post.pillar_id),
         parent: nameOf(parent),
         matched: collaboratorsFor(list, post.pillar_id, parent).map((c) => c.name),
+        render: post.render_status,
+        videoMadeAt: (asset as { created_at?: string } | null)?.created_at ?? null,
         jobs: ((jobs ?? []) as { platform: string; status: string; error: string | null }[]).map((j) => `${j.platform}: ${j.status}${j.error ? ` (${j.error.slice(0, 120)})` : ""}`),
       });
     }
