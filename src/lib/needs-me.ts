@@ -49,6 +49,10 @@ export type NeedsMe = {
   // The next 3 days: posting times, and how many have a scheduled post.
   coming: { date: string; slots: number; scheduled: number; approved: number; planned: number }[];
   shelf: { approved: number; waiting: number };
+  // Posts waiting for the owner to get their scripts from ChatGPT (copy and
+  // paste): in a campaign set to "You, with ChatGPT", copied into a chat, or
+  // all planned posts when that is the writing choice in Settings.
+  scripts: number;
   constitution: { version: number } | null;
   total: number;
 };
@@ -165,6 +169,25 @@ export const readNeedsMe = cache(async (db: SupabaseClient, brand: { id: string;
     // The panel is a convenience; Needs me works without it.
   }
 
+  let scripts = 0;
+  if (owner) {
+    try {
+      const { claimedIds, readWritingMode } = await import("@/lib/content/batch");
+      const { readCampaignWriting } = await import("@/lib/campaigns/writing");
+      const [mode, claimed, chat, { data: drafts }] = await Promise.all([
+        readWritingMode(db, brand.id),
+        claimedIds(db, brand.id),
+        readCampaignWriting(db, brand.id),
+        db.from("content_items").select("id, script, campaign_id").eq("brand_id", brand.id).eq("status", "draft").limit(500),
+      ]);
+      scripts = ((drafts ?? []) as { id: string; script: string | null; campaign_id: string | null }[]).filter(
+        (r) => !(r.script ?? "").trim() && (mode.mode === "batch" || claimed.has(r.id) || (r.campaign_id !== null && chat.get(r.campaign_id) === "chat")),
+      ).length;
+    } catch {
+      // A convenience; Needs me works without it.
+    }
+  }
+
   const collabs = owner ? await openCollabTodos(db, brand.id).catch(() => []) : [];
   const setup = owner ? (await readOwnerTodos(db, brand.id).catch(() => [])).filter((t) => t.state === "todo") : [];
   const result: NeedsMe = {
@@ -184,10 +207,11 @@ export const readNeedsMe = cache(async (db: SupabaseClient, brand: { id: string;
     knowledgeToRefresh: owner ? (staleR.count ?? 0) : 0,
     coming,
     shelf,
+    scripts,
     constitution: owner && (docsR.data ?? [])[0] ? { version: Number((docsR.data ?? [])[0].version) } : null,
     total: 0,
   };
-  result.total = result.approve.length + result.schedule.length + result.buildFailed.length + result.collabs.length + result.setup.length + result.answer.length + result.edit.length + result.suggestions.length + result.channels.length + (result.knowledgeToConfirm > 0 ? 1 : 0) + (result.knowledgeToRefresh > 0 ? 1 : 0) + (result.constitution ? 1 : 0);
+  result.total = result.approve.length + result.schedule.length + result.buildFailed.length + result.collabs.length + result.setup.length + result.answer.length + result.edit.length + result.suggestions.length + result.channels.length + (result.scripts > 0 ? 1 : 0) + (result.knowledgeToConfirm > 0 ? 1 : 0) + (result.knowledgeToRefresh > 0 ? 1 : 0) + (result.constitution ? 1 : 0);
   return result;
 });
 

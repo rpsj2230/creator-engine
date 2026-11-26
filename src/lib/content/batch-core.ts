@@ -252,7 +252,7 @@ export function writerOrder(mode: WritingMode, providers: string[]): WriterStep[
   const owner: WriterStep = {
     key: "owner",
     title: "You, with ChatGPT (copy and paste, free)",
-    detail: mode.mode === "batch" ? "On: planned posts wait for you under Write with ChatGPT." : "Off for most posts: the AI providers write each one as soon as it is planned (Settings → How posts are written). Campaigns set to “You, with ChatGPT” wait for you.",
+    detail: mode.mode === "batch" ? "On: planned posts wait for you (Needs me → Scripts to get from ChatGPT)." : "Off for most posts: the AI providers write each one as soon as it is planned (Settings → How posts are written). Campaigns set to “You, with ChatGPT” wait for you.",
     on: mode.mode === "batch",
   };
   const tail: WriterStep[] = [

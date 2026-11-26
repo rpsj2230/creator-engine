@@ -107,6 +107,7 @@ export default async function NeedsMePage({ searchParams }: { searchParams: Prom
       {needs.total > 0 && (
         <nav className="card mb-6 flex flex-wrap gap-x-4 gap-y-2 text-sm" aria-label="What is waiting">
           <span className="font-semibold">{needs.total} waiting:</span>
+          {needs.scripts > 0 && <a href="#scripts" className="text-accent hover:underline">{needs.scripts} script{needs.scripts === 1 ? "" : "s"} to get from ChatGPT</a>}
           {needs.approve.length > 0 && <a href="#approve" className="text-accent hover:underline">{needs.approve.length} to approve</a>}
           {needs.schedule.length > 0 && <a href="#schedule" className="text-accent hover:underline">{needs.schedule.length} to schedule</a>}
           {needs.setup.length > 0 && <a href="#setup" className="text-accent hover:underline">{needs.setup.length} setup to-do{needs.setup.length === 1 ? "" : "s"}</a>}
@@ -297,6 +298,20 @@ export default async function NeedsMePage({ searchParams }: { searchParams: Prom
             </li>
           ))}
         </ul>
+      </Group>
+
+      <Group
+        title="Scripts to get from ChatGPT"
+        id="scripts"
+        count={needs.scripts}
+        hint="Planned posts waiting for you to get their scripts from ChatGPT (copy a prompt, paste the reply back). Until then they are not written by the app's AI, except as the safety net close to their date (Settings → How posts are written)."
+      >
+        <div className="card flex flex-wrap items-center gap-3">
+          <p className="min-w-0 flex-1 text-sm">
+            {needs.scripts} post{needs.scripts === 1 ? "" : "s"} need{needs.scripts === 1 ? "s" : ""} a script. Each prompt covers 5 posts.
+          </p>
+          <Link href="/content/batch" className="btn min-h-9 px-3">Get the scripts</Link>
+        </div>
       </Group>
 
       <Group title="Approve posts" id="approve" count={needs.approve.length} hint="Step 1 of 2. Written and reviewed: read the script and approve it. The video (or slides) is then made from it, usually within 30 minutes, and the post moves to Ready to schedule (step 2), where you watch it before it is scheduled. Posts approved under the old order may already show a video.">

@@ -425,7 +425,7 @@ export default function GuidePage() {
               <li>Brand Discovery answers, and the Brand Constitution proposal built from them (a template, not a model).</li>
               <li>Writing or editing a post yourself, and approving it.</li>
               <li>
-                Writing posts with ChatGPT or any free chat app (menu → Write with ChatGPT, or a campaign set to “You, with ChatGPT”): copy a prompt, paste ChatGPT&apos;s reply back. The
+                Writing posts with ChatGPT or any free chat app (a campaign set to “You, with ChatGPT”, Needs me → Scripts to get from ChatGPT, or Posts → Write with ChatGPT): copy a prompt, paste ChatGPT&apos;s reply back. The
                 open model on the video worker can also write posts, with no key and no limit (Settings → How posts are written).
               </li>
               <li>The ready-made library and your evergreen bank: posts already written and reviewed, used when no model answers.</li>
