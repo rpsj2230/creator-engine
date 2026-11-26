@@ -108,6 +108,7 @@ export default async function CampaignPage({ params, searchParams }: { params: P
   const { planningContext } = await import("@/lib/content/batch");
   const planning = chat ? await planningContext(supabase, brand).catch(() => null) : null;
   const unwritten = posts.filter((p) => p.status === "draft").length;
+  const toApprove = posts.filter((p) => p.status === "ready_for_approval" || p.status === "needs_revision").length;
   const fmt = (d: string) => new Date(`${d}T00:00:00Z`).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" });
   const dateRange = c.starts_on || c.ends_on ? `${c.starts_on ? fmt(c.starts_on) : "today"} – ${c.ends_on ? fmt(c.ends_on) : "30 days later"}` : "not set (posts are spread over the next 30 days)";
 
@@ -148,49 +149,78 @@ export default async function CampaignPage({ params, searchParams }: { params: P
         <section className="card mb-6 border-accent">
           <h2 className="mb-1 text-lg font-semibold">Write this campaign with ChatGPT</h2>
           <p className="hint mb-3">
-            Free: you copy a prompt into ChatGPT (or Gemini, Claude, Copilot) and paste its reply back here. Two steps: first the topics, then
-            the scripts. The app keeps the dates, checks the scripts and makes the videos.
+            Free: copy a prompt into ChatGPT (or Gemini, Claude, Copilot), paste its reply back here. The app does the rest: dates, checks, voice and
+            video. Nothing is published before you approve it.
           </p>
-          {planning && (
-            <InPlaceForm action={addIdeasFromChat} className="space-y-3" submitLabel="Create the posts">
-              <input type="hidden" name="campaign_id" value={c.id} />
-              <input type="hidden" name="name" value={c.name} />
-              <input type="hidden" name="from" value={c.starts_on ?? new Date().toISOString().slice(0, 10)} />
-              <input type="hidden" name="to" value={c.ends_on ?? new Date(Date.now() + 29 * 86_400_000).toISOString().slice(0, 10)} />
-              <input type="hidden" name="brief" value={[c.objective, c.brief].filter(Boolean).join(". ")} />
-              <p className="text-sm font-semibold">Step 1 · Get the topics</p>
-              <ol className="list-decimal space-y-1 pl-5 text-sm">
-                <li>Choose how many posts, then press <span className="font-medium">Copy the topics prompt</span>.</li>
-                <li>Paste it into a new chat in ChatGPT and send it.</li>
-                <li>Copy ChatGPT&apos;s whole reply, paste it in the box below, and press <span className="font-medium">Create the posts</span>.</li>
-              </ol>
-              <div className="flex flex-wrap items-end gap-3">
-                <div>
-                  <label className="label" htmlFor="plan_count">How many posts</label>
-                  <input className="input w-28" type="number" id="plan_count" name="count" min={1} max={90} defaultValue={Math.max(1, (target ?? 30) - planned) || 30} />
-                </div>
-                <PlanCopyButton context={planning.context} pillars={planning.pillars.map((p) => p.name)} recent={planning.recent} />
-              </div>
-              <div>
-                <label className="label" htmlFor="plan_ideas">ChatGPT&apos;s reply (the list of topics)</label>
-                <textarea className="input font-mono text-xs" id="plan_ideas" name="ideas" rows={5} placeholder='Paste the whole reply here. It looks like: [{"title": "…", "angle": "…", "format": "short_video", "pillar": "…"}]' required />
-              </div>
-              <p className="hint">
-                The prompt already contains this campaign&apos;s name, dates and brief, and your past posts so none is repeated. Each topic becomes a
-                post on your calendar between the campaign&apos;s dates (at most your posting times a day).
-              </p>
-            </InPlaceForm>
-          )}
-          <div className="mt-4 space-y-2 border-t border-border pt-3">
-            <p className="text-sm font-semibold">Step 2 · Get the scripts</p>
-            <div className="flex flex-wrap items-center gap-3">
+          {/* Where the campaign stands: the next step is marked. */}
+          <ol className="mb-4 grid gap-2 sm:grid-cols-3">
+            {[
+              { n: 1, title: "Get the topics", state: planned > 0 ? `Done: ${planned} post${planned === 1 ? "" : "s"} created` : "To do", done: planned > 0, next: planned === 0 },
+              { n: 2, title: "Get the scripts", state: planned === 0 ? "After step 1" : unwritten > 0 ? `${unwritten} of ${planned} still need a script` : "Done: every post has its script", done: planned > 0 && unwritten === 0, next: planned > 0 && unwritten > 0 },
+              { n: 3, title: "Approve, then the video is made", state: toApprove > 0 ? `${toApprove} waiting for your approval` : planned > 0 && unwritten === 0 ? "Nothing waiting" : "After step 2", done: false, next: unwritten === 0 && toApprove > 0 },
+            ].map((step) => (
+              <li key={step.n} className={`rounded-lg border px-3 py-2 text-sm ${step.next ? "border-accent bg-accent/5" : "border-border"}`}>
+                <p className="font-semibold">
+                  {step.done ? "✓ " : `${step.n}. `}
+                  {step.title}
+                  {step.next && <span className="badge ml-2 border-accent text-accent">Next</span>}
+                </p>
+                <p className="hint">{step.state}</p>
+              </li>
+            ))}
+          </ol>
+
+          {planned > 0 && unwritten > 0 && (
+            <div className="mb-4 flex flex-wrap items-center gap-3 rounded-lg border border-accent px-3 py-3">
               <p className="min-w-0 flex-1 text-sm">
-                {unwritten} post{unwritten === 1 ? "" : "s"} of this campaign {unwritten === 1 ? "needs" : "need"} a script. The next page gives you a prompt for
-                every 5 posts: copy each into ChatGPT and paste the reply back, the same way as step 1.
+                <span className="font-semibold">Next: get the scripts.</span> The app does not write them for this campaign: press the button, copy each prompt
+                (5 posts each) into ChatGPT and paste the reply back. Until then the app&apos;s AI only steps in 2 days before a post&apos;s date (Settings).
               </p>
               <Link href={`/content/batch?campaign=${c.id}`} className="btn min-h-9">Get the scripts</Link>
             </div>
-          </div>
+          )}
+          {toApprove > 0 && (
+            <div className="mb-4 flex flex-wrap items-center gap-3 rounded-lg border border-border px-3 py-3">
+              <p className="min-w-0 flex-1 text-sm">
+                <span className="font-semibold">{toApprove} script{toApprove === 1 ? "" : "s"} ready.</span> Read and approve them; each video is then made from
+                its script, and you schedule it after watching.
+              </p>
+              <Link href="/needs-me#approve" className="btn-secondary min-h-9">Approve in Needs me</Link>
+            </div>
+          )}
+
+          {planning && (
+            <details className="rounded-lg border border-border px-3 py-2" open={planned === 0}>
+              <summary className="cursor-pointer text-sm font-semibold">{planned === 0 ? "Step 1 · Get the topics" : "Add more topics (optional)"}</summary>
+              <InPlaceForm action={addIdeasFromChat} className="mt-3 space-y-3" submitLabel="Create the posts" resetOnSuccess>
+                <input type="hidden" name="campaign_id" value={c.id} />
+                <input type="hidden" name="name" value={c.name} />
+                <input type="hidden" name="from" value={c.starts_on ?? new Date().toISOString().slice(0, 10)} />
+                <input type="hidden" name="to" value={c.ends_on ?? new Date(Date.now() + 29 * 86_400_000).toISOString().slice(0, 10)} />
+                <input type="hidden" name="brief" value={[c.objective, c.brief].filter(Boolean).join(". ")} />
+                <ol className="list-decimal space-y-1 pl-5 text-sm">
+                  <li>Choose how many posts, then press <span className="font-medium">Copy the topics prompt</span>.</li>
+                  <li>Paste it into a new chat in ChatGPT and send it.</li>
+                  <li>Copy ChatGPT&apos;s whole reply, paste it in the box below, and press <span className="font-medium">Create the posts</span>.</li>
+                </ol>
+                <div className="flex flex-wrap items-end gap-3">
+                  <div>
+                    <label className="label" htmlFor="plan_count">How many posts</label>
+                    <input className="input w-28" type="number" id="plan_count" name="count" min={1} max={90} defaultValue={planned === 0 ? (target ?? 30) : Math.max(1, (target ?? planned) - planned) || 5} />
+                  </div>
+                  <PlanCopyButton context={planning.context} pillars={planning.pillars.map((p) => p.name)} recent={planning.recent} />
+                </div>
+                <div>
+                  <label className="label" htmlFor="plan_ideas">ChatGPT&apos;s reply (the list of topics)</label>
+                  <textarea className="input font-mono text-xs" id="plan_ideas" name="ideas" rows={5} placeholder='Paste the whole reply here. It looks like: [{"title": "…", "angle": "…", "format": "short_video", "pillar": "…"}]' required />
+                </div>
+                <p className="hint">
+                  The prompt already contains this campaign&apos;s name, dates and brief, and your past posts so none is repeated. Each topic becomes a post on your
+                  calendar between the campaign&apos;s dates (at most your posting times a day).
+                </p>
+              </InPlaceForm>
+            </details>
+          )}
         </section>
       )}
 
@@ -198,10 +228,14 @@ export default async function CampaignPage({ params, searchParams }: { params: P
         <div className="space-y-8">
           <section>
             <h2 className="mb-1 text-lg font-semibold">1. Posts in this campaign ({planned}{target ? ` of ${target}` : ""})</h2>
-            <p className="hint mb-3">What will be published. Each post is written, voiced and turned into a video by itself, then waits for your approval.</p>
+            <p className="hint mb-3">
+              {chat
+                ? "What will be published. Each post gets its script from ChatGPT (above), waits for your approval, then its voice and video are made."
+                : "What will be published. Each post is written, voiced and turned into a video by itself, then waits for your approval."}
+            </p>
             {editable && (
               <div className="card mb-3 space-y-3">
-                <form action={planCampaignPosts} className="flex flex-wrap items-end gap-2">
+                {!chat && <form action={planCampaignPosts} className="flex flex-wrap items-end gap-2">
                   <input type="hidden" name="id" value={c.id} />
                   <div>
                     <label className="label" htmlFor="count">Make more posts from ideas</label>
@@ -213,8 +247,8 @@ export default async function CampaignPage({ params, searchParams }: { params: P
                       ? "No ideas are waiting. Get some in step 2 first."
                       : `${usableIdeas} idea${usableIdeas === 1 ? "" : "s"} waiting. Shortlisted ideas go first. The posts are spread over the campaign's dates (several a day when there are more posts than days, each at its own posting time) and writing starts at once.${remaining > 0 ? ` ${remaining} more reach the target of ${target}.` : target ? " The target is reached; you can still make more." : ""}`}
                   </p>
-                </form>
-                <form action={createCampaignPost} className="flex flex-wrap items-end gap-2 border-t border-border pt-3">
+                </form>}
+                <form action={createCampaignPost} className={`flex flex-wrap items-end gap-2 ${chat ? "" : "border-t border-border pt-3"}`}>
                   <input type="hidden" name="campaign_id" value={c.id} />
                   <div className="min-w-56 flex-1">
                     <label className="label" htmlFor="title">Or add one post with your own title</label>
@@ -248,7 +282,11 @@ export default async function CampaignPage({ params, searchParams }: { params: P
                       <Link href={`/content/${p.id}?from=campaign-${id}`} className="min-w-0 flex-1 font-medium hover:underline">{p.title}</Link>
                       <span className="flex items-center gap-2">
                         {p.proposed_date && <span className="hint">{p.proposed_date}</span>}
-                        <span className={`badge ${STAGE_TONE[stageOf(p)] ?? ""}`}>{STAGE_LABEL[stageOf(p)]}</span>
+                        {chat && p.status === "draft" ? (
+                          <span className="badge border-warn text-warn">Needs a script</span>
+                        ) : (
+                          <span className={`badge ${STAGE_TONE[stageOf(p)] ?? ""}`}>{STAGE_LABEL[stageOf(p)]}</span>
+                        )}
                       </span>
                       {brand.role === "owner" && (p.status === "ready_for_approval" || p.status === "needs_revision") && (
                         <div className="basis-full">

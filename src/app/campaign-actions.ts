@@ -139,10 +139,15 @@ export async function createCampaignPost(formData: FormData) {
     .select("id")
     .single();
   if (error || !data) go(path, "error", error?.message ?? "Could not create the post.");
-  // The AI writes it from the title straight away; the words can be edited
+  // The AI writes it from the title straight away (in a campaign written
+  // with ChatGPT it waits for its script instead); the words can be edited
   // before approving.
   await enqueue(supabase, brand.id, [data.id]);
   revalidatePath("/", "layout");
+  const { readCampaignWriting } = await import("@/lib/campaigns/writing");
+  if ((await readCampaignWriting(supabase, brand.id)).get(campaignId) === "chat") {
+    go(`/campaigns/${campaignId}`, "notice", "Post added. Get its script with ChatGPT: Get the scripts, above.");
+  }
   go(`/content/${data.id}`, "notice", "Post added. It is being written from your title now; you are notified when it is ready for review.");
 }
 

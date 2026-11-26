@@ -7,7 +7,7 @@ import { showActionToast } from "./action-toast";
 // A form that is sent without reloading the page: a message confirms the
 // result and the page's data updates where the owner is. Its submit button
 // shows "Saving…" while it is sent.
-export function InPlaceForm({ action, className, children, submitLabel }: { action: (formData: FormData) => Promise<{ ok: boolean; message: string }>; className?: string; children: ReactNode; submitLabel: string }) {
+export function InPlaceForm({ action, className, children, submitLabel, resetOnSuccess = false }: { action: (formData: FormData) => Promise<{ ok: boolean; message: string }>; className?: string; children: ReactNode; submitLabel: string; resetOnSuccess?: boolean }) {
   const router = useRouter();
   const [pending, startTransition] = useTransition();
   return (
@@ -15,7 +15,8 @@ export function InPlaceForm({ action, className, children, submitLabel }: { acti
       className={className}
       onSubmit={(e) => {
         e.preventDefault();
-        const data = new FormData(e.currentTarget);
+        const form = e.currentTarget;
+        const data = new FormData(form);
         startTransition(async () => {
           let result: { ok: boolean; message: string };
           try {
@@ -24,7 +25,10 @@ export function InPlaceForm({ action, className, children, submitLabel }: { acti
             result = { ok: false, message: "That did not go through. Check your connection and try again." };
           }
           showActionToast(result.ok, result.message);
-          if (result.ok) router.refresh();
+          if (result.ok) {
+            if (resetOnSuccess) form.reset();
+            router.refresh();
+          }
         });
       }}
     >
