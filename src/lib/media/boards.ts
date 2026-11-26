@@ -196,7 +196,8 @@ export function boardEvents(board: Board, opts: { start: number; end: number; fr
         points.forEach((p, i) => ev(2, from + 0.35 + i * 0.5, `{\\an8\\q0\\pos(${x},${ty + px(100) + i * px(140)})${fade}${body(px(52), white)}}${assText(p)}`, margins));
       };
       side(lx, board.left.title, board.left.points, "&HFFFFFF&", "&H20130B&", at(0, 3), [left - px(10), W - left - colW - px(10)]);
-      ev(2, at(1, 3), `{\\an5\\q2\\pos(${cx},${ty})${fade}${pop}${big(px(80), accent)}}VS`);
+      // Small enough to sit in the gap between the two title boxes.
+      ev(2, at(1, 3), `{\\an5\\q2\\pos(${cx},${ty})${fade}${pop}${big(Math.min(px(56), Math.round(px(80) * 0.7)), accent)}}VS`);
       side(rx, board.right.title, board.right.points, accent, onAccent, at(1, 3) + 0.2, [W - left - colW - px(10), left - px(10)]);
       break;
     }

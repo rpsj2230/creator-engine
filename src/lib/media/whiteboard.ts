@@ -222,6 +222,14 @@ export function whiteboardEvents(board: Board, opts: { start: number; end: numbe
       const times = writeTimes(lengths, opts.start, opts.end);
       let k = 0;
       const next = () => times[k++];
+      // "VS" sits in a ring at the top of the dividing line, where nothing
+      // else is drawn: the line never runs through the letters, and long
+      // points on either side never touch it.
+      const vsSize = 68;
+      // Every point on the board in one size (the size the longest needs).
+      const pointSize = Math.min(...[board.left, board.right].flatMap((side) => side.points.map((p) => fit(`• ${p}`, 84, 420))), 84);
+      const vsW = width("VS", vsSize);
+      const vsMid = 262;
       const [d0, d1] = next();
       sketch(line(540, 330, 540, 1050, 7), 532, 320, 548, 1060, d0, d1, ink);
       sides.forEach((side, c) => {
@@ -232,13 +240,13 @@ export function whiteboardEvents(board: Board, opts: { start: number; end: numbe
         write(side.title, x, 400, ts, c === 1 ? accent : ink, t0, Math.max(t0 + 0.4, t1 - 0.2));
         sketch(line(x, 440, x + tw, 440, 8), Math.round(x - 4), 428, Math.round(x + tw + 4), 452, Math.max(t0 + 0.4, t1 - 0.2), t1, c === 1 ? accent : ink);
         side.points.forEach((p, j) => {
-          const s = fit(`• ${p}`, 84, 420);
           const [p0, p1] = next();
-          write(`• ${p}`, colX[c] + 10, 560 + j * 130, s, ink, p0, p1, false);
+          write(`• ${p}`, colX[c] + 10, 560 + j * 130, pointSize, ink, p0, p1, false);
         });
         if (c === 0) {
           const [v0, v1] = next();
-          write("VS", 505, 640, 64, accent, v0, v1);
+          sketch(ring(540, vsMid, 62, 54, 6), 472, vsMid - 60, 608, vsMid + 60, v0, v0 + (v1 - v0) * 0.4, accent);
+          write("VS", Math.round(540 - vsW / 2), vsMid + Math.round(vsSize * 0.15), vsSize, accent, v0 + (v1 - v0) * 0.45, v1);
         }
       });
       break;

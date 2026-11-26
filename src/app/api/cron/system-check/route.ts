@@ -428,9 +428,12 @@ export async function GET(request: NextRequest) {
     const { COVER_LINE_ACTION } = await import("@/lib/media/cover-line");
     const { data: coverRows } = params.get("oldcover") === "1" && videos.length ? await admin.from("audit_logs").select("entity_id").eq("action", COVER_LINE_ACTION).in("entity_id", videos.map((v) => v.id)).limit(5000) : { data: [] };
     const hasCover = new Set(((coverRows ?? []) as { entity_id: string }[]).map((r) => r.entity_id));
+    // &compare=1: videos with a comparison board (A vs B).
+    const hasCompare = (plan: unknown) => Array.isArray(plan) && plan.some((s) => { const v = (s as { visual?: { kind?: string; board?: { type?: string } } } | null)?.visual; return v?.kind === "board" && v.board?.type === "compare"; });
+    const wantCompare = params.get("compare") === "1";
     const wantLists = params.get("lists") === "1";
     const wantOld = params.get("oldcover") === "1";
-    const candidates = videos.filter((r) => (!wantLists && !wantOld) || (wantLists && hasList(r.scene_plan)) || (wantOld && !hasCover.has(r.id)));
+    const candidates = videos.filter((r) => (!wantLists && !wantOld && !wantCompare) || (wantLists && hasList(r.scene_plan)) || (wantOld && !hasCover.has(r.id)) || (wantCompare && hasCompare(r.scene_plan)));
     const { data: footage } = candidates.length ? await admin.from("content_assets").select("content_id").in("content_id", candidates.map((c) => c.id)).eq("role", "footage") : { data: [] };
     const fromFootage = new Set(((footage ?? []) as { content_id: string }[]).map((f) => f.content_id));
     // &cut=1: only posts whose title was too long for the cover, so the old
