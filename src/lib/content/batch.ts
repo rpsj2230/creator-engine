@@ -293,7 +293,9 @@ export async function planningContext(db: SupabaseClient, brand: { id: string; n
   const [context, { data: pillarRows }, { data: recentRows }] = await Promise.all([
     loadBrandContext(db, brand.id, false),
     db.from("content_pillars").select("id, name, status").eq("brand_id", brand.id).eq("status", "approved").order("sort_order"),
-    db.from("content_items").select("title").eq("brand_id", brand.id).neq("status", "rejected").order("created_at", { ascending: false }).limit(300),
+    // Only topics that go out (approved, scheduled or published): a draft or a
+    // post not approved yet may never be published, so it does not block its topic.
+    db.from("content_items").select("title").eq("brand_id", brand.id).in("status", ["approved", "published"]).order("created_at", { ascending: false }).limit(300),
   ]);
   return {
     context: `You plan social media posts for ${brand.name}.\n\n${compactContext(context.text, 9_000)}`,
