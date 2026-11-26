@@ -146,12 +146,15 @@ export async function keepSlots(admin: SupabaseClient, brand: Brand, deadline: n
   const near = (nearRows ?? []) as { title: string; proposed_date: string }[];
   const weights = wordWeights([...near.map((r) => r.title), ...shelf.map((r) => r.title)]);
   const clashes = (post: ShelfRow, date: string) => near.some((r) => Math.abs(Date.parse(r.proposed_date) - Date.parse(date)) <= 14 * 86_400_000 && isRepeat(post.title, r.title, weights));
+  // Posting times nothing could fill: an alert for the owner when they are close.
+  const unfilled: { date: string; count: number }[] = [];
   for (const gap of gaps) {
     for (let n = 0; n < gap.count; n += 1) {
       const at = shelf.findIndex((p) => !clashes(p, gap.date));
       const post = at >= 0 ? shelf.splice(at, 1)[0] : undefined;
       if (!post) {
         report.problems.push(`${gap.date}: a posting time has no scheduled post and the reserve shelf has no approved post with a finished video that does not repeat a post near that day. Approve a reserve post, or schedule one of yours.`);
+        unfilled.push({ date: gap.date, count: gap.count - n });
         break;
       }
       await admin.from("content_items").update({ proposed_date: gap.date }).eq("id", post.id);
@@ -166,6 +169,21 @@ export async function keepSlots(admin: SupabaseClient, brand: Brand, deadline: n
   }
 
   report.days = state.map(({ times: _times, ...d }) => ({ ...d, ...dayNeeds(d) }));
+  {
+    const { raiseAlert, clearAlert } = await import("@/lib/alerts-server");
+    const { ALERT_KEYS } = await import("@/lib/alerts");
+    const empty = unfilled.reduce((sum, u) => sum + u.count, 0);
+    const day = (d: string) => new Date(`${d}T00:00:00Z`).toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short", timeZone: "UTC" });
+    if (empty > 0) {
+      await raiseAlert(admin, brand.id, {
+        key: ALERT_KEYS.emptySlots,
+        title: `${ALERT_KEYS.emptySlots} ${empty} with nothing to post (${[...new Set(unfilled.map((u) => day(u.date)))].join(", ")})`,
+        body: "No scheduled post, and the reserve shelf has no approved post with a finished video to fill them. Approve a post (Needs me), schedule one, or keep one in reserve.",
+        link: "/needs-me",
+        everyHours: 12,
+      });
+    } else await clearAlert(admin, brand.id, ALERT_KEYS.emptySlots);
+  }
   await admin.from("audit_logs").insert({ brand_id: brand.id, actor_type: "system", action: KEEPER_REPORT_ACTION, entity_type: "brand", entity_id: brand.id, details: report });
   if (report.filled.length > 0) {
     await admin.from("notifications").insert({ brand_id: brand.id, type: "approval", title: `Filled ${report.filled.length} empty posting time${report.filled.length === 1 ? "" : "s"} from your reserve shelf`, body: report.filled.join("; ").slice(0, 500), link: "/needs-me" });

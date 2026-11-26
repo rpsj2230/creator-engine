@@ -563,16 +563,24 @@ export async function deleteKnowledge(formData: FormData) {
 }
 
 // ------------------------------------------------------------------ notifications
-export async function markNotificationsRead() {
+// "Mark as read" on one tab of Notifications: the alerts, or the activity.
+export async function markNotificationsRead(formData?: FormData) {
   const brand = await getActiveBrand();
   const supabase = await createClient();
-  await supabase
-    .from("notifications")
-    .update({ read_at: new Date().toISOString() })
-    .eq("brand_id", brand.id)
-    .is("read_at", null);
+  const scope = String(formData?.get("scope") ?? "all");
+  const { ALERT_FILTER, isAlert } = await import("@/lib/alerts");
+  const now = new Date().toISOString();
+  if (scope === "alerts") {
+    await supabase.from("notifications").update({ read_at: now }).eq("brand_id", brand.id).is("read_at", null).or(ALERT_FILTER);
+  } else if (scope === "activity") {
+    const { data } = await supabase.from("notifications").select("id, type, severity, title").eq("brand_id", brand.id).is("read_at", null).limit(2000);
+    const ids = ((data ?? []) as { id: string; type: string; severity: string; title: string }[]).filter((n) => !isAlert(n)).map((n) => n.id);
+    for (let i = 0; i < ids.length; i += 200) await supabase.from("notifications").update({ read_at: now }).in("id", ids.slice(i, i + 200));
+  } else {
+    await supabase.from("notifications").update({ read_at: now }).eq("brand_id", brand.id).is("read_at", null);
+  }
   revalidatePath("/", "layout");
-  redirect("/notifications");
+  redirect(scope === "activity" ? "/notifications?tab=activity" : "/notifications");
 }
 
 // ---------------------------------------------------------- possible duplicates

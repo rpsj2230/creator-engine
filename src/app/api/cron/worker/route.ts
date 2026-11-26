@@ -105,10 +105,22 @@ export async function GET(request: NextRequest) {
       // Suggestions are a convenience; the writing above is what matters.
     }
   }
+  // Alerts: posts due soon and not approved, and (every few hours) missing
+  // details, failed videos, the storage limit and the backup. Then the new
+  // alerts are pushed to the owner's devices.
+  let alerts = 0;
+  if (Date.now() < started + 270_000) {
+    try {
+      const { sweepAlerts } = await import("@/lib/alerts-server");
+      alerts = await sweepAlerts(createAdminClient(), started + 275_000);
+    } catch (error) {
+      console.error(`alerts: ${error instanceof Error ? error.message : "failed"}`);
+    }
+  }
   let continued = false;
   if (results.some((r) => r.outcome === "done" || r.outcome === "failed" || r.outcome.startsWith("waiting"))) {
     const stillDue = await dueJobs(createAdminClient(), 1);
     if (stillDue.length > 0) continued = await kickApp("/api/cron/worker");
   }
-  return NextResponse.json({ ran_at: new Date().toISOString(), results, probe, suggested, kept, built, hindi, long, continued });
+  return NextResponse.json({ ran_at: new Date().toISOString(), results, probe, suggested, kept, built, hindi, long, alerts, continued });
 }

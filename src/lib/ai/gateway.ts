@@ -158,8 +158,9 @@ async function monthSpend(admin: SupabaseClient, brandId: string) {
 }
 
 async function notify(admin: SupabaseClient, brandId: string, title: string, body: string, severity: "warning" | "critical") {
-  // Avoid repeating the same unread alert on every retry.
-  const { data } = await admin.from("notifications").select("id").eq("brand_id", brandId).eq("title", title).is("read_at", null).limit(1);
+  // Never the same alert again while one is unread, nor more than once a day.
+  const since = new Date(Date.now() - 24 * 3_600_000).toISOString();
+  const { data } = await admin.from("notifications").select("id").eq("brand_id", brandId).eq("title", title).or(`read_at.is.null,created_at.gt.${since}`).limit(1);
   if (data && data.length > 0) return;
   await admin.from("notifications").insert({ brand_id: brandId, type: "ai", severity, title, body, link: "/ai" });
 }

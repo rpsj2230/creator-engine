@@ -169,6 +169,19 @@ export async function GET(request: NextRequest) {
     return NextResponse.json({ added, skipped });
   }
 
+  // ?alerts=1: unread alerts counted by the database filter and by the rule,
+  // which must agree (the bell, the menu and the app icon use the filter).
+  if (params.get("alerts") === "1") {
+    const { ALERT_FILTER, isAlert } = await import("@/lib/alerts");
+    const [byFilter, unread] = await Promise.all([
+      admin.from("notifications").select("id", { count: "exact", head: true }).eq("brand_id", brand.id).is("read_at", null).or(ALERT_FILTER),
+      admin.from("notifications").select("type, severity, title").eq("brand_id", brand.id).is("read_at", null).limit(2000),
+    ]);
+    const rows = (unread.data ?? []) as { type: string; severity: string; title: string }[];
+    const alerts = rows.filter(isAlert);
+    return NextResponse.json({ filterCount: byFilter.count, filterError: byFilter.error?.message ?? null, ruleCount: alerts.length, unreadTotal: rows.length, alerts: alerts.slice(0, 15).map((a) => `${a.type}/${a.severity}: ${a.title.slice(0, 80)}`) });
+  }
+
   // ?campaignposts=1: the newest campaign's posts (status, script, search phrases).
   if (params.get("campaignposts") === "1") {
     const { data: camp } = await admin.from("campaigns").select("id, name, created_at").eq("brand_id", brand.id).order("created_at", { ascending: false }).limit(1).maybeSingle();

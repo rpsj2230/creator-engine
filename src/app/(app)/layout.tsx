@@ -9,20 +9,23 @@ import { SidebarNav } from "@/components/shell/nav";
 import { MobileNav } from "@/components/shell/mobile-nav";
 import { BusyIndicator } from "@/components/busy-indicator";
 import { needsMeCount } from "@/lib/needs-me";
+import { ALERT_FILTER } from "@/lib/alerts";
+import { AppBadge } from "@/components/app-badge";
 
 export default async function AppLayout({ children }: { children: React.ReactNode }) {
   const [user, brands, cookieStore] = await Promise.all([getUser(), getBrands(), cookies()]);
   const chosen = cookieStore.get(ACTIVE_BRAND_COOKIE)?.value;
   const active = brands.find((b) => b.id === chosen) ?? brands[0];
 
-  // Unread notifications (a small count of the unread ones only).
+  // Unread alerts only (something broke, or needs the owner before a
+  // deadline): routine activity is kept in Notifications without a count.
   let unread = 0;
   let needsMe = 0;
   if (active) {
     const supabase = await createClient();
     // The unread notifications and what waits for the owner, read together.
     const [{ count }, needs] = await Promise.all([
-      supabase.from("notifications").select("id", { count: "exact", head: true }).eq("brand_id", active.id).is("read_at", null),
+      supabase.from("notifications").select("id", { count: "exact", head: true }).eq("brand_id", active.id).is("read_at", null).or(ALERT_FILTER),
       needsMeCount(supabase, active).catch(() => 0),
     ]);
     unread = count ?? 0;
@@ -66,7 +69,8 @@ export default async function AppLayout({ children }: { children: React.ReactNod
 
   return (
     <div className="flex min-h-screen">
-      <aside className="hidden w-60 shrink-0 flex-col border-r border-border bg-surface md:flex">
+      {/* The menu stays in view while a long page scrolls (it scrolls on its own if taller than the screen). */}
+      <aside className="sticky top-0 hidden h-screen w-60 shrink-0 flex-col border-r border-border bg-surface md:flex">
         <Link href="/" className="flex h-14 items-center gap-2 border-b border-border px-5 text-base font-bold">
           <span className="logo h-6" aria-hidden="true" />
           Social Media
@@ -87,11 +91,12 @@ export default async function AppLayout({ children }: { children: React.ReactNod
           <MobileNav unread={unread} needsMe={needsMe} />
           {brandSwitcher}
           <div className="ml-auto flex items-center gap-2">
-            <Link href="/notifications" className="btn-secondary relative min-h-9 px-2.5" aria-label={`Notifications${unread > 0 ? `, ${unread} unread` : ""}`}>
+            <AppBadge count={unread} />
+            <Link href="/notifications" className="btn-secondary relative min-h-9 px-2.5" aria-label={`Notifications${unread > 0 ? `, ${unread} unread alert${unread === 1 ? "" : "s"}` : ""}`} title={unread > 0 ? `${unread} alert${unread === 1 ? "" : "s"} need you` : "No alerts"}>
               <Bell className="h-[18px] w-[18px]" />
               {unread > 0 && (
                 <span className="absolute -right-1 -top-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-accent px-1 text-[10px] font-semibold text-accent-text">
-                  {unread}
+                  {unread > 99 ? "99+" : unread}
                 </span>
               )}
             </Link>
