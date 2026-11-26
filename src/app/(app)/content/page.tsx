@@ -180,6 +180,11 @@ export default async function ContentPage({
   // the brand) is written with ChatGPT; otherwise the app's AI writes it.
   const [{ readCampaignWriting }, { readWritingMode }] = await Promise.all([import("@/lib/campaigns/writing"), import("@/lib/content/batch")]);
   const [campaignWriting, writingMode] = await Promise.all([readCampaignWriting(supabase, brand.id), readWritingMode(supabase, brand.id)]);
+  // Posts in the next 30 days still without a script: what the "Write with
+  // ChatGPT" tab would list. The tab shows only when there is something.
+  const soon = new Date(Date.now() + 30 * 86_400_000).toISOString().slice(0, 10);
+  const { data: unwrittenRows } = await supabase.from("content_items").select("id, script").eq("brand_id", brand.id).eq("status", "draft").gte("proposed_date", new Date().toISOString().slice(0, 10)).lte("proposed_date", soon).limit(500);
+  const toWrite = ((unwrittenRows ?? []) as { script: string | null }[]).filter((r) => !(r.script ?? "").trim()).length;
   const byChat = (i: Item) => (i.campaign_id ? campaignWriting.get(i.campaign_id) === "chat" : false) || writingMode.mode === "batch";
   const PIPELINE: { key: string; label: string; match: (i: Item) => boolean; optional?: boolean }[] = [
     { key: "planned", label: "Planned", match: (i) => i.status !== "rejected" },
@@ -297,7 +302,15 @@ export default async function ContentPage({
             <Link href={qs({ view: "calendar" })} className={`min-h-9 px-3 leading-9 ${view === "calendar" ? "bg-accent text-accent-text" : "bg-surface hover:bg-surface-2"}`}>Calendar</Link>
             <Link href={qs({ view: "list" })} className={`min-h-9 px-3 leading-9 ${view === "list" ? "bg-accent text-accent-text" : "bg-surface hover:bg-surface-2"}`}>List</Link>
             <Link href={qs({ view: "published" })} className={`min-h-9 px-3 leading-9 ${view === "published" ? "bg-accent text-accent-text" : "bg-surface hover:bg-surface-2"}`}>Published</Link>
-            <Link href="/content/batch" className="min-h-9 bg-surface px-3 leading-9 hover:bg-surface-2">Write with ChatGPT</Link>
+            {(toWrite > 0 || writingMode.mode === "batch") && (
+              <Link
+                href="/content/batch"
+                className="min-h-9 bg-surface px-3 leading-9 hover:bg-surface-2"
+                title={`${toWrite} post${toWrite === 1 ? "" : "s"} in the next 30 days still without a script: get them from ChatGPT (copy a prompt, paste the reply)`}
+              >
+                Write with ChatGPT{toWrite > 0 && <span className="ml-1.5 rounded-full bg-warn px-1.5 py-0.5 text-xs font-semibold text-bg">{toWrite}</span>}
+              </Link>
+            )}
             <Link href="/content/reserve" className="min-h-9 bg-surface px-3 leading-9 hover:bg-surface-2">Reserve shelf</Link>
           </div>
           <a href={`/api/export/schedule?month=${month}`} className="btn-secondary min-h-9 px-3" title="A spreadsheet of this month's posts, for planning or for scheduling in each platform's own tools">
