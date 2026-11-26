@@ -171,7 +171,7 @@ export async function importAnswers(db: SupabaseClient, brandId: string, text: s
   const answers = parseAnswers(text);
   const result: ImportResult = { written: [], skipped: [] };
   if (answers.length === 0) return result;
-  const { data: rows } = await db.from("content_items").select("id, title, format, language, status, script, sources, idea_id, content_pillars(name)").eq("brand_id", brandId).in("status", ["draft", "needs_revision", "ready_for_approval"]).limit(2000);
+  const { data: rows } = await db.from("content_items").select("id, title, format, language, status, script, sources, idea_id, campaign_id, content_pillars(name)").eq("brand_id", brandId).in("status", ["draft", "needs_revision", "ready_for_approval"]).limit(2000);
   // The owner's own photos and clips that fit each post are attached, as
   // the app's own writer does (matched by topic and tags, no AI); each is
   // used once in the video, stock footage and boards fill the other scenes.
@@ -181,9 +181,23 @@ export async function importAnswers(db: SupabaseClient, brandId: string, text: s
   ]);
   const refs = ((library ?? []) as { id: string; kind: string; title: string | null; description: string | null; tags: string[] | null }[]).map((m) => ({ id: m.id, kind: m.kind, title: m.title ?? "", description: m.description ?? null, tags: m.tags ?? [] }));
   const marks = (kitAssets ?? {}) as Record<string, string | null>;
-  const { matchMedia } = await import("./media-match");
+  const { pickCampaignMedia } = await import("./media-match");
   const { categoryFor } = await import("./templates");
-  type ImportRow = { id: string; title: string; format: string; language: string; status: string; script: string | null; sources: unknown[] | null; idea_id: string | null; content_pillars: { name: string } | { name: string }[] | null };
+  type ImportRow = { id: string; title: string; format: string; language: string; status: string; script: string | null; sources: unknown[] | null; idea_id: string | null; campaign_id: string | null; content_pillars: { name: string } | { name: string }[] | null };
+  // Media the owner attached to a campaign goes first in that campaign's posts.
+  const answeredCodes = new Set(answers.map((a) => a.code));
+  const campaignIds = [...new Set(((rows ?? []) as ImportRow[]).filter((r) => answeredCodes.has(postCode(r.id)) && r.campaign_id).map((r) => r.campaign_id as string))];
+  const { data: pinned } = campaignIds.length
+    ? await db.from("campaign_assets").select("campaign_id, media_assets(id, kind, title, description, tags)").in("campaign_id", campaignIds)
+    : { data: [] };
+  type PinnedMedia = { id: string; kind: string; title: string | null; description: string | null; tags: string[] | null };
+  const campaignMedia = new Map<string, { id: string; kind: string; title: string; description: string | null; tags: string[] }[]>();
+  for (const row of (pinned ?? []) as { campaign_id: string; media_assets: PinnedMedia | PinnedMedia[] | null }[]) {
+    const m = Array.isArray(row.media_assets) ? row.media_assets[0] : row.media_assets;
+    if (!m) continue;
+    campaignMedia.set(row.campaign_id, [...(campaignMedia.get(row.campaign_id) ?? []), { id: m.id, kind: m.kind, title: m.title ?? "", description: m.description ?? null, tags: m.tags ?? [] }]);
+  }
+  const usage = new Map<string, number>();
   const byCode = new Map<string, ImportRow[]>();
   for (const r of (rows ?? []) as ImportRow[]) {
     const code = postCode(r.id);
@@ -231,9 +245,10 @@ export async function importAnswers(db: SupabaseClient, brandId: string, text: s
     const { data: last } = await db.from("content_versions").select("version").eq("content_id", post.id).order("version", { ascending: false }).limit(1);
     await db.from("content_versions").insert({ content_id: post.id, brand_id: brandId, version: (last?.[0]?.version ?? 0) + 1, title, hook: words.hook, script: words.script, caption: words.caption, author: "agent", note: WRITER_NOTE[by] });
     await db.from("content_reviews").insert({ content_id: post.id, brand_id: brandId, attempt: 1, reviewer: "linter", model: "rules", score: lint.score, breakdown: {}, issues, blocking: lint.blocking });
-    if (refs.length > 0) {
+    const ownForCampaign = post.campaign_id ? (campaignMedia.get(post.campaign_id) ?? []) : [];
+    if (refs.length > 0 || ownForCampaign.length > 0) {
       const pillar = (Array.isArray(post.content_pillars) ? post.content_pillars[0] : post.content_pillars)?.name ?? "";
-      const picked = matchMedia({ title, hook: words.hook, script: words.script, hashtags: words.hashtags, category: categoryFor(pillar) }, refs, { max: 3, exclude: [marks.logo_asset_id, marks.watermark_asset_id, marks.cover_asset_id, marks.avatar_asset_id] });
+      const picked = pickCampaignMedia({ title, hook: words.hook, script: words.script, hashtags: words.hashtags, category: categoryFor(pillar) }, ownForCampaign, refs, usage, { max: 3, exclude: [marks.logo_asset_id, marks.watermark_asset_id, marks.cover_asset_id, marks.avatar_asset_id] });
       if (picked.length > 0) {
         await db.from("content_assets").delete().eq("content_id", post.id);
         await db.from("content_assets").insert(picked.map((assetId, index) => ({ content_id: post.id, asset_id: assetId, sort_order: index })));

@@ -52,3 +52,29 @@ export function matchMedia(post: MatchPost, media: MediaRef[], opts: { max?: num
     .slice(0, Math.max(0, opts.max ?? 4))
     .map((m) => m.id);
 }
+
+// Visuals for a post of a campaign the owner gave its own media: the
+// campaign's pieces come first (best fit by words; when none fits, the one
+// used least so far in this campaign, so every piece gets used), then the
+// rest of the library fills up to `max`. `usage` counts how often each
+// campaign piece was given out and is updated.
+export function pickCampaignMedia(
+  post: MatchPost,
+  campaignMedia: MediaRef[],
+  library: MediaRef[],
+  usage: Map<string, number>,
+  opts: { max?: number; exclude?: (string | null | undefined)[] } = {},
+): string[] {
+  const max = Math.max(0, opts.max ?? 3);
+  const excluded = new Set((opts.exclude ?? []).filter((id): id is string => typeof id === "string"));
+  const usable = campaignMedia.filter((m) => (m.kind === "image" || m.kind === "video") && !excluded.has(m.id) && !isSystemMade(m.tags));
+  let chosen = matchMedia(post, usable, { max, exclude: opts.exclude });
+  if (chosen.length === 0 && usable.length > 0 && max > 0) {
+    const least = usable.map((m, index) => ({ id: m.id, index, used: usage.get(m.id) ?? 0 })).sort((a, b) => a.used - b.used || a.index - b.index)[0];
+    chosen = [least.id];
+  }
+  for (const id of chosen) usage.set(id, (usage.get(id) ?? 0) + 1);
+  const own = new Set([...usable.map((m) => m.id), ...chosen]);
+  const rest = matchMedia(post, library.filter((m) => !own.has(m.id)), { max: max - chosen.length, exclude: opts.exclude });
+  return [...chosen, ...rest];
+}

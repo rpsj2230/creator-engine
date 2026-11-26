@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { matchMedia, mediaScore, type MediaRef } from "@/lib/content/media-match";
+import { matchMedia, mediaScore, pickCampaignMedia, type MediaRef } from "@/lib/content/media-match";
 
 const m = (id: string, over: Partial<MediaRef> = {}): MediaRef => ({ id, kind: "image", title: "", description: null, tags: [], ...over });
 const post = { title: "Three things to do before you move to Singapore", hook: "Moving abroad? Do this first.", script: "Open a bank account, sort your housing and keep your documents ready.", hashtags: ["nri", "singapore", "movingabroad"], category: "nri" as const };
@@ -36,5 +36,28 @@ describe("matchMedia", () => {
   it("reads Hindi words as well as English ones", () => {
     const hindi = { title: "परिवार से जुड़े रहना", hashtags: ["family"], category: "nri" as const };
     expect(matchMedia(hindi, [m("h", { tags: ["परिवार"] }), m("x", { tags: ["दफ़्तर"] })])).toEqual(["h"]);
+  });
+});
+
+describe("pickCampaignMedia (media attached to a campaign)", () => {
+  const library = [m("lib-sg", { tags: ["singapore"] }), m("lib-bank", { title: "Bank account opening" }), m("lib-cake", { tags: ["party"] })];
+
+  it("puts the campaign's own fitting piece first, then fills from the library", () => {
+    const campaign = [m("own-mrt", { tags: ["Singapore", "MRT"] }), m("own-beach", { tags: ["beach"] })];
+    expect(pickCampaignMedia(post, campaign, library, new Map(), { max: 3 })).toEqual(["own-mrt", "lib-sg", "lib-bank"]);
+  });
+
+  it("uses the least-used campaign piece when none fits by words, so each gets used", () => {
+    const campaign = [m("own-a", { tags: ["beach"] }), m("own-b", { tags: ["mountain"] })];
+    const usage = new Map<string, number>();
+    const first = pickCampaignMedia(post, campaign, [], usage, { max: 3 });
+    const second = pickCampaignMedia(post, campaign, [], usage, { max: 3 });
+    expect([first[0], second[0]]).toEqual(["own-a", "own-b"]);
+  });
+
+  it("never uses the logo or other excluded pieces, and behaves like matchMedia without campaign media", () => {
+    const campaign = [m("logo", { tags: ["singapore"] })];
+    expect(pickCampaignMedia(post, campaign, library, new Map(), { max: 3, exclude: ["logo"] })).toEqual(matchMedia(post, library, { max: 3 }));
+    expect(pickCampaignMedia(post, [], library, new Map(), { max: 2 })).toEqual(matchMedia(post, library, { max: 2 }));
   });
 });

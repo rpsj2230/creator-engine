@@ -193,7 +193,8 @@ export default async function CampaignPage({ params, searchParams }: { params: P
             <div className="mb-4 flex flex-wrap items-center gap-3 rounded-lg border border-accent px-3 py-3">
               <p className="min-w-0 flex-1 text-sm">
                 <span className="font-semibold">Next: get the scripts.</span> The app does not write them for this campaign: press the button, copy each prompt
-                (5 posts each) into ChatGPT and paste the reply back. Until then the app&apos;s AI only steps in 2 days before a post&apos;s date (Settings).
+                (5 posts each) into ChatGPT and paste the reply back. Each script also brings the search phrases that pick its video&apos;s pictures, so
+                there is nothing to choose by hand. Until then the app&apos;s AI only steps in 2 days before a post&apos;s date (Settings).
               </p>
               <Link href={`/content/batch?campaign=${c.id}`} className="btn min-h-9">Get the scripts</Link>
             </div>
@@ -395,11 +396,15 @@ export default async function CampaignPage({ params, searchParams }: { params: P
         </div>
 
         <aside>
-          <h2 className="mb-2 text-lg font-semibold">Media ({attached.length})</h2>
-          <p className="hint mb-2">Taken from the Brand Brain media library.</p>
+          <h2 className="mb-2 text-lg font-semibold">Your own photos and clips ({attached.length})</h2>
+          <p className="hint mb-2">
+            Optional. Leave it empty and every video still gets its pictures by itself: when the video is made, each scene gets a stock clip
+            {chat ? " searched with the phrases ChatGPT gives with each script" : " chosen from what the scene says"}, and photos of yours in the media
+            library that fit a post are used too. Add something here only if this campaign must use it: it goes first, in the posts it fits best.
+          </p>
           <div className="card">
             {attached.length === 0 ? (
-              <p className="hint">No media attached yet.</p>
+              <p className="hint">None pinned: pictures are picked by themselves.</p>
             ) : (
               <ul className="mb-3 space-y-1">
                 {attached.map((a) => (
