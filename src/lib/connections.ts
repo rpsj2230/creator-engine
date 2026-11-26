@@ -118,17 +118,15 @@ export async function readConnections(admin: SupabaseClient, brand: Brand): Prom
       key: "terabox",
       group: "storage",
       name: "TeraBox archive",
-      purpose: "Keeps published videos (optional)",
-      state: "optional",
-      detail: needsUpdate ? "Not connected. The database needs one update before it can be." : "Not connected.",
-      fix: needsUpdate ? "Supabase → SQL Editor → run: alter type public.storage_provider add value if not exists 'terabox'; then connect on the Storage page." : undefined,
+      purpose: "Keeps published videos",
+      state: "needs",
+      detail: needsUpdate ? "Waiting for you to connect it. The database needs one update first." : "Waiting for you to connect it.",
+      fix: needsUpdate
+        ? "1. Supabase → SQL Editor → run: alter type public.storage_provider add value if not exists 'terabox';  2. Storage → TeraBox archive → paste your TeraBox login (the “ndus” value) → Connect."
+        : "Storage → TeraBox archive → paste your TeraBox login (the “ndus” value) → Connect.",
       href: "/storage#terabox",
     });
   }
-  const has = (p: string) => targets.some((t) => t.provider === p);
-  if (!has("cloudflare_r2")) rows.push({ key: "r2", group: "storage", name: "Cloudflare R2", purpose: "More room, no download limit (optional)", state: "optional", detail: "Not connected. 10 GB free (asks for a card), and downloads are never limited or charged.", href: "/storage" });
-  if (!has("google_drive")) rows.push({ key: "drive", group: "storage", name: "Google Drive", purpose: "Room for your own uploads (optional)", state: "optional", detail: "Not connected. 15 GB free; holds uploads, not new videos.", href: "/storage" });
-  if (!has("box")) rows.push({ key: "box", group: "storage", name: "Box", purpose: "Room for your own uploads (optional)", state: "optional", detail: "Not connected. 10 GB free; holds uploads, not new videos.", href: "/storage" });
 
   // ------------------------------------------------------------ AI
   const { PROVIDER_PRESETS } = await import("./ai/presets");
@@ -146,7 +144,7 @@ export async function readConnections(admin: SupabaseClient, brand: Brand): Prom
   const cap = ((caps ?? [])[0] as { details?: { stockVideoKey?: boolean; aiPictures?: boolean } } | undefined)?.details ?? null;
   const stockKey = Boolean(process.env.PIXABAY_API_KEY || process.env.PEXELS_API_KEY || process.env.COVERR_API_KEY) || cap?.stockVideoKey === true;
   rows.push({ key: "stock", group: "media", name: "Stock clips and photos (Pexels, Pixabay, Coverr)", purpose: "Real footage in videos", state: stockKey ? "ok" : cap ? "needs" : "warn", detail: stockKey ? "A key is set on the video worker." : cap ? "No key on the video worker: videos use pictures and boards only." : "Not reported by the video worker yet.", fix: stockKey ? undefined : "See To-do → stock video key.", href: "/todo" });
-  rows.push({ key: "ai_pictures", group: "media", name: "AI pictures", purpose: "Pictures drawn for scenes without footage", state: cap?.aiPictures ? "ok" : "optional", detail: cap?.aiPictures ? "Available on the video worker (a free daily allowance)." : "Not available on the video worker.", href: "/todo" });
+  if (cap?.aiPictures) rows.push({ key: "ai_pictures", group: "media", name: "AI pictures", purpose: "Pictures drawn for scenes without footage", state: "ok", detail: "Available on the video worker (a free daily allowance).", href: "/todo" });
   fromSystem("voice", "media", "Reads the scripts", { name: "Voice" });
   fromSystem("own_voice", "media", "Posts read in your own voice", { name: "Your own voice", optional: true });
   const { activeSubscriptions, PUSH_SUB_ACTION } = await import("./push-core");
@@ -176,5 +174,7 @@ export async function readConnections(admin: SupabaseClient, brand: Brand): Prom
   fromSystem("database", "setup", "The app's data (Supabase)", { name: "Database" });
   fromSystem("password", "setup", "Lets the timers and workers in (Vercel and GitHub)", { name: "Worker password" });
   fromSystem("address", "setup", "Links in alerts and for the channels (Vercel)", { name: "App address" });
-  return rows;
+  // Things the app could use but that were never set up (LinkedIn, your own
+  // voice, …) are not listed: only what is in use or waiting for you.
+  return rows.filter((r) => r.state !== "optional");
 }

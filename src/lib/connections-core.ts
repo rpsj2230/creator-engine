@@ -14,7 +14,7 @@ export const GROUPS: { id: ConnGroup; title: string; about: string }[] = [
   { id: "setup", title: "Set once", about: "The foundations everything else stands on." },
 ];
 
-export const STATE_TEXT: Record<ConnState, string> = { ok: "Working", needs: "Needs you", warn: "Check", off: "Not set up", optional: "Optional" };
+export const STATE_TEXT: Record<ConnState, string> = { ok: "Working", needs: "Needs you", warn: "Check", off: "Switched off", optional: "Optional" };
 
 // A System check row's state as a connection state.
 export function fromCheck(state: "ok" | "attention" | "problem" | "off", optional = false): ConnState {
@@ -38,31 +38,15 @@ export function presetHost(baseUrl: string): string {
 export type SavedProvider = { name: string; base_url: string; enabled: boolean; has_key: boolean; last_status: string | null; last_error: string | null };
 export type Preset = { id: string; name: string; base_url: string };
 
-// One row per well-known AI service (and per other saved provider): working,
-// switched off, without a key, or not added.
+// One row per AI provider added to the app (services that were never added
+// are not listed): working, switched off, or waiting for its key.
 export function aiRows(presets: Preset[], saved: SavedProvider[]): ConnRow[] {
-  const used = new Set<number>();
-  const rows: ConnRow[] = [];
-  const seen = new Set<string>();
-  for (const p of presets) {
-    if (p.id === "custom") continue;
-    const host = presetHost(p.base_url);
-    const key = host === "your-computer" ? "your-computer" : p.id;
-    if (seen.has(key)) continue;
-    seen.add(key);
-    const name = host === "your-computer" ? "Your computer (Ollama / LM Studio)" : p.name;
-    const index = saved.findIndex((s, i) => !used.has(i) && host !== "" && presetHost(s.base_url) === host);
-    if (index === -1) {
-      rows.push({ key: `ai:${key}`, group: "ai", name, purpose: "AI models", state: "optional", detail: "Not added.", href: "/ai" });
-      continue;
-    }
-    used.add(index);
-    rows.push(savedRow(key, name, saved[index]));
-  }
-  saved.forEach((s, i) => {
-    if (!used.has(i)) rows.push(savedRow(`other:${i}`, s.name, s));
+  return saved.map((s, i) => {
+    const host = presetHost(s.base_url);
+    const preset = presets.find((p) => p.id !== "custom" && host !== "" && presetHost(p.base_url) === host);
+    const name = host === "your-computer" ? "Your computer (Ollama / LM Studio)" : (preset?.name ?? s.name);
+    return savedRow(preset?.id ?? `other:${i}`, name, s);
   });
-  return rows;
 }
 
 function savedRow(key: string, name: string, s: SavedProvider): ConnRow {

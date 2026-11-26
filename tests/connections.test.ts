@@ -27,22 +27,17 @@ describe("connections", () => {
     expect(presetHost("https://api.cloudflare.com/client/v4/accounts/YOUR_ACCOUNT_ID/ai/v1")).toBe("cloudflare.com");
   });
 
-  it("lists every well-known AI service once, with its state", () => {
+  it("lists only the AI providers added to the app, named after the well-known service", () => {
     const rows = aiRows(presets, [
       saved("OpenRouter", "https://openrouter.ai/api/v1"),
       saved("NVIDIA", "https://integrate.api.nvidia.com/v1", { enabled: false }),
       saved("My Ollama", "https://abc.trycloudflare.com/v1", { has_key: false }),
-      saved("Anthropic", "https://api.anthropic.com/v1", { last_status: "error", last_error: "credit balance too low" }),
+      saved("Anthropic (Claude)", "https://api.anthropic.com/v1", { last_status: "error", last_error: "credit balance too low" }),
     ]);
     const by = Object.fromEntries(rows.map((r) => [r.name, r.state]));
-    expect(by["OpenRouter"]).toBe("ok");
-    expect(by["NVIDIA NIM"]).toBe("off");
-    expect(by["Your computer (Ollama / LM Studio)"]).toBe("needs");
-    expect(by["Google Gemini"]).toBe("optional");
-    expect(by["Cloudflare Workers AI"]).toBe("optional");
-    expect(by["Anthropic"]).toBe("warn");
-    expect(rows.filter((r) => r.name.startsWith("Your computer"))).toHaveLength(1);
-    expect(rows.some((r) => r.name === "Other")).toBe(false);
+    expect(by).toEqual({ OpenRouter: "ok", "NVIDIA NIM": "off", "Your computer (Ollama / LM Studio)": "needs", "Anthropic (Claude)": "warn" });
+    // Services never added (Gemini, Cloudflare Workers AI) are not listed.
+    expect(rows.some((r) => /Gemini|Cloudflare/.test(r.name))).toBe(false);
   });
 
   it("puts what needs you first and counts each state", () => {
