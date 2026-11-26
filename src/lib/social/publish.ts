@@ -431,7 +431,7 @@ async function releaseInterrupted(admin: Admin): Promise<void> {
 // day) is used up: Instagram and Facebook cannot fetch the video, and YouTube
 // cannot be sent it. The post waits until the allowance renews (midnight UTC)
 // instead of failing. One one-byte read tells.
-export const STORAGE_WAIT_NOTE = "Waiting for storage: today's download allowance of your file storage (Backblaze B2) is used up, so the channels cannot fetch the video. It goes out by itself when the allowance renews (midnight UTC, 5:30 am in India).";
+export const STORAGE_WAIT_NOTE = "Waiting for storage: today's download allowance of your file storage (Backblaze B2) is used up, so the channels cannot fetch the video. It is tried again every hour and goes out by itself once downloads work again (at the latest when the allowance renews at midnight UTC, 5:30 am in India).";
 async function storageCapped(admin: SupabaseClient, contentId: string): Promise<boolean> {
   const { data: item } = await admin.from("content_items").select("video_asset_id, slide_asset_ids").eq("id", contentId).maybeSingle();
   const id = (item?.video_asset_id as string | null) ?? ((item?.slide_asset_ids as string[] | null) ?? [])[0] ?? null;
@@ -446,7 +446,12 @@ async function storageCapped(admin: SupabaseClient, contentId: string): Promise<
   }
   return false;
 }
-const nextRenewal = (now = new Date()) => new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() + 1, 0, 10)).toISOString();
+// Looked at again within the hour (so raising the cap releases it soon), and
+// at the latest just after the allowance renews.
+const nextRenewal = (now = new Date()) => {
+  const renewal = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() + 1, 0, 10);
+  return new Date(Math.min(renewal, now.getTime() + 60 * 60_000)).toISOString();
+};
 
 // Drains due publish jobs. Each job is claimed, attempted, and marked
 // published or failed. Called on a schedule by /api/cron/publish.
