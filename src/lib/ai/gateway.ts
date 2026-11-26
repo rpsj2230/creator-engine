@@ -371,6 +371,13 @@ export async function runAgent(request: AgentRequest): Promise<GatewayResult> {
         latency_ms: Date.now() - started,
         error: `${rest ? `${restNote(rest)} ` : ""}${message}`.slice(0, 500),
       });
+      // A model the provider has retired will never answer again: the owner is
+      // asked (once, as an alert) to switch it off.
+      if (rest && /retired/.test(rest.reason)) {
+        const title = `Model retired: ${candidate.provider.name} / ${candidate.model.model_id}`;
+        const { raiseAlert } = await import("@/lib/alerts-server");
+        await raiseAlert(admin, request.brandId, { key: title, title, body: "The provider no longer serves this model. Switch it off in AI Gateway → the provider's models (it rests meanwhile, so nothing waits for it).", link: "/ai", everyHours: 24 * 30 }).catch(() => false);
+      }
       // A provider-wide rest: none of its other models is tried in this task.
       if (rest?.scope === "provider") queue = queue.filter((c) => c.provider.id !== candidate.provider.id);
       await admin

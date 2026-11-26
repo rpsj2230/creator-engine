@@ -233,7 +233,11 @@ export default async function DashboardPage() {
             <p className="text-sm text-muted">
               {d.production.aiFailed} failed · US${d.production.aiCost.toFixed(2)}
             </p>
-            {d.production.resting.length > 0 && <p className="text-sm text-warn">Resting: {d.production.resting.join(", ")}</p>}
+            {(d.production.resting.length > 0 || d.production.restingModels > 0) && (
+              <p className="text-sm text-warn">
+                Resting: {[...d.production.resting, ...(d.production.restingModels ? [`${d.production.restingModels} model${d.production.restingModels === 1 ? "" : "s"}`] : [])].join(", ")}
+              </p>
+            )}
             <Link href="/ai" className="text-sm text-accent hover:underline">AI Gateway</Link>
           </div>
         </div>

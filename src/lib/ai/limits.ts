@@ -120,6 +120,12 @@ export function classifyFailure(input: { provider: { name: string; base_url: str
   if (status === 401 || /invalid (api )?key|api key not valid|unauthori[sz]ed|authentication/i.test(msg)) return { scope: "provider", until: until(later(now, 6 * 3_600_000)), reason: "the API key was refused (save a new key to try again at once)" };
   if (status === 402 || /insufficient (credit|balance|quota)|out of credits|credit balance|payment required|billing/i.test(msg)) return { scope: "provider", until: until(later(now, 12 * 3_600_000)), reason: "no credits or free allowance left" };
   if (status === 403) return { scope: "provider", until: until(later(now, 3 * 3_600_000)), reason: "the provider refused access" };
+  // The model is retired by the provider ("Gone", end of life): it will not
+  // come back, so it rests for a month (the owner is told to switch it off).
+  if (status === 410 || /end of life|no longer (available|supported|served)/i.test(msg)) return { scope: "model", until: until(later(now, 30 * 24 * 3_600_000)), reason: "the model is retired by the provider (switch it off)" };
+  // A thinking model that used its whole answer room thinking: it needs more
+  // room than these tasks give, so it rests for a few hours.
+  if (/used all its room thinking|wrote no answer/i.test(msg)) return { scope: "model", until: until(later(now, 6 * 3_600_000)), reason: "the model thinks too long for these tasks" };
   // The model does not exist (any more) for this key.
   if (status === 404 || /model.*(not found|does not exist|not available|no endpoints|decommission|deprecated)|no endpoints found/i.test(msg)) return { scope: "model", until: until(later(now, 24 * 3_600_000)), reason: "the model is not available (switch it off, or load the model list again)" };
   if (status === 429 || /rate limit|too many requests|resource[_ ]exhausted|quota/i.test(msg)) {
@@ -157,7 +163,9 @@ export function classifyFailure(input: { provider: { name: string; base_url: str
   const streak = Math.max(1, input.streak ?? 1);
   const backoff = (base: number, cap: number) => Math.min(cap, base * 2 ** (streak - 1));
   if ((status !== null && status >= 500) || /overloaded|unavailable|bad gateway|service error/i.test(msg)) return { scope: "model", until: until(later(now, backoff(2 * 60_000, 30 * 60_000))), reason: "the model is overloaded or failing" };
-  if (/timed out|timeout|network error/i.test(msg)) return { scope: "model", until: until(later(now, backoff(5 * 60_000, 60 * 60_000))), reason: "the model is too slow to answer" };
+  // Too slow: each try costs a minute or more of waiting, so the rest is long
+  // (15 minutes, doubling each time in a row, up to 6 hours).
+  if (/timed out|timeout|network error/i.test(msg)) return { scope: "model", until: until(later(now, backoff(15 * 60_000, 6 * 3_600_000))), reason: "the model is too slow to answer" };
   return null;
 }
 

@@ -114,3 +114,26 @@ describe("rests in force", () => {
     expect(parseRestNote("no note")).toBeNull();
   });
 });
+
+describe("failures seen in practice", () => {
+  const nv = { name: "NVIDIA NIM", base_url: "https://integrate.api.nvidia.com/v1" };
+  const now = new Date("2026-11-26T08:00:00Z");
+  it("rests a retired model (HTTP 410 Gone) for a month", () => {
+    const r = classifyFailure({ provider: nv, status: 410, message: 'HTTP 410: {"title":"Gone","detail":"The model has reached its end of life"}', now });
+    expect(r?.scope).toBe("model");
+    expect(Date.parse(r!.until) - now.getTime()).toBe(30 * 86_400_000);
+  });
+  it("rests a thinking model that wrote no answer for hours", () => {
+    const r = classifyFailure({ provider: nv, status: null, message: "The model used all its room thinking and wrote no answer", now });
+    expect(r?.scope).toBe("model");
+    expect(Date.parse(r!.until) - now.getTime()).toBe(6 * 3_600_000);
+  });
+  it("rests a model that times out for 15 minutes, doubling, at most 6 hours", () => {
+    const first = classifyFailure({ provider: nv, status: null, message: "Request timed out", now, streak: 1 });
+    const third = classifyFailure({ provider: nv, status: null, message: "Request timed out", now, streak: 3 });
+    const tenth = classifyFailure({ provider: nv, status: null, message: "Request timed out", now, streak: 10 });
+    expect(Date.parse(first!.until) - now.getTime()).toBe(15 * 60_000);
+    expect(Date.parse(third!.until) - now.getTime()).toBe(60 * 60_000);
+    expect(Date.parse(tenth!.until) - now.getTime()).toBe(6 * 3_600_000);
+  });
+});

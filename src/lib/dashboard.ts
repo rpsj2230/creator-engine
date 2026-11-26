@@ -38,7 +38,7 @@ export type Dashboard = {
   campaigns: { id: string; name: string; color: string | null; timing: string; total: number; published: number; target: number | null; counts: StageCount[]; needsYou: number }[];
   mix: { id: string; name: string; target: number; actual: number }[];
   mixTotal: number;
-  production: { videosMade: number; videosFailed: number; avgHours: number | null; writers: { label: string; count: number }[]; aiCalls: number; aiFailed: number; aiCost: number; resting: string[] };
+  production: { videosMade: number; videosFailed: number; avgHours: number | null; writers: { label: string; count: number }[]; aiCalls: number; aiFailed: number; aiCost: number; resting: string[]; restingModels: number };
   recent: { id: string; title: string; at: string; channels: { platform: string; url: string | null; label: string }[] }[];
   setup: { discovery: { answered: number; total: number }; constitution: string; knowledge: number; todos: number };
 };
@@ -182,11 +182,13 @@ export async function readDashboard(db: SupabaseClient, brand: Brand, userId: st
   }
   const calls = (aiR.data ?? []) as { status: string; cost_usd: number | null }[];
   let resting: string[] = [];
+  let restingModels = 0;
   try {
     const { readRests } = await import("@/lib/ai/gateway");
     const rests = await readRests(db, userId);
     const names = new Map(((providersR.data ?? []) as { id: string; name: string }[]).map((p) => [p.id, p.name]));
     resting = [...rests.providers.keys()].map((id) => names.get(id) ?? "A provider");
+    restingModels = rests.models.size;
   } catch {
     resting = [];
   }
@@ -243,6 +245,7 @@ export async function readDashboard(db: SupabaseClient, brand: Brand, userId: st
       aiFailed: calls.filter((c) => c.status === "error" || c.status === "rate_limited").length,
       aiCost: Math.round(calls.reduce((n, c) => n + Number(c.cost_usd ?? 0), 0) * 100) / 100,
       resting,
+      restingModels,
     },
     recent,
     setup: {

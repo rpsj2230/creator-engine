@@ -84,8 +84,19 @@ export async function GET(request: NextRequest) {
       else e.failed += 1;
       byAgent.set(k, e);
     }
+    // Each provider's setup: switched on, a key saved, models switched on, and
+    // whether it may receive personal knowledge (the writer and checkers need it).
+    const { data: provs } = await admin.from("ai_providers").select("id, name, enabled, secret_id, allow_personal_data, ai_models(model_id, enabled, tier)").eq("owner_id", brand.created_by);
+    const setup = ((provs ?? []) as { name: string; enabled: boolean; secret_id: string | null; allow_personal_data: boolean; ai_models: { model_id: string; enabled: boolean; tier: string }[] }[]).map((p) => ({
+      name: p.name,
+      on: p.enabled,
+      key: Boolean(p.secret_id),
+      personalKnowledge: p.allow_personal_data,
+      modelsOn: p.ai_models.filter((m) => m.enabled).map((m) => `${m.model_id} (${m.tier})`),
+    }));
     return NextResponse.json({
       hours,
+      setup,
       calls: rows.length,
       failed: rows.filter((r) => r.status !== "ok").length,
       byProvider: Object.fromEntries(byProvider),
