@@ -357,8 +357,9 @@ export default async function ContentPage({
         </div>
       )}
 
-      <AgendaPanel days={agenda.days} zone={agenda.zone} zoneName={zoneLabel(agenda.zone)} />
+      {!dayKey && <AgendaPanel days={agenda.days} zone={agenda.zone} zoneName={zoneLabel(agenda.zone)} />}
 
+      {!dayKey && (<>
       <section className="card mb-6">
         <h2 className="mb-3 font-semibold">{selectedCampaign ? `${campaignById.get(selectedCampaign)!.name} — pipeline` : "This month's pipeline"}</h2>
         <ol className="flex flex-wrap items-center gap-2 text-sm">
@@ -418,8 +419,9 @@ export default async function ContentPage({
           </ul>
         )}
       </section>
+      </>)}
 
-      {editable && counted.length === 0 && !selectedCampaign && (
+      {editable && counted.length === 0 && !selectedCampaign && !dayKey && (
         <section className="card mb-6">
           <h2 className="mb-2 font-semibold">Fill this month from your idea library</h2>
           <form action={planMonthAction} className="flex flex-wrap items-end gap-2">
@@ -439,7 +441,7 @@ export default async function ContentPage({
         </section>
       )}
 
-      {awaiting.length > 0 && brand.role === "owner" && (
+      {awaiting.length > 0 && brand.role === "owner" && !dayKey && (
         <section className="mb-6">
           <h2 className="mb-2 text-lg font-semibold">Awaiting your approval ({awaiting.length})</h2>
           <form action={approveContent}>
@@ -509,6 +511,7 @@ export default async function ContentPage({
         <section className="mb-8">
           <h2 className="mb-2 flex flex-wrap items-baseline gap-x-3 text-lg font-semibold">
             {dayKey ? `${new Date(`${dayKey}T00:00:00Z`).toLocaleDateString("en-GB", { weekday: "long", day: "numeric", month: "long", timeZone: "UTC" })} (${listItems.length})` : stageLabel ? `${stageLabel} · ${monthLabel} (${listItems.length})` : monthLabel}
+            {dayKey && <Link href={qs({ view: "calendar" })} className="text-sm font-normal text-accent hover:underline">← Back to the calendar</Link>}
             {(stageLabel || dayKey) && <Link href={qs({ view: "list" })} className="text-sm font-normal text-accent hover:underline">Show every post of the month</Link>}
           </h2>
           {stageKey === "needs_script" && (
@@ -557,12 +560,9 @@ export default async function ContentPage({
                         </div>
                         <div className="space-y-1">
                           {shown.map((item) => {
-                            const t = timeOf.get(item.id);
-                            const short = t?.at ? new Intl.DateTimeFormat("en-GB", { timeZone: zone, hour: "numeric", minute: "2-digit", hour12: true }).format(new Date(t.at)).replace(" ", "") : "";
                             return (
                               <Link key={item.id} href={`/content/${item.id}?from=month-${month}`} title={`${timeLabel(item.id) ? `${timeLabel(item.id)} · ` : ""}${item.title} — ${STAGE_LABEL[stageOf(item)]}`} className="flex items-center gap-1 rounded bg-surface-2 px-1 py-0.5 text-[11px] leading-tight hover:bg-border" style={campaignBorder(item)}>
                                 <span className="h-2 w-2 shrink-0 rounded-full" style={{ backgroundColor: STAGE_DOT[stageOf(item)] ?? "#94a3b8" }} />
-                                {short && <span className={`shrink-0 tabular-nums ${t?.kind === "planned" ? "text-muted" : "font-semibold"}`}>{short}</span>}
                                 <span className="truncate">{item.title}</span>
                               </Link>
                             );
@@ -584,7 +584,7 @@ export default async function ContentPage({
         </section>
       )}
 
-      {undated.length > 0 && (
+      {undated.length > 0 && !dayKey && (
         <section>
           <h2 className="mb-2 text-lg font-semibold">Without a date ({undated.length})</h2>
           {editable ? (
