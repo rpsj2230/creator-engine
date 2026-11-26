@@ -142,19 +142,20 @@ export function parseOpenverse(json: unknown): StockPhoto[] {
 }
 
 // ------------------------------------------------------------------ Pexels
-export function pexelsSearchUrl(query: string): string {
-  const q = new URLSearchParams({ query, orientation: "portrait", per_page: "20" });
+// `wide`: for a landscape frame (a long YouTube video); otherwise vertical.
+export function pexelsSearchUrl(query: string, wide = false): string {
+  const q = new URLSearchParams({ query, orientation: wide ? "landscape" : "portrait", per_page: "20" });
   return `https://api.pexels.com/v1/search?${q.toString()}`;
 }
 
-export function parsePexels(json: unknown): StockPhoto[] {
+export function parsePexels(json: unknown, wide = false): StockPhoto[] {
   const photos = (json as { photos?: unknown[] } | null)?.photos;
   if (!Array.isArray(photos)) return [];
   const out: StockPhoto[] = [];
   for (const raw of photos) {
     const p = (raw ?? {}) as { id?: unknown; photographer?: unknown; src?: Record<string, unknown>; alt?: unknown; url?: unknown };
-    // "portrait" is the photograph cut to 800 by 1200.
-    const url = typeof p.src?.portrait === "string" ? p.src.portrait : typeof p.src?.large2x === "string" ? p.src.large2x : "";
+    // "portrait" is the photograph cut to 800 by 1200; "large2x" the whole photograph (for a wide frame).
+    const url = !wide && typeof p.src?.portrait === "string" ? p.src.portrait : typeof p.src?.large2x === "string" ? p.src.large2x : "";
     if (!/^https:\/\/images\.pexels\.com\//.test(url)) continue;
     const by = String(p.photographer ?? "").trim();
     out.push({ id: `pexels:${String(p.id)}`, url, source: "pexels", credit: `${by ? `Photo by ${by.slice(0, 60)}` : "Photo"} on Pexels`, ...about(describe(p.alt, p.url)) });
@@ -178,15 +179,15 @@ export function describe(...parts: unknown[]): string {
   return parts.flatMap(words).join(" ").replace(/\s+/g, " ").trim().slice(0, 600);
 }
 
-export function pexelsVideoSearchUrl(query: string): string {
-  const q = new URLSearchParams({ query, orientation: "portrait", size: "medium", per_page: "15" });
+export function pexelsVideoSearchUrl(query: string, wide = false): string {
+  const q = new URLSearchParams({ query, orientation: wide ? "landscape" : "portrait", size: "medium", per_page: "15" });
   return `https://api.pexels.com/videos/search?${q.toString()}`;
 }
 
 // Only the libraries' own video addresses are downloaded.
 export const isStockVideoUrl = (url: string): boolean => /^https:\/\/(videos\.pexels\.com|cdn\.pixabay\.com|([a-z0-9-]+\.)*coverr\.co)\//.test(url);
 
-export function parsePexelsVideos(json: unknown): StockVideo[] {
+export function parsePexelsVideos(json: unknown, wide = false): StockVideo[] {
   const videos = (json as { videos?: unknown[] } | null)?.videos;
   if (!Array.isArray(videos)) return [];
   const out: StockVideo[] = [];
@@ -194,10 +195,11 @@ export function parsePexelsVideos(json: unknown): StockVideo[] {
     const v = (raw ?? {}) as { id?: unknown; duration?: unknown; user?: { name?: unknown }; video_files?: unknown[]; url?: unknown; tags?: unknown };
     const files = (Array.isArray(v.video_files) ? v.video_files : [])
       .map((f) => (f ?? {}) as { link?: unknown; width?: unknown; height?: unknown; file_type?: unknown })
-      .filter((f) => typeof f.link === "string" && isStockVideoUrl(f.link) && f.file_type === "video/mp4" && Number(f.height) > Number(f.width))
+      .filter((f) => typeof f.link === "string" && isStockVideoUrl(f.link) && f.file_type === "video/mp4" && (wide ? Number(f.width) > Number(f.height) : Number(f.height) > Number(f.width)))
       .map((f) => ({ url: String(f.link), width: Number(f.width), height: Number(f.height) }));
-    // The smallest file that is still sharp on a phone (720 wide or more), else the largest.
-    const sharp = files.filter((f) => f.width >= 720 && f.width <= 1440).sort((a, b) => a.width - b.width)[0] ?? files.sort((a, b) => b.width - a.width)[0];
+    // The smallest file that is still sharp (720 or more on its short side), else the largest.
+    const side = (f: { width: number; height: number }) => Math.min(f.width, f.height);
+    const sharp = files.filter((f) => side(f) >= 720 && side(f) <= 1440).sort((a, b) => side(a) - side(b))[0] ?? files.sort((a, b) => side(b) - side(a))[0];
     if (!sharp) continue;
     const by = String(v.user?.name ?? "").trim();
     out.push({ id: `pexels-video:${String(v.id)}`, url: sharp.url, width: sharp.width, height: sharp.height, seconds: Number(v.duration) || 0, credit: `${by ? `Video by ${by.slice(0, 60)}` : "Video"} on Pexels`, source: "pexels", ...about(describe(v.url, v.tags)) });
@@ -215,7 +217,7 @@ export function pixabayVideoSearchUrl(query: string, key: string): string {
   return `https://pixabay.com/api/videos/?${q.toString()}`;
 }
 
-export function parsePixabayVideos(json: unknown): StockVideo[] {
+export function parsePixabayVideos(json: unknown, wide = false): StockVideo[] {
   const hits = (json as { hits?: unknown[] } | null)?.hits;
   if (!Array.isArray(hits)) return [];
   const out: StockVideo[] = [];
@@ -228,9 +230,13 @@ export function parsePixabayVideos(json: unknown): StockVideo[] {
     const by = String(h.user ?? "").trim();
     out.push({ id: `pixabay-video:${String(h.id)}`, url: pick.url, width: pick.width, height: pick.height, seconds: Number(h.duration) || 0, credit: `${by ? `Video by ${by.slice(0, 60)}` : "Video"} on Pixabay`, source: "pixabay", ...about(describe(h.tags, h.pageURL)) });
   }
-  // Vertical clips first: they need no cropping.
-  return out.sort((a, b) => Number(b.height > b.width) - Number(a.height > a.width));
+  // Clips of the frame's shape first: they need no cropping.
+  return byShape(out, wide);
 }
+
+// Clips already of the frame's shape first (vertical, or wide for a long video).
+export const byShape = (videos: StockVideo[], wide = false): StockVideo[] =>
+  [...videos].sort((a, b) => (wide ? Number(b.width > b.height) - Number(a.width > a.height) : Number(b.height > b.width) - Number(a.height > a.width)));
 
 // ---------------------------------------------------------------- Coverr video
 // Optional second source. Its free (Demo) tier asks for a credit, which the
@@ -240,7 +246,7 @@ export function coverrVideoSearchUrl(query: string): string {
   return `https://api.coverr.co/videos?${q.toString()}`;
 }
 
-export function parseCoverrVideos(json: unknown): StockVideo[] {
+export function parseCoverrVideos(json: unknown, wide = false): StockVideo[] {
   const data = (json ?? {}) as { hits?: unknown[]; videos?: unknown[]; data?: unknown[] };
   const list = Array.isArray(data.hits) ? data.hits : Array.isArray(data.videos) ? data.videos : Array.isArray(data.data) ? data.data : [];
   const out: StockVideo[] = [];
@@ -251,7 +257,7 @@ export function parseCoverrVideos(json: unknown): StockVideo[] {
     const vertical = v.is_vertical === true;
     out.push({ id: `coverr-video:${String(v.id)}`, url, width: Number(v.max_width) || (vertical ? 1080 : 1920), height: Number(v.max_height) || (vertical ? 1920 : 1080), seconds: Number(v.duration) || 0, credit: "Video from Coverr (coverr.co)", source: "coverr", ...about(describe(v.title, v.description, v.tags)) });
   }
-  return out.sort((a, b) => Number(b.height > b.width) - Number(a.height > a.width));
+  return byShape(out, wide);
 }
 
 // A clip long enough for the scene (or the longest there is), never one already used.
@@ -264,12 +270,12 @@ export function pickStockVideo(videos: StockVideo[], used: Set<string>, seconds:
 // Pixabay's free key allows 100 searches a minute; its answers must be kept
 // for 24 hours, and its pictures downloaded (never linked to), which is what
 // the worker does. "largeImageURL" is the picture at up to 1280 pixels.
-export function pixabaySearchUrl(query: string, key: string): string {
-  const q = new URLSearchParams({ key, q: query, image_type: "photo", orientation: "vertical", safesearch: "true", per_page: "20", min_width: "720", min_height: "1000" });
+export function pixabaySearchUrl(query: string, key: string, wide = false): string {
+  const q = new URLSearchParams({ key, q: query, image_type: "photo", orientation: wide ? "horizontal" : "vertical", safesearch: "true", per_page: "20", min_width: wide ? "1280" : "720", min_height: wide ? "720" : "1000" });
   return `https://pixabay.com/api/?${q.toString()}`;
 }
 
-export function parsePixabay(json: unknown): StockPhoto[] {
+export function parsePixabay(json: unknown, wide = false): StockPhoto[] {
   const hits = (json as { hits?: unknown[] } | null)?.hits;
   if (!Array.isArray(hits)) return [];
   const out: StockPhoto[] = [];
@@ -279,7 +285,7 @@ export function parsePixabay(json: unknown): StockPhoto[] {
     if (!/^https:\/\/pixabay\.com\/get\//.test(url) && !/^https:\/\/cdn\.pixabay\.com\//.test(url)) continue;
     const width = Number(h.imageWidth);
     const height = Number(h.imageHeight);
-    if (!(height >= width)) continue;
+    if (wide ? !(width > height) : !(height >= width)) continue;
     const by = String(h.user ?? "").trim();
     out.push({ id: `pixabay:${String(h.id)}`, url, source: "pixabay", credit: `${by ? `Photo by ${by.slice(0, 60)}` : "Photo"} on Pixabay`, ...about(describe(h.tags, h.pageURL)) });
   }
@@ -351,7 +357,7 @@ export function parseWikimedia(json: unknown): StockPhoto[] {
 }
 
 // ------------------------------------------------------------------ search
-export type StockOptions = { pexelsKey?: string; pixabayKey?: string; openverse?: boolean; wikimedia?: boolean; fetchImpl?: typeof fetch; init?: (source: StockSource) => RequestInit };
+export type StockOptions = { pexelsKey?: string; pixabayKey?: string; openverse?: boolean; wikimedia?: boolean; fetchImpl?: typeof fetch; init?: (source: StockSource) => RequestInit; wide?: boolean };
 export const stockAvailable = (opts: StockOptions): boolean => Boolean(opts.pexelsKey) || Boolean(opts.pixabayKey) || opts.openverse !== false || opts.wikimedia !== false;
 
 // What a source answered: how many photographs, or why none (a refusal is
@@ -377,8 +383,9 @@ export async function searchStockDetailed(query: string, opts: StockOptions = {}
       reports.push({ source, status: 0, found: 0, busy: false });
     }
   };
-  if (opts.pexelsKey) await ask("pexels", pexelsSearchUrl(query), { Authorization: opts.pexelsKey }, parsePexels);
-  if (opts.pixabayKey) await ask("pixabay", pixabaySearchUrl(query, opts.pixabayKey), {}, parsePixabay);
+  const wide = opts.wide === true;
+  if (opts.pexelsKey) await ask("pexels", pexelsSearchUrl(query, wide), { Authorization: opts.pexelsKey }, (json) => parsePexels(json, wide));
+  if (opts.pixabayKey) await ask("pixabay", pixabaySearchUrl(query, opts.pixabayKey, wide), {}, (json) => parsePixabay(json, wide));
   if (opts.openverse !== false) await ask("openverse", openverseSearchUrl(query), {}, parseOpenverse);
   if (opts.wikimedia !== false) await ask("wikimedia", wikimediaSearchUrl(query), {}, parseWikimedia);
   return { photos, reports };

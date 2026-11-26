@@ -211,17 +211,22 @@ let stockBusy = false;
 // clip and photo whose description touches one is never used, and searches
 // and AI picture prompts that touch one are replaced by neutral ones.
 let BLOCKED: string[] = [];
+// Whether the video being made is landscape (a long YouTube video): its
+// stock clips and photos are then searched wide instead of vertical.
+let WIDE = false;
+const shapeParam = () => (WIDE ? "&shape=wide" : "");
+const shapeKey = (query: string) => `${WIDE ? "wide:" : ""}${query}`;
 
 async function findStock(query: string): Promise<StockPhoto[]> {
   let search: StockSearch | null = null;
   try {
-    const res = await fetch(`${APP_URL}/api/render/stock?q=${encodeURIComponent(query)}`, { headers: { Authorization: `Bearer ${SECRET}` }, signal: AbortSignal.timeout(60_000) });
+    const res = await fetch(`${APP_URL}/api/render/stock?q=${encodeURIComponent(query)}${shapeParam()}`, { headers: { Authorization: `Bearer ${SECRET}` }, signal: AbortSignal.timeout(60_000) });
     if (res.ok) search = (await res.json()) as StockSearch;
   } catch {
     // The worker searches itself below.
   }
   if (!search || search.photos.length === 0) {
-    const own = await searchStockDetailed(query, STOCK);
+    const own = await searchStockDetailed(query, { ...STOCK, wide: WIDE });
     search = search ? { photos: own.photos, reports: [...search.reports, ...own.reports] } : own;
   }
   console.log(`stock search "${query}": ${stockReportLine(search.reports)}`);
@@ -239,8 +244,8 @@ async function makeStockImage(dir: string, index: number, caption: string, used:
   if (!stockAvailable(STOCK)) return null;
   // The scene's own topic first, then a general one if that finds nothing new.
   for (const query of stockQueries(caption, index).map((q, n) => safeQuery(q, BLOCKED, index + n))) {
-    if (!stockFound.has(query)) stockFound.set(query, await findStock(query));
-    const photo = pickStock(stockFound.get(query) ?? [], used, index);
+    if (!stockFound.has(shapeKey(query))) stockFound.set(shapeKey(query), await findStock(query));
+    const photo = pickStock(stockFound.get(shapeKey(query)) ?? [], used, index);
     if (!photo) continue;
     try {
       const { bytes, extension } = await downloadStock(photo);
@@ -268,7 +273,7 @@ async function findStockVideos(query: string): Promise<StockVideo[]> {
   // the libraries itself, with its own copies of the keys.
   let appAnswered = false;
   try {
-    const res = await fetch(`${APP_URL}/api/render/stock?type=video&q=${encodeURIComponent(query)}`, { headers: { Authorization: `Bearer ${SECRET}` }, signal: AbortSignal.timeout(30_000) });
+    const res = await fetch(`${APP_URL}/api/render/stock?type=video&q=${encodeURIComponent(query)}${shapeParam()}`, { headers: { Authorization: `Bearer ${SECRET}` }, signal: AbortSignal.timeout(30_000) });
     if (res.ok) {
       const body = (await res.json()) as { videos?: StockVideo[]; note?: string };
       videos = body.videos ?? [];
@@ -286,9 +291,9 @@ async function findStockVideos(query: string): Promise<StockVideo[]> {
     }
   };
   if (videos.length === 0 && !appAnswered) {
-    if (STOCK.pexelsKey) videos.push(...(await ask(pexelsVideoSearchUrl(query), { Authorization: STOCK.pexelsKey }, parsePexelsVideos)));
-    if (STOCK.pixabayKey) videos.push(...(await ask(pixabayVideoSearchUrl(query, STOCK.pixabayKey), {}, parsePixabayVideos)));
-    if (COVERR_KEY) videos.push(...(await ask(coverrVideoSearchUrl(query), { "x-api-key": COVERR_KEY }, parseCoverrVideos)));
+    if (STOCK.pexelsKey) videos.push(...(await ask(pexelsVideoSearchUrl(query, WIDE), { Authorization: STOCK.pexelsKey }, (json) => parsePexelsVideos(json, WIDE))));
+    if (STOCK.pixabayKey) videos.push(...(await ask(pixabayVideoSearchUrl(query, STOCK.pixabayKey), {}, (json) => parsePixabayVideos(json, WIDE))));
+    if (COVERR_KEY) videos.push(...(await ask(coverrVideoSearchUrl(query), { "x-api-key": COVERR_KEY }, (json) => parseCoverrVideos(json, WIDE))));
   }
   const allowed = allowedVisuals(videos.filter((v) => isStockVideoUrl(v.url)), BLOCKED);
   console.log(`stock video search "${query}": ${videos.length} clip(s)${allowed.length < videos.length ? `, ${videos.length - allowed.length} left out by the visual rules` : ""}`);
@@ -296,9 +301,9 @@ async function findStockVideos(query: string): Promise<StockVideo[]> {
 }
 
 async function makeStockVideo(dir: string, index: number, query: string, seconds: number, used: Set<string>): Promise<{ path: string; credit: string } | null> {
-  if (!videoFound.has(query)) videoFound.set(query, await findStockVideos(query));
+  if (!videoFound.has(shapeKey(query))) videoFound.set(shapeKey(query), await findStockVideos(query));
   for (let attempt = 0; attempt < 2; attempt++) {
-    const clip = pickStockVideo(videoFound.get(query) ?? [], used, seconds);
+    const clip = pickStockVideo(videoFound.get(shapeKey(query)) ?? [], used, seconds);
     if (!clip) return null;
     used.add(clip.id);
     try {
@@ -473,6 +478,7 @@ let videosWaitingForPictures = 0;
 
 async function renderJob(job: RenderJob): Promise<void> {
   BLOCKED = visualTerms(job.blockedVisuals ?? []);
+  WIDE = job.frame.width > job.frame.height;
   const dir = mkdtempSync(join(tmpdir(), "render-"));
   try {
     // Download the voiceover and any per-scene media.
