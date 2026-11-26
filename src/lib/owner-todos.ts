@@ -1,7 +1,7 @@
 import "server-only";
 import { cache } from "react";
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { applySkips, ownerTodos, skippedTodos, TODO_SKIP_ACTION, WORKER_CAPABILITIES_ACTION, type OwnerTodo } from "./owner-todos-core";
+import { addedTodos, applySkips, ownerTodos, skippedTodos, TODO_SKIP_ACTION, WORKER_CAPABILITIES_ACTION, type OwnerTodo } from "./owner-todos-core";
 import { STORAGE_CAP_NOTE } from "./media/pictures";
 
 // The owner's to-do list, read from what the app can see: the video worker's
@@ -55,5 +55,6 @@ export const readOwnerTodos = cache(async (db: SupabaseClient, brandId: string):
     storageCapWaiting: capWait.count ?? 0,
     longVideosReady: await longReady(brandId),
   });
-  return applySkips(todos, skippedTodos((skips.data ?? []) as { details: { id?: unknown; skip?: unknown } | null }[]));
+  const choiceRows = (skips.data ?? []) as { details: { id?: unknown; skip?: unknown; add?: unknown } | null }[];
+  return applySkips(todos, skippedTodos(choiceRows), addedTodos(choiceRows));
 });

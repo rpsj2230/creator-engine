@@ -23,7 +23,6 @@ import { cn } from "@/lib/utils";
 
 const ITEMS: { href: string; label: string; icon: LucideIcon }[] = [
   { href: "/needs-me", label: "Needs me", icon: Inbox },
-  { href: "/todo", label: "To-do and quality plan", icon: ListChecks },
   { href: "/", label: "Dashboard", icon: LayoutDashboard },
   { href: "/discovery", label: "Brand Discovery", icon: Compass },
   { href: "/brain", label: "Brand Brain", icon: BrainCircuit },
@@ -35,6 +34,7 @@ const ITEMS: { href: string; label: string; icon: LucideIcon }[] = [
   { href: "/notifications", label: "Notifications", icon: Bell },
   { href: "/system-check", label: "System check", icon: Activity },
   { href: "/settings", label: "Settings", icon: Settings },
+  { href: "/todo", label: "To-do and quality plan", icon: ListChecks },
   { href: "/guide", label: "Guide", icon: BookOpen },
 ];
 

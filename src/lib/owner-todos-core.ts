@@ -7,26 +7,43 @@ export const WORKER_CAPABILITIES_ACTION = "worker.capabilities";
 
 export type TodoState = "todo" | "done" | "optional" | "skipped";
 
-// "Skip" on a to-do: the owner's choice, latest wins per item. A skipped
-// item leaves Needs me and the count; the To-do page keeps it, marked
-// Skipped, with "Show again".
+// The owner's choice on a to-do, latest wins per item: "Skip" hides a to-do
+// (or an optional item) from Needs me and the count; the To-do page keeps it,
+// marked Skipped, with "Show again". "Add to my to-do" turns an optional item
+// into a to-do, shown in Needs me until it is done or skipped.
 export const TODO_SKIP_ACTION = "owner_todo.skip";
-export function skippedTodos(rows: { details: { id?: unknown; skip?: unknown } | null }[]): Set<string> {
+export type TodoChoice = "skip" | "add";
+export function todoChoices(rows: { details: { id?: unknown; skip?: unknown; add?: unknown } | null }[]): Map<string, TodoChoice> {
   const seen = new Set<string>();
-  const skipped = new Set<string>();
+  const out = new Map<string, TodoChoice>();
   // Newest first: the first record of each item is its current choice.
   for (const r of rows) {
     const id = typeof r.details?.id === "string" ? r.details.id : "";
     if (!id || seen.has(id)) continue;
     seen.add(id);
-    if (r.details?.skip === true) skipped.add(id);
+    if (r.details?.skip === true) out.set(id, "skip");
+    else if (r.details?.add === true) out.set(id, "add");
   }
-  return skipped;
+  return out;
 }
-export function applySkips(todos: OwnerTodo[], skipped: Set<string>): OwnerTodo[] {
-  return todos.map((t) => (t.state === "todo" && skipped.has(t.id) ? { ...t, state: "skipped" as const } : t));
+export function skippedTodos(rows: { details: { id?: unknown; skip?: unknown; add?: unknown } | null }[]): Set<string> {
+  return new Set([...todoChoices(rows)].filter(([, c]) => c === "skip").map(([id]) => id));
 }
-export type OwnerTodo = { id: string; title: string; why: string; steps: string[]; state: TodoState; detail?: string; priority: "high" | "normal" };
+export function addedTodos(rows: { details: { id?: unknown; skip?: unknown; add?: unknown } | null }[]): Set<string> {
+  return new Set([...todoChoices(rows)].filter(([, c]) => c === "add").map(([id]) => id));
+}
+// `optional` marks an item that is optional by nature (so "Show again" puts it
+// back as optional, and "Remove from my to-do" is offered once added).
+export function applySkips(todos: OwnerTodo[], skipped: Set<string>, added: Set<string> = new Set()): OwnerTodo[] {
+  return todos.map((t) => {
+    if (t.state === "done") return t;
+    const optional = t.state === "optional";
+    if (skipped.has(t.id)) return { ...t, state: "skipped" as const, optional };
+    if (optional && added.has(t.id)) return { ...t, state: "todo" as const, optional: true };
+    return optional ? { ...t, optional: true } : t;
+  });
+}
+export type OwnerTodo = { id: string; title: string; why: string; steps: string[]; state: TodoState; detail?: string; priority: "high" | "normal"; optional?: boolean };
 
 export type TodoSignals = {
   // A stock-video key on the worker (GitHub secret) or the app (Vercel).

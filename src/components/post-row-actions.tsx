@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState, useTransition } from "react";
-import { amendRow, approveRow, keepBothRow, rejectRow, remakeVideoRow, reserveRow, rewriteRow, scheduleRow, skipTodoRow, writeGeneralMany, type RowResult } from "@/app/row-actions";
+import { amendRow, approveRow, keepBothRow, rejectRow, remakeVideoRow, reserveRow, rewriteRow, scheduleRow, skipTodoRow, addTodoRow, writeGeneralMany, type RowResult } from "@/app/row-actions";
 import { showActionToast } from "./action-toast";
 
 // One post's own buttons in a list. They work in place: the page does not
@@ -261,5 +261,41 @@ export function SkipTodoButton({ id, skipped = false }: { id: string; skipped?: 
     >
       {pending ? "Working…" : skipped ? "Show again" : "Skip"}
     </button>
+  );
+}
+
+// The buttons of one to-do, by its state: Skip; Add to my to-do (optional
+// items); Remove from my to-do (an optional item that was added); Show again.
+export function TodoButtons({ id, state, optional = false }: { id: string; state: "todo" | "done" | "optional" | "skipped"; optional?: boolean }) {
+  const router = useRouter();
+  const [pending, startTransition] = useTransition();
+  const [busy, setBusy] = useState<string | null>(null);
+  const act = (key: string, call: () => Promise<RowResult>) => {
+    setBusy(key);
+    startTransition(async () => {
+      let result: RowResult;
+      try {
+        result = await call();
+      } catch {
+        result = { ok: false, message: "That did not go through. Check your connection and try again." };
+      }
+      showActionToast(result.ok, result.message);
+      setBusy(null);
+      if (result.ok) router.refresh();
+    });
+  };
+  const button = (key: string, label: string, call: () => Promise<RowResult>, primary = false, title?: string) => (
+    <button key={key} type="button" className={primary ? "btn min-h-9 px-3" : "btn-secondary min-h-9 px-3"} disabled={pending} title={title} onClick={() => act(key, call)}>
+      {pending && busy === key ? "Working…" : label}
+    </button>
+  );
+  if (state === "done") return null;
+  return (
+    <span className="flex flex-wrap gap-2">
+      {state === "optional" && button("add", "Add to my to-do", () => addTodoRow(id, true), true, "Show it in Needs me until it is done")}
+      {state === "todo" && optional && button("remove", "Remove from my to-do", () => addTodoRow(id, false), false, "Back to optional")}
+      {(state === "todo" || state === "optional") && button("skip", "Skip", () => skipTodoRow(id, true), false, "Hide it from Needs me; it stays here, marked Skipped")}
+      {state === "skipped" && button("show", "Show again", () => skipTodoRow(id, false), false, optional ? "Back to optional" : "Show it in Needs me again until it is done")}
+    </span>
   );
 }
