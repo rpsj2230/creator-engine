@@ -258,6 +258,33 @@ export async function GET(request: NextRequest) {
       ofPublishedPosts: { posts: pub.length, files: rows.filter((r) => pubIds.has(r.id)).length, mb: sum(rows.filter((r) => pubIds.has(r.id))) },
       ofPostsPublishedOver30DaysAgo: { files: rows.filter((r) => oldIds.has(r.id)).length, mb: sum(rows.filter((r) => oldIds.has(r.id))) },
       oldestFile: rows.map((r) => r.created_at).sort()[0] ?? null,
+      ...(await (async () => {
+        // App-made files no post points to any more (an earlier build of a
+        // video that was made again), and those of rejected posts.
+        const { data: all } = await admin.from("content_items").select("id, status, video_asset_id, voiceover_asset_id, slide_asset_ids, render_status").eq("brand_id", brand.id).limit(5000);
+        const items = (all ?? []) as { id: string; status: string; video_asset_id: string | null; voiceover_asset_id: string | null; slide_asset_ids: string[] | null }[];
+        const usedBy = new Map<string, string>();
+        for (const it of items) for (const id of idsOf(it)) usedBy.set(id, it.status);
+        const made = rows.filter((r) => isSystemMade(r.tags) && !(r.tags ?? []).includes("brand-kit"));
+        const covers = made.filter((r) => (r.tags ?? []).includes("video-cover"));
+        const unused = made.filter((r) => !usedBy.has(r.id) && !(r.tags ?? []).includes("video-cover"));
+        const byStatus: Record<string, { files: number; mb: number }> = {};
+        for (const st of [...new Set(made.filter((r) => usedBy.has(r.id)).map((r) => usedBy.get(r.id)!))]) {
+          const list = made.filter((r) => usedBy.get(r.id) === st);
+          byStatus[st] = { files: list.length, mb: sum(list) };
+        }
+        const unusedVideos = unused.filter((r) => r.kind === "video");
+        const ownAudio = rows.filter((r) => r.kind === "audio" && !isSystemMade(r.tags));
+        return {
+          appMadeInUseByPostStatus: byStatus,
+          appMadeNoPostUsesIt: { files: unused.length, mb: sum(unused), videos: unusedVideos.length, videoMb: sum(unusedVideos), biggestMb: mb(Math.max(0, ...unusedVideos.map((r) => Number(r.size_bytes ?? 0)))) },
+          covers: { files: covers.length, mb: sum(covers) },
+          audioNotTagged: { files: ownAudio.length, mb: sum(ownAudio), usedByAPost: ownAudio.filter((r) => usedBy.has(r.id)).length },
+          ownerUploadsUsedByAPost: rows.filter((r) => !isSystemMade(r.tags) && usedBy.has(r.id)).length,
+          targets: [...new Set(rows.map((r) => r.storage_target_id ?? "app storage"))].map((t) => ({ target: t, mb: sum(rows.filter((r) => (r.storage_target_id ?? "app storage") === t)) })),
+          addedPerDay: [...new Set(rows.map((r) => r.created_at.slice(0, 10)))].sort().map((d) => ({ day: d, mb: sum(rows.filter((r) => r.created_at.startsWith(d))) })),
+        };
+      })()),
     });
   }
 
