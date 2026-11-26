@@ -132,14 +132,49 @@ export async function scheduleMany(list: string[]): Promise<RowResult> {
 }
 
 export async function approveMany(list: string[]): Promise<RowResult> {
-  let done = 0;
+  const ctx = await owner();
+  if (!ctx) return { ok: false, message: "Only the brand owner can approve posts." };
+  const { brand, supabase } = ctx;
+  const wanted = ids(list);
+  if (wanted.length === 0) return { ok: false, message: "Tick the posts to approve first." };
+  // Sorted first, so the answer says plainly why a post was left out: only a
+  // post with a script waiting for approval can be approved.
+  const { data: rows, error: readError } = await supabase.from("content_items").select("id, title, status, script").eq("brand_id", brand.id).in("id", wanted);
+  if (readError) return { ok: false, message: readError.message };
+  const list2 = (rows ?? []) as { id: string; title: string; status: string; script: string | null }[];
+  const noScript = list2.filter((r) => (r.status === "draft" || r.status === "in_review") && !(r.script ?? "").trim()).length;
+  const already = list2.filter((r) => r.status === "approved" || r.status === "published").length;
+  const eligible = list2.filter((r) => r.status === "ready_for_approval" || r.status === "needs_revision" || ((r.status === "draft" || r.status === "in_review") && (r.script ?? "").trim()));
+  const approved: string[] = [];
   const problems: string[] = [];
-  for (const id of ids(list)) {
-    const r = await approveRow(id);
-    if (r.ok) done++;
-    else problems.push(r.message);
+  for (const r of eligible) {
+    const { data, error } = await supabase.from("content_items").update({ status: "approved" }).eq("id", r.id).eq("brand_id", brand.id).select("id").maybeSingle();
+    if (error) problems.push((await import("@/lib/content/approval-error")).approvalProblem(error.message));
+    else if (data) approved.push(r.id);
   }
-  return { ok: done > 0, message: summary(done, "approved", problems) };
+  if (approved.length > 0) {
+    const user = await getUser();
+    await supabase.from("audit_logs").insert({ brand_id: brand.id, actor_id: user.id, action: "content.approved", entity_type: "content_item", details: { count: approved.length, ids: approved } });
+    // One start for all their videos, not one per post.
+    const { startBuildOnApproval } = await import("@/lib/media/build-on-approval");
+    await startBuildOnApproval(approved);
+    if (await readAutoSchedule(supabase, brand.id)) {
+      for (const id of approved) {
+        const result = await queuePublishing(supabase, brand, id, "auto");
+        if (result.ok && result.runNow) publishSoon(id, result.count);
+      }
+    }
+    revalidatePath("/", "layout");
+  }
+  const parts = [
+    approved.length > 0
+      ? `Approved ${approved.length} post${approved.length === 1 ? "" : "s"}: ${approved.length === 1 ? "its video is" : "their videos are"} being made now (usually within 30 minutes), then ${approved.length === 1 ? "it waits" : "they wait"} under Ready to schedule.`
+      : "Nothing was approved.",
+    noScript > 0 ? `${noScript} ${noScript === 1 ? "has" : "have"} no script yet, so ${noScript === 1 ? "it was" : "they were"} left out: get the scripts first.` : "",
+    already > 0 ? `${already} ${already === 1 ? "was" : "were"} already approved.` : "",
+    problems.length > 0 ? `${problems.length} could not be approved: ${[...new Set(problems)].slice(0, 2).join("; ")}` : "",
+  ];
+  return { ok: approved.length > 0, message: parts.filter(Boolean).join(" ") };
 }
 
 export async function rejectMany(list: string[], reason: string): Promise<RowResult> {

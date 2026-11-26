@@ -22,6 +22,7 @@ export type PostPreviewData = {
   voiceId: string | null;
   slideIds: string[];
   renderStatus: string | null;
+  slidesStatus: string | null;
 };
 
 export async function GET(_request: NextRequest, { params }: { params: Promise<{ id: string }> }) {
@@ -30,7 +31,7 @@ export async function GET(_request: NextRequest, { params }: { params: Promise<{
   const supabase = await createClient();
   const { data: item } = await supabase
     .from("content_items")
-    .select("id, brand_id, title, format, status, hook, script, caption, hashtags, quality_summary, video_asset_id, voiceover_asset_id, slide_asset_ids, render_status")
+    .select("id, brand_id, title, format, status, hook, script, caption, hashtags, quality_summary, video_asset_id, voiceover_asset_id, slide_asset_ids, render_status, slides_status")
     .eq("id", id)
     .maybeSingle();
   if (!item) return NextResponse.json({ error: "Not found" }, { status: 404 });
@@ -55,6 +56,7 @@ export async function GET(_request: NextRequest, { params }: { params: Promise<{
     voiceId: (row.voiceover_asset_id as string | null) ?? null,
     slideIds: Array.isArray(row.slide_asset_ids) ? (row.slide_asset_ids as string[]) : [],
     renderStatus: (row.render_status as string | null) ?? null,
+    slidesStatus: (row.slides_status as string | null) ?? null,
   };
   return NextResponse.json(preview, { headers: { "Cache-Control": "private, no-store" } });
 }

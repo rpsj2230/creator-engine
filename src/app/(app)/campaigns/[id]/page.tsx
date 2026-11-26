@@ -208,10 +208,11 @@ export default async function CampaignPage({ params, searchParams }: { params: P
           {toApprove > 0 && (
             <div className="mb-4 flex flex-wrap items-center gap-3 rounded-lg border border-border px-3 py-3">
               <p className="min-w-0 flex-1 text-sm">
-                <span className="font-semibold">{toApprove} script{toApprove === 1 ? "" : "s"} ready.</span> Read and approve them; each video is then made from
-                its script, and you schedule it after watching.
+                <span className="font-semibold">{toApprove} script{toApprove === 1 ? "" : "s"} ready for your approval.</span> Read each one under the list below
+                (Preview script and video) and press Approve on it, or tick several and press Approve selected. Approving here or in Needs me is the
+                same. Each video is then made from its script, and you schedule it after watching.
               </p>
-              <Link href="/needs-me#approve" className="btn-secondary min-h-9">Approve in Needs me</Link>
+              <a href="#posts" className="btn-secondary min-h-9">Go to the posts</a>
             </div>
           )}
 
@@ -257,7 +258,7 @@ export default async function CampaignPage({ params, searchParams }: { params: P
       <div className="grid gap-6 lg:grid-cols-[1fr_20rem]">
         <div className="space-y-8">
           <section>
-            <h2 className="mb-1 text-lg font-semibold">1. Posts in this campaign ({planned}{target ? ` of ${target}` : ""})</h2>
+            <h2 id="posts" className="mb-1 scroll-mt-4 text-lg font-semibold">1. Posts in this campaign ({planned}{target ? ` of ${target}` : ""})</h2>
             <p className="hint mb-3">
               {chat
                 ? "What will be published. Each post gets its script from ChatGPT (above), waits for your approval, then its voice and video are made."
@@ -327,7 +328,7 @@ export default async function CampaignPage({ params, searchParams }: { params: P
                           <PostRowActions id={p.id} from={`campaign-${id}`} approve approveLabel={p.status === "needs_revision" ? "Approve as it is" : "Approve"} rewrite rewriteLabel={p.status === "needs_revision" ? "Let AI fix" : "Rewrite"} reject />
                         </div>
                       )}
-                      <PostPreview id={p.id} label="Preview script and video">
+                      <PostPreview id={p.id} label="Preview script and video" stamp={`${p.status}`}>
                         {brand.role === "owner" && (p.status === "ready_for_approval" || p.status === "needs_revision") ? <PostNoteFields id={p.id} rewrite reject /> : null}
                       </PostPreview>
                     </li>

@@ -1,12 +1,14 @@
 "use client";
 
-import { useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import type { PostPreviewData } from "@/app/api/content/[id]/preview/route";
 
 // A post opened in place in a list: its video (or slide images) and its
 // words, loaded only when opened so long lists stay fast. `children` are
 // shown inside the opened area (for example a box for a rewrite note).
-export function PostPreview({ id, label = "Preview", children }: { id: string; label?: string; children?: ReactNode }) {
+// `stamp` (for example the post's status) reloads an open preview when it
+// changes, so an approved post no longer shows what it showed before.
+export function PostPreview({ id, label = "Preview", children, stamp }: { id: string; label?: string; children?: ReactNode; stamp?: string }) {
   const [data, setData] = useState<PostPreviewData | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
@@ -25,11 +27,23 @@ export function PostPreview({ id, label = "Preview", children }: { id: string; l
     }
   }
 
+  const box = useRef<HTMLDetailsElement>(null);
+  const seen = useRef(stamp);
+  useEffect(() => {
+    if (seen.current === stamp) return;
+    seen.current = stamp;
+    if (box.current?.open) void load();
+    else setData(null);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [stamp]);
+
   return (
     <details
+      ref={box}
       className="group mt-2 w-full basis-full"
       onToggle={(e) => {
-        if ((e.currentTarget as HTMLDetailsElement).open && !data && !loading) void load();
+        // Loaded each time it is opened: the video may have been made meanwhile.
+        if ((e.currentTarget as HTMLDetailsElement).open && !loading) void load();
       }}
     >
       <summary className="inline-flex cursor-pointer select-none items-center gap-1 text-sm font-medium text-accent">
@@ -49,7 +63,7 @@ export function PostPreview({ id, label = "Preview", children }: { id: string; l
 }
 
 function PreviewBody({ data }: { data: PostPreviewData }) {
-  const building = ["voicing", "voiced", "rendering"].includes(String(data.renderStatus ?? ""));
+  const building = ["voicing", "voiced", "rendering"].includes(String(data.renderStatus ?? "")) || data.slidesStatus === "pending" || data.slidesStatus === "rendering";
   return (
     <div className="flex flex-col gap-4 sm:flex-row">
       <div className="shrink-0 sm:w-56">
@@ -57,7 +71,7 @@ function PreviewBody({ data }: { data: PostPreviewData }) {
           <video controls preload="none" playsInline className="aspect-[9/16] w-full rounded-lg border border-border bg-black object-contain" src={`/api/media/${data.videoId}`} poster={data.coverId ? `/api/media/${data.coverId}` : undefined} />
         ) : data.slideIds.length === 0 ? (
           <div className="flex aspect-[9/16] w-full items-center justify-center rounded-lg border border-dashed border-border p-3 text-center text-xs text-muted">
-            {building ? "The video is being made. It appears here when it is finished." : data.status === "approved" ? "No video yet." : "The video is made after you approve the script."}
+            {building || data.status === "approved" ? "The video is being made (usually within 30 minutes). It appears here when it is finished." : "The video is made after you approve the script."}
           </div>
         ) : null}
         {!data.videoId && data.voiceId && <audio controls preload="none" className="mt-2 w-full" src={`/api/media/${data.voiceId}`} />}
