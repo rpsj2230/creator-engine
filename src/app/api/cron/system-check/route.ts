@@ -298,6 +298,34 @@ export async function GET(request: NextRequest) {
     return NextResponse.json({ total: list.length, groups: Object.fromEntries([...by].sort((a, b) => b[1] - a[1])), sample: list.slice(0, 12).map((r) => `${r.proposed_date ?? "no date"} ${r.status}: ${r.title.slice(0, 60)}`) });
   }
 
+  // ?igcollab=1: for posts that went out on Instagram in the last 2 days, who
+  // Instagram lists as collaborators and each invite's status (pending until
+  // the invited account accepts). Read only; the token is never shown.
+  if (params.get("igcollab") === "1") {
+    const { data: conn } = await admin.from("social_connections").select("id").eq("brand_id", brand.id).eq("platform", "instagram").maybeSingle();
+    if (!conn) return NextResponse.json({ error: "No Instagram connection" });
+    const { data: secret } = await admin.rpc("get_social_secret", { p_conn: conn.id });
+    const { parseTokens } = await import("@/lib/social/core");
+    const { instagramHost } = await import("@/lib/social/meta");
+    const tokens = parseTokens((secret as string) ?? null);
+    if (!tokens) return NextResponse.json({ error: "Instagram needs to be reconnected" });
+    const host = instagramHost(tokens.login);
+    const { data: jobs } = await admin.from("publish_jobs").select("content_id, external_post_id, updated_at").eq("brand_id", brand.id).eq("platform", "instagram").eq("status", "published").gte("updated_at", new Date(Date.now() - 48 * 3_600_000).toISOString()).limit(20);
+    const out = [];
+    for (const j of (jobs ?? []) as { content_id: string; external_post_id: string | null; updated_at: string }[]) {
+      const { data: item } = await admin.from("content_items").select("title").eq("id", j.content_id).maybeSingle();
+      const mediaId = (j.external_post_id ?? "").split(" ")[0];
+      if (!/^\d+$/.test(mediaId)) {
+        out.push({ title: (item as { title?: string } | null)?.title ?? "", note: "no Instagram media id" });
+        continue;
+      }
+      const res = await fetch(`${host}/${mediaId}/collaborators?fields=id,username,invite_status&access_token=${encodeURIComponent(tokens.accessToken)}`).catch(() => null);
+      const body = res ? ((await res.json().catch(() => ({}))) as { data?: { username?: string; invite_status?: string }[]; error?: { message?: string } }) : { error: { message: "unreachable" } };
+      out.push({ title: ((item as { title?: string } | null)?.title ?? "").slice(0, 60), at: j.updated_at, collaborators: (body.data ?? []).map((c) => `${c.username ?? "?"}: ${c.invite_status ?? "?"}`), error: body.error?.message?.slice(0, 200) ?? null });
+    }
+    return NextResponse.json({ posts: out });
+  }
+
   // ?collabcheck=<words of a title>: why a post has (or has not) collaborators:
   // its pillar and parent, each collaborator's scope (names only), the match,
   // and its channel jobs.
