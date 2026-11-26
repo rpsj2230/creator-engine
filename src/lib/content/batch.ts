@@ -243,56 +243,49 @@ export async function planningContext(db: SupabaseClient, brand: { id: string; n
   };
 }
 
-// A campaign made from ideas planned in a chat app: the campaign, its ideas,
-// and its posts dated on the shared calendar (no words yet). Ideas that
-// repeat an existing post are left out. The posts are kept for the owner to
-// write in a batch for three days (nothing else writes them meanwhile).
-export async function campaignFromIdeas(
+// Posts for a campaign planned in a chat app: the ideas pasted back become
+// the campaign's ideas and its posts, dated on the shared calendar (no
+// words yet). Ideas that repeat an existing post are left out (by their
+// words, no AI). The posts are kept for the owner to write in a batch for
+// three days (nothing else writes them meanwhile).
+export async function postsFromIdeas(
   db: SupabaseClient,
   brand: { id: string; primary_language?: string | null },
   userId: string,
-  input: { name: string; brief: string; from: string; to: string; text: string },
-): Promise<{ ok: boolean; message: string; campaignId?: string }> {
+  campaign: { id: string; name: string; starts_on: string | null; ends_on: string | null },
+  text: string,
+): Promise<{ ok: boolean; message: string; count: number }> {
   const { parseIdeas, matchPillar } = await import("./plan-core");
-  const ideas = parseIdeas(input.text);
-  if (ideas.length === 0) return { ok: false, message: "No post ideas were found in that text. Paste the chat app's whole answer, including the [ and ] around it." };
+  const ideas = parseIdeas(text);
+  if (ideas.length === 0) return { ok: false, count: 0, message: "No post ideas were found in that text. Paste the chat app's whole answer, including the [ and ] around it." };
   const { data: pillarRows } = await db.from("content_pillars").select("id, name").eq("brand_id", brand.id).eq("status", "approved");
   const pillars = (pillarRows ?? []) as { id: string; name: string }[];
-  const { data: used } = await db.from("campaigns").select("color").eq("brand_id", brand.id).not("status", "in", "(done,archived)");
-  const { distinctColor } = await import("@/lib/campaigns/types");
-  const { data: campaign, error } = await db
-    .from("campaigns")
-    .insert({ brand_id: brand.id, name: input.name.slice(0, 120), brief: input.brief.slice(0, 5000) || null, status: "active", starts_on: input.from, ends_on: input.to, target_count: ideas.length, color: distinctColor(((used ?? []) as { color: string | null }[]).map((c) => c.color)), created_by: userId })
-    .select("id")
-    .single();
-  if (error || !campaign) return { ok: false, message: error?.message ?? "The campaign could not be created." };
   const { data: ideaRows, error: ideaError } = await db
     .from("ideas")
     .insert(ideas.map((i) => ({ brand_id: brand.id, campaign_id: campaign.id, pillar_id: matchPillar(i.pillar, pillars), title: i.title, angle: i.angle || null, status: "new", created_by: userId })))
     .select("id, title, pillar_id");
-  if (ideaError) return { ok: false, message: ideaError.message, campaignId: campaign.id };
+  if (ideaError) return { ok: false, count: 0, message: ideaError.message };
   const formatOf = new Map(ideas.map((i) => [i.title, i.format]));
-  // Never a post that repeats one already made or planned (words only: no AI).
   const { dropRepeatIdeas } = await import("./repeats-server");
   const { keep, dropped } = await dropRepeatIdeas(db, brand.id, (ideaRows ?? []) as { id: string; title: string; pillar_id: string | null }[], { meaning: false });
-  if (keep.length === 0) return { ok: false, message: `All ${dropped.length} ideas repeat posts you already have. Ask the chat app for different topics.`, campaignId: campaign.id };
+  if (keep.length === 0) return { ok: false, count: 0, message: `All ${dropped.length} ideas repeat posts you already have. Ask the chat app for different topics.` };
+  const { defaultWindow } = await import("@/lib/campaigns/schedule");
+  const window = defaultWindow(new Date(), campaign.starts_on, campaign.ends_on);
   const { datesForPosts } = await import("@/lib/campaigns/calendar");
-  const dates = await datesForPosts(db, brand, input.from, input.to, keep.length);
+  const dates = await datesForPosts(db, brand, window.start, window.end, keep.length);
   const { data: posts, error: postError } = await db
     .from("content_items")
     .insert(keep.map((idea, i) => ({ brand_id: brand.id, campaign_id: campaign.id, idea_id: idea.id, pillar_id: idea.pillar_id, title: idea.title, format: formatOf.get(idea.title) ?? "short_video", language: brand.primary_language ?? "English", proposed_date: dates[i], created_by: userId })))
     .select("id");
-  if (postError) return { ok: false, message: postError.message, campaignId: campaign.id };
+  if (postError) return { ok: false, count: 0, message: postError.message };
   await db.from("ideas").update({ status: "used" }).in("id", keep.map((i) => i.id));
   const ids = ((posts ?? []) as { id: string }[]).map((p) => p.id);
-  // Kept for the owner's writing batch; the app's safety net writes any
-  // still without words later, as set in Settings.
   await claimPosts(db, brand.id, userId, ids);
   const { enqueue } = await import("./queue");
   await enqueue(db, brand.id, ids);
   return {
     ok: true,
-    campaignId: campaign.id,
-    message: `Campaign “${input.name}” created with ${ids.length} post${ids.length === 1 ? "" : "s"} from ${input.from} to ${input.to}${dropped.length ? ` (${dropped.length} left out: they repeat posts you already have)` : ""}. They are listed in step 2 below: copy each part to write them.`,
+    count: ids.length,
+    message: `${ids.length} post${ids.length === 1 ? "" : "s"} added to “${campaign.name}”, dated ${window.start} to ${window.end}${dropped.length ? ` (${dropped.length} left out: they repeat posts you already have)` : ""}. Next: Write the posts (step 2).`,
   };
 }

@@ -8,6 +8,9 @@ import { attachAsset, createCampaignPost, deleteCampaign, detachAsset, planCampa
 import { requestIdeasAction } from "@/app/campaign-proposal-actions";
 import { InPlaceBulkBar } from "@/components/in-place-bulk-bar";
 import { CampaignFields } from "@/components/campaign-form";
+import { InPlaceForm } from "@/components/in-place-form";
+import { PlanCopyButton } from "@/components/plan-copy";
+import { addIdeasFromChat } from "@/app/batch-actions";
 import { Flash, type FlashParams } from "@/components/flash";
 import { IdeasList, RadarList, SourcesList, type PanelIdea, type PanelItem, type PanelSource } from "@/components/research-panel";
 import { canEdit, getActiveBrand } from "@/lib/brand";
@@ -97,6 +100,13 @@ export default async function CampaignPage({ params, searchParams }: { params: P
   const target = c.target_count ?? null;
   const remaining = target ? Math.max(0, target - planned) : 0;
   const suggestedCount = Math.max(1, Math.min(60, remaining > 0 ? Math.min(remaining, usableIdeas || remaining) : Math.min(usableIdeas || 5, 10)));
+  // Who plans and writes this campaign: the app's AI, or the owner in a free chat app.
+  const { readCampaignWriting } = await import("@/lib/campaigns/writing");
+  const writing = (await readCampaignWriting(supabase, brand.id)).get(c.id) ?? "app";
+  const chat = writing === "chat" && brand.role === "owner";
+  const { planningContext } = await import("@/lib/content/batch");
+  const planning = chat ? await planningContext(supabase, brand).catch(() => null) : null;
+  const unwritten = posts.filter((p) => p.status === "draft").length;
   const fmt = (d: string) => new Date(`${d}T00:00:00Z`).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" });
   const dateRange = c.starts_on || c.ends_on ? `${c.starts_on ? fmt(c.starts_on) : "today"} – ${c.ends_on ? fmt(c.ends_on) : "30 days later"}` : "not set (posts are spread over the next 30 days)";
 
@@ -132,6 +142,41 @@ export default async function CampaignPage({ params, searchParams }: { params: P
         </ol>
         <p className="hint mt-2">So the path is: news (optional) → ideas → posts → your approval → published. Accepting an AI campaign suggestion already did steps 2 and 1 once; use them again whenever you want more posts.</p>
       </details>
+
+      {chat && (
+        <section className="card mb-6 border-accent">
+          <h2 className="mb-1 text-lg font-semibold">Planned and written by you, in a free chat app</h2>
+          <p className="hint mb-3">No AI cost in the app: two copy-and-paste steps in ChatGPT, Gemini, Claude or Copilot. The app keeps the dates, checks the words and makes the videos.</p>
+          {planning && (
+            <InPlaceForm action={addIdeasFromChat} className="space-y-3" submitLabel="Create the posts from these ideas">
+              <input type="hidden" name="campaign_id" value={c.id} />
+              <input type="hidden" name="name" value={c.name} />
+              <input type="hidden" name="from" value={c.starts_on ?? new Date().toISOString().slice(0, 10)} />
+              <input type="hidden" name="to" value={c.ends_on ?? new Date(Date.now() + 29 * 86_400_000).toISOString().slice(0, 10)} />
+              <input type="hidden" name="brief" value={[c.objective, c.brief].filter(Boolean).join(". ")} />
+              <p className="text-sm font-medium">Step 1: the post ideas</p>
+              <div className="flex flex-wrap items-end gap-3">
+                <div>
+                  <label className="label" htmlFor="plan_count">How many posts</label>
+                  <input className="input w-28" type="number" id="plan_count" name="count" min={1} max={90} defaultValue={Math.max(1, (target ?? 30) - planned) || 30} />
+                </div>
+                <PlanCopyButton context={planning.context} pillars={planning.pillars.map((p) => p.name)} recent={planning.recent} />
+              </div>
+              <div>
+                <label className="label" htmlFor="plan_ideas">Paste the chat app&apos;s answer (the list of post ideas)</label>
+                <textarea className="input font-mono text-xs" id="plan_ideas" name="ideas" rows={5} placeholder='[{"title": "…", "angle": "…", "format": "short_video", "pillar": "…"}]' required />
+              </div>
+              <p className="hint">The request uses this campaign&apos;s name, dates and brief. Posts are dated between its dates (at most your posting times a day, around your other posts); ideas that repeat a post you already have are left out.</p>
+            </InPlaceForm>
+          )}
+          <div className="mt-4 flex flex-wrap items-center gap-3 border-t border-border pt-3">
+            <p className="min-w-0 flex-1 text-sm">
+              <span className="font-medium">Step 2: the words.</span> {unwritten} post{unwritten === 1 ? "" : "s"} of this campaign {unwritten === 1 ? "has" : "have"} no words yet.
+            </p>
+            <Link href={`/content/batch?campaign=${c.id}`} className="btn min-h-9">Write them in Writing batches</Link>
+          </div>
+        </section>
+      )}
 
       <div className="grid gap-6 lg:grid-cols-[1fr_20rem]">
         <div className="space-y-8">
@@ -208,7 +253,7 @@ export default async function CampaignPage({ params, searchParams }: { params: P
           <section>
             <h2 className="mb-1 text-lg font-semibold">2. Ideas ({usableIdeas} waiting)</h2>
             <p className="hint mb-3">One-line topics, each waiting to become one post in step 1. “Make a post now” turns a single idea into a post at once.</p>
-            {editable && (
+            {editable && !chat && (
               <form action={requestIdeasAction} className="card mb-3 flex flex-wrap items-center justify-between gap-3">
                 <input type="hidden" name="campaign_id" value={c.id} />
                 <div>
@@ -244,7 +289,7 @@ export default async function CampaignPage({ params, searchParams }: { params: P
                 <summary className="cursor-pointer text-sm font-semibold">Edit the brief, dates and target</summary>
                 <form action={updateCampaign} className="mt-3 space-y-4">
                   <input type="hidden" name="id" value={c.id} />
-                  <CampaignFields campaign={c} pillars={pillars} />
+                  <CampaignFields campaign={c} pillars={pillars} writing={writing} />
                   <div className="flex items-center justify-between">
                     <button className="btn">Save</button>
                   </div>

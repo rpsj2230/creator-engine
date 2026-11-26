@@ -5,6 +5,11 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { ContextIncompleteError, loadBrandContext } from "./context";
 import { compactContext, compactInput, needsCompact } from "./compact";
+import { activeRests, classifyFailure, restFromSuccess, restKey, restNote, untilText, type ActiveRests, type RestCall } from "./limits";
+
+// Marks a fresh start for a provider (a new key saved, switched on again):
+// its rests from before are forgotten.
+export const PROVIDER_FRESH_START = "ai.provider_fresh_start";
 import { chat, listModels, ProviderError } from "./openai-compatible";
 import { deferProvider, estimateCostUsd, extendRoute, freeFirst, guessFamily, guessTier, healthKey, healthRank, isFreeChatModel, isPaid, isStrongFreeModel, modelHealth, paidTurnNow, planAgentRoute, planRoute, rankByHealth, withSameFamily, type RecentCall, type Skipped } from "./router";
 import type { Agent, ChatMessage, Model, Provider, ProviderUsage } from "./types";
@@ -93,13 +98,14 @@ async function loadRouting(admin: SupabaseClient, ownerId: string) {
     // that have just failed several times running.
     admin
       .from("ai_calls")
-      .select("provider_id, model_id, status, latency_ms, error")
+      .select("provider_id, model_id, status, latency_ms, error, created_at")
       .eq("owner_id", ownerId)
       .in("status", ["ok", "error", "rate_limited"])
       .gte("created_at", new Date(Date.now() - HEALTH_WINDOW_MS).toISOString())
       .order("created_at", { ascending: false })
       .limit(400),
   ]);
+  const rests = await readRests(admin, ownerId, (recent.data ?? []) as RestCall[]);
   const failed = providers.error ?? models.error ?? calls.error;
   if (failed) throw new Error(`Could not load AI routing data: ${failed.message}`);
 
@@ -116,7 +122,31 @@ async function loadRouting(admin: SupabaseClient, ownerId: string) {
     models: (models.data ?? []) as Model[],
     usage,
     health: modelHealth((recent.data ?? []) as RecentCall[]),
+    rests,
   };
+}
+
+// The providers and models resting now (limits.ts): the rest notes of the
+// last day, ended early by a newer successful answer or a new key.
+export async function readRests(admin: SupabaseClient, ownerId: string, recentCalls?: RestCall[]): Promise<ActiveRests> {
+  const since = new Date(Date.now() - 26 * 3_600_000).toISOString();
+  const [{ data: noted }, { data: okRows }, { data: fresh }] = await Promise.all([
+    admin.from("ai_calls").select("provider_id, model_id, status, error, created_at").eq("owner_id", ownerId).like("error", "[rest %").gte("created_at", since).order("created_at", { ascending: false }).limit(300),
+    recentCalls ? Promise.resolve({ data: [] as RestCall[] }) : admin.from("ai_calls").select("provider_id, model_id, status, error, created_at").eq("owner_id", ownerId).eq("status", "ok").gte("created_at", since).order("created_at", { ascending: false }).limit(300),
+    admin.from("audit_logs").select("entity_id, created_at").eq("action", PROVIDER_FRESH_START).gte("created_at", since).order("created_at", { ascending: false }).limit(100),
+  ]);
+  const seen = new Set<string>();
+  const calls = [...((noted ?? []) as RestCall[]), ...(recentCalls ?? []), ...((okRows ?? []) as RestCall[])]
+    .filter((c) => {
+      const key = `${c.provider_id}|${c.model_id}|${c.created_at}|${c.status}`;
+      if (seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    })
+    .sort((a, b) => b.created_at.localeCompare(a.created_at));
+  const freshStart = new Map<string, string>();
+  for (const f of (fresh ?? []) as { entity_id: string; created_at: string }[]) if (!freshStart.has(f.entity_id)) freshStart.set(f.entity_id, f.created_at);
+  return activeRests(calls, new Date(), freshStart);
 }
 
 async function monthSpend(admin: SupabaseClient, brandId: string) {
@@ -169,7 +199,8 @@ export async function runAgent(request: AgentRequest): Promise<GatewayResult> {
     throw error;
   }
 
-  const { providers, models, usage, health } = await loadRouting(admin, request.ownerId);
+  const routing = await loadRouting(admin, request.ownerId);
+  const { providers, models, usage, health } = routing;
   const remaining = Number(brand.ai_monthly_budget_usd) - (await monthSpend(admin, request.brandId));
   // A brand can pin an explicit, ordered list of models to an agent (a default
   // plus up to nine fallbacks, across any provider). When set, that list wins
@@ -219,6 +250,21 @@ export async function runAgent(request: AgentRequest): Promise<GatewayResult> {
       allowDegraded: true,
     }).candidates;
     queue = freeFirst(withSameFamily(queue, anyFamily, health), new Set(orderedModelIds));
+  }
+  // Providers and models resting after a limit or a failure are left out
+  // until their time is up; the next ones are tried instead.
+  const { rests } = routing;
+  const restOf = (c: (typeof queue)[number]) => rests.providers.get(c.provider.id) ?? rests.models.get(restKey(c.provider.id, c.model.model_id)) ?? null;
+  const resting = queue.filter((c) => restOf(c));
+  queue = queue.filter((c) => !restOf(c));
+  const restingNote = [...new Map(resting.map((c) => {
+    const r = restOf(c)!;
+    return [r.scope === "provider" ? c.provider.name : `${c.provider.name}/${c.model.model_id}`, `${r.scope === "provider" ? c.provider.name : `${c.provider.name}/${c.model.model_id}`} resting ${untilText(r.until)} (${r.reason})`];
+  })).values()];
+  if (queue.length === 0 && resting.length > 0) {
+    const detail = `Every model that could do this is resting: ${restingNote.slice(0, 5).join("; ")}.`;
+    await notify(admin, request.brandId, "AI work waiting: providers resting", detail, "warning");
+    return fail("no_model_available", detail, plan.skipped);
   }
   if (queue.length === 0) {
     const detail = usingRoute
@@ -278,9 +324,12 @@ export async function runAgent(request: AgentRequest): Promise<GatewayResult> {
             maxTokens: request.maxTokens,
             timeoutMs,
           });
+      // An answer that says no requests are left starts a rest now.
+      const restAfter = restFromSuccess({ provider: candidate.provider, headers: result.limits });
       await admin.from("ai_calls").insert({
         ...base,
         status: "ok",
+        ...(restAfter ? { error: restNote(restAfter) } : {}),
         latency_ms: Date.now() - started,
         // The whole prompt's size, cached parts included; the cost counts
         // cached parts at their own (lower, or for a first write higher) price.
@@ -307,12 +356,22 @@ export async function runAgent(request: AgentRequest): Promise<GatewayResult> {
       const message = error instanceof Error ? error.message : "Unknown error";
       const rateLimited = error instanceof ProviderError && error.rateLimited;
       errors.push(`${candidate.provider.name}/${candidate.model.model_id}: ${message}`);
+      // What the failure means: a rest for the whole provider or this model.
+      const rest = classifyFailure({
+        provider: candidate.provider,
+        status: error instanceof ProviderError ? error.status : null,
+        message,
+        headers: error instanceof ProviderError ? error.headers : undefined,
+        streak: (health[healthKey(candidate.provider.id, candidate.model.model_id)]?.streak ?? 0) + 1,
+      });
       await admin.from("ai_calls").insert({
         ...base,
         status: rateLimited ? "rate_limited" : "error",
         latency_ms: Date.now() - started,
-        error: message.slice(0, 500),
+        error: `${rest ? `${restNote(rest)} ` : ""}${message}`.slice(0, 500),
       });
+      // A provider-wide rest: none of its other models is tried in this task.
+      if (rest?.scope === "provider") queue = queue.filter((c) => c.provider.id !== candidate.provider.id);
       await admin
         .from("ai_providers")
         .update({ last_status: rateLimited ? "rate_limited" : "error", last_error: message.slice(0, 500), last_checked_at: new Date().toISOString() })

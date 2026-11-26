@@ -5,8 +5,7 @@ import { createClient } from "@/lib/supabase/server";
 import { FORMAT_LABEL } from "@/lib/content/labels";
 import { InPlaceForm } from "@/components/in-place-form";
 import { CopyPart } from "@/components/copy-part";
-import { createCampaignFromChat, importBatchAnswers } from "@/app/batch-actions";
-import { PlanCopyButton } from "@/components/plan-copy";
+import { importBatchAnswers } from "@/app/batch-actions";
 
 export const metadata: Metadata = { title: "Writing batches" };
 export const maxDuration = 120;
@@ -28,13 +27,22 @@ export default async function BatchPage({ searchParams }: { searchParams: Promis
   const undated = params.undated === "1";
   const size = Math.min(10, Math.max(1, Number(params.size) || 5));
   const knowledge = params.knowledge !== "0";
-  const { batchParts, claimedIds, planningContext, postsToWrite, readWritingMode } = await import("@/lib/content/batch");
-  const [mode, claimed, posts, planning] = await Promise.all([
+  // ?campaign=<id>: only that campaign's posts (from its page).
+  const campaignId = params.campaign && /^[0-9a-f-]{36}$/i.test(params.campaign) ? params.campaign : null;
+  const { data: campaignRow } = campaignId ? await supabase.from("campaigns").select("id, name").eq("id", campaignId).eq("brand_id", brand.id).maybeSingle() : { data: null };
+  const campaign = campaignRow as { id: string; name: string } | null;
+  const { batchParts, claimedIds, postsToWrite, readWritingMode } = await import("@/lib/content/batch");
+  const [mode, claimed, allPosts] = await Promise.all([
     readWritingMode(supabase, brand.id),
     claimedIds(supabase, brand.id),
-    postsToWrite(supabase, brand, { from, to, undated }),
-    brand.role === "owner" ? planningContext(supabase, brand).catch(() => null) : Promise.resolve(null),
+    postsToWrite(supabase, brand, campaign ? { from: "2000-01-01", to: "2999-12-31", undated: true } : { from, to, undated }),
   ]);
+  let posts = allPosts;
+  if (campaign) {
+    const { data: own } = await supabase.from("content_items").select("id").eq("campaign_id", campaign.id).limit(1000);
+    const ids = new Set(((own ?? []) as { id: string }[]).map((r) => r.id));
+    posts = allPosts.filter((p) => ids.has(p.id));
+  }
   let error: string | null = null;
   let batch: Awaited<ReturnType<typeof batchParts>> = { guide: "", parts: [], today };
   try {
@@ -62,59 +70,20 @@ export default async function BatchPage({ searchParams }: { searchParams: Promis
 
       <ol className="card mb-6 list-decimal space-y-1 pl-8 text-sm">
         <li>
-          <span className="font-medium">Plan the posts</span>: posts already planned (from Campaigns or the monthly plan) appear in step 2 by
-          themselves. To plan a new campaign without AI cost, use step 1 below.
+          Every planned post without words is listed here, from any campaign or the monthly plan. To plan a new campaign without AI cost:{" "}
+          <Link href="/campaigns/new" className="text-accent hover:underline">Campaigns → New campaign</Link> → “You, in a free chat app”.
         </li>
-        <li>
-          <span className="font-medium">Write them</span>: press Copy part 1, paste it into a new chat in any chat app, paste the whole answer back
-          and press Import answers. Repeat for each part.
-        </li>
-        <li>The posts then wait under <Link href="/needs-me#approve" className="text-accent hover:underline">Needs me → Approve posts</Link>; the video, schedule and publishing go on as usual.</li>
+        <li>Press <span className="font-medium">Copy part 1</span>, open a new chat in any chat app, paste it and send.</li>
+        <li>Copy the chat&apos;s whole answer, paste it in the box at the bottom and press <span className="font-medium">Import answers</span>. Several parts&apos; answers can be pasted together.</li>
+        <li>Repeat for each part. The posts then wait under <Link href="/needs-me#approve" className="text-accent hover:underline">Needs me → Approve posts</Link>; the video, schedule and publishing go on as usual.</li>
       </ol>
-
-      {planning && (
-        <section className="mb-8">
-          <h2 className="mb-2 text-lg font-semibold">Step 1 (optional): plan a new campaign in a chat app</h2>
-          <InPlaceForm action={createCampaignFromChat} className="card space-y-3" submitLabel="Create the campaign and its posts">
-            <div className="grid gap-3 sm:grid-cols-2">
-              <div>
-                <label className="label" htmlFor="plan_name">Campaign name</label>
-                <input className="input" id="plan_name" name="name" placeholder="December: money and family abroad" required minLength={2} maxLength={120} />
-              </div>
-              <div className="grid grid-cols-3 gap-2">
-                <div>
-                  <label className="label" htmlFor="plan_from">From</label>
-                  <input className="input" type="date" id="plan_from" name="from" defaultValue={iso(new Date(Date.now() + 86_400_000))} required />
-                </div>
-                <div>
-                  <label className="label" htmlFor="plan_to">To</label>
-                  <input className="input" type="date" id="plan_to" name="to" defaultValue={iso(new Date(Date.now() + 30 * 86_400_000))} required />
-                </div>
-                <div>
-                  <label className="label" htmlFor="plan_count">Posts</label>
-                  <input className="input" type="number" id="plan_count" name="count" min={1} max={90} defaultValue={30} />
-                </div>
-              </div>
-            </div>
-            <div>
-              <label className="label" htmlFor="plan_brief">What it is about (optional)</label>
-              <textarea className="input" id="plan_brief" name="brief" rows={2} maxLength={5000} placeholder="For example: practical money tips for Indians in Singapore in December: remittances, year-end bonuses, flights home, gifts." />
-            </div>
-            <PlanCopyButton context={planning.context} pillars={planning.pillars.map((p) => p.name)} recent={planning.recent} />
-            <div>
-              <label className="label" htmlFor="plan_ideas">Paste the chat app&apos;s answer (the list of post ideas)</label>
-              <textarea className="input font-mono text-xs" id="plan_ideas" name="ideas" rows={6} placeholder='[{"title": "…", "angle": "…", "format": "short_video", "pillar": "…"}]' required />
-            </div>
-            <p className="hint">
-              The campaign and its posts are created with dates on your calendar (at most your posting times a day, around your other posts).
-              Ideas that repeat a post you already have are left out. The new posts then appear in step 2.
-            </p>
-          </InPlaceForm>
-        </section>
+      {campaign && (
+        <p className="mb-4 rounded-lg border border-accent px-4 py-3 text-sm">
+          Showing only the campaign <Link href={`/campaigns/${campaign.id}`} className="font-medium text-accent hover:underline">{campaign.name}</Link>.{" "}
+          <Link href="/content/batch" className="text-accent hover:underline">Show every post without words</Link>
+        </p>
       )}
-
-      <h2 className="mb-2 text-lg font-semibold">Step 2: write the posts</h2>
-      <form className="card mb-6 flex flex-wrap items-end gap-3" method="get">
+      {!campaign && <form className="card mb-6 flex flex-wrap items-end gap-3" method="get">
         <div>
           <label className="label" htmlFor="from">From</label>
           <input className="input" type="date" id="from" name="from" defaultValue={from} />
@@ -139,17 +108,17 @@ export default async function BatchPage({ searchParams }: { searchParams: Promis
           <input type="checkbox" name="knowledge" value="1" defaultChecked={knowledge} /> Include my Personal knowledge (sent to the chat app)
         </label>
         <button className="btn-secondary">Show</button>
-      </form>
+      </form>}
 
       {error && <p className="mb-6 rounded-lg border border-danger px-4 py-3 text-sm text-danger">{error}</p>}
 
       <section className="mb-8">
         <h2 className="mb-2 text-lg font-semibold">
-          {posts.length} post{posts.length === 1 ? "" : "s"} without words, {day(from)} to {day(to)}
+          {posts.length} post{posts.length === 1 ? "" : "s"} without words{campaign ? ` in ${campaign.name}` : `, ${day(from)} to ${day(to)}`}
           {batch.parts.length > 0 ? ` · ${batch.parts.length} part${batch.parts.length === 1 ? "" : "s"}` : ""}
         </h2>
         {posts.length === 0 ? (
-          <p className="card hint">Nothing to write in these dates: every planned post already has its words. Plan more posts from Campaigns, or widen the dates.</p>
+          <p className="card hint">{campaign ? "Every post of this campaign already has its words, or none is planned yet: plan its posts on the campaign's page." : "Nothing to write in these dates: every planned post already has its words. Plan more posts from Campaigns, or widen the dates."}</p>
         ) : (
           <ul className="space-y-3">
             {batch.parts.map((part, i) => {

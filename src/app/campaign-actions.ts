@@ -56,6 +56,10 @@ export async function createCampaign(formData: FormData) {
     .select("id")
     .single();
   if (error || !data) go("/campaigns/new", "error", error?.message ?? "Could not create the campaign.");
+  if (formData.get("writing") === "chat") {
+    const { saveCampaignWriting } = await import("@/lib/campaigns/writing");
+    await saveCampaignWriting(supabase, brand.id, user.id, data.id, "chat");
+  }
   revalidatePath("/campaigns");
   redirect(`/campaigns/${data.id}`);
 }
@@ -68,6 +72,13 @@ export async function updateCampaign(formData: FormData) {
   const pillar = optId.safeParse(formData.get("pillar_id"));
   const { brand, supabase } = await editorContext(path);
   const { data: before } = await supabase.from("campaigns").select("starts_on, ends_on").eq("id", id).eq("brand_id", brand.id).maybeSingle();
+  // Who plans and writes it: saved when it changes.
+  const writingChoice = formData.get("writing") === "chat" ? "chat" : formData.get("writing") === "app" ? "app" : null;
+  if (writingChoice) {
+    const { readCampaignWriting, saveCampaignWriting } = await import("@/lib/campaigns/writing");
+    const current = (await readCampaignWriting(supabase, brand.id)).get(id) ?? "app";
+    if (current !== writingChoice) await saveCampaignWriting(supabase, brand.id, (await getUser()).id, id, writingChoice);
+  }
   const { error } = await supabase
     .from("campaigns")
     .update({ ...parsed.data, brief: parsed.data.brief || null, objective: parsed.data.objective || null, pillar_id: pillar.success ? pillar.data : null })

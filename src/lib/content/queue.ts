@@ -55,7 +55,7 @@ type DueJob = {
   brand_id: string;
   attempts: number;
   brands: { created_by: string; ai_paused: boolean; name: string } | { created_by: string; ai_paused: boolean; name: string }[] | null;
-  content_items: { proposed_date: string | null } | { proposed_date: string | null }[] | null;
+  content_items: { proposed_date: string | null; campaign_id?: string | null } | { proposed_date: string | null; campaign_id?: string | null }[] | null;
 };
 
 // The posts due for writing, the soonest publishing date first (a post with
@@ -63,7 +63,7 @@ type DueJob = {
 export async function dueJobs(admin: SupabaseClient, limit: number, now = new Date()): Promise<DueJob[]> {
   const { data } = await admin
     .from("generation_jobs")
-    .select("id, content_id, brand_id, attempts, brands(created_by, ai_paused, name), content_items(proposed_date)")
+    .select("id, content_id, brand_id, attempts, brands(created_by, ai_paused, name), content_items(proposed_date, campaign_id)")
     .in("status", ["queued", "waiting"])
     .lte("next_attempt_at", now.toISOString())
     .order("next_attempt_at")
@@ -90,11 +90,12 @@ export async function processQueue(limit = 2, hardStop?: number, opts: { atOnce?
   const { holdForBatch } = await import("./batch-core");
   const { claimedIds, readWritingMode } = await import("./batch");
   const today = now.toISOString().slice(0, 10);
-  const batchState = new Map<string, Promise<{ mode: Awaited<ReturnType<typeof readWritingMode>>; claimed: Set<string> }>>();
+  const { readCampaignWriting } = await import("@/lib/campaigns/writing");
+  const batchState = new Map<string, Promise<{ mode: Awaited<ReturnType<typeof readWritingMode>>; claimed: Set<string>; chat: Map<string, string> }>>();
   const stateFor = (brandId: string) => {
     let state = batchState.get(brandId);
     if (!state) {
-      state = Promise.all([readWritingMode(admin, brandId), claimedIds(admin, brandId)]).then(([mode, claimed]) => ({ mode, claimed }));
+      state = Promise.all([readWritingMode(admin, brandId), claimedIds(admin, brandId), readCampaignWriting(admin, brandId)]).then(([mode, claimed, chat]) => ({ mode, claimed, chat }));
       batchState.set(brandId, state);
     }
     return state;
@@ -118,8 +119,11 @@ export async function processQueue(limit = 2, hardStop?: number, opts: { atOnce?
     }
 
     const batch = await stateFor(job.brand_id).catch(() => null);
-    const date = (Array.isArray(job.content_items) ? job.content_items[0] : job.content_items)?.proposed_date ?? null;
-    if (batch && holdForBatch(batch.mode, date, today, batch.claimed.has(job.content_id))) {
+    const content = Array.isArray(job.content_items) ? job.content_items[0] : job.content_items;
+    const date = content?.proposed_date ?? null;
+    // A campaign written in a chat app waits for its batch, as in batch mode.
+    const chatCampaign = Boolean(content?.campaign_id && batch?.chat.get(content.campaign_id) === "chat");
+    if (batch && holdForBatch(chatCampaign ? { ...batch.mode, mode: "batch" } : batch.mode, date, today, batch.claimed.has(job.content_id))) {
       await admin
         .from("generation_jobs")
         .update({ status: "waiting", next_attempt_at: new Date(now.getTime() + 6 * ONE_HOUR).toISOString(), last_error: "Waiting to be written in a writing batch (Posts → Writing batches)." })

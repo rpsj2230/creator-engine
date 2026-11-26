@@ -2,6 +2,7 @@ import "server-only";
 import Anthropic from "@anthropic-ai/sdk";
 import { hasServerFallback, takesEffort, toClaude, withCacheMarks } from "./anthropic-core";
 import { ProviderError, type ChatResult } from "./openai-compatible";
+import { limitHeaders } from "./limits";
 import type { ChatMessage } from "./types";
 
 // Calls Claude through the official Anthropic SDK. The gateway reaches every
@@ -23,12 +24,21 @@ export type ClaudeOptions = {
   cachePrefix?: string;
 };
 
+// The rate-limit headers of a failed Claude request (retry-after and the
+// anthropic-ratelimit-* headers), whichever form the SDK keeps them in.
+function errorHeaders(error: unknown): Record<string, string> | undefined {
+  const h = (error as { headers?: unknown } | null)?.headers;
+  if (!h) return undefined;
+  const get = typeof (h as Headers).get === "function" ? (n: string) => (h as Headers).get(n) : (n: string) => ((h as Record<string, string>)[n] ?? null);
+  return limitHeaders(get);
+}
+
 function asProviderError(error: unknown): ProviderError {
   if (error instanceof ProviderError) return error;
-  if (error instanceof Anthropic.RateLimitError) return new ProviderError(`HTTP 429: ${error.message}`, 429, true);
+  if (error instanceof Anthropic.RateLimitError) return new ProviderError(`HTTP 429: ${error.message}`, 429, true, errorHeaders(error));
   if (error instanceof Anthropic.APIConnectionTimeoutError) return new ProviderError("Request timed out", null, false);
   if (error instanceof Anthropic.APIConnectionError) return new ProviderError("Request network error", null, false);
-  if (error instanceof Anthropic.APIError) return new ProviderError(`HTTP ${error.status ?? "?"}: ${error.message}`.slice(0, 320), error.status ?? null, false);
+  if (error instanceof Anthropic.APIError) return new ProviderError(`HTTP ${error.status ?? "?"}: ${error.message}`.slice(0, 320), error.status ?? null, false, errorHeaders(error));
   return new ProviderError(error instanceof Error ? error.message : "Request failed", null, false);
 }
 

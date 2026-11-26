@@ -3,9 +3,25 @@ import type { Campaign } from "@/lib/campaigns/types";
 import type { Pillar } from "@/lib/types";
 
 // Shared fields for creating and editing a campaign.
-export function CampaignFields({ campaign, pillars }: { campaign?: Campaign; pillars: Pillar[] }) {
+export function CampaignFields({ campaign, pillars, writing = "app" }: { campaign?: Campaign; pillars: Pillar[]; writing?: "app" | "chat" }) {
   return (
     <>
+      <fieldset className="rounded-lg border border-border p-3">
+        <legend className="px-1 text-sm font-semibold">Who plans and writes this campaign&apos;s posts</legend>
+        <label className="flex items-start gap-2 text-sm">
+          <input type="radio" name="writing" value="app" defaultChecked={writing !== "chat"} className="mt-1" />
+          <span>
+            <span className="font-medium">The app&apos;s AI</span>: post ideas and words are written automatically (the providers in AI Gateway).
+          </span>
+        </label>
+        <label className="mt-2 flex items-start gap-2 text-sm">
+          <input type="radio" name="writing" value="chat" defaultChecked={writing === "chat"} className="mt-1" />
+          <span>
+            <span className="font-medium">You, in a free chat app</span> (ChatGPT, Gemini, Claude, Copilot), no AI cost: this campaign&apos;s page gives
+            you a request to copy for the post ideas, and its posts wait in Writing batches to be written the same way.
+          </span>
+        </label>
+      </fieldset>
       <div className="flex flex-wrap items-end gap-3">
         <div className="min-w-56 flex-1">
           <label className="label" htmlFor="name">Campaign name</label>

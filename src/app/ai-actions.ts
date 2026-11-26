@@ -101,6 +101,9 @@ export async function setProviderActive(id: string, active: boolean): Promise<{ 
 
   const { error } = await supabase.from("ai_providers").update({ enabled: true }).eq("id", id);
   if (error) return { ok: false, message: error.message };
+  // Switched on again: its rests from before are forgotten.
+  const { PROVIDER_FRESH_START } = await import("@/lib/ai/gateway");
+  await supabase.from("audit_logs").insert({ brand_id: brand.id, actor_id: user.id, action: PROVIDER_FRESH_START, entity_type: "ai_provider", entity_id: id, details: { why: "activated" } });
   const { data: record } = await supabase.from("audit_logs").select("details").eq("action", PROVIDER_OFF_ACTION).eq("entity_id", id).order("id", { ascending: false }).limit(1);
   const restore = modelsToRestore(record?.[0]?.details, rows.filter((m) => !m.enabled).map((m) => m.id));
   if (restore.length > 0) {
@@ -129,6 +132,10 @@ export async function saveProviderKey(formData: FormData) {
     p_secret: String(formData.get("api_key") ?? ""),
   });
   if (error) fail(path, error.message);
+  // A new key: the provider's rests from before (a refused key, limits) are forgotten.
+  const { PROVIDER_FRESH_START } = await import("@/lib/ai/gateway");
+  const brand = await getActiveBrand();
+  await supabase.from("audit_logs").insert({ brand_id: brand.id, action: PROVIDER_FRESH_START, entity_type: "ai_provider", entity_id: id, details: { why: "new key" } });
   revalidatePath(path);
   done(path, "API key saved. It is stored encrypted and cannot be viewed again.");
 }

@@ -58,19 +58,19 @@ export async function setWorkerActive(active: boolean): Promise<{ ok: boolean; m
   };
 }
 
-// Step 1 of a writing batch: a campaign planned in a chat app, created here.
-export async function createCampaignFromChat(formData: FormData): Promise<{ ok: boolean; message: string }> {
+// A chat-written campaign's ideas, pasted back on its page: its posts are
+// created on the shared calendar.
+export async function addIdeasFromChat(formData: FormData): Promise<{ ok: boolean; message: string }> {
   const brand = await getActiveBrand();
   if (brand.role !== "owner") return { ok: false, message: "Only the brand owner can do this." };
-  const date = (v: FormDataEntryValue | null) => (typeof v === "string" && /^\d{4}-\d{2}-\d{2}$/.test(v) ? v : null);
-  const from = date(formData.get("from"));
-  const to = date(formData.get("to"));
-  const name = String(formData.get("name") ?? "").trim();
-  if (!from || !to || to < from) return { ok: false, message: "Choose the campaign's first and last day." };
-  if (name.length < 2) return { ok: false, message: "Give the campaign a name." };
+  const id = String(formData.get("campaign_id") ?? "");
+  if (!/^[0-9a-f-]{36}$/i.test(id)) return { ok: false, message: "That campaign was not found." };
+  const supabase = await createClient();
+  const { data: campaign } = await supabase.from("campaigns").select("id, name, starts_on, ends_on").eq("id", id).eq("brand_id", brand.id).maybeSingle();
+  if (!campaign) return { ok: false, message: "That campaign was not found." };
   const user = await getUser();
-  const { campaignFromIdeas } = await import("@/lib/content/batch");
-  const result = await campaignFromIdeas(await createClient(), brand, user.id, { name, brief: String(formData.get("brief") ?? "").trim(), from, to, text: String(formData.get("ideas") ?? "").slice(0, 200_000) });
+  const { postsFromIdeas } = await import("@/lib/content/batch");
+  const result = await postsFromIdeas(supabase, brand, user.id, campaign as { id: string; name: string; starts_on: string | null; ends_on: string | null }, String(formData.get("ideas") ?? "").slice(0, 200_000));
   revalidatePath("/", "layout");
   return { ok: result.ok, message: result.message };
 }

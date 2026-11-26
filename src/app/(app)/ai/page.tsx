@@ -3,7 +3,7 @@ import Link from "next/link";
 import { addProvider, saveAiSettings, testAllModels } from "@/app/ai-actions";
 import { AiNav } from "@/components/ai-nav";
 import { Flash, type FlashParams } from "@/components/flash";
-import { getActiveBrand } from "@/lib/brand";
+import { getActiveBrand, getUser } from "@/lib/brand";
 import { PROVIDER_PRESETS } from "@/lib/ai/presets";
 import { adminConfigured } from "@/lib/supabase/admin";
 import { createClient } from "@/lib/supabase/server";
@@ -67,6 +67,12 @@ export default async function AiPage({ searchParams }: { searchParams: FlashPara
     supabase.from("content_items").select("id", { count: "exact", head: true }).eq("brand_id", brand.id).like("quality_summary", "Written by the open model on the video worker%").gte("updated_at", weekAgo),
   ]);
   const readyNames = providers.filter((p) => p.enabled && p.secret_id && p.ai_models.some((m) => m.enabled)).map((p) => p.name);
+  // What is resting now after a limit or a failure (skipped until the time shown).
+  const { readRests } = await import("@/lib/ai/gateway");
+  const { untilText } = await import("@/lib/ai/limits");
+  const user = await getUser();
+  const rests = await readRests(supabase, user.id).catch(() => null);
+  const restingModels = (providerId: string) => [...(rests?.models.entries() ?? [])].filter(([k]) => k.startsWith(`${providerId}::`)).map(([k, r]) => ({ model: k.split("::")[1], rest: r }));
   const order = writerOrder(writing, readyNames);
 
   return (
@@ -135,9 +141,22 @@ export default async function AiPage({ searchParams }: { searchParams: FlashPara
                     <h3 className="font-semibold">
                       {p.name}{" "}
                       {p.enabled ? <span className="badge ml-1">{ready ? "Ready" : "Not ready"}</span> : <span className="badge ml-1 border-warn text-warn">Deactivated</span>}
-                      {p.last_status === "error" && <span className="badge ml-1 border-danger text-danger">Last call failed</span>}
-                      {p.last_status === "rate_limited" && <span className="badge ml-1 border-warn text-warn">Rate limited</span>}
+                      {rests?.providers.get(p.id) ? (
+                        <span className="badge ml-1 border-warn text-warn">Resting {untilText(rests.providers.get(p.id)!.until, brand.timezone ?? "Asia/Kolkata")}</span>
+                      ) : (
+                        <>
+                          {p.last_status === "error" && <span className="badge ml-1 border-danger text-danger">Last call failed</span>}
+                          {p.last_status === "rate_limited" && <span className="badge ml-1 border-warn text-warn">Rate limited</span>}
+                        </>
+                      )}
                     </h3>
+                    {rests?.providers.get(p.id) && <p className="hint">Skipped {untilText(rests.providers.get(p.id)!.until, brand.timezone ?? "Asia/Kolkata")}: {rests.providers.get(p.id)!.reason}. The other providers carry on.</p>}
+                    {!rests?.providers.get(p.id) && restingModels(p.id).length > 0 && (
+                      <p className="hint">
+                        Resting: {restingModels(p.id).slice(0, 4).map(({ model, rest }) => `${model} ${untilText(rest.until, brand.timezone ?? "Asia/Kolkata")} (${rest.reason})`).join("; ")}
+                        {restingModels(p.id).length > 4 ? `; and ${restingModels(p.id).length - 4} more` : ""}. Its other models carry on.
+                      </p>
+                    )}
                     <p className="hint">
                       Priority {p.priority} · {p.secret_id ? "key saved" : "no key"} · {enabledModels.length} models on (
                       {enabledModels.filter((m) => m.tier === "strong").length} strong) · {today}
@@ -185,10 +204,12 @@ export default async function AiPage({ searchParams }: { searchParams: FlashPara
         <section className="card mb-6">
           <h2 className="mb-2 font-semibold">When a model fails</h2>
           <p className="hint">
-            Every task has an ordered list of models. If one fails, is too slow or has used up its free limit, the next is tried, then
-            the next, across all your providers. Each answer and each failure is remembered: models that answered recently go first, and
-            ones that keep failing are moved to the back and return by themselves when they work again. The models are also asked a
-            one-word question twice a day, so this knowledge is fresh when real work arrives. If no model at all answers, a post comes
+            Every task has an ordered list of models. If one fails, the next is tried, across all your providers, and each failure is read
+            for what it means. A provider that reports its daily allowance used up (OpenRouter&apos;s free models, NVIDIA), a refused key or
+            no credits rests as a whole: none of its models is tried until the time it gives (shown above as Resting until …). A model that
+            hits its own limit (Groq, Cerebras, Gemini), is overloaded or too slow rests on its own, longer each time in a row, while the
+            provider&apos;s other models carry on. An answer that says no requests are left starts the rest before anything is refused. When
+            the time is up, the next task tries it again; saving a new key ends a rest at once. If no model at all answers, a post comes
             from your evergreen bank or the ready-made library, so the schedule is never empty.
           </p>
           <div className="mt-3">

@@ -37,7 +37,7 @@ export const PROVIDER_PRESETS: ProviderPreset[] = [
     requests_per_minute: 5,
     requests_per_day: 500,
     key_url: "https://cloud.cerebras.ai",
-    note: "Free terms have changed recently; check the current limits.",
+    note: "No longer free for good: a 30-day trial with $5 of credit, then pay as you go (no daily caps). Limits are per model.",
   },
   {
     id: "openrouter",
@@ -46,7 +46,7 @@ export const PROVIDER_PRESETS: ProviderPreset[] = [
     requests_per_minute: 20,
     requests_per_day: 50,
     key_url: "https://openrouter.ai/keys",
-    note: "Strong free models end in :free (e.g. deepseek, llama-3.3-70b, qwen). 50 requests a day without a top-up.",
+    note: "Strong free models end in :free. Their allowance is for the whole account: 20 a minute and 50 a day, or 1,000 a day once you have bought $10 of credit (the free models stay free).",
   },
   {
     id: "cloudflare",
