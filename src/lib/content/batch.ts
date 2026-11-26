@@ -207,8 +207,8 @@ export async function importAnswers(db: SupabaseClient, brandId: string, text: s
   const identity = parseIdentity((kit as { identity?: unknown } | null)?.identity);
   const avoidWords = [...identity.avoidWords, ...identity.wordSwaps.map((w) => w.from)];
   let others: { id: string; title: string; status: string; proposed_date: string | null; campaign_id: string | null }[] | undefined;
-  const { VISUAL_PHRASES_ACTION } = await import("./batch-core");
-  for (const { code, draft: raw, visuals } of answers) {
+  const { VISUAL_PHRASES_ACTION, CLAIMS_ACTION } = await import("./batch-core");
+  for (const { code, draft: raw, visuals, checks } of answers) {
     const matches = byCode.get(code) ?? [];
     if (matches.length !== 1) {
       result.skipped.push(`${code}: ${matches.length === 0 ? "no post waiting for words has this code (already written, or not in this brand)" : "two posts share this code"}`);
@@ -259,6 +259,8 @@ export async function importAnswers(db: SupabaseClient, brandId: string, text: s
     result.written.push({ id: post.id, title, status, score: lint.score });
     // The search phrases for its video's scenes (used instead of an AI plan).
     if (visuals.length > 0) await db.from("audit_logs").insert({ brand_id: brandId, actor_type: "system", action: VISUAL_PHRASES_ACTION, entity_type: "content_item", entity_id: post.id, details: { phrases: visuals, by } });
+    // What to check before approving (always saved, so an old list never stays with a new script).
+    await db.from("audit_logs").insert({ brand_id: brandId, actor_type: "system", action: CLAIMS_ACTION, entity_type: "content_item", entity_id: post.id, details: { checks, by } });
     // A script that came back under a title like another post's is shown to
     // the owner under Possible repeats (checked by words, no AI).
     try {

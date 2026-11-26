@@ -23,6 +23,13 @@ export type PostPreviewData = {
   slideIds: string[];
   renderStatus: string | null;
   slidesStatus: string | null;
+  // The picture plan: the search phrases its scenes use (from ChatGPT, or
+  // the owner's own), and the owner's photos and clips attached to it.
+  phrases: string[];
+  phrasesBy: string | null;
+  ownMedia: { id: string; title: string; kind: string }[];
+  // What to check before approving (from ChatGPT, with the script).
+  checks: { claim: string; verify: string }[];
 };
 
 export async function GET(_request: NextRequest, { params }: { params: Promise<{ id: string }> }) {
@@ -41,6 +48,19 @@ export async function GET(_request: NextRequest, { params }: { params: Promise<{
     const { data: cover } = await supabase.from("media_assets").select("id").eq("brand_id", row.brand_id as string).contains("tags", [coverOf(id)]).order("created_at", { ascending: false }).limit(1);
     coverId = (cover?.[0]?.id as string | undefined) ?? null;
   }
+  const { VISUAL_PHRASES_ACTION, CLAIMS_ACTION } = await import("@/lib/content/batch-core");
+  const [phraseR, checksR, mediaR] = await Promise.all([
+    supabase.from("audit_logs").select("details").eq("action", VISUAL_PHRASES_ACTION).eq("entity_id", id).order("id", { ascending: false }).limit(1),
+    supabase.from("audit_logs").select("details").eq("action", CLAIMS_ACTION).eq("entity_id", id).order("id", { ascending: false }).limit(1),
+    supabase.from("content_assets").select("sort_order, media_assets(id, title, kind)").eq("content_id", id).order("sort_order"),
+  ]);
+  const phraseDetails = (phraseR.data?.[0] as { details?: { phrases?: unknown; by?: unknown } } | undefined)?.details;
+  const checkList = (checksR.data?.[0] as { details?: { checks?: unknown } } | undefined)?.details?.checks;
+  type MediaRow = { media_assets: { id: string; title: string | null; kind: string } | { id: string; title: string | null; kind: string }[] | null };
+  const ownMedia = ((mediaR.data ?? []) as MediaRow[])
+    .map((r) => (Array.isArray(r.media_assets) ? r.media_assets[0] : r.media_assets))
+    .filter((m): m is { id: string; title: string | null; kind: string } => Boolean(m) && (m!.kind === "image" || m!.kind === "video"))
+    .map((m) => ({ id: m.id, title: m.title ?? "Untitled", kind: m.kind }));
   const preview: PostPreviewData = {
     id,
     title: String(row.title ?? ""),
@@ -57,6 +77,10 @@ export async function GET(_request: NextRequest, { params }: { params: Promise<{
     slideIds: Array.isArray(row.slide_asset_ids) ? (row.slide_asset_ids as string[]) : [],
     renderStatus: (row.render_status as string | null) ?? null,
     slidesStatus: (row.slides_status as string | null) ?? null,
+    phrases: Array.isArray(phraseDetails?.phrases) ? (phraseDetails!.phrases as unknown[]).filter((p): p is string => typeof p === "string") : [],
+    phrasesBy: typeof phraseDetails?.by === "string" ? phraseDetails.by : null,
+    ownMedia,
+    checks: Array.isArray(checkList) ? (checkList as { claim?: unknown; verify?: unknown }[]).filter((c) => typeof c?.claim === "string").map((c) => ({ claim: String(c.claim), verify: typeof c.verify === "string" ? c.verify : "" })) : [],
   };
   return NextResponse.json(preview, { headers: { "Cache-Control": "private, no-store" } });
 }

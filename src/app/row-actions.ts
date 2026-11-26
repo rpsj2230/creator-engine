@@ -308,6 +308,39 @@ export async function reserveRow(id: string): Promise<RowResult> {
 
 // "Skip" on one of the owner's to-dos (Needs me, To-do page), or "Show
 // again". In place; the latest choice wins.
+// The picture plan of a post: the owner's own search phrases for its scenes'
+// stock clips (one per line). They replace ChatGPT's; the video uses them the
+// next time it is made.
+export async function saveVisualPhrases(id: string, text: string): Promise<RowResult & { phrases?: string[] }> {
+  if (!ID.test(id)) return { ok: false, message: "That post was not found." };
+  const brand = await getActiveBrand();
+  if (!canEdit(brand.role)) return { ok: false, message: "You do not have permission to change posts." };
+  const supabase = await createClient();
+  const { data: post } = await supabase.from("content_items").select("id, status, video_asset_id, scene_plan").eq("id", id).eq("brand_id", brand.id).maybeSingle();
+  if (!post) return { ok: false, message: "That post was not found." };
+  if (post.status === "published") return { ok: false, message: "This post is already published." };
+  const { phrasesFromText, VISUAL_PHRASES_ACTION } = await import("@/lib/content/batch-core");
+  const phrases = phrasesFromText(text);
+  const user = await getUser();
+  const { error } = await supabase.from("audit_logs").insert({ brand_id: brand.id, actor_id: user.id, action: VISUAL_PHRASES_ACTION, entity_type: "content_item", entity_id: id, details: { phrases, by: "owner" } });
+  if (error) return { ok: false, message: error.message };
+  // A picture plan already made from the old phrases is made again from these.
+  if (Array.isArray(post.scene_plan) && post.scene_plan.length > 0) {
+    const rows = (post.scene_plan as Record<string, unknown>[]).map((r) => {
+      const { visual: _visual, visualKey: _key, ...rest } = r;
+      return rest;
+    });
+    await supabase.from("content_items").update({ scene_plan: rows }).eq("id", id).eq("brand_id", brand.id);
+  }
+  revalidatePath("/", "layout");
+  const base = phrases.length === 0 ? "Phrases cleared: each scene's clip will be found from its own words." : `Saved ${phrases.length} phrase${phrases.length === 1 ? "" : "s"}.`;
+  return {
+    ok: true,
+    phrases,
+    message: post.video_asset_id ? `${base} The current video keeps its pictures; press Remake video on the post to use them.` : `${base} The video uses them when it is made.`,
+  };
+}
+
 // "Add to my to-do" (or "Remove from my to-do") on an optional item, in place.
 export async function addTodoRow(id: string, add: boolean): Promise<RowResult> {
   if (!/^[a-z0-9-]{1,60}$/i.test(id)) return { ok: false, message: "That to-do was not found." };

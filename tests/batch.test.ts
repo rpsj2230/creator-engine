@@ -119,3 +119,33 @@ describe("who writes the posts, in order", () => {
     expect(batch[2].detail).toContain("None ready");
   });
 });
+
+describe("claims to check and the owner's phrases", () => {
+  it("reads ChatGPT's checks in any usual shape, without repeats", async () => {
+    const { parseChecks } = await import("@/lib/content/batch-core");
+    expect(
+      parseChecks([
+        { claim: "The EP minimum salary is S$5,600", verify: "MOM website, Employment Pass page" },
+        { statement: "the ep minimum salary is s$5,600", source: "MOM" },
+        "CPF contribution is 20% for employees",
+        { claim: "ok" },
+        null,
+      ]),
+    ).toEqual([
+      { claim: "The EP minimum salary is S$5,600", verify: "MOM website, Employment Pass page" },
+      { claim: "CPF contribution is 20% for employees", verify: "" },
+    ]);
+    expect(parseChecks("none")).toEqual([]);
+  });
+
+  it("finds the checks inside a pasted reply", async () => {
+    const { parseAnswers } = await import("@/lib/content/batch-core");
+    const reply = JSON.stringify([{ id: "P-ABC123", hook: "Moving to Singapore?", script: "Moving to Singapore? Here is what an Employment Pass needs. Follow for more.", caption: "c", hashtags: ["sg"], checks: [{ claim: "EP needs a degree", verify: "MOM" }] }]);
+    expect(parseAnswers(reply)[0].checks).toEqual([{ claim: "EP needs a degree", verify: "MOM" }]);
+  });
+
+  it("takes the owner's phrases one per line or comma-separated", async () => {
+    const { phrasesFromText } = await import("@/lib/content/batch-core");
+    expect(phrasesFromText("singapore mrt crowd\nhawker centre lunch, office laptop typing\n\nok")).toEqual(["singapore mrt crowd", "hawker centre lunch", "office laptop typing"]);
+  });
+});

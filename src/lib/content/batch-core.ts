@@ -96,8 +96,9 @@ export function postBrief(p: BatchPost, today: string): string {
 
 export const OUTPUT_RULES = [
   "Reply with ONLY a JSON array, no other words and no code fences. One object per post, in the same order:",
-  '[{"id": "P-XXXXXX", "hook": "the first sentence", "script": "the full spoken script (it starts with the hook)", "caption": "the post caption", "hashtags": ["5 to 8 tags without #"], "visuals": ["6 to 8 stock-video search phrases"], "title": "only if you give the post a better title"}]',
+  '[{"id": "P-XXXXXX", "hook": "the first sentence", "script": "the full spoken script (it starts with the hook)", "caption": "the post caption", "hashtags": ["5 to 8 tags without #"], "visuals": ["6 to 8 stock-video search phrases"], "checks": [{"claim": "a factual statement in the script", "verify": "where to check it"}], "title": "only if you give the post a better title"}]',
   '"visuals": 6 to 8 search phrases for stock video clips that show what the script says, in the order the script needs them, 2 to 5 words each, concrete and filmable (people, places, objects, actions), for example "singapore mrt train crowd", "indian family video call", "hawker centre lunch". Never abstract words ("success", "technology", "AI concept"), and nothing the brand\'s visual rules exclude.',
+  '"checks": every statement in the script that a viewer could check (a number, price, salary, date, rule, law, visa or tax fact, company or product fact), each with where to verify it, naming an official source (for example "MOM website, Employment Pass page" or "the product\'s pricing page"). Include anything you are not sure is current. An empty list [] only if the script states no such fact.',
   "For a carousel, put each slide in \"script\" on its own line, with a line containing only --- between slides.",
   "Keep each post's id exactly as given.",
 ].join("\n");
@@ -198,7 +199,7 @@ function jsonValues(text: string): unknown[] {
 }
 
 // The posts in a pasted answer: each with its code and a usable draft.
-export function parseAnswers(text: string): { code: string; draft: Draft; visuals: string[] }[] {
+export function parseAnswers(text: string): { code: string; draft: Draft; visuals: string[]; checks: ClaimCheck[] }[] {
   const objects: Record<string, unknown>[] = [];
   const collect = (v: unknown) => {
     if (Array.isArray(v)) v.forEach(collect);
@@ -210,7 +211,7 @@ export function parseAnswers(text: string): { code: string; draft: Draft; visual
   };
   jsonValues(text).forEach(collect);
   const seen = new Set<string>();
-  const out: { code: string; draft: Draft; visuals: string[] }[] = [];
+  const out: { code: string; draft: Draft; visuals: string[]; checks: ClaimCheck[] }[] = [];
   for (const o of objects) {
     const code = normalizeCode(String(o.id ?? o.code ?? ""));
     if (!code || seen.has(code)) continue;
@@ -218,7 +219,7 @@ export function parseAnswers(text: string): { code: string; draft: Draft; visual
     if (!draft) continue;
     if (!draft.hook) draft.hook = draft.script.split(/(?<=[.!?])\s/)[0]?.slice(0, 200) ?? "";
     seen.add(code);
-    out.push({ code, draft, visuals: parseVisuals(o.visuals ?? o.visual ?? o.footage) });
+    out.push({ code, draft, visuals: parseVisuals(o.visuals ?? o.visual ?? o.footage), checks: parseChecks(o.checks ?? o.claims ?? o.fact_checks) });
   }
   return out;
 }
@@ -268,4 +269,36 @@ export const VISUAL_PHRASES_ACTION = "content.visual_phrases";
 export function parseVisuals(raw: unknown): string[] {
   if (!Array.isArray(raw)) return [];
   return [...new Set(raw.filter((v): v is string => typeof v === "string").map((v) => v.replace(/\s+/g, " ").trim().slice(0, 60)).filter((v) => v.length >= 3))].slice(0, 10);
+}
+
+// What the script states that should be checked before approving, each with
+// where to check it: written by ChatGPT with the script, shown in the post's
+// preview. The app cannot tell whether a statement is true; the owner can.
+export const CLAIMS_ACTION = "content.claims_to_check";
+export type ClaimCheck = { claim: string; verify: string };
+export function parseChecks(raw: unknown): ClaimCheck[] {
+  if (!Array.isArray(raw)) return [];
+  const out: ClaimCheck[] = [];
+  const seen = new Set<string>();
+  for (const item of raw) {
+    let claim = "";
+    let verify = "";
+    if (typeof item === "string") claim = item;
+    else if (item && typeof item === "object") {
+      const o = item as Record<string, unknown>;
+      claim = String(o.claim ?? o.statement ?? o.fact ?? "");
+      verify = String(o.verify ?? o.source ?? o.where ?? o.check ?? "");
+    }
+    claim = claim.replace(/\s+/g, " ").trim().slice(0, 240);
+    verify = verify.replace(/\s+/g, " ").trim().slice(0, 200);
+    if (claim.length < 4 || seen.has(claim.toLowerCase())) continue;
+    seen.add(claim.toLowerCase());
+    out.push({ claim, verify });
+  }
+  return out.slice(0, 10);
+}
+
+// The owner's phrase list, typed one per line (or separated by commas).
+export function phrasesFromText(text: string): string[] {
+  return parseVisuals(String(text ?? "").split(/\n|,|;/));
 }
