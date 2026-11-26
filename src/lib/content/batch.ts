@@ -65,15 +65,18 @@ export async function postsToWrite(
   db: SupabaseClient,
   brand: { id: string },
   range: { from: string; to: string; undated: boolean },
-  opts: { limit?: number; formats?: string[]; languages?: string[]; except?: Set<string> } = {},
+  opts: { limit?: number; formats?: string[]; languages?: string[]; except?: Set<string>; again?: boolean } = {},
 ): Promise<BatchPost[]> {
+  // "again": also posts that have a script but are not approved yet, to get
+  // their script once more (the new one replaces it; the old one stays as a version).
+  const statuses = opts.again ? ["draft", "ready_for_approval", "needs_revision"] : ["draft"];
   const select = "id, title, format, language, status, script, proposed_date, revision_note, sources, campaign_id, content_pillars(name), ideas(angle, research_items(title, url, published_at))";
   const [datedR, undatedR] = await Promise.all([
-    db.from("content_items").select(select).eq("brand_id", brand.id).eq("status", "draft").gte("proposed_date", range.from).lte("proposed_date", range.to).order("proposed_date").limit(500),
-    range.undated ? db.from("content_items").select(select).eq("brand_id", brand.id).eq("status", "draft").is("proposed_date", null).order("created_at").limit(200) : Promise.resolve({ data: [] }),
+    db.from("content_items").select(select).eq("brand_id", brand.id).in("status", statuses).gte("proposed_date", range.from).lte("proposed_date", range.to).order("proposed_date").limit(500),
+    range.undated ? db.from("content_items").select(select).eq("brand_id", brand.id).in("status", statuses).is("proposed_date", null).order("created_at").limit(200) : Promise.resolve({ data: [] }),
   ]);
   const rows = [...((datedR.data ?? []) as unknown as Row[]), ...((undatedR.data ?? []) as unknown as Row[])]
-    .filter((r) => !(r.script ?? "").trim())
+    .filter((r) => opts.again || !(r.script ?? "").trim())
     .filter((r) => !opts.except?.has(r.id))
     .filter((r) => !opts.formats || opts.formats.includes(r.format))
     .filter((r) => !opts.languages || opts.languages.includes(r.language))
@@ -164,11 +167,11 @@ const WRITER_NOTE = { chat: "Written with ChatGPT (copy and paste)", worker: "Wr
 // Reads pasted answers and saves each post it recognises: words checked and
 // tidied by the rules, a version kept, ready for the owner's approval (or
 // under Fix and approve when the rules found problems).
-export async function importAnswers(db: SupabaseClient, brandId: string, text: string, by: "chat" | "worker"): Promise<ImportResult> {
+export async function importAnswers(db: SupabaseClient, brandId: string, text: string, by: "chat" | "worker", opts: { again?: boolean } = {}): Promise<ImportResult> {
   const answers = parseAnswers(text);
   const result: ImportResult = { written: [], skipped: [] };
   if (answers.length === 0) return result;
-  const { data: rows } = await db.from("content_items").select("id, title, format, language, status, script, sources, idea_id, content_pillars(name)").eq("brand_id", brandId).in("status", ["draft", "needs_revision"]).limit(2000);
+  const { data: rows } = await db.from("content_items").select("id, title, format, language, status, script, sources, idea_id, content_pillars(name)").eq("brand_id", brandId).in("status", ["draft", "needs_revision", "ready_for_approval"]).limit(2000);
   // The owner's own photos and clips that fit each post are attached, as
   // the app's own writer does (matched by topic and tags, no AI); each is
   // used once in the video, stock footage and boards fill the other scenes.
@@ -198,7 +201,10 @@ export async function importAnswers(db: SupabaseClient, brandId: string, text: s
       continue;
     }
     const post = matches[0];
-    if (post.status !== "draft" || (post.script ?? "").trim()) {
+    // Only a post still without a script is written, unless the owner asked
+    // to get the scripts again (then any post not yet approved).
+    const rewritable = opts.again && (post.status === "ready_for_approval" || post.status === "needs_revision" || post.status === "draft");
+    if (!rewritable && (post.status !== "draft" || (post.script ?? "").trim())) {
       result.skipped.push(`${code}: “${post.title.slice(0, 50)}” already has words`);
       continue;
     }
@@ -215,7 +221,7 @@ export async function importAnswers(db: SupabaseClient, brandId: string, text: s
       .from("content_items")
       .update({ status, title, hook: words.hook, script: words.script, caption: words.caption, hashtags: words.hashtags, quality_score: lint.score, quality_blocked: lint.blocking, quality_summary: summary, written_by: "ai", revision_note: null, review_attempts: 1 })
       .eq("id", post.id)
-      .eq("status", "draft")
+      .eq("status", post.status)
       .select("id")
       .maybeSingle();
     if (error || !saved) {

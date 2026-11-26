@@ -180,6 +180,12 @@ export default async function CampaignPage({ params, searchParams }: { params: P
             </div>
           )}
           {toApprove > 0 && (
+            <p className="hint mb-2">
+              Want new scripts for posts not yet approved (for example to get the video search phrases)?{" "}
+              <Link href={`/content/batch?campaign=${c.id}&again=1`} className="text-accent hover:underline">Get the scripts again</Link>.
+            </p>
+          )}
+          {toApprove > 0 && (
             <div className="mb-4 flex flex-wrap items-center gap-3 rounded-lg border border-border px-3 py-3">
               <p className="min-w-0 flex-1 text-sm">
                 <span className="font-semibold">{toApprove} script{toApprove === 1 ? "" : "s"} ready.</span> Read and approve them; each video is then made from

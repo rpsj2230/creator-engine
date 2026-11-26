@@ -169,6 +169,19 @@ export async function GET(request: NextRequest) {
     return NextResponse.json({ added, skipped });
   }
 
+  // ?campaignposts=1: the newest campaign's posts (status, script, search phrases).
+  if (params.get("campaignposts") === "1") {
+    const { data: camp } = await admin.from("campaigns").select("id, name, created_at").eq("brand_id", brand.id).order("created_at", { ascending: false }).limit(1).maybeSingle();
+    if (!camp) return NextResponse.json({ campaign: null });
+    const { data: rows } = await admin.from("content_items").select("id, title, status, script, proposed_date").eq("campaign_id", camp.id).order("proposed_date");
+    const ids = ((rows ?? []) as { id: string }[]).map((r) => r.id);
+    const { data: phraseRows } = ids.length ? await admin.from("audit_logs").select("entity_id").eq("action", "content.visual_phrases").in("entity_id", ids) : { data: [] };
+    const withPhrases = new Set(((phraseRows ?? []) as { entity_id: string }[]).map((r) => r.entity_id));
+    const { readCampaignWriting } = await import("@/lib/campaigns/writing");
+    const writing = (await readCampaignWriting(admin, brand.id)).get(camp.id) ?? "app";
+    return NextResponse.json({ campaign: camp.name, writing, posts: ((rows ?? []) as { id: string; title: string; status: string; script: string | null; proposed_date: string | null }[]).map((r) => ({ date: r.proposed_date, status: r.status, script: Boolean((r.script ?? "").trim()), phrases: withPhrases.has(r.id), title: r.title.slice(0, 60) })) });
+  }
+
   // ?pillars=1: the brand's pillars as saved, each main pillar with its sub-pillars.
   if (params.get("pillars") === "1") {
     const { data } = await admin.from("content_pillars").select("id, name, parent_id, status, sort_order").eq("brand_id", brand.id).order("sort_order");

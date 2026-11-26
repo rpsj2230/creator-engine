@@ -29,13 +29,16 @@ export default async function BatchPage({ searchParams }: { searchParams: Promis
   const knowledge = params.knowledge !== "0";
   // ?campaign=<id>: only that campaign's posts (from its page).
   const campaignId = params.campaign && /^[0-9a-f-]{36}$/i.test(params.campaign) ? params.campaign : null;
+  // ?again=1 (with a campaign): also its posts that have a script but are
+  // not approved yet, to get their scripts once more.
+  const again = params.again === "1" && Boolean(campaignId);
   const { data: campaignRow } = campaignId ? await supabase.from("campaigns").select("id, name").eq("id", campaignId).eq("brand_id", brand.id).maybeSingle() : { data: null };
   const campaign = campaignRow as { id: string; name: string } | null;
   const { batchParts, claimedIds, postsToWrite, readWritingMode } = await import("@/lib/content/batch");
   const [mode, claimed, allPosts] = await Promise.all([
     readWritingMode(supabase, brand.id),
     claimedIds(supabase, brand.id),
-    postsToWrite(supabase, brand, campaign ? { from: "2000-01-01", to: "2999-12-31", undated: true } : { from, to, undated }),
+    postsToWrite(supabase, brand, campaign ? { from: "2000-01-01", to: "2999-12-31", undated: true } : { from, to, undated }, { again }),
   ]);
   let posts = allPosts;
   if (campaign) {
@@ -81,8 +84,14 @@ export default async function BatchPage({ searchParams }: { searchParams: Promis
       </ol>
       {campaign && (
         <p className="mb-4 rounded-lg border border-accent px-4 py-3 text-sm">
-          Showing only the campaign <Link href={`/campaigns/${campaign.id}`} className="font-medium text-accent hover:underline">{campaign.name}</Link>.{" "}
-          <Link href="/content/batch" className="text-accent hover:underline">Show every post without words</Link>
+          Showing only the campaign <Link href={`/campaigns/${campaign.id}`} className="font-medium text-accent hover:underline">{campaign.name}</Link>
+          {again ? ": every post not approved yet, to get its script again. Saving replaces the script (the old one is kept as a version)." : "."}{" "}
+          {again ? (
+            <Link href={`/content/batch?campaign=${campaign.id}`} className="text-accent hover:underline">Only posts without a script</Link>
+          ) : (
+            <Link href={`/content/batch?campaign=${campaign.id}&again=1`} className="text-accent hover:underline">Get the scripts again (posts not yet approved)</Link>
+          )}{" "}
+          · <Link href="/content/batch" className="text-accent hover:underline">All campaigns</Link>
         </p>
       )}
       {!campaign && <form className="card mb-6 flex flex-wrap items-end gap-3" method="get">
@@ -116,7 +125,7 @@ export default async function BatchPage({ searchParams }: { searchParams: Promis
 
       <section className="mb-8">
         <h2 className="mb-2 text-lg font-semibold">
-          {posts.length} post{posts.length === 1 ? "" : "s"} without a script{campaign ? ` in ${campaign.name}` : `, ${day(from)} to ${day(to)}`}
+          {posts.length} post{posts.length === 1 ? "" : "s"} {again ? "to get the script for again" : "without a script"}{campaign ? ` in ${campaign.name}` : `, ${day(from)} to ${day(to)}`}
           {batch.parts.length > 0 ? ` · ${batch.parts.length} prompt${batch.parts.length === 1 ? "" : "s"}` : ""}
         </h2>
         {posts.length === 0 ? (
@@ -155,7 +164,8 @@ export default async function BatchPage({ searchParams }: { searchParams: Promis
       {isOwner && (
         <section className="mb-8" id="paste">
           <h2 className="mb-2 text-lg font-semibold">Paste ChatGPT&apos;s reply</h2>
-          <InPlaceForm action={importBatchAnswers} className="card space-y-3" submitLabel="Save the scripts">
+          <InPlaceForm action={importBatchAnswers} className="card space-y-3" submitLabel="Save the scripts" resetOnSuccess>
+            {again && <input type="hidden" name="again" value="1" />}
             <textarea className="input font-mono text-xs" name="answers" rows={10} placeholder='Paste ChatGPT&apos;s whole reply here. It looks like: [{"id": "P-…", "hook": "…", "script": "…", …}]' required />
             <p className="hint">
               Replies to several prompts can be pasted together. Each script is matched to its post by its code (P-…), checked, and saved; a
