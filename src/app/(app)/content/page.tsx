@@ -160,8 +160,8 @@ export default async function ContentPage({
     const names = jobs.filter((j) => j.status === "published").map((j) => (isSocialPlatform(j.platform) ? PLATFORM_LABEL[j.platform] : j.platform)).join(", ");
     const failed = jobs.some((j) => j.status === "failed");
     return (
-      <span className={`badge ${failed ? "border-danger text-danger" : summary.tone === "all" ? "border-ok text-ok" : ""}`} title={summary.text}>
-        {summary.tone === "none" ? (failed ? "Publishing failed" : `Scheduled: ${summary.total} channel${summary.total === 1 ? "" : "s"}`) : `On ${summary.published} of ${summary.total}: ${names}`}
+      <span className={`badge whitespace-nowrap ${failed ? "border-danger text-danger" : summary.tone === "all" ? "border-ok text-ok" : ""}`} title={names ? `${summary.text} (${names})` : summary.text}>
+        {summary.tone === "none" ? (failed ? "Publishing failed" : `Scheduled on ${summary.total} channel${summary.total === 1 ? "" : "s"}`) : `${summary.published} of ${summary.total} channels`}
       </span>
     );
   };
@@ -218,7 +218,8 @@ export default async function ContentPage({
   const stageLabel = stageKey ? PIPELINE.find((p) => p.key === stageKey)!.label : null;
   // ?day=YYYY-MM-DD (list view): one day's posts, in the order they go out.
   const dayKey = view === "list" && /^\d{4}-\d{2}-\d{2}$/.test(params.day ?? "") ? params.day! : null;
-  const listItems = dayKey ? byTime(items.filter((i) => i.proposed_date === dayKey), timeOf) : stageKey ? pipelineRows(stageKey) : items;
+  const inOrder = (list: Item[]) => [...list].sort((a, b) => (a.proposed_date ?? "9999").localeCompare(b.proposed_date ?? "9999") || (timeOf.get(a.id)?.at ?? "9999").localeCompare(timeOf.get(b.id)?.at ?? "9999"));
+  const listItems = inOrder(dayKey ? items.filter((i) => i.proposed_date === dayKey) : stageKey ? pipelineRows(stageKey) : items);
   const onShelf = undated.filter((i) => stageOf(i) === "reserve").length;
 
   const row = (item: Item, selectable: boolean, from = "") => (
