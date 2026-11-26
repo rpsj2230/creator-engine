@@ -226,6 +226,15 @@ export async function GET(request: NextRequest) {
     return NextResponse.json({ added, skipped });
   }
 
+  // ?agenda=1: today's and tomorrow's posts in the order they go out, with times.
+  if (params.get("agenda") === "1") {
+    const { readAgenda } = await import("@/lib/content/agenda");
+    const { timeText } = await import("@/lib/content/post-time");
+    const { data: b } = await admin.from("brands").select("timezone").eq("id", brand.id).maybeSingle();
+    const a = await readAgenda(admin, { id: brand.id, timezone: (b as { timezone?: string | null } | null)?.timezone ?? null });
+    return NextResponse.json({ zone: a.zone, days: a.days.map((d) => ({ day: d.label, posts: d.posts.map((p) => `${timeText(p.time, a.zone) || "no time"} | ${p.stage} | ${p.title.slice(0, 50)} | ${p.channels.map((c) => `${c.platform}:${c.status}`).join(",")}`) })) });
+  }
+
   // ?dashboard=1: the Dashboard's data, read with the server role, to check
   // every query works (counts only).
   if (params.get("dashboard") === "1") {

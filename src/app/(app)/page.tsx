@@ -4,6 +4,8 @@ import { createClient } from "@/lib/supabase/server";
 import { readDashboard } from "@/lib/dashboard";
 import { STAGE_DOT, STAGE_LABEL, type Stage } from "@/lib/content/stage";
 import { CampaignStages } from "@/components/campaign-stages";
+import { AgendaPanel } from "@/components/agenda-panel";
+import { zoneLabel } from "@/lib/content/posting-schedule";
 import { PLATFORM_LABEL, isSocialPlatform } from "@/lib/social/core";
 
 // The daily overview: what needs the owner, the coming week's posting times,
@@ -40,7 +42,7 @@ export default async function DashboardPage() {
   const brand = await getActiveBrand();
   const supabase = await createClient();
   const user = await getUser();
-  const d = await readDashboard(supabase, brand, user.id);
+  const [d, agenda] = await Promise.all([readDashboard(supabase, brand, user.id), (await import("@/lib/content/agenda")).readAgenda(supabase, brand)]);
   const diff = d.published.thisMonth - d.published.lastMonth;
   const time = (iso: string) => new Date(iso).toLocaleString("en-SG", { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" });
 
@@ -69,6 +71,11 @@ export default async function DashboardPage() {
           note={`${diff >= 0 ? "+" : ""}${diff} on last month (${d.published.lastMonth})`}
           href="/content?view=published"
         />
+      </div>
+
+      {/* Today and tomorrow: each post's time and channels */}
+      <div className="mt-6">
+        <AgendaPanel days={agenda.days} zone={agenda.zone} zoneName={zoneLabel(agenda.zone)} />
       </div>
 
       {/* 2. The next 7 days */}

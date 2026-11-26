@@ -15,7 +15,8 @@ import { canEdit, getActiveBrand } from "@/lib/brand";
 import { FORMAT_LABEL, WRITTEN_BY_SHORT } from "@/lib/content/labels";
 import { postStage, STAGE_DOT, STAGE_LABEL, STAGE_ORDER, STAGE_TONE, type Stage } from "@/lib/content/stage";
 import { isSocialPlatform, PLATFORM_LABEL, postLinks, publishedAt, publishSummary, type PublishJobView } from "@/lib/social/core";
-import { dateInZone, monthInZone, parseSchedule } from "@/lib/content/posting-schedule";
+import { dateInZone, monthInZone, parseSchedule, zoneLabel } from "@/lib/content/posting-schedule";
+import { AgendaPanel } from "@/components/agenda-panel";
 import { columnReady, tableReady } from "@/lib/guard";
 import { createClient } from "@/lib/supabase/server";
 import { campaignColor, type Campaign } from "@/lib/campaigns/types";
@@ -39,9 +40,10 @@ type Item = {
   render_status?: string | null;
   slide_asset_ids?: string[] | null;
   slides_status?: string | null;
+  created_at?: string;
 };
 
-const SELECT = "id, title, status, format, pillar_id, campaign_id, proposed_date, quality_score, quality_blocked, video_asset_id, render_status, slide_asset_ids, slides_status";
+const SELECT = "id, title, status, format, pillar_id, campaign_id, proposed_date, quality_score, quality_blocked, video_asset_id, render_status, slide_asset_ids, slides_status, created_at";
 
 function shift(month: string, by: number) {
   const [y, m] = month.split("-").map(Number);
@@ -60,7 +62,7 @@ async function brandSchedule(supabase: Awaited<ReturnType<typeof createClient>>,
 export default async function ContentPage({
   searchParams,
 }: {
-  searchParams: Promise<{ error?: string; notice?: string; month?: string; view?: string; campaign?: string; page?: string; wp?: string; pp?: string; up?: string; stage?: string }>;
+  searchParams: Promise<{ error?: string; notice?: string; month?: string; view?: string; campaign?: string; page?: string; wp?: string; pp?: string; up?: string; stage?: string; day?: string }>;
 }) {
   const params = await searchParams;
   const pageParams = params as Record<string, string | undefined>;
@@ -121,7 +123,7 @@ export default async function ContentPage({
   const channelsOf = new Map<string, PublishJobView[]>();
   const listedIds = [...items, ...undated].filter((i) => i.status === "approved" || i.status === "published").map((i) => i.id);
   if (listedIds.length > 0 && publishReady) {
-    const full = await supabase.from("publish_jobs").select("content_id, platform, status, published_at, updated_at").in("content_id", listedIds);
+    const full = await supabase.from("publish_jobs").select("content_id, platform, status, published_at, updated_at, scheduled_at").in("content_id", listedIds);
     const jobRows = full.error ? (await supabase.from("publish_jobs").select("content_id, platform, status, updated_at").in("content_id", listedIds)).data : full.data;
     for (const job of (jobRows ?? []) as (PublishJobView & { content_id: string })[]) channelsOf.set(job.content_id, [...(channelsOf.get(job.content_id) ?? []), job]);
   }
@@ -138,7 +140,17 @@ export default async function ContentPage({
   });
   undated = undated.filter((item) => !wentOutOn(item.id));
   items = [...items, ...datedByPublishing.filter((item) => item.proposed_date.startsWith(`${month}-`))].sort((a, b) => (a.proposed_date ?? "").localeCompare(b.proposed_date ?? ""));
-  // Posts waiting for the owner's answers about their own experience.
+  // When each dated post goes out: published, scheduled, or the posting time
+  // planned for it on its day (see post-time.ts).
+  const { dayTimes, timeText, byTime } = await import("@/lib/content/post-time");
+  const timeOf = new Map<string, import("@/lib/content/post-time").PostTime>();
+  {
+    const days = new Map<string, Item[]>();
+    for (const i of items) if (i.proposed_date) days.set(i.proposed_date, [...(days.get(i.proposed_date) ?? []), i]);
+    for (const [date, list] of days) for (const [id, t] of dayTimes(date, list.map((i) => ({ id: i.id, createdAt: i.created_at })), channelsOf, schedule)) timeOf.set(id, t);
+  }
+  const timeLabel = (id: string) => timeText(timeOf.get(id), zone);
+  // The posts waiting for the owner's answers about their own experience.
   const awaitingAnswers = await postsAwaitingAnswers(supabase, brand.id, [...items, ...undated].filter((i) => i.status !== "approved" && i.status !== "published").map((i) => i.id));
   const channelBadge = (id: string) => {
     const jobs = channelsOf.get(id);
@@ -204,7 +216,9 @@ export default async function ContentPage({
   // ?stage=<key> (list view): only the posts at that point of the flow.
   const stageKey = view === "list" && params.stage && PIPELINE.some((p) => p.key === params.stage && p.key !== "planned") ? params.stage : null;
   const stageLabel = stageKey ? PIPELINE.find((p) => p.key === stageKey)!.label : null;
-  const listItems = stageKey ? pipelineRows(stageKey) : items;
+  // ?day=YYYY-MM-DD (list view): one day's posts, in the order they go out.
+  const dayKey = view === "list" && /^\d{4}-\d{2}-\d{2}$/.test(params.day ?? "") ? params.day! : null;
+  const listItems = dayKey ? byTime(items.filter((i) => i.proposed_date === dayKey), timeOf) : stageKey ? pipelineRows(stageKey) : items;
   const onShelf = undated.filter((i) => stageOf(i) === "reserve").length;
 
   const row = (item: Item, selectable: boolean, from = "") => (
@@ -213,7 +227,8 @@ export default async function ContentPage({
       <div className="min-w-0 flex-1">
         <Link href={`/content/${item.id}${from ? `?from=${from}` : ""}`} className="font-semibold hover:underline">{item.title}</Link>
         <p className="hint mt-1">
-          {item.proposed_date ? new Date(`${item.proposed_date}T00:00:00Z`).toLocaleDateString("en-SG", { day: "numeric", month: "short", weekday: "short", timeZone: "UTC" }) : "No date"} ·{" "}
+          {item.proposed_date ? new Date(`${item.proposed_date}T00:00:00Z`).toLocaleDateString("en-SG", { day: "numeric", month: "short", weekday: "short", timeZone: "UTC" }) : "No date"}
+          {item.proposed_date && timeLabel(item.id) ? <span className="font-medium text-text">{` · ${timeLabel(item.id)}`}</span> : null} ·{" "}
           {pillarName(item.pillar_id)} · {FORMAT_LABEL[item.format]}
           {item.campaign_id && campaignById.has(item.campaign_id) ? ` · ${campaignById.get(item.campaign_id)!.name}` : ""}
         </p>
@@ -286,7 +301,11 @@ export default async function ContentPage({
     const day = Number(item.proposed_date.slice(8, 10));
     byDay.set(day, [...(byDay.get(day) ?? []), item]);
   }
-  const todayNum = now.getUTCFullYear() === year && now.getUTCMonth() + 1 === monthNumber ? now.getUTCDate() : -1;
+  // Today in the audience's time zone (not UTC), for the calendar's marker.
+  const todayThere = dateInZone(now, zone);
+  const todayNum = todayThere.startsWith(`${month}-`) ? Number(todayThere.slice(8, 10)) : -1;
+  const { readAgenda } = await import("@/lib/content/agenda");
+  const agenda = await readAgenda(supabase, brand);
 
   return (
     <div>
@@ -335,6 +354,8 @@ export default async function ContentPage({
           />
         </div>
       )}
+
+      <AgendaPanel days={agenda.days} zone={agenda.zone} zoneName={zoneLabel(agenda.zone)} />
 
       <section className="card mb-6">
         <h2 className="mb-3 font-semibold">{selectedCampaign ? `${campaignById.get(selectedCampaign)!.name} — pipeline` : "This month's pipeline"}</h2>
@@ -485,8 +506,8 @@ export default async function ContentPage({
       ) : view === "list" ? (
         <section className="mb-8">
           <h2 className="mb-2 flex flex-wrap items-baseline gap-x-3 text-lg font-semibold">
-            {stageLabel ? `${stageLabel} · ${monthLabel} (${listItems.length})` : monthLabel}
-            {stageLabel && <Link href={qs({ view: "list" })} className="text-sm font-normal text-accent hover:underline">Show every post of the month</Link>}
+            {dayKey ? `${new Date(`${dayKey}T00:00:00Z`).toLocaleDateString("en-GB", { weekday: "long", day: "numeric", month: "long", timeZone: "UTC" })} (${listItems.length})` : stageLabel ? `${stageLabel} · ${monthLabel} (${listItems.length})` : monthLabel}
+            {(stageLabel || dayKey) && <Link href={qs({ view: "list" })} className="text-sm font-normal text-accent hover:underline">Show every post of the month</Link>}
           </h2>
           {stageKey === "needs_script" && (
             <p className="hint mb-2">
@@ -521,8 +542,10 @@ export default async function ContentPage({
               {Array.from({ length: weeks * 7 }).map((_, cell) => {
                 const dayNum = cell - firstWeekday + 1;
                 const inMonth = dayNum >= 1 && dayNum <= lastDay;
-                const dayItems = inMonth ? (byDay.get(dayNum) ?? []) : [];
+                const dayItems = inMonth ? byTime(byDay.get(dayNum) ?? [], timeOf) : [];
                 const isToday = dayNum === todayNum;
+                const shown = isToday ? dayItems : dayItems.slice(0, 4);
+                const dayDate = `${month}-${String(dayNum).padStart(2, "0")}`;
                 return (
                   <div key={cell} className={`min-h-24 border-b border-r border-border p-1.5 ${inMonth ? "" : "bg-surface-2/40"} ${cell % 7 === 6 ? "border-r-0" : ""}`}>
                     {inMonth && (
@@ -531,13 +554,18 @@ export default async function ContentPage({
                           {isToday ? <span className="inline-flex h-5 w-5 items-center justify-center rounded-full bg-accent text-accent-text">{dayNum}</span> : dayNum}
                         </div>
                         <div className="space-y-1">
-                          {dayItems.slice(0, 4).map((item) => (
-                            <Link key={item.id} href={`/content/${item.id}?from=month-${month}`} title={`${item.title} — ${STAGE_LABEL[stageOf(item)]}`} className="flex items-center gap-1 rounded bg-surface-2 px-1 py-0.5 text-[11px] leading-tight hover:bg-border" style={campaignBorder(item)}>
-                              <span className="h-2 w-2 shrink-0 rounded-full" style={{ backgroundColor: STAGE_DOT[stageOf(item)] ?? "#94a3b8" }} />
-                              <span className="truncate">{item.title}</span>
-                            </Link>
-                          ))}
-                          {dayItems.length > 4 && <Link href={qs({ view: "list" })} className="block px-1 text-[11px] font-medium text-accent">+{dayItems.length - 4} more</Link>}
+                          {shown.map((item) => {
+                            const t = timeOf.get(item.id);
+                            const short = t?.at ? new Intl.DateTimeFormat("en-GB", { timeZone: zone, hour: "numeric", minute: "2-digit", hour12: true }).format(new Date(t.at)).replace(" ", "") : "";
+                            return (
+                              <Link key={item.id} href={`/content/${item.id}?from=month-${month}`} title={`${timeLabel(item.id) ? `${timeLabel(item.id)} · ` : ""}${item.title} — ${STAGE_LABEL[stageOf(item)]}`} className="flex items-center gap-1 rounded bg-surface-2 px-1 py-0.5 text-[11px] leading-tight hover:bg-border" style={campaignBorder(item)}>
+                                <span className="h-2 w-2 shrink-0 rounded-full" style={{ backgroundColor: STAGE_DOT[stageOf(item)] ?? "#94a3b8" }} />
+                                {short && <span className={`shrink-0 tabular-nums ${t?.kind === "planned" ? "text-muted" : "font-semibold"}`}>{short}</span>}
+                                <span className="truncate">{item.title}</span>
+                              </Link>
+                            );
+                          })}
+                          {dayItems.length > shown.length && <Link href={qs({ view: "list", day: dayDate })} className="block px-1 text-[11px] font-medium text-accent">+{dayItems.length - shown.length} more</Link>}
                         </div>
                       </>
                     )}
