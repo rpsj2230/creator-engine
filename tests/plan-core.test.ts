@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { matchPillar, parseIdeas, planPrompt } from "@/lib/content/plan-core";
+import { matchPillar, parseIdeas, planPrompt, recentFor } from "@/lib/content/plan-core";
 
 describe("planning a campaign in a chat app", () => {
   it("asks for the right number of new ideas, with the brand's pillars and its posts to avoid", () => {
@@ -26,5 +26,21 @@ describe("planning a campaign in a chat app", () => {
     expect(matchPillar("life in singapore", pillars)).toBe("b");
     expect(matchPillar("AI", pillars)).toBe("a");
     expect(matchPillar("", pillars)).toBeNull();
+  });
+});
+
+describe("recentFor (start again)", () => {
+  const recent = ["Cost of living in Singapore 2026", "Job search on LinkedIn", "Top AI tools this week"];
+
+  it("keeps the whole list when the campaign is only adding topics", () => {
+    expect(recentFor(recent, false, ["Job search on LinkedIn"])).toEqual(recent);
+  });
+
+  it("leaves out the posts being replaced (any case or spacing)", () => {
+    expect(recentFor(recent, true, ["job  search on linkedin "])).toEqual(["Cost of living in Singapore 2026", "Top AI tools this week"]);
+  });
+
+  it("changes nothing when there is nothing to replace", () => {
+    expect(recentFor(recent, true, [])).toEqual(recent);
   });
 });

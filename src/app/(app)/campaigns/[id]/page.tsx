@@ -10,7 +10,7 @@ import { requestIdeasAction } from "@/app/campaign-proposal-actions";
 import { InPlaceBulkBar } from "@/components/in-place-bulk-bar";
 import { CampaignFields } from "@/components/campaign-form";
 import { InPlaceForm } from "@/components/in-place-form";
-import { PlanCopyButton } from "@/components/plan-copy";
+import { PlanCopyButton, ReplaceChoice } from "@/components/plan-copy";
 import { addIdeasFromChat } from "@/app/batch-actions";
 import { Flash, type FlashParams } from "@/components/flash";
 import { IdeasList, RadarList, SourcesList, type PanelIdea, type PanelItem, type PanelSource } from "@/components/research-panel";
@@ -109,6 +109,10 @@ export default async function CampaignPage({ params, searchParams }: { params: P
   const planning = chat ? await planningContext(supabase, brand).catch(() => null) : null;
   const unwritten = posts.filter((p) => p.status === "draft").length;
   const toApprove = posts.filter((p) => p.status === "ready_for_approval" || p.status === "needs_revision").length;
+  // "Start again" in step 1 may replace the posts not approved yet.
+  const replaceable = posts.filter((p) => p.status === "draft" || p.status === "in_review" || p.status === "ready_for_approval" || p.status === "needs_revision");
+  const addCount = planned === 0 ? (target ?? 30) : Math.max(1, (target ?? planned) - planned) || 5;
+  const replaceCount = Math.max(1, (target ?? planned) - (planned - replaceable.length));
   const fmt = (d: string) => new Date(`${d}T00:00:00Z`).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" });
   const dateRange = c.starts_on || c.ends_on ? `${c.starts_on ? fmt(c.starts_on) : "today"} – ${c.ends_on ? fmt(c.ends_on) : "30 days later"}` : "not set (posts are spread over the next 30 days)";
 
@@ -136,13 +140,28 @@ export default async function CampaignPage({ params, searchParams }: { params: P
       </div>
       <details className="card mb-6 text-sm">
         <summary className="cursor-pointer font-semibold">How this page works</summary>
-        <ol className="mt-2 list-decimal space-y-1 pl-5">
-          <li><span className="font-medium">Posts</span> are what goes out. Each is written by the AI, voiced and made into a video, then waits for your approval; approving it schedules it.</li>
-          <li><span className="font-medium">Ideas</span> are one-line topics, each waiting to become one post. The AI suggests them; you can add your own.</li>
-          <li><span className="font-medium">The news radar</span> (optional) lists new articles on topics this campaign follows. “Save as idea” turns one into an idea.</li>
-          <li><span className="font-medium">Settings</span> hold the brief, the dates and the target number of posts. The target is only a goal: step 1 offers to make the posts still missing to reach it.</li>
-        </ol>
-        <p className="hint mt-2">So the path is: news (optional) → ideas → posts → your approval → published. Accepting an AI campaign suggestion already did steps 2 and 1 once; use them again whenever you want more posts.</p>
+        {chat ? (
+          <>
+            <ol className="mt-2 list-decimal space-y-1 pl-5">
+              <li><span className="font-medium">Posts</span> are what goes out. This campaign is written by you with ChatGPT: its topics (step 1 below) and its scripts (step 2) come from ChatGPT, and the app checks each script.</li>
+              <li><span className="font-medium">Your approval</span> comes next: you read and approve each script. Only then are its voice and video made; you watch the video and schedule it (or keep it on the Reserve shelf).</li>
+              <li><span className="font-medium">Ideas</span> (optional) are one-line topics kept for later, for example from the news radar. “Make a post now” turns one into a post; it then gets its script from ChatGPT with the others.</li>
+              <li><span className="font-medium">Settings</span> hold the brief, the dates, the target number of posts and who writes the campaign (the app&apos;s AI, or you with ChatGPT).</li>
+            </ol>
+            <p className="hint mt-2">So the path is: topics from ChatGPT → scripts from ChatGPT → you approve each script → voice and video are made → you watch and schedule → published.</p>
+          </>
+        ) : (
+          <>
+            <ol className="mt-2 list-decimal space-y-1 pl-5">
+              <li><span className="font-medium">Posts</span> are what goes out. The app&apos;s AI writes and checks each one, then it waits for your approval of its script.</li>
+              <li><span className="font-medium">Your approval</span> starts the voice and video. You then watch the video and schedule it (or keep it on the Reserve shelf).</li>
+              <li><span className="font-medium">Ideas</span> are one-line topics, each waiting to become one post. The AI suggests them; you can add your own. “Turn ideas into posts” makes them posts.</li>
+              <li><span className="font-medium">The news radar</span> (optional) lists new articles on topics this campaign follows. “Save as idea” turns one into an idea.</li>
+              <li><span className="font-medium">Settings</span> hold the brief, the dates, the target number of posts and who writes the campaign. The target is only a goal: step 1 offers to make the posts still missing to reach it.</li>
+            </ol>
+            <p className="hint mt-2">So the path is: news (optional) → ideas → posts written by the AI → you approve each script → voice and video are made → you watch and schedule → published.</p>
+          </>
+        )}
       </details>
 
       {chat && (
@@ -197,7 +216,7 @@ export default async function CampaignPage({ params, searchParams }: { params: P
 
           {planning && (
             <details className="rounded-lg border border-border px-3 py-2" open={planned === 0}>
-              <summary className="cursor-pointer text-sm font-semibold">{planned === 0 ? "Step 1 · Get the topics" : "Add more topics (optional)"}</summary>
+              <summary className="cursor-pointer text-sm font-semibold">{planned === 0 ? "Step 1 · Get the topics" : replaceable.length > 0 ? "Get the topics again: add more, or start again" : "Add more topics (optional)"}</summary>
               <InPlaceForm action={addIdeasFromChat} className="mt-3 space-y-3" submitLabel="Create the posts" resetOnSuccess>
                 <input type="hidden" name="campaign_id" value={c.id} />
                 <input type="hidden" name="name" value={c.name} />
@@ -205,16 +224,20 @@ export default async function CampaignPage({ params, searchParams }: { params: P
                 <input type="hidden" name="to" value={c.ends_on ?? new Date(Date.now() + 29 * 86_400_000).toISOString().slice(0, 10)} />
                 <input type="hidden" name="brief" value={[c.objective, c.brief].filter(Boolean).join(". ")} />
                 <ol className="list-decimal space-y-1 pl-5 text-sm">
-                  <li>Choose how many posts, then press <span className="font-medium">Copy the topics prompt</span>.</li>
+                  <li>
+                    Choose how many posts{planned > 0 && replaceable.length > 0 ? " (tick Start again below to replace the posts not approved yet instead of adding)" : ""}, then
+                    press <span className="font-medium">Copy the topics prompt</span>.
+                  </li>
                   <li>Paste it into a new chat in ChatGPT and send it.</li>
                   <li>Copy ChatGPT&apos;s whole reply, paste it in the box below, and press <span className="font-medium">Create the posts</span>.</li>
                 </ol>
+                {planned > 0 && replaceable.length > 0 && <ReplaceChoice replaceable={replaceable.length} addCount={addCount} replaceCount={replaceCount} />}
                 <div className="flex flex-wrap items-end gap-3">
                   <div>
                     <label className="label" htmlFor="plan_count">How many posts</label>
-                    <input className="input w-28" type="number" id="plan_count" name="count" min={1} max={90} defaultValue={planned === 0 ? (target ?? 30) : Math.max(1, (target ?? planned) - planned) || 5} />
+                    <input className="input w-28" type="number" id="plan_count" name="count" min={1} max={90} defaultValue={addCount} />
                   </div>
-                  <PlanCopyButton context={planning.context} pillars={planning.pillars.map((p) => p.name)} recent={planning.recent} />
+                  <PlanCopyButton context={planning.context} pillars={planning.pillars.map((p) => p.name)} recent={planning.recent} replaceTitles={replaceable.map((p) => p.title)} />
                 </div>
                 <div>
                   <label className="label" htmlFor="plan_ideas">ChatGPT&apos;s reply (the list of topics)</label>
@@ -237,7 +260,7 @@ export default async function CampaignPage({ params, searchParams }: { params: P
             <p className="hint mb-3">
               {chat
                 ? "What will be published. Each post gets its script from ChatGPT (above), waits for your approval, then its voice and video are made."
-                : "What will be published. Each post is written, voiced and turned into a video by itself, then waits for your approval."}
+                : "What will be published. Each post is written and checked by the AI, then waits for your approval of its script; its voice and video are made after you approve."}
             </p>
             {editable && (
               <div className="card mb-3 space-y-3">
@@ -270,7 +293,11 @@ export default async function CampaignPage({ params, searchParams }: { params: P
                     </select>
                   </div>
                   <button className="btn-secondary">Add post</button>
-                  <p className="hint w-full">The AI writes it from your title; you can change the words before approving.</p>
+                  <p className="hint w-full">
+                    {chat
+                      ? "It gets its script from ChatGPT with the others (Get the scripts); you can change the words before approving."
+                      : "The AI writes it from your title; you can change the words before approving."}
+                  </p>
                 </form>
               </div>
             )}
@@ -312,7 +339,11 @@ export default async function CampaignPage({ params, searchParams }: { params: P
 
           <section>
             <h2 className="mb-1 text-lg font-semibold">2. Ideas ({usableIdeas} waiting)</h2>
-            <p className="hint mb-3">One-line topics, each waiting to become one post in step 1. “Make a post now” turns a single idea into a post at once.</p>
+            <p className="hint mb-3">
+              {chat
+                ? "Optional: one-line topics kept for later. “Make a post now” turns one into a post; it then gets its script from ChatGPT with the others."
+                : "One-line topics, each waiting to become one post in step 1. “Make a post now” turns a single idea into a post at once."}
+            </p>
             {editable && !chat && (
               <form action={requestIdeasAction} className="card mb-3 flex flex-wrap items-center justify-between gap-3">
                 <input type="hidden" name="campaign_id" value={c.id} />
@@ -326,7 +357,7 @@ export default async function CampaignPage({ params, searchParams }: { params: P
             <div className="mb-3">
               <AiTaskStatus task={ideasTask} />
             </div>
-            <IdeasList ideas={ideas} pillars={pillars} back={path} campaignId={c.id} editable={editable} empty="No ideas yet. Press Get more ideas, save an article from the news radar, or add your own." />
+            <IdeasList ideas={ideas} pillars={pillars} back={path} campaignId={c.id} editable={editable} empty={chat ? "No ideas kept. You can save an article from the news radar, or add your own." : "No ideas yet. Press Get more ideas, save an article from the news radar, or add your own."} />
           </section>
 
           <section>

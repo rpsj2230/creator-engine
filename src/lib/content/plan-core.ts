@@ -25,6 +25,16 @@ export function planPrompt(input: { context: string; pillars: string[]; recent: 
     .join("\n\n");
 }
 
+const titleKey = (t: string) => t.toLowerCase().replace(/\s+/g, " ").trim();
+
+// The "do not repeat" list for the prompt. When the campaign starts again, the
+// posts being replaced are left out: their subjects may be planned again.
+export function recentFor(recent: string[], replacing: boolean, replaceTitles: string[]): string[] {
+  if (!replacing || replaceTitles.length === 0) return recent;
+  const gone = new Set(replaceTitles.map(titleKey));
+  return recent.filter((t) => !gone.has(titleKey(t)));
+}
+
 const clean = (v: unknown, max: number) => String(v ?? "").replace(/\s+/g, " ").trim().slice(0, max);
 
 // The ideas in a pasted answer (words or code fences around it are fine).

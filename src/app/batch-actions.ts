@@ -69,8 +69,32 @@ export async function addIdeasFromChat(formData: FormData): Promise<{ ok: boolea
   const { data: campaign } = await supabase.from("campaigns").select("id, name, starts_on, ends_on").eq("id", id).eq("brand_id", brand.id).maybeSingle();
   if (!campaign) return { ok: false, message: "That campaign was not found." };
   const user = await getUser();
+  const text = String(formData.get("ideas") ?? "").slice(0, 200_000);
+  // "Start again": the campaign's posts not approved yet make way for the new
+  // topics. Removed only once the reply is known to hold topics, so a wrong
+  // paste never leaves the campaign empty.
+  let removed = 0;
+  if (formData.get("replace") === "1") {
+    const { parseIdeas } = await import("@/lib/content/plan-core");
+    if (parseIdeas(text).length === 0) {
+      return { ok: false, message: "No topics found in what you pasted, so nothing was replaced. Copy ChatGPT's whole reply (the list in [ ] brackets) and paste it again." };
+    }
+    const { data: gone, error } = await supabase
+      .from("content_items")
+      .delete()
+      .eq("brand_id", brand.id)
+      .eq("campaign_id", id)
+      .in("status", REPLACEABLE)
+      .select("id");
+    if (error) return { ok: false, message: `The old posts could not be removed, so nothing was changed: ${error.message}` };
+    removed = (gone ?? []).length;
+  }
   const { postsFromIdeas } = await import("@/lib/content/batch");
-  const result = await postsFromIdeas(supabase, brand, user.id, campaign as { id: string; name: string; starts_on: string | null; ends_on: string | null }, String(formData.get("ideas") ?? "").slice(0, 200_000));
+  const result = await postsFromIdeas(supabase, brand, user.id, campaign as { id: string; name: string; starts_on: string | null; ends_on: string | null }, text);
   revalidatePath("/", "layout");
-  return { ok: result.ok, message: result.message };
+  const lead = removed > 0 ? `Removed ${removed} old post${removed === 1 ? "" : "s"}. ` : "";
+  return { ok: result.ok, message: `${lead}${result.message}` };
 }
+
+// Posts that "Start again" may replace: not approved by the owner yet.
+const REPLACEABLE = ["draft", "in_review", "ready_for_approval", "needs_revision"];
