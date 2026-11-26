@@ -60,7 +60,7 @@ async function brandSchedule(supabase: Awaited<ReturnType<typeof createClient>>,
 export default async function ContentPage({
   searchParams,
 }: {
-  searchParams: Promise<{ error?: string; notice?: string; month?: string; view?: string; campaign?: string; page?: string; wp?: string; pp?: string; up?: string }>;
+  searchParams: Promise<{ error?: string; notice?: string; month?: string; view?: string; campaign?: string; page?: string; wp?: string; pp?: string; up?: string; stage?: string }>;
 }) {
   const params = await searchParams;
   const pageParams = params as Record<string, string | undefined>;
@@ -176,21 +176,30 @@ export default async function ContentPage({
   // The pipeline strip: this month's posts by stage. Posts waiting for
   // approval count whether or not they have a date yet: they are the
   // owner's to act on now.
-  const PIPELINE: { key: string; label: string; stages: Stage[] }[] = [
-    { key: "planned", label: "Planned", stages: [] },
-    { key: "writing", label: "Being written or in AI review", stages: ["draft", "in_review", "needs_revision"] },
-    { key: "ready_for_approval", label: "Awaiting approval", stages: ["ready_for_approval"] },
-    { key: "building", label: "Video being made", stages: ["building"] },
-    { key: "ready_to_schedule", label: "Ready to schedule", stages: ["ready_to_schedule"] },
-    { key: "scheduled", label: "Scheduled", stages: ["scheduled", "publish_failed"] },
-    { key: "published", label: "Published", stages: ["published"] },
+  // A post not written yet waits for a ChatGPT script when its campaign (or
+  // the brand) is written with ChatGPT; otherwise the app's AI writes it.
+  const [{ readCampaignWriting }, { readWritingMode }] = await Promise.all([import("@/lib/campaigns/writing"), import("@/lib/content/batch")]);
+  const [campaignWriting, writingMode] = await Promise.all([readCampaignWriting(supabase, brand.id), readWritingMode(supabase, brand.id)]);
+  const byChat = (i: Item) => (i.campaign_id ? campaignWriting.get(i.campaign_id) === "chat" : false) || writingMode.mode === "batch";
+  const PIPELINE: { key: string; label: string; match: (i: Item) => boolean; optional?: boolean }[] = [
+    { key: "planned", label: "Planned", match: (i) => i.status !== "rejected" },
+    { key: "needs_script", label: "Needs a script (ChatGPT)", match: (i) => i.status === "draft" && byChat(i), optional: true },
+    { key: "writing", label: "Being written by AI", match: (i) => (i.status === "draft" && !byChat(i)) || i.status === "in_review" },
+    { key: "needs_revision", label: "Needs your edits", match: (i) => i.status === "needs_revision", optional: true },
+    { key: "ready_for_approval", label: "Awaiting approval", match: (i) => i.status === "ready_for_approval" },
+    { key: "building", label: "Video being made", match: (i) => stageOf(i) === "building" },
+    { key: "ready_to_schedule", label: "Ready to schedule", match: (i) => stageOf(i) === "ready_to_schedule" },
+    { key: "scheduled", label: "Scheduled", match: (i) => stageOf(i) === "scheduled" || stageOf(i) === "publish_failed" },
+    { key: "published", label: "Published", match: (i) => stageOf(i) === "published" },
   ];
-  const pipelineCount = (key: string) => {
-    if (key === "planned") return items.filter((i) => i.status !== "rejected").length;
-    if (key === "ready_for_approval") return awaiting.length;
-    const stages = PIPELINE.find((p) => p.key === key)?.stages ?? [];
-    return items.filter((i) => stages.includes(stageOf(i))).length;
-  };
+  // Awaiting approval counts posts without a date too: they are the owner's to act on now.
+  const pipelineRows = (key: string) => (key === "ready_for_approval" ? awaiting : items.filter(PIPELINE.find((p) => p.key === key)?.match ?? (() => false)));
+  const pipelineCount = (key: string) => pipelineRows(key).length;
+  const shownPipeline = PIPELINE.filter((p) => !p.optional || pipelineCount(p.key) > 0);
+  // ?stage=<key> (list view): only the posts at that point of the flow.
+  const stageKey = view === "list" && params.stage && PIPELINE.some((p) => p.key === params.stage && p.key !== "planned") ? params.stage : null;
+  const stageLabel = stageKey ? PIPELINE.find((p) => p.key === stageKey)!.label : null;
+  const listItems = stageKey ? pipelineRows(stageKey) : items;
   const onShelf = undated.filter((i) => stageOf(i) === "reserve").length;
 
   const row = (item: Item, selectable: boolean, from = "") => (
@@ -316,20 +325,37 @@ export default async function ContentPage({
       <section className="card mb-6">
         <h2 className="mb-3 font-semibold">{selectedCampaign ? `${campaignById.get(selectedCampaign)!.name} — pipeline` : "This month's pipeline"}</h2>
         <ol className="flex flex-wrap items-center gap-2 text-sm">
-          {PIPELINE.map((stage, index) => (
-            <li key={stage.key} className="flex items-center gap-2">
-              <span className="flex items-center gap-2 rounded-lg border border-border bg-surface-2 px-3 py-1.5">
-                <span className="font-semibold">{pipelineCount(stage.key)}</span>
+          {shownPipeline.map((stage, index) => {
+            const n = pipelineCount(stage.key);
+            const active = stageKey === stage.key;
+            const chip = (
+              <>
+                <span className="font-semibold">{n}</span>
                 <span className="text-muted">{stage.label}</span>
-              </span>
-              {index < PIPELINE.length - 1 && <ChevronRight className="h-4 w-4 text-muted" />}
-            </li>
-          ))}
+              </>
+            );
+            return (
+              <li key={stage.key} className="flex items-center gap-2">
+                {n > 0 ? (
+                  <Link
+                    href={stage.key === "planned" ? qs({ view: "list" }) : qs({ view: "list", stage: stage.key })}
+                    className={`flex items-center gap-2 rounded-lg border px-3 py-1.5 hover:border-accent ${active ? "border-accent bg-accent/10" : "border-border bg-surface-2"}`}
+                    title={`Show the ${n} post${n === 1 ? "" : "s"}`}
+                  >
+                    {chip}
+                  </Link>
+                ) : (
+                  <span className="flex items-center gap-2 rounded-lg border border-border bg-surface-2 px-3 py-1.5 opacity-60">{chip}</span>
+                )}
+                {index < shownPipeline.length - 1 && <ChevronRight className="h-4 w-4 text-muted" />}
+              </li>
+            );
+          })}
         </ol>
         <p className="hint mt-3">
-          A post moves left to right: planned on a date, written and reviewed by AI, its script approved by you (step 1), its video made
-          from that script, watched and scheduled by you (step 2), then published at its time. Approved posts with no date wait on the
-          reserve shelf ({onShelf} ready now; see the Reserve shelf tab) and fill an empty posting time by themselves.
+          Press a number to see those posts. A post moves left to right: written (by the app&apos;s AI, or by you with ChatGPT), its script approved
+          by you, its video made from that script, watched and scheduled by you, then published at its time. Approved posts with no date wait on
+          the reserve shelf ({onShelf} ready now; see the Reserve shelf tab). Use the month arrows and the campaign picker above to change what is counted.
         </p>
       </section>
 
@@ -444,23 +470,32 @@ export default async function ContentPage({
         </section>
       ) : view === "list" ? (
         <section className="mb-8">
-          <h2 className="mb-2 text-lg font-semibold">{monthLabel}</h2>
-          {items.length === 0 ? (
-            <p className="hint card">Nothing planned for {monthLabel}.</p>
+          <h2 className="mb-2 flex flex-wrap items-baseline gap-x-3 text-lg font-semibold">
+            {stageLabel ? `${stageLabel} · ${monthLabel} (${listItems.length})` : monthLabel}
+            {stageLabel && <Link href={qs({ view: "list" })} className="text-sm font-normal text-accent hover:underline">Show every post of the month</Link>}
+          </h2>
+          {stageKey === "needs_script" && (
+            <p className="hint mb-2">
+              These get their scripts from ChatGPT: open the campaign and press Get the scripts, or{" "}
+              <Link href="/content/batch" className="text-accent hover:underline">get every missing script here</Link>.
+            </p>
+          )}
+          {listItems.length === 0 ? (
+            <p className="hint card">{stageLabel ? `No post of ${monthLabel} is at this point.` : `Nothing planned for ${monthLabel}.`}</p>
           ) : editable ? (
             <form>
               <input type="hidden" name="back" value={qs({})} />
-              <InPlaceBulkBar actions={brand.role === "owner" ? ["reject", "delete"] : ["delete"]} />
-              <ListNavScope name={`Posts · ${monthLabel}`} items={navItems(items)}>
-                <ul className="space-y-2">{slicePage(items, params.page).rows.map((item) => row(item, item.status !== "published", `month-${month}`))}</ul>
+              <InPlaceBulkBar actions={brand.role === "owner" ? (stageKey === "ready_for_approval" || stageKey === "needs_revision" ? ["approve", "reject", "delete"] : ["reject", "delete"]) : ["delete"]} primary={brand.role === "owner" && (stageKey === "ready_for_approval" || stageKey === "needs_revision") ? "approve" : undefined} />
+              <ListNavScope name={`Posts · ${stageLabel ?? monthLabel}`} items={navItems(listItems)}>
+                <ul className="space-y-2">{slicePage(listItems, params.page).rows.map((item) => row(item, item.status !== "published", `month-${month}`))}</ul>
               </ListNavScope>
             </form>
           ) : (
-            <ListNavScope name={`Posts · ${monthLabel}`} items={navItems(items)}>
-              <ul className="space-y-2">{slicePage(items, params.page).rows.map((item) => row(item, false, `month-${month}`))}</ul>
+            <ListNavScope name={`Posts · ${stageLabel ?? monthLabel}`} items={navItems(listItems)}>
+              <ul className="space-y-2">{slicePage(listItems, params.page).rows.map((item) => row(item, false, `month-${month}`))}</ul>
             </ListNavScope>
           )}
-          <Pager page={slicePage(items, params.page).page} path="/content" params={pageParams} param="page" label="posts" />
+          <Pager page={slicePage(listItems, params.page).page} path="/content" params={pageParams} param="page" label="posts" />
         </section>
       ) : (
         <section className="mb-8">
