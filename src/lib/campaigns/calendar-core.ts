@@ -140,7 +140,10 @@ export function rebalance(posts: CalendarPost[], capacity: Capacity, today: stri
 // - `extra`: inside the dates but on days already over their posting times
 //   (as many as the day is over, the latest made first), unless the owner
 //   already chose to keep them there (`kept`).
-export type DatePost = { id: string; date: string; fixed: boolean; createdAt: string };
+// `fixed`: published (never moves). `scheduled`: sent to the channels for a
+// time, not out yet: it can still be brought inside the dates (and is then
+// scheduled again), but it never counts as an extra post on its day.
+export type DatePost = { id: string; date: string; fixed: boolean; createdAt: string; scheduled?: boolean };
 export function campaignFit(
   posts: DatePost[],
   window: { start: string | null; end: string | null },
@@ -153,7 +156,7 @@ export function campaignFit(
   const outside = movable.filter((p) => (window.start && p.date < window.start) || (window.end && p.date > window.end));
   const extra: DatePost[] = [];
   const byDay = new Map<string, DatePost[]>();
-  for (const p of movable) if (!outside.includes(p) && !kept.has(p.id)) byDay.set(p.date, [...(byDay.get(p.date) ?? []), p]);
+  for (const p of movable) if (!outside.includes(p) && !kept.has(p.id) && !p.scheduled) byDay.set(p.date, [...(byDay.get(p.date) ?? []), p]);
   // Posts the owner kept on a day are accepted there: they use up its extra times.
   const keptOn = new Map<string, number>();
   for (const p of movable) if (kept.has(p.id)) keptOn.set(p.date, (keptOn.get(p.date) ?? 0) + 1);

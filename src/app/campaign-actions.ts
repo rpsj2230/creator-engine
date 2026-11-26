@@ -232,7 +232,21 @@ export async function campaignDatesChoice(formData: FormData): Promise<{ ok: boo
   let message: string;
   if (choice === "keep") message = await cal.keepExtraPosts(supabase, brand, fit, user.id);
   else if (choice === "after") message = await cal.moveExtraAfter(supabase, brand, fit);
-  else if (choice === "inside") message = await cal.bringInside(supabase, brand, fit, user.id);
+  else if (choice === "inside") {
+    const result = await cal.bringInside(supabase, brand, fit, user.id);
+    message = result.message;
+    // Posts already sent to the channels get their new day's posting time
+    // (an extra time on a full day, since the owner chose these days).
+    if (result.rescheduled.length) {
+      const { queuePublishing } = await import("@/lib/social/queue-publishing");
+      const problems: string[] = [];
+      for (const id of result.rescheduled) {
+        const queued = await queuePublishing(supabase, brand, id, "date");
+        if (!queued.ok) problems.push(queued.message);
+      }
+      if (problems.length) message += ` Not scheduled again: ${[...new Set(problems)].slice(0, 2).join("; ")}`;
+    }
+  }
   else if (choice === "extend") message = await cal.extendToFit(supabase, brand, fit);
   else return { ok: false, message: "Choose one of the options." };
   revalidatePath("/", "layout");

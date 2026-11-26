@@ -120,3 +120,19 @@ describe("posts stay inside their campaign's dates", () => {
     expect(firstFreeDays("2026-11-30", 4, three, new Map([["2026-12-01", 2]]))).toEqual(["2026-12-01", "2026-12-02", "2026-12-02", "2026-12-02"]);
   });
 });
+
+describe("scheduled posts outside the campaign", () => {
+  it("are listed as outside (to bring back and schedule again), never as extra on their day", async () => {
+    const { campaignFit } = await import("@/lib/campaigns/calendar-core");
+    const three = () => 3;
+    const posts = [
+      { id: "s", date: "2026-12-02", fixed: false, scheduled: true, createdAt: "2026-11-01" },
+      { id: "p", date: "2026-12-03", fixed: true, createdAt: "2026-11-01" },
+      { id: "x", date: "2026-11-28", fixed: false, scheduled: true, createdAt: "2026-11-02" },
+    ];
+    const totals = new Map([["2026-11-28", 5]]);
+    const fit = campaignFit(posts, { start: "2026-11-26", end: "2026-11-30" }, totals, three, "2026-11-26");
+    expect(fit.outside.map((p) => p.id)).toEqual(["s"]);
+    expect(fit.extra).toEqual([]);
+  });
+});

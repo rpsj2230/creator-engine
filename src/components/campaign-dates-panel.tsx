@@ -42,7 +42,10 @@ export function CampaignDatesPanel({ fit, link = false, editable = true }: { fit
               {choice("extend", "Extend the campaign to cover them")}
             </div>
           )}
-          <p className="hint">Inside the dates, a day already full gets extra posting times (the post goes out after the usual times that day).</p>
+          <p className="hint">
+            Inside the dates, a day already full gets extra posting times (the post goes out after the usual times that day). Posts already scheduled
+            are scheduled again for their new day.
+          </p>
         </div>
       )}
       {fit.extra.length > 0 && (
