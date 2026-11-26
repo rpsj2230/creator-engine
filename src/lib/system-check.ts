@@ -63,7 +63,6 @@ export async function runSystemCheck(admin: SupabaseClient, brand: Brand, opts: 
 
   const { data: sizes } = await admin.from("media_assets").select("size_bytes").eq("brand_id", brand.id).not("size_bytes", "is", null).limit(5000);
   const usedBytes = ((sizes ?? []) as { size_bytes: number }[]).reduce((sum, r) => sum + Number(r.size_bytes ?? 0), 0);
-  const targets = await count(admin.from("storage_targets").select("id", { head: true, count: "exact" }).neq("provider", "terabox"));
   const usedMb = Math.round(usedBytes / (1024 * 1024));
   const share = usedBytes / BUILT_IN_STORAGE_BYTES;
   // The main storage's room (the TeraBox archive is counted on its own below).
@@ -71,6 +70,8 @@ export async function runSystemCheck(admin: SupabaseClient, brand: Brand, opts: 
   const { isArchiveProvider } = await import("./storage/terabox-core");
   const allTargets = await loadTargets(admin, brand.id).catch(() => []);
   const mainTargets = allTargets.filter((t) => t.enabled && !isArchiveProvider(t.provider));
+  // Counted here, not in the database, so it works before the TeraBox update is applied.
+  const targets = allTargets.filter((t) => !isArchiveProvider(t.provider)).length;
   const usage = mainTargets.length ? await usageByTarget(admin, brand.id).catch(() => new Map<string, number>()) : new Map<string, number>();
   const mainCap = mainTargets.reduce((sum, t) => sum + Number(t.capacity_bytes), 0);
   const mainUsed = mainTargets.reduce((sum, t) => sum + (usage.get(t.id) ?? 0), 0);
