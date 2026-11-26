@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import { pillarOptions } from "@/lib/pillar-options";
 import { addIdea, addSource, collectNow, deleteSource, dismissItem, saveItemAsIdea, setIdeaStatus, toggleSource } from "@/app/research-actions";
 import { createFromIdea } from "@/app/content-actions";
 
@@ -34,8 +35,8 @@ function PillarSelect({ pillars, id }: { pillars: PanelPillar[]; id?: string }) 
   return (
     <select className="input" id={id} name="pillar_id" defaultValue="">
       <option value="">No pillar</option>
-      {pillars.map((p) => (
-        <option key={p.id} value={p.id}>{p.parent_id ? `— ${p.name}` : p.name}</option>
+      {pillarOptions(pillars).map(({ pillar: p, sub }) => (
+<option key={p.id} value={p.id}>{sub ? `— ${p.name}` : p.name}</option>
       ))}
     </select>
   );

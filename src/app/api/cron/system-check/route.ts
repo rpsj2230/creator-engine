@@ -169,6 +169,14 @@ export async function GET(request: NextRequest) {
     return NextResponse.json({ added, skipped });
   }
 
+  // ?pillars=1: the brand's pillars as saved, each main pillar with its sub-pillars.
+  if (params.get("pillars") === "1") {
+    const { data } = await admin.from("content_pillars").select("id, name, parent_id, status, sort_order").eq("brand_id", brand.id).order("sort_order");
+    const rows = (data ?? []) as { id: string; name: string; parent_id: string | null; status: string; sort_order: number }[];
+    const tree = rows.filter((r) => !r.parent_id).map((top) => ({ name: top.name, status: top.status, subs: rows.filter((r) => r.parent_id === top.id).map((r) => `${r.name} (${r.status})`) }));
+    return NextResponse.json({ tree, orphans: rows.filter((r) => r.parent_id && !rows.some((t) => t.id === r.parent_id)).map((r) => r.name) });
+  }
+
   // ?rebalance=1 (&go=1 to save): crowded days of the shared calendar, and
   // the moves that even them out (posts per day before and after).
   if (params.get("rebalance") === "1") {

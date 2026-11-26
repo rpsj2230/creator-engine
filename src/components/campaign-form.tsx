@@ -1,6 +1,7 @@
 import { campaignColor } from "@/lib/campaigns/types";
 import type { Campaign } from "@/lib/campaigns/types";
 import type { Pillar } from "@/lib/types";
+import { pillarOptions } from "@/lib/pillar-options";
 
 // Shared fields for creating and editing a campaign.
 export function CampaignFields({ campaign, pillars, writing = "app" }: { campaign?: Campaign; pillars: Pillar[]; writing?: "app" | "chat" }) {
@@ -58,8 +59,8 @@ export function CampaignFields({ campaign, pillars, writing = "app" }: { campaig
           <label className="label" htmlFor="pillar_id">Main pillar (optional)</label>
           <select className="input" id="pillar_id" name="pillar_id" defaultValue={campaign?.pillar_id ?? ""}>
             <option value="">No pillar</option>
-            {pillars.map((p) => (
-              <option key={p.id} value={p.id}>{p.parent_id ? `— ${p.name}` : p.name}</option>
+            {pillarOptions(pillars).map(({ pillar: p, sub }) => (
+              <option key={p.id} value={p.id}>{sub ? `— ${p.name}` : p.name}</option>
             ))}
           </select>
         </div>

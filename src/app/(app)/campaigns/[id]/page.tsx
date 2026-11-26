@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { pillarOptions } from "@/lib/pillar-options";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { DetailNav, ListNavScope } from "@/components/detail-nav";
@@ -223,8 +224,8 @@ export default async function CampaignPage({ params, searchParams }: { params: P
                     <label className="label" htmlFor="pillar_post">Pillar</label>
                     <select className="input" id="pillar_post" name="pillar_id" defaultValue="">
                       <option value="">No pillar</option>
-                      {pillars.map((p) => (
-                        <option key={p.id} value={p.id}>{p.parent_id ? `— ${p.name}` : p.name}</option>
+                      {pillarOptions(pillars).map(({ pillar: p, sub }) => (
+<option key={p.id} value={p.id}>{sub ? `— ${p.name}` : p.name}</option>
                       ))}
                     </select>
                   </div>
