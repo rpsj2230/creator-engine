@@ -48,6 +48,52 @@ export async function GET(request: NextRequest) {
   // as the "rebuild" button on the post does.
   // ?aiusage=1: the last 30 days of AI calls, per day and per agent, with the
   // average size of a call, to size limits and budgets from real use.
+  // ?aifailures=1(&hours=24): failed AI calls grouped by provider, model,
+  // status and error (numbers and ids blanked), with each group's agents and
+  // whether a rest was recorded, to see why calls fail.
+  if (params.get("aifailures") === "1") {
+    const hours = Math.min(168, Math.max(1, Number(params.get("hours")) || 24));
+    const since = new Date(Date.now() - hours * 3_600_000).toISOString();
+    const { data: calls } = await admin.from("ai_calls").select("agent_key, provider_name, model_id, status, error, latency_ms, created_at").eq("brand_id", brand.id).gte("created_at", since).order("created_at", { ascending: false }).limit(5000);
+    type Call = { agent_key: string | null; provider_name: string | null; model_id: string | null; status: string; error: string | null; latency_ms: number | null; created_at: string };
+    const rows = (calls ?? []) as Call[];
+    const norm = (e: string | null) => (e ?? "").replace(/\[rest [^\]]*\][^|]*\|\s*/g, "").replace(/[0-9a-f]{8}-[0-9a-f-]{27,}/gi, "<id>").replace(/\d+(\.\d+)?/g, "#").replace(/\s+/g, " ").trim().slice(0, 160);
+    const groups = new Map<string, { n: number; agents: Set<string>; rested: number; last: string; slow: number }>();
+    for (const c of rows.filter((r) => r.status !== "ok")) {
+      const key = `${c.provider_name}/${c.model_id} | ${c.status} | ${norm(c.error)}`;
+      const g = groups.get(key) ?? { n: 0, agents: new Set<string>(), rested: 0, last: c.created_at, slow: 0 };
+      g.n += 1;
+      g.agents.add(c.agent_key ?? "none");
+      if ((c.error ?? "").includes("[rest ")) g.rested += 1;
+      if ((c.latency_ms ?? 0) > 60_000) g.slow += 1;
+      groups.set(key, g);
+    }
+    const byProvider = new Map<string, { ok: number; failed: number }>();
+    for (const c of rows) {
+      const k = c.provider_name ?? "?";
+      const e = byProvider.get(k) ?? { ok: 0, failed: 0 };
+      if (c.status === "ok") e.ok += 1;
+      else e.failed += 1;
+      byProvider.set(k, e);
+    }
+    const byAgent = new Map<string, { ok: number; failed: number }>();
+    for (const c of rows) {
+      const k = c.agent_key ?? "none";
+      const e = byAgent.get(k) ?? { ok: 0, failed: 0 };
+      if (c.status === "ok") e.ok += 1;
+      else e.failed += 1;
+      byAgent.set(k, e);
+    }
+    return NextResponse.json({
+      hours,
+      calls: rows.length,
+      failed: rows.filter((r) => r.status !== "ok").length,
+      byProvider: Object.fromEntries(byProvider),
+      byAgent: Object.fromEntries(byAgent),
+      groups: [...groups.entries()].sort((a, b) => b[1].n - a[1].n).slice(0, 25).map(([k, g]) => ({ what: k, n: g.n, agents: [...g.agents].join(","), restRecorded: g.rested, over60s: g.slow, last: g.last })),
+    });
+  }
+
   if (params.get("aiusage") === "1") {
     const since = new Date(Date.now() - 30 * 86_400_000).toISOString();
     const { data: calls } = await admin.from("ai_calls").select("agent_key, provider_name, model_id, status, input_tokens, output_tokens, cost_usd, error, created_at").eq("brand_id", brand.id).gte("created_at", since).order("created_at", { ascending: false }).limit(20000);
