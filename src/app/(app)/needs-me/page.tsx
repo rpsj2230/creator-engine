@@ -275,7 +275,7 @@ export default async function NeedsMePage({ searchParams }: { searchParams: Prom
         title="Possible repeats"
         id="repeats"
         count={repeats.length}
-        hint="Upcoming posts that look like the same post in other words (from different campaigns or rewrites). Reject the weaker one (the reason is saved so future ideas avoid it), or press Keep both when they are different posts: that pair is not shown again. New ideas that repeat a post are already left out by themselves."
+        hint="Upcoming posts that look like the same post in other words: another upcoming post or one already published (from different campaigns, rewrites or ChatGPT). Reject the weaker one (the reason is saved so future topics avoid it), or press Keep both when they are different posts: that pair is not shown again. New topics that repeat a post word for word are already left out by themselves."
       >
         <ul className="space-y-3">
           {repeats.slice(0, 20).map(([a, b]) => (
@@ -292,7 +292,11 @@ export default async function NeedsMePage({ searchParams }: { searchParams: Prom
                       · {post.proposed_date ?? "no date"} · {post.status === "approved" ? "approved" : post.status === "ready_for_approval" ? "waiting for approval" : post.status.replace(/_/g, " ")}
                     </span>
                   </span>
-                  <PostRowActions id={post.id} reject rejectNote={`Repeats another post: “${(post.id === a.id ? b : a).title.slice(0, 120)}”`} />
+                  {post.status === "published" ? (
+                    <span className="badge border-ok text-ok">Already published</span>
+                  ) : (
+                    <PostRowActions id={post.id} reject rejectNote={`Repeats another post: “${(post.id === a.id ? b : a).title.slice(0, 120)}”`} />
+                  )}
                 </div>
               ))}
             </li>

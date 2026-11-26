@@ -17,8 +17,8 @@ export function planPrompt(input: { context: string; pillars: string[]; recent: 
     `Number of posts: ${input.count}`,
     `What it is about: ${input.brief || "(choose a strong theme for this brand and audience)"}`,
     `Pillars (use these names exactly): ${input.pillars.join("; ")}`,
-    input.recent.length ? `Posts the brand already has or has planned (do not repeat any of them, even in other words):\n${input.recent.map((t) => `- ${t}`).join("\n")}` : "",
-    "Plan exactly that many posts: each one a specific, useful topic for this audience, different from every other and from the posts above. Mix the formats: mostly short videos (45-55 seconds), some carousels, and at most one long video.",
+    input.recent.length ? `Posts the brand already has, published or planned (${input.recent.length}). Do not repeat any of them, not even in other words or from another angle that makes the same point:\n${input.recent.map((t) => `- ${t}`).join("\n")}` : "",
+    "Plan exactly that many posts: each one a specific, useful topic for this audience, different from every other and from the posts above. Before answering, check each topic against the list above and replace any that makes the same point. Mix the formats: mostly short videos (45-55 seconds), some carousels, and at most one long video.",
     'Reply with ONLY a JSON array, no other words and no code fences: [{"title": "the post title, under 70 characters", "angle": "one sentence: the point of the post and what the viewer learns", "format": "short_video" | "carousel" | "text" | "long_video", "pillar": "one of the pillar names"}]',
   ]
     .filter(Boolean)

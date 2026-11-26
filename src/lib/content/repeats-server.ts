@@ -40,7 +40,7 @@ export async function dropRepeatIdeas<I extends { id: string; title: string }>(d
   return { keep, dropped: dropped.map(({ title, like }) => ({ title, like })) };
 }
 
-async function meaningRepeats(db: SupabaseClient, brandId: string, ideas: Titled[], posts: ComparablePost[]): Promise<{ idea: Titled; like: Titled }[]> {
+export async function meaningRepeats(db: SupabaseClient, brandId: string, ideas: Titled[], posts: ComparablePost[]): Promise<{ idea: Titled; like: Titled }[]> {
   const { data: brand } = await db.from("brands").select("created_by").eq("id", brandId).maybeSingle();
   const ownerId = (brand as { created_by?: string } | null)?.created_by;
   if (!ownerId) return [];
@@ -56,18 +56,53 @@ async function meaningRepeats(db: SupabaseClient, brandId: string, ideas: Titled
 export const REPEAT_OK_ACTION = "content.repeat_ok";
 export const pairKey = (a: string, b: string) => (a < b ? `${a}|${b}` : `${b}|${a}`);
 
-// Upcoming posts that may repeat each other, for the owner to decide (Needs
-// me → Possible repeats): not yet published, dated from today or undated,
-// except the pairs the owner chose to keep.
+// A pair found to be possibly the same post after it was created (its
+// script came back from ChatGPT with a title like another post's, or the
+// meaning check found the same point in other words): shown to the owner
+// under Possible repeats until they keep both or reject one.
+export const REPEAT_FLAG_ACTION = "content.repeat_flag";
+export async function flagRepeat(db: SupabaseClient, brandId: string, a: string, b: string, by: "words" | "meaning"): Promise<void> {
+  if (a === b) return;
+  await db.from("audit_logs").insert({ brand_id: brandId, actor_type: "system", action: REPEAT_FLAG_ACTION, entity_type: "content_item", entity_id: a, details: { pair: [a, b], by } });
+}
+
+// Posts that may repeat each other, for the owner to decide (Needs me →
+// Possible repeats): each upcoming post (not yet published, dated from
+// today) against the other upcoming posts and against what was published in
+// the last six months, plus the pairs flagged after creation; except the
+// pairs the owner chose to keep.
 export async function possibleRepeats(db: SupabaseClient, brandId: string): Promise<[ComparablePost, ComparablePost][]> {
-  const [all, { data: kept }] = await Promise.all([comparablePosts(db, brandId), db.from("audit_logs").select("details").eq("brand_id", brandId).eq("action", REPEAT_OK_ACTION).limit(2000)]);
-  const keptPairs = new Set(((kept ?? []) as { details: { pair?: unknown } | null }[]).map((r) => (Array.isArray(r.details?.pair) && r.details.pair.length === 2 ? pairKey(String(r.details.pair[0]), String(r.details.pair[1])) : "")).filter(Boolean));
+  const [all, { data: kept }, { data: flags }] = await Promise.all([
+    comparablePosts(db, brandId),
+    db.from("audit_logs").select("details").eq("brand_id", brandId).eq("action", REPEAT_OK_ACTION).limit(2000),
+    db.from("audit_logs").select("details").eq("brand_id", brandId).eq("action", REPEAT_FLAG_ACTION).order("id", { ascending: false }).limit(500),
+  ]);
+  const pairOf = (r: { details: { pair?: unknown } | null }) => (Array.isArray(r.details?.pair) && r.details.pair.length === 2 ? [String(r.details.pair[0]), String(r.details.pair[1])] : null);
+  const keptPairs = new Set(((kept ?? []) as { details: { pair?: unknown } | null }[]).map((r) => { const p = pairOf(r); return p ? pairKey(p[0], p[1]) : ""; }).filter(Boolean));
   const today = new Date().toISOString().slice(0, 10);
   // Posts on the reserve shelf (no date) are left out: they never share a
   // day with anything, and the shelf post that fills an empty posting time
   // is never one that repeats a post near that day (keeper.ts).
   const upcoming = all.filter((p) => p.status !== "published" && Boolean(p.proposed_date) && String(p.proposed_date) >= today);
-  return repeatPairs(upcoming, wordWeights(all.map((p) => p.title)), MAYBE_REPEAT_AT).filter(([a, b]) => !keptPairs.has(pairKey(a.id, b.id)));
+  const published = all.filter((p) => p.status === "published");
+  const weights = wordWeights(all.map((p) => p.title));
+  const out = new Map<string, [ComparablePost, ComparablePost]>();
+  for (const pair of repeatPairs(upcoming, weights, MAYBE_REPEAT_AT)) out.set(pairKey(pair[0].id, pair[1].id), pair);
+  // Against what was already published.
+  for (const post of upcoming) {
+    const like = published.find((p) => repeatPairs([post, p], weights, MAYBE_REPEAT_AT).length > 0);
+    if (like) out.set(pairKey(post.id, like.id), [post, like]);
+  }
+  // Flagged after creation (ChatGPT scripts, the meaning check).
+  const byId = new Map(all.map((p) => [p.id, p]));
+  for (const r of (flags ?? []) as { details: { pair?: unknown } | null }[]) {
+    const p = pairOf(r);
+    if (!p) continue;
+    const a = byId.get(p[0]);
+    const b = byId.get(p[1]);
+    if (a && b && (a.status !== "published" || b.status !== "published")) out.set(pairKey(a.id, b.id), a.status === "published" ? [b, a] : [a, b]);
+  }
+  return [...out.entries()].filter(([key]) => !keptPairs.has(key)).map(([, pair]) => pair);
 }
 
 const NEW_ANGLE_ACTION = "content.new_angle";

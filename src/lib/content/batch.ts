@@ -177,6 +177,7 @@ export async function importAnswers(db: SupabaseClient, brandId: string, text: s
   const { data: kit } = await db.from("brand_kits").select("identity").eq("brand_id", brandId).maybeSingle();
   const identity = parseIdentity((kit as { identity?: unknown } | null)?.identity);
   const avoidWords = [...identity.avoidWords, ...identity.wordSwaps.map((w) => w.from)];
+  let others: { id: string; title: string; status: string; proposed_date: string | null; campaign_id: string | null }[] | undefined;
   for (const { code, draft: raw } of answers) {
     const matches = byCode.get(code) ?? [];
     if (matches.length !== 1) {
@@ -214,6 +215,18 @@ export async function importAnswers(db: SupabaseClient, brandId: string, text: s
     // Its place in the app's writing queue is no longer needed.
     await db.from("generation_jobs").update({ status: "done", last_error: WRITER_NOTE[by], updated_at: new Date().toISOString() }).eq("content_id", post.id).in("status", ["queued", "waiting", "failed"]);
     result.written.push({ id: post.id, title, status, score: lint.score });
+    // A script that came back under a title like another post's is shown to
+    // the owner under Possible repeats (checked by words, no AI).
+    try {
+      const { comparablePosts, flagRepeat } = await import("./repeats-server");
+      const { repeatOf, wordWeights } = await import("./repeats");
+      others ??= await comparablePosts(db, brandId);
+      const pool = others.filter((o) => o.id !== post.id);
+      const like = repeatOf(title, pool, wordWeights([title, ...pool.map((o) => o.title)]));
+      if (like) await flagRepeat(db, brandId, post.id, like.id, "words");
+    } catch {
+      // The check is a help; the script is saved either way.
+    }
   }
   if (result.written.length > 0) {
     const ready = result.written.filter((w) => w.status === "ready_for_approval").length;
@@ -234,7 +247,7 @@ export async function planningContext(db: SupabaseClient, brand: { id: string; n
   const [context, { data: pillarRows }, { data: recentRows }] = await Promise.all([
     loadBrandContext(db, brand.id, false),
     db.from("content_pillars").select("id, name, status").eq("brand_id", brand.id).eq("status", "approved").order("sort_order"),
-    db.from("content_items").select("title").eq("brand_id", brand.id).neq("status", "rejected").order("created_at", { ascending: false }).limit(80),
+    db.from("content_items").select("title").eq("brand_id", brand.id).neq("status", "rejected").order("created_at", { ascending: false }).limit(300),
   ]);
   return {
     context: `You plan social media posts for ${brand.name}.\n\n${compactContext(context.text, 9_000)}`,
@@ -281,6 +294,24 @@ export async function postsFromIdeas(
   await db.from("ideas").update({ status: "used" }).in("id", keep.map((i) => i.id));
   const ids = ((posts ?? []) as { id: string }[]).map((p) => p.id);
   await claimPosts(db, brand.id, userId, ids);
+  // The same topic in other words is found after the posts are made (one
+  // request to a free model, when one is answering): such pairs are shown
+  // under Needs me → Possible repeats for the owner to decide.
+  const created = keep.map((idea, i) => ({ id: ids[i], title: idea.title })).filter((p) => p.id);
+  try {
+    const { after } = await import("next/server");
+    after(async () => {
+      try {
+        const { comparablePosts, flagRepeat, meaningRepeats } = await import("./repeats-server");
+        const others = (await comparablePosts(db, brand.id)).filter((p) => !ids.includes(p.id));
+        for (const found of await meaningRepeats(db, brand.id, created, others)) await flagRepeat(db, brand.id, found.idea.id, found.like.id, "meaning");
+      } catch {
+        // Without an answer, the check by words stands.
+      }
+    });
+  } catch {
+    // Outside a request (tests): no background check.
+  }
   const { enqueue } = await import("./queue");
   await enqueue(db, brand.id, ids);
   return {
