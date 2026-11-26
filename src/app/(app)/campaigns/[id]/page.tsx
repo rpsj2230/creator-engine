@@ -11,6 +11,8 @@ import { InPlaceBulkBar } from "@/components/in-place-bulk-bar";
 import { CampaignFields } from "@/components/campaign-form";
 import { InPlaceForm } from "@/components/in-place-form";
 import { PlanCopyButton, ReplaceChoice } from "@/components/plan-copy";
+import { CampaignStages } from "@/components/campaign-stages";
+import { countStages } from "@/lib/campaigns/overview";
 import { addIdeasFromChat } from "@/app/batch-actions";
 import { Flash, type FlashParams } from "@/components/flash";
 import { IdeasList, RadarList, SourcesList, type PanelIdea, type PanelItem, type PanelSource } from "@/components/research-panel";
@@ -137,6 +139,12 @@ export default async function CampaignPage({ params, searchParams }: { params: P
         <span><span className="text-muted">Posts made:</span> <span className="font-medium">{planned}{target ? ` of ${target}` : ""}</span></span>
         <span><span className="text-muted">Ideas waiting:</span> <span className="font-medium">{usableIdeas}</span></span>
         <span><span className="text-muted">New in the news radar:</span> <span className="font-medium">{items.length}</span></span>
+        <div className="basis-full border-t border-border pt-2">
+          {(() => {
+            const { total, published, counts } = countStages(posts.map(stageOf), writing === "chat");
+            return <CampaignStages counts={counts} total={total} published={published} target={target} />;
+          })()}
+        </div>
       </div>
       <details className="card mb-6 text-sm">
         <summary className="cursor-pointer font-semibold">How this page works</summary>
