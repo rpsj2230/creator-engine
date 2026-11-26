@@ -226,6 +226,41 @@ export async function GET(request: NextRequest) {
     return NextResponse.json({ added, skipped });
   }
 
+  // ?storagesize=1: what the stored files weigh: by kind, the app's own files
+  // against the owner's uploads, and how much belongs to posts already published
+  // (and published more than 30 days ago). Counts and sizes only.
+  if (params.get("storagesize") === "1") {
+    const { data: assets } = await admin.from("media_assets").select("id, kind, size_bytes, tags, storage_target_id, created_at").eq("brand_id", brand.id).limit(20000);
+    const { isSystemMade } = await import("@/lib/media/system-media");
+    const rows = (assets ?? []) as { id: string; kind: string; size_bytes: number | null; tags: string[] | null; storage_target_id: string | null; created_at: string }[];
+    const mb = (n: number) => Math.round((n / 1048576) * 10) / 10;
+    const sum = (list: typeof rows) => mb(list.reduce((t, r) => t + Number(r.size_bytes ?? 0), 0));
+    const byKind: Record<string, { files: number; mb: number }> = {};
+    for (const k of [...new Set(rows.map((r) => r.kind))]) byKind[k] = { files: rows.filter((r) => r.kind === k).length, mb: sum(rows.filter((r) => r.kind === k)) };
+    const { data: posts } = await admin.from("content_items").select("id, status, video_asset_id, voiceover_asset_id, slide_asset_ids").eq("brand_id", brand.id).eq("status", "published").limit(5000);
+    const pub = (posts ?? []) as { id: string; video_asset_id: string | null; voiceover_asset_id: string | null; slide_asset_ids: string[] | null }[];
+    const { data: jobs } = pub.length ? await admin.from("publish_jobs").select("content_id, published_at, updated_at").in("content_id", pub.map((p) => p.id)).eq("status", "published") : { data: [] };
+    const lastOut = new Map<string, string>();
+    for (const j of (jobs ?? []) as { content_id: string; published_at: string | null; updated_at: string | null }[]) {
+      const at = j.published_at ?? j.updated_at ?? "";
+      if (at > (lastOut.get(j.content_id) ?? "")) lastOut.set(j.content_id, at);
+    }
+    const monthAgo = new Date(Date.now() - 30 * 86_400_000).toISOString();
+    const idsOf = (p: (typeof pub)[number]) => [p.video_asset_id, p.voiceover_asset_id, ...(p.slide_asset_ids ?? [])].filter((x): x is string => Boolean(x));
+    const pubIds = new Set(pub.flatMap(idsOf));
+    const oldIds = new Set(pub.filter((p) => (lastOut.get(p.id) ?? "9999") < monthAgo).flatMap(idsOf));
+    return NextResponse.json({
+      files: rows.length,
+      totalMb: sum(rows),
+      byKind,
+      appMade: { files: rows.filter((r) => isSystemMade(r.tags)).length, mb: sum(rows.filter((r) => isSystemMade(r.tags))) },
+      ownerUploads: { files: rows.filter((r) => !isSystemMade(r.tags)).length, mb: sum(rows.filter((r) => !isSystemMade(r.tags))) },
+      ofPublishedPosts: { posts: pub.length, files: rows.filter((r) => pubIds.has(r.id)).length, mb: sum(rows.filter((r) => pubIds.has(r.id))) },
+      ofPostsPublishedOver30DaysAgo: { files: rows.filter((r) => oldIds.has(r.id)).length, mb: sum(rows.filter((r) => oldIds.has(r.id))) },
+      oldestFile: rows.map((r) => r.created_at).sort()[0] ?? null,
+    });
+  }
+
   // ?agenda=1: today's and tomorrow's posts in the order they go out, with times.
   if (params.get("agenda") === "1") {
     const { readAgenda } = await import("@/lib/content/agenda");
