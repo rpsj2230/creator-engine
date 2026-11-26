@@ -133,9 +133,10 @@ export async function createCampaignPost(formData: FormData) {
   if (!parsed.success) go(path, "error", parsed.error.issues[0].message);
   const pillar = optId.safeParse(formData.get("pillar_id"));
   const { brand, user, supabase } = await editorContext(path);
+  const { withPillar } = await import("@/lib/content/pillar-fill");
   const { data, error } = await supabase
     .from("content_items")
-    .insert({ brand_id: brand.id, campaign_id: campaignId, pillar_id: pillar.success ? pillar.data : null, title: parsed.data.title, language: brand.primary_language, created_by: user.id })
+    .insert(await withPillar(supabase, { brand_id: brand.id, campaign_id: campaignId, pillar_id: pillar.success ? pillar.data : null, title: parsed.data.title, language: brand.primary_language, created_by: user.id }))
     .select("id")
     .single();
   if (error || !data) go(path, "error", error?.message ?? "Could not create the post.");
@@ -186,8 +187,9 @@ export async function planCampaignPosts(formData: FormData) {
   // Dated around every post already on the calendar, from any campaign.
   const { datesForPosts } = await import("@/lib/campaigns/calendar");
   const dates = await datesForPosts(supabase, brand, window.start, window.end, pick.length);
+  const { withPillars } = await import("@/lib/content/pillar-fill");
   const { data: planned, error } = await supabase.from("content_items").insert(
-    pick.map((idea, i) => ({
+    await withPillars(supabase, pick.map((idea, i) => ({
       brand_id: brand.id,
       campaign_id: id,
       idea_id: idea.id,
@@ -196,7 +198,7 @@ export async function planCampaignPosts(formData: FormData) {
       language: brand.primary_language,
       proposed_date: dates[i],
       created_by: user.id,
-    })),
+    }))),
   ).select("id");
   if (error) go(path, "error", error.message);
   await supabase.from("ideas").update({ status: "used" }).in("id", pick.map((i) => i.id));

@@ -169,6 +169,16 @@ export async function GET(request: NextRequest) {
     return NextResponse.json({ added, skipped });
   }
 
+  // ?fillpillars=1: once, every post not yet published that has no pillar
+  // gets one (its campaign's, else from its own words); &go=1 saves them.
+  if (params.get("fillpillars") === "1") {
+    const { fillMissingPillars } = await import("@/lib/content/pillar-fill");
+    const result = await fillMissingPillars(admin, { dry: params.get("go") !== "1" });
+    const by = new Map<string, number>();
+    for (const r of result) by.set(r.pillar ?? "(no clear topic: left without a pillar)", (by.get(r.pillar ?? "(no clear topic: left without a pillar)") ?? 0) + 1);
+    return NextResponse.json({ saved: params.get("go") === "1", posts: result.length, byPillar: Object.fromEntries(by), unclear: result.filter((r) => !r.pillar).map((r) => r.title.slice(0, 70)) });
+  }
+
   // ?nopillar=1: posts from today on without a pillar (they get no pillar's
   // collaborators), by campaign and how they were made (idea, evergreen…).
   if (params.get("nopillar") === "1") {

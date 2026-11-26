@@ -12,7 +12,7 @@ export async function createFootagePost(admin: SupabaseClient, opts: { brandId: 
   const title = `A short from your footage: ${opts.asset.title.replace(/\.[a-z0-9]{2,5}$/i, "")}`.slice(0, 190);
   const { data: item, error } = await admin
     .from("content_items")
-    .insert({ brand_id: opts.brandId, title, format: "short_video", language: /^hi/i.test(opts.language ?? "") ? "Hindi" : "English", status: "draft", created_by: opts.userId })
+    .insert(await (await import("@/lib/content/pillar-fill")).withPillar(admin, { brand_id: opts.brandId, pillar_id: null as string | null, title, format: "short_video", language: /^hi/i.test(opts.language ?? "") ? "Hindi" : "English", status: "draft", created_by: opts.userId }))
     .select("id")
     .single();
   if (error || !item) return { ok: false, error: error?.message ?? "Could not create the post." };

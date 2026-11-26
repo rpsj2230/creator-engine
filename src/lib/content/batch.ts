@@ -334,7 +334,7 @@ export async function postsFromIdeas(
   const dates = await datesForPosts(db, brand, window.start, window.end, keep.length);
   const { data: posts, error: postError } = await db
     .from("content_items")
-    .insert(keep.map((idea, i) => ({ brand_id: brand.id, campaign_id: campaign.id, idea_id: idea.id, pillar_id: idea.pillar_id, title: idea.title, format: formatOf.get(idea.title) ?? "short_video", language: brand.primary_language ?? "English", proposed_date: dates[i], created_by: userId })))
+    .insert(await (await import("./pillar-fill")).withPillars(db, keep.map((idea, i) => ({ brand_id: brand.id, campaign_id: campaign.id, idea_id: idea.id, pillar_id: idea.pillar_id, title: idea.title, format: formatOf.get(idea.title) ?? "short_video", language: brand.primary_language ?? "English", proposed_date: dates[i], created_by: userId }))))
     .select("id");
   if (postError) return { ok: false, count: 0, message: postError.message };
   await db.from("ideas").update({ status: "used" }).in("id", keep.map((i) => i.id));

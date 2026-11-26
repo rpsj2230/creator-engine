@@ -91,6 +91,12 @@ export async function tryStandIn(contentId: string, ownerId: string, opts: { for
     // Recorded so the owner can always see this post was not written by AI today.
     written_by: pick.kind === "library" ? "library" : "reading_list",
   };
+  // The planned post had no pillar (a placeholder): the evergreen post's own, else one from its words.
+  if (!item.pillar_id) {
+    const { withPillar } = await import("./pillar-fill");
+    const bankPillar = (pick as { pillarId?: string | null }).pillarId ?? null;
+    values.pillar_id = bankPillar ?? (await withPillar(admin, { brand_id: item.brand_id as string, pillar_id: null as string | null, title: pick.title, hook: pick.draft.hook, caption: pick.draft.caption, hashtags: pick.draft.hashtags })).pillar_id ?? null;
+  }
   let { error } = await admin.from("content_items").update(values).eq("id", contentId);
   // The written_by column needs migration 0022; save the rest if it is not applied yet.
   if (error && (error.code === "PGRST204" || /written_by/.test(error.message))) {

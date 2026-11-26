@@ -96,17 +96,21 @@ export async function acceptProposal(formData: FormData) {
   const dates = await datesForPosts(supabase, brand, p.startDate, p.endDate, Math.min(p.targetCount, available.length));
   const pick = available.slice(0, dates.length);
   if (pick.length > 0) {
+    const { withPillars } = await import("@/lib/content/pillar-fill");
     const { data: posts } = await supabase.from("content_items").insert(
-      pick.map((idea, i) => ({
-        brand_id: brand.id,
-        campaign_id: campaign.id,
-        idea_id: idea.id,
-        pillar_id: p.pillarId,
-        title: idea.title,
-        language: brand.primary_language,
-        proposed_date: dates[i],
-        created_by: user.id,
-      })),
+      await withPillars(
+        supabase,
+        pick.map((idea, i) => ({
+          brand_id: brand.id,
+          campaign_id: campaign.id,
+          idea_id: idea.id,
+          pillar_id: p.pillarId,
+          title: idea.title,
+          language: brand.primary_language,
+          proposed_date: dates[i],
+          created_by: user.id,
+        })),
+      ),
     ).select("id");
     await supabase.from("ideas").update({ status: "used" }).in("id", pick.map((i) => i.id));
     // Every planned post starts being written now, in the background.

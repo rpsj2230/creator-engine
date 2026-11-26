@@ -79,15 +79,18 @@ export async function planMonthAction(formData: FormData) {
   const { data: planned, error } = await supabase
     .from("content_items")
     .insert(
-      plan.items.map((item) => ({
-        brand_id: brand.id,
-        idea_id: item.ideaId,
-        pillar_id: item.pillarId,
-        title: item.title,
-        language: brand.primary_language,
-        proposed_date: item.date,
-        created_by: user.id,
-      })),
+      await (await import("@/lib/content/pillar-fill")).withPillars(
+        supabase,
+        plan.items.map((item) => ({
+          brand_id: brand.id,
+          idea_id: item.ideaId,
+          pillar_id: item.pillarId,
+          title: item.title,
+          language: brand.primary_language,
+          proposed_date: item.date,
+          created_by: user.id,
+        })),
+      ),
     )
     .select("id");
   if (error) go(path, "error", error.message);
@@ -114,7 +117,7 @@ export async function createFromIdea(formData: FormData) {
   // (without a date: approving it books the next free posting time).
   const { data: item, error: insertError } = await supabase
     .from("content_items")
-    .insert({ brand_id: brand.id, idea_id: idea.id, pillar_id: idea.pillar_id, campaign_id: idea.campaign_id ?? null, title: idea.title, language: brand.primary_language, created_by: user.id })
+    .insert(await (await import("@/lib/content/pillar-fill")).withPillar(supabase, { brand_id: brand.id, idea_id: idea.id, pillar_id: idea.pillar_id, campaign_id: idea.campaign_id ?? null, title: idea.title, language: brand.primary_language, created_by: user.id }))
     .select("id")
     .single();
   if (insertError || !item) go("/brain/research", "error", insertError?.message ?? "Could not create content.");

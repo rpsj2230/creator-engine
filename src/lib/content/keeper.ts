@@ -80,7 +80,8 @@ export async function keepSlots(admin: SupabaseClient, brand: Brand, deadline: n
     for (let n = dayNeeds(day).toPlan; n > 0 && made < 12 && Date.now() + 30_000 < deadline; n -= 1) {
       const idea = ideas.shift();
       if (idea) {
-        const { data: item, error } = await admin.from("content_items").insert({ brand_id: brand.id, idea_id: idea.id, pillar_id: idea.pillar_id, campaign_id: idea.campaign_id, title: idea.title, language: brand.primary_language ?? "English", format: "short_video", proposed_date: day.date, created_by: brand.created_by }).select("id").single();
+        const { withPillar } = await import("./pillar-fill");
+        const { data: item, error } = await admin.from("content_items").insert(await withPillar(admin, { brand_id: brand.id, idea_id: idea.id, pillar_id: idea.pillar_id, campaign_id: idea.campaign_id, title: idea.title, language: brand.primary_language ?? "English", format: "short_video", proposed_date: day.date, created_by: brand.created_by })).select("id").single();
         if (error || !item) {
           report.problems.push(error?.message ?? "A post could not be planned.");
           break;

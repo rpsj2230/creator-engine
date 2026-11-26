@@ -41,6 +41,11 @@ export async function createLibraryPost(client: SupabaseClient, opts: { brandId:
     written_by: "library",
     created_by: userId,
   };
+  // No pillar of the same topic: one from the post's own words.
+  if (!values.pillar_id) {
+    const { withPillar } = await import("./pillar-fill");
+    values.pillar_id = (await withPillar(client, { brand_id: brandId, pillar_id: null as string | null, title: post.title, hook: post.hook, caption: post.caption, hashtags: post.hashtags })).pillar_id ?? null;
+  }
   let { data: item, error } = await client.from("content_items").insert(values).select("id").single();
   // The written_by column needs migration 0022; save the rest if it is not applied yet.
   if (error && (error.code === "PGRST204" || /written_by/.test(error.message))) {
