@@ -25,7 +25,8 @@ export async function importBatchAnswers(formData: FormData): Promise<{ ok: bool
   const text = String(formData.get("answers") ?? "");
   if (text.trim().length < 20) return { ok: false, message: "Paste ChatGPT's reply first." };
   const { importAnswers } = await import("@/lib/content/batch");
-  const result = await importAnswers(await createClient(), brand.id, text.slice(0, 400_000), "chat", { again: formData.get("again") === "1", fix: formData.get("fix") === "1" });
+  const user = await getUser();
+  const result = await importAnswers(await createClient(), brand.id, text.slice(0, 400_000), "chat", { again: formData.get("again") === "1", fix: formData.get("fix") === "1", actorId: user.id });
   revalidatePath("/", "layout");
   if (result.written.length === 0) {
     return { ok: false, message: result.skipped.length ? `Nothing was saved: ${result.skipped.slice(0, 4).join("; ")}.` : "No scripts were found in that text. Paste ChatGPT's whole reply, including the [ and ] around it." };

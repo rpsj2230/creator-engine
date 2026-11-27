@@ -17,3 +17,24 @@ describe("Fix with ChatGPT: what ChatGPT is told about a rejected post", () => {
     expect(note).not.toContain("reviewers' points");
   });
 });
+
+describe("ChatGPT prompt: hook, cover and script quality", () => {
+  it("gives the hook contest, the cover rules and the script rules with every prompt", async () => {
+    const { batchGuide, OUTPUT_RULES } = await import("@/lib/content/batch-core");
+    const guide = batchGuide({ brandName: "Brand", context: "Context" });
+    expect(guide).toContain("write five different hooks");
+    expect(guide).toContain("Never open with a source, company or date");
+    expect(guide).toContain("THE COVER");
+    expect(guide).toContain("pay off the hook");
+    expect(OUTPUT_RULES).toContain('"cover": "3 to 6 words for the thumbnail"');
+  });
+
+  it("reads the cover words from ChatGPT's reply", async () => {
+    const { parseAnswers } = await import("@/lib/content/batch-core");
+    const reply = JSON.stringify([{ id: "P-ABC123", hook: "Your AI gives two answers. Here's why.", cover: "Same prompt, 2 answers: why", script: "Your AI gives two answers. Here's why. It samples words, so each run can differ. Save this.", caption: "c", hashtags: ["ai"] }]);
+    const [a] = parseAnswers(reply);
+    expect(a.cover).toBe("Same prompt, 2 answers: why");
+    const [b] = parseAnswers(JSON.stringify([{ id: "P-ABC124", hook: "h", script: "A full script here. With words.", caption: "c" }]));
+    expect(b.cover).toBeNull();
+  });
+});

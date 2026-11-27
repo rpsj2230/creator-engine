@@ -192,7 +192,10 @@ const WRITER_NOTE = { chat: "Written with ChatGPT (copy and paste)", worker: "Wr
 // Reads pasted answers and saves each post it recognises: words checked and
 // tidied by the rules, a version kept, ready for the owner's approval (or
 // under Fix and approve when the rules found problems).
-export async function importAnswers(db: SupabaseClient, brandId: string, text: string, by: "chat" | "worker", opts: { again?: boolean; fix?: boolean } = {}): Promise<ImportResult> {
+export async function importAnswers(db: SupabaseClient, brandId: string, text: string, by: "chat" | "worker", opts: { again?: boolean; fix?: boolean; actorId?: string | null } = {}): Promise<ImportResult> {
+  // Records are saved as the signed-in owner when there is one: the database
+  // accepts records from a signed-in session only under their own name.
+  const actor = opts.actorId ? { actor_id: opts.actorId, actor_type: "user" as const } : { actor_type: "system" as const };
   const answers = parseAnswers(text);
   const result: ImportResult = { written: [], skipped: [] };
   if (answers.length === 0) return result;
@@ -233,7 +236,8 @@ export async function importAnswers(db: SupabaseClient, brandId: string, text: s
   const avoidWords = [...identity.avoidWords, ...identity.wordSwaps.map((w) => w.from)];
   let others: { id: string; title: string; status: string; proposed_date: string | null; campaign_id: string | null }[] | undefined;
   const { VISUAL_PHRASES_ACTION, CLAIMS_ACTION } = await import("./batch-core");
-  for (const { code, draft: raw, visuals, checks } of answers) {
+  const { acceptCoverLine, coverLineKey, COVER_LINE_ACTION } = await import("@/lib/media/cover-line");
+  for (const { code, draft: raw, visuals, checks, cover } of answers) {
     const matches = byCode.get(code) ?? [];
     if (matches.length !== 1) {
       result.skipped.push(`${code}: ${matches.length === 0 ? "no post waiting for words has this code (already written, or not in this brand)" : "two posts share this code"}`);
@@ -302,9 +306,13 @@ export async function importAnswers(db: SupabaseClient, brandId: string, text: s
     await db.from("generation_jobs").update({ status: "done", last_error: WRITER_NOTE[by], updated_at: new Date().toISOString() }).eq("content_id", post.id).in("status", ["queued", "waiting", "failed"]);
     result.written.push({ id: post.id, title, status, score: lint.score });
     // The search phrases for its video's scenes (used instead of an AI plan).
-    if (visuals.length > 0) await db.from("audit_logs").insert({ brand_id: brandId, actor_type: "system", action: VISUAL_PHRASES_ACTION, entity_type: "content_item", entity_id: post.id, details: { phrases: visuals, by } });
+    if (visuals.length > 0) await db.from("audit_logs").insert({ brand_id: brandId, ...actor, action: VISUAL_PHRASES_ACTION, entity_type: "content_item", entity_id: post.id, details: { phrases: visuals, by } });
     // What to check before approving (always saved, so an old list never stays with a new script).
-    await db.from("audit_logs").insert({ brand_id: brandId, actor_type: "system", action: CLAIMS_ACTION, entity_type: "content_item", entity_id: post.id, details: { checks, by } });
+    await db.from("audit_logs").insert({ brand_id: brandId, ...actor, action: CLAIMS_ACTION, entity_type: "content_item", entity_id: post.id, details: { checks, by } });
+    // The words for its cover, when they pass the same checks as the app's own
+    // (the owner's own cover words, if any, still win).
+    const coverLine = cover ? acceptCoverLine(cover, title) : null;
+    if (coverLine) await db.from("audit_logs").insert({ brand_id: brandId, ...actor, action: COVER_LINE_ACTION, entity_type: "content_item", entity_id: post.id, details: { line: coverLine, key: coverLineKey(title, words.hook), by: "ai" } });
     // A script that came back under a title like another post's is shown to
     // the owner under Possible repeats (checked by words, no AI).
     try {
