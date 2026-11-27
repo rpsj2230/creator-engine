@@ -405,8 +405,11 @@ export async function rejectContent(formData: FormData) {
   const supabase = await createClient();
   const { error } = await supabase.from("content_items").update({ status: "rejected", rejection_reason: reason }).eq("id", id).eq("brand_id", brand.id);
   if (error) go(path, "error", error.message);
+  // It comes up under Posts → Rejected for review (also when rejected again).
+  const { writeCloseMarks } = await import("@/lib/content/closed");
+  await writeCloseMarks(supabase, brand.id, (await getUser()).id, [id], false);
   revalidatePath("/", "layout");
-  go(path, "notice", "Rejected. The reason is saved as feedback.");
+  go(path, "notice", "Rejected. The reason is saved as feedback. Review and close it under Posts → Rejected.");
 }
 
 export async function reopenContent(formData: FormData) {
@@ -742,6 +745,8 @@ async function bulkPosts(op: string, formData: FormData) {
     const { data: done, error } = await supabase.from("content_items").update({ status: "rejected", rejection_reason: reason }).eq("brand_id", brand.id).in("id", target).select("id");
     if (error) go(back, "error", error.message);
     await supabase.from("publish_jobs").update({ status: "canceled", error: "The post was rejected." }).eq("brand_id", brand.id).in("content_id", target).eq("status", "queued");
+    const { writeCloseMarks } = await import("@/lib/content/closed");
+    await writeCloseMarks(supabase, brand.id, (await getUser()).id, ((done ?? []) as { id: string }[]).map((r) => r.id), false);
     revalidatePath("/", "layout");
     go(back, "notice", `Rejected ${(done ?? []).length} post${(done ?? []).length === 1 ? "" : "s"}. The reason is saved as feedback for future posts.${kept}`);
   }

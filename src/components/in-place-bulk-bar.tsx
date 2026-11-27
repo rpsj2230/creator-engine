@@ -2,7 +2,7 @@
 
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState, useTransition } from "react";
-import { approveMany, deleteMany, rejectMany, rewriteMany, scheduleMany, writeGeneralMany, type RowResult } from "@/app/row-actions";
+import { approveMany, bringBackRejected, closeRejected, deleteMany, rejectMany, reviewRejectedAgain, rewriteMany, scheduleMany, writeGeneralMany, type RowResult } from "@/app/row-actions";
 import { showActionToast } from "./action-toast";
 
 // A bar for acting on several ticked posts at once, working in place: the
@@ -10,7 +10,7 @@ import { showActionToast } from "./action-toast";
 // list updates (done posts leave it). It sits inside the list's <form>, whose
 // rows have checkboxes named "ids".
 
-export type BulkKind = "schedule" | "approve" | "approve_as_is" | "rewrite" | "reject" | "delete" | "general";
+export type BulkKind = "schedule" | "approve" | "approve_as_is" | "rewrite" | "reject" | "delete" | "general" | "close" | "review_again" | "bring_back";
 
 const LABEL: Record<BulkKind, string> = {
   schedule: "Schedule selected",
@@ -20,6 +20,9 @@ const LABEL: Record<BulkKind, string> = {
   reject: "Reject selected",
   delete: "Delete selected",
   general: "Write selected without my details",
+  close: "Close selected",
+  review_again: "Review selected again",
+  bring_back: "Bring selected back",
 };
 
 export function InPlaceBulkBar({ actions, primary }: { actions: BulkKind[]; primary?: BulkKind }) {
@@ -75,7 +78,13 @@ export function InPlaceBulkBar({ actions, primary }: { actions: BulkKind[]; prim
                   ? await rejectMany(ticked, reason)
                   : kind === "general"
                     ? await writeGeneralMany(ticked)
-                    : await deleteMany(ticked);
+                    : kind === "close"
+                      ? await closeRejected(ticked)
+                      : kind === "review_again"
+                        ? await reviewRejectedAgain(ticked)
+                        : kind === "bring_back"
+                          ? await bringBackRejected(ticked)
+                          : await deleteMany(ticked);
       } catch {
         result = { ok: false, message: "That did not go through. Check your connection and try again." };
       }

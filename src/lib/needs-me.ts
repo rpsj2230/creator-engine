@@ -26,10 +26,6 @@ export type NeedsMe = {
   // Approved, not yet sent to any channel: the owner watches the finished
   // video and slides, then schedules. `ready` is false while they are built.
   schedule: (NeedPost & { output: string; ready: boolean })[];
-  // The reserve shelf: approved, video (or slides) finished, no date. Not
-  // the owner's job: the keeper uses them for empty posting times. Shown so
-  // the owner can see and schedule them.
-  reserve: (NeedPost & { output: string })[];
   // Approved, with the video or slides still being made (started by
   // themselves): not the owner's job, they move to Ready to schedule.
   building: (NeedPost & { output: string })[];
@@ -51,7 +47,6 @@ export type NeedsMe = {
   knowledgeToRefresh: number;
   // The next 3 days: posting times, and how many have a scheduled post.
   coming: { date: string; slots: number; scheduled: number; approved: number; planned: number }[];
-  shelf: { approved: number; waiting: number };
   // Posts waiting for the owner to get their scripts from ChatGPT (copy and
   // paste): in a campaign set to "You, with ChatGPT", copied into a chat, or
   // all planned posts when that is the writing choice in Settings.
@@ -74,22 +69,14 @@ export const readNeedsMe = cache(async (db: SupabaseClient, brand: { id: string;
   const collabsP = owner ? openCollabTodos(db, brand.id).catch(() => []) : Promise.resolve([]);
   const offDatesP = owner ? import("@/lib/campaigns/calendar").then((m) => m.campaignsOffDates(db, brand)).catch(() => []) : Promise.resolve([]);
   const setupP = owner ? readOwnerTodos(db, brand.id).then((todos) => todos.filter((t) => t.state === "todo")).catch(() => []) : Promise.resolve([]);
-  const comingP = (async (): Promise<{ coming: NeedsMe["coming"]; shelf: NeedsMe["shelf"] }> => {
+  const comingP = (async (): Promise<NeedsMe["coming"]> => {
     try {
       const { comingDays, readKeeper } = await import("@/lib/content/keeper");
-      const [settings, { data: undated }] = await Promise.all([
-        readKeeper(db, brand.id),
-        db.from("content_items").select("status").eq("brand_id", brand.id).is("proposed_date", null).in("status", ["approved", "ready_for_approval"]).limit(500),
-      ]);
-      const { state } = await comingDays(db, { id: brand.id, timezone: brand.timezone ?? null }, settings, 3);
-      const rows = (undated ?? []) as { status: string }[];
-      return {
-        coming: state.map(({ date, slots, scheduled, approved, planned }) => ({ date, slots, scheduled, approved, planned })),
-        shelf: { approved: rows.filter((r) => r.status === "approved").length, waiting: rows.filter((r) => r.status === "ready_for_approval").length },
-      };
+      const { state } = await comingDays(db, { id: brand.id, timezone: brand.timezone ?? null }, await readKeeper(db, brand.id), 3);
+      return state.map(({ date, slots, scheduled, approved, planned }) => ({ date, slots, scheduled, approved, planned }));
     } catch {
       // The panel is a convenience; Needs me works without it.
-      return { coming: [], shelf: { approved: 0, waiting: 0 } };
+      return [];
     }
   })();
   const scriptsP = (async (): Promise<number> => {
@@ -165,15 +152,16 @@ export const readNeedsMe = cache(async (db: SupabaseClient, brand: { id: string;
   const triesOf = new Map<string, number>();
   for (const t of (buildTries ?? []) as { entity_id: string }[]) triesOf.set(t.entity_id, (triesOf.get(t.entity_id) ?? 0) + 1);
   const schedule: NeedsMe["schedule"] = [];
-  const reserve: NeedsMe["reserve"] = [];
   const building: NeedsMe["building"] = [];
   const buildFailed: NeedsMe["buildFailed"] = [];
   for (const r of unsent) {
     const idle = !["voicing", "voiced", "rendering"].includes(String(r.render_status ?? "")) && r.slides_status !== "pending" && r.slides_status !== "rendering";
     const stuck = idle && !r.video_asset_id && (r.slide_asset_ids ?? []).length === 0 && (triesOf.get(r.id) ?? 0) >= MAX_AUTO_BUILDS ? (r.render_error ?? "The video could not be made.") : null;
     const state = outputState({ format: r.format, hasVideo: Boolean(r.video_asset_id), renderStatus: r.render_status, slideCount: (r.slide_asset_ids ?? []).length, slidesStatus: r.slides_status, stuck });
-    if (state.ready && !r.proposed_date) reserve.push({ ...post(r), output: state.label });
-    else if (state.ready) schedule.push({ ...post(r), output: state.label, ready: true });
+    // Approved posts without a date are the Reserve shelf, which has its own
+    // page: nothing for the owner to do here.
+    if (!r.proposed_date && !stuck) continue;
+    if (state.ready) schedule.push({ ...post(r), output: state.label, ready: true });
     else if (stuck) buildFailed.push({ ...post(r), reason: stuck.slice(0, 200) });
     else building.push({ ...post(r), output: state.label });
   }
@@ -228,15 +216,14 @@ export const readNeedsMe = cache(async (db: SupabaseClient, brand: { id: string;
     posts: p.payload.targetCount ?? 0,
   }));
 
-  // The coming days and the reserve shelf (slot keeper), the scripts waiting
+  // The coming days (slot keeper), the scripts waiting
   // for ChatGPT, collaborator steps, campaigns off their dates (the owner
   // chooses), and setup only the owner can do: started at the top.
-  const [{ coming, shelf }, scripts, collabs, offDates, setup, rewrites] = await Promise.all([comingP, scriptsP, collabsP, offDatesP, setupP, rewritesP]);
+  const [coming, scripts, collabs, offDates, setup, rewrites] = await Promise.all([comingP, scriptsP, collabsP, offDatesP, setupP, rewritesP]);
   const result: NeedsMe = {
     // A post sent back for a ChatGPT rewrite waits under Rewrites, not here.
     approve: owner ? ((approveR.data ?? []) as PostRow[]).filter((r) => !rewrites.some((w) => w.id === r.id)).map(post) : [],
     schedule: owner ? schedule : [],
-    reserve: owner ? reserve : [],
     building: owner ? building : [],
     buildFailed: owner ? buildFailed : [],
     collabs,
@@ -250,7 +237,6 @@ export const readNeedsMe = cache(async (db: SupabaseClient, brand: { id: string;
     knowledgeToConfirm: owner ? (knowledgeR.count ?? 0) : 0,
     knowledgeToRefresh: owner ? (staleR.count ?? 0) : 0,
     coming,
-    shelf,
     scripts,
     rewrites,
     constitution: owner && (docsR.data ?? [])[0] ? { version: Number((docsR.data ?? [])[0].version) } : null,

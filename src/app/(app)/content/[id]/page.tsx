@@ -12,7 +12,7 @@ import { Flash, type FlashParams } from "@/components/flash";
 import { canEdit, getActiveBrand } from "@/lib/brand";
 import { FORMAT_LABEL, PLATFORMS, STATUS_LABEL, WRITTEN_BY_LABEL } from "@/lib/content/labels";
 import { postStage, STAGE_LABEL, STAGE_TONE } from "@/lib/content/stage";
-import { ReserveButton } from "@/components/post-row-actions";
+import { PostRowActions, ReserveButton } from "@/components/post-row-actions";
 import { DetailNav } from "@/components/detail-nav";
 import { navList, navQuery } from "@/lib/nav-lists";
 import { RUBRIC, type RubricKey } from "@/lib/content/quality";
@@ -89,6 +89,8 @@ export default async function ContentItemPage({ params, searchParams }: { params
   // of posts, a campaign…): previous / next stay in it.
   const fromKey = (flash as { from?: unknown }).from;
   const fromList = await navList(supabase, brand, typeof fromKey === "string" ? fromKey : null).catch(() => null);
+  // A rejected post: still to review, or closed (off the calendar and lists).
+  const closeMark = item.status === "rejected" ? await import("@/lib/content/closed").then((m) => m.readCloseMarks(supabase, [id])).then((m) => m.get(id)).catch(() => undefined) : undefined;
   // Who shares this post, from Settings → Collaborators.
   const postCollaborators = collaboratorsFor(collaboratorList, (item.pillar_id as string | null) ?? null, ((pillarRow.data as { parent_id?: string | null } | null)?.parent_id as string | null) ?? null);
   const job = jobR.data;
@@ -332,8 +334,28 @@ export default async function ContentItemPage({ params, searchParams }: { params
           )}
         </div>
       )}
-      {item.rejection_reason && !(ownerQuestions && !ownerQuestions.answered) && (
-        <p className="mb-4 rounded-lg border border-danger px-4 py-3 text-sm"><span className="font-semibold">Rejected:</span> {item.rejection_reason}</p>
+      {item.status === "rejected" ? (
+        <section className="mb-4 rounded-lg border border-danger px-4 py-3 text-sm">
+          <p>
+            <span className="font-semibold">Rejected:</span> {item.rejection_reason?.trim() || <span className="hint">no reason given</span>}
+          </p>
+          <p className="hint mt-1">
+            {closeMark?.closed
+              ? `Closed ${new Date(closeMark.at).toLocaleDateString("en-SG", { day: "numeric", month: "short", year: "numeric" })}: it is not on the calendar or the lists, only under Posts → Rejected → Closed.`
+              : "To review under Posts → Rejected. Close it when you are done with it: it then leaves the calendar and the lists (nothing is deleted)."}{" "}
+            <Link href={closeMark?.closed ? "/content/rejected?tab=closed" : "/content/rejected"} className="text-accent hover:underline">Rejected posts →</Link>
+          </p>
+          {isOwner && (
+            <div className="mt-2">
+              <PostRowActions id={id} close={!closeMark?.closed} reviewAgain={Boolean(closeMark?.closed)} bringBack noOpen />
+            </div>
+          )}
+        </section>
+      ) : (
+        item.rejection_reason &&
+        !(ownerQuestions && !ownerQuestions.answered) && (
+          <p className="mb-4 rounded-lg border border-danger px-4 py-3 text-sm"><span className="font-semibold">Rejected:</span> {item.rejection_reason}</p>
+        )
       )}
 
       {ownerQuestions && !ownerQuestions.answered && isOwner && !["approved", "published"].includes(item.status) && (
@@ -912,10 +934,10 @@ export default async function ContentItemPage({ params, searchParams }: { params
               </div>
             </div>
           )}
-          {(item.status === "approved" || item.status === "rejected") && (
+          {item.status === "approved" && (
             <form action={reopenContent}>
               <input type="hidden" name="id" value={id} />
-              <button className="btn-secondary">{item.status === "approved" ? "Withdraw approval" : "Reopen"}</button>
+              <button className="btn-secondary">Withdraw approval</button>
             </form>
           )}
           {!["rejected", "published"].includes(item.status) && (

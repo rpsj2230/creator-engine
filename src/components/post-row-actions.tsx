@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState, useTransition } from "react";
-import { amendRow, approveRow, keepBothRow, rejectRow, remakeVideoRow, reserveRow, rewriteRow, scheduleRow, skipTodoRow, addTodoRow, writeGeneralMany, type RowResult } from "@/app/row-actions";
+import { amendRow, approveRow, bringBackRejected, closeRejected, keepBothRow, rejectRow, remakeVideoRow, reserveRow, reviewRejectedAgain, rewriteRow, scheduleRow, skipTodoRow, addTodoRow, writeGeneralMany, type RowResult } from "@/app/row-actions";
 import { showActionToast } from "./action-toast";
 
 // One post's own buttons in a list. They work in place: the page does not
@@ -11,7 +11,7 @@ import { showActionToast } from "./action-toast";
 // (the post leaves it when it is done), so the owner carries on down the list.
 // Rewrite and Reject use the post's own note boxes (inside its preview).
 
-type Kind = "schedule" | "approve" | "rewrite" | "reject" | "general" | "amend" | "remake" | "reserve";
+type Kind = "schedule" | "approve" | "rewrite" | "reject" | "general" | "amend" | "remake" | "reserve" | "close" | "review_again" | "bring_back";
 
 const valueOf = (id: string) => (document.getElementById(id) as HTMLTextAreaElement | null)?.value ?? "";
 
@@ -30,6 +30,10 @@ export function PostRowActions({
   scheduleLabel = "Schedule",
   rejectNote = "",
   openLabel = "Open",
+  close,
+  reviewAgain,
+  bringBack,
+  noOpen,
 }: {
   id: string;
   from?: string;
@@ -50,6 +54,13 @@ export function PostRowActions({
   // The reason saved by Reject when no reason box is filled in.
   rejectNote?: string;
   openLabel?: string;
+  // Posts → Rejected: Close (off the calendar and lists), Review again (a
+  // closed one back under To review), Bring back (to approval).
+  close?: boolean;
+  reviewAgain?: boolean;
+  bringBack?: boolean;
+  // On the post's own page: no Open button.
+  noOpen?: boolean;
 }) {
   const router = useRouter();
   const [pending, startTransition] = useTransition();
@@ -76,7 +87,13 @@ export function PostRowActions({
                       ? await remakeVideoRow(id, valueOf(`amend_${id}`))
                       : kind === "reserve"
                         ? await reserveRow(id)
-                        : await rewriteRow(id, valueOf(`note_${id}`));
+                        : kind === "close"
+                          ? await closeRejected([id])
+                          : kind === "review_again"
+                            ? await reviewRejectedAgain([id])
+                            : kind === "bring_back"
+                              ? await bringBackRejected([id])
+                              : await rewriteRow(id, valueOf(`note_${id}`));
       } catch {
         result = { ok: false, message: "That did not go through. Check your connection and try again." };
       }
@@ -87,7 +104,7 @@ export function PostRowActions({
         setDone("Get it from ChatGPT →");
         router.push(result.href);
       } else if (result.ok) {
-        setDone({ schedule: "Scheduled ✓", approve: "Approved ✓", reject: "Rejected", rewrite: "Being rewritten ✓", general: "Being rewritten as a general post ✓", amend: "Being changed ✓", remake: "New video being made ✓", reserve: "In reserve ✓" }[kind]);
+        setDone({ schedule: "Scheduled ✓", approve: "Approved ✓", reject: "Rejected", rewrite: "Being rewritten ✓", general: "Being rewritten as a general post ✓", amend: "Being changed ✓", remake: "New video being made ✓", reserve: "In reserve ✓", close: "Closed ✓", review_again: "Back under To review ✓", bring_back: "Brought back ✓" }[kind]);
         // Fresh data without leaving or scrolling the page.
         router.refresh();
       }
@@ -138,9 +155,26 @@ export function PostRowActions({
           {label("reject", "Reject")}
         </button>
       )}
-      <Link href={`/content/${id}${from ? `?from=${from}` : ""}`} className="btn-secondary min-h-9 px-3">
-        {openLabel}
-      </Link>
+      {close && (
+        <button type="button" className="btn min-h-9 px-3" disabled={pending} onClick={() => run("close")} title="Done with it: it leaves the calendar and lists, and is kept under Rejected → Closed. Nothing is deleted.">
+          {label("close", "Close")}
+        </button>
+      )}
+      {reviewAgain && (
+        <button type="button" className="btn-secondary min-h-9 px-3" disabled={pending} onClick={() => run("review_again")} title="Back under To review, and on the calendar and lists again">
+          {label("review_again", "Review again")}
+        </button>
+      )}
+      {bringBack && (
+        <button type="button" className="btn-secondary min-h-9 px-3" disabled={pending} onClick={() => run("bring_back")} title="Not rejected any more: back to Awaiting approval (or written first, when it has no script)">
+          {label("bring_back", "Bring back")}
+        </button>
+      )}
+      {!noOpen && (
+        <Link href={`/content/${id}${from ? `?from=${from}` : ""}`} className="btn-secondary min-h-9 px-3">
+          {openLabel}
+        </Link>
+      )}
     </div>
   );
 }

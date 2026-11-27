@@ -84,6 +84,9 @@ export default async function ContentPage({
   // ChatGPT" tab would list. The tab shows only when there is something.
   const soon = new Date(Date.now() + 30 * 86_400_000).toISOString().slice(0, 10);
   const unwrittenP = Promise.resolve(supabase.from("content_items").select("id, script").eq("brand_id", brand.id).eq("status", "draft").or(`proposed_date.is.null,and(proposed_date.gte.${new Date().toISOString().slice(0, 10)},proposed_date.lte.${soon})`).limit(500));
+  // Rejected posts: closed ones are left off the calendar and the lists; the
+  // ones still to review are counted on the Rejected tab.
+  const rejectedP = import("@/lib/content/closed").then(({ rejectedSummary }) => rejectedSummary(supabase, brand.id)).catch(() => ({ toReview: 0, closed: new Set<string>() }));
   // Awaited below; a failure here must not go unnoticed before then.
   for (const p of [agendaP, writingP, unwrittenP]) p.catch(() => undefined);
 
@@ -106,13 +109,14 @@ export default async function ContentPage({
   ]);
   const failed = monthR.error ?? undatedR.error ?? pillarsR.error ?? campaignsR.error;
   if (failed) throw new Error(failed.message);
+  const rejected = await rejectedP;
 
   const campaigns = (campaignsR.data ?? []) as Campaign[];
   const campaignById = new Map(campaigns.map((c) => [c.id, c]));
   const selectedCampaign = params.campaign && campaignById.has(params.campaign) ? params.campaign : null;
   // "?campaign=none": only posts outside any campaign (single posts).
   const noCampaign = params.campaign === "none";
-  const keep = (i: Item) => (noCampaign ? !i.campaign_id : !selectedCampaign || i.campaign_id === selectedCampaign);
+  const keep = (i: Item) => !rejected.closed.has(i.id) && (noCampaign ? !i.campaign_id : !selectedCampaign || i.campaign_id === selectedCampaign);
   // How many of this month's posts each campaign has, for the campaign picker.
   const monthCounts = new Map<string, number>();
   for (const row of (monthR.data ?? []) as unknown as Item[]) if (row.campaign_id && row.status !== "rejected") monthCounts.set(row.campaign_id, (monthCounts.get(row.campaign_id) ?? 0) + 1);
@@ -262,7 +266,13 @@ export default async function ContentPage({
         {channelBadge(item.id)}
         {archiveBadge(item)}
         {!item.campaign_id && <span className="badge whitespace-nowrap" title="Not in a campaign">Single post</span>}
-        <span className={`badge ${STAGE_TONE[stageOf(item)] ?? ""}`}>{STAGE_LABEL[stageOf(item)]}</span>
+        {item.status === "rejected" ? (
+          <Link href="/content/rejected" className={`badge ${STAGE_TONE.rejected ?? ""}`} title="Review it under Posts → Rejected; once closed, it leaves the calendar and lists">
+            Rejected · review
+          </Link>
+        ) : (
+          <span className={`badge ${STAGE_TONE[stageOf(item)] ?? ""}`}>{STAGE_LABEL[stageOf(item)]}</span>
+        )}
       </span>
       {/* A post waiting for approval gets its own buttons (inside the list's form). */}
       {selectable && isOwner && (item.status === "ready_for_approval" || item.status === "needs_revision") && (
@@ -361,6 +371,9 @@ export default async function ContentPage({
             )}
             <Link href="/content/overview" className="min-h-9 bg-surface px-3 leading-9 hover:bg-surface-2" title="Every post, all time: by stage, month by month and per channel">Overview</Link>
             <Link href="/content/reserve" className="min-h-9 bg-surface px-3 leading-9 hover:bg-surface-2">Reserve shelf</Link>
+            <Link href="/content/rejected" className="min-h-9 bg-surface px-3 leading-9 hover:bg-surface-2" title="Rejected posts to review and close: closed posts leave the calendar and lists">
+              Rejected{rejected.toReview > 0 && <span className="ml-1.5 rounded-full bg-warn px-1.5 py-0.5 text-xs font-semibold text-bg">{rejected.toReview}</span>}
+            </Link>
           </div>
           <a href={`/api/export/schedule?month=${month}`} className="btn-secondary min-h-9 px-3" title="A spreadsheet of this month's posts, for planning or for scheduling in each platform's own tools">
             <Download className="h-4 w-4" /> Month (CSV)

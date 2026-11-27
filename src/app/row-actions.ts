@@ -81,8 +81,91 @@ export async function rejectRow(id: string, reason: string): Promise<RowResult> 
   if (error) return { ok: false, message: error.message };
   if (!data) return { ok: false, message: "That post was not found, or it is already published." };
   await supabase.from("publish_jobs").update({ status: "canceled", error: "The post was rejected." }).eq("brand_id", brand.id).eq("content_id", id).eq("status", "queued");
+  // It comes up under Posts → Rejected for review (also when rejected again).
+  const { writeCloseMarks } = await import("@/lib/content/closed");
+  await writeCloseMarks(supabase, brand.id, (await getUser()).id, [id], false);
   revalidatePath("/", "layout");
   return { ok: true, message: `Rejected ${short(data.title)}. The reason is saved as feedback for future posts.` };
+}
+
+// ------------------------------------------------------------ rejected posts
+// Posts → Rejected: the owner reviews each rejected post and closes it (it
+// leaves the calendar and lists; nothing is deleted), opens a closed one for
+// review again, or brings one back to be approved.
+
+async function rejectedOf(list: string[]) {
+  const ctx = await owner();
+  if (!ctx) return null;
+  const chosen = ids(list);
+  const { data } = chosen.length ? await ctx.supabase.from("content_items").select("id, title, proposed_date, script").eq("brand_id", ctx.brand.id).eq("status", "rejected").in("id", chosen) : { data: [] };
+  return { ...ctx, posts: (data ?? []) as { id: string; title: string; proposed_date: string | null; script: string | null }[] };
+}
+
+export async function closeRejected(list: string[]): Promise<RowResult> {
+  const ctx = await rejectedOf(list);
+  if (!ctx) return { ok: false, message: "Only the brand owner can close rejected posts." };
+  if (ctx.posts.length === 0) return { ok: false, message: "Those posts are not rejected any more (or were not found)." };
+  const { writeCloseMarks } = await import("@/lib/content/closed");
+  const error = await writeCloseMarks(ctx.supabase, ctx.brand.id, (await getUser()).id, ctx.posts.map((p) => p.id), true);
+  if (error) return { ok: false, message: error };
+  revalidatePath("/", "layout");
+  const n = ctx.posts.length;
+  return { ok: true, message: `${n === 1 ? `Closed ${short(ctx.posts[0].title)}` : `Closed ${n} posts`}. ${n === 1 ? "It is" : "They are"} off the calendar and lists now, kept under Rejected → Closed.` };
+}
+
+export async function reviewRejectedAgain(list: string[]): Promise<RowResult> {
+  const ctx = await rejectedOf(list);
+  if (!ctx) return { ok: false, message: "Only the brand owner can do this." };
+  if (ctx.posts.length === 0) return { ok: false, message: "Those posts are not rejected any more (or were not found)." };
+  const { writeCloseMarks } = await import("@/lib/content/closed");
+  const error = await writeCloseMarks(ctx.supabase, ctx.brand.id, (await getUser()).id, ctx.posts.map((p) => p.id), false);
+  if (error) return { ok: false, message: error };
+  revalidatePath("/", "layout");
+  const n = ctx.posts.length;
+  return { ok: true, message: `${n === 1 ? short(ctx.posts[0].title) : `${n} posts`} back under To review, and on the calendar and lists again.` };
+}
+
+// Back to Awaiting approval (or to be written, when it has no script). A date
+// already past is cleared: approved, it waits on the Reserve shelf, or the
+// owner gives it a new date on its page.
+export async function bringBackRejected(list: string[]): Promise<RowResult> {
+  const ctx = await rejectedOf(list);
+  if (!ctx) return { ok: false, message: "Only the brand owner can bring posts back." };
+  if (ctx.posts.length === 0) return { ok: false, message: "Those posts are not rejected any more (or were not found)." };
+  const { supabase, brand } = ctx;
+  const today = new Date().toISOString().slice(0, 10);
+  let back = 0;
+  let undated = 0;
+  let toWrite = 0;
+  const problems: string[] = [];
+  for (const p of ctx.posts) {
+    const written = Boolean((p.script ?? "").trim());
+    const past = Boolean(p.proposed_date && p.proposed_date < today);
+    const { error } = await supabase
+      .from("content_items")
+      .update({ status: written ? "ready_for_approval" : "draft", rejection_reason: null, ...(past ? { proposed_date: null } : {}) })
+      .eq("id", p.id)
+      .eq("brand_id", brand.id)
+      .eq("status", "rejected");
+    if (error) {
+      problems.push(error.message);
+      continue;
+    }
+    back++;
+    if (past) undated++;
+    if (!written) {
+      toWrite++;
+      await enqueue(supabase, brand.id, [p.id]).catch(() => undefined);
+    }
+  }
+  revalidatePath("/", "layout");
+  if (back === 0) return { ok: false, message: problems[0] ?? "Nothing was brought back." };
+  const parts = [
+    `${back === 1 ? `Brought back ${short(ctx.posts[0].title)}` : `Brought back ${back} posts`}: ${toWrite === back ? "being written now" : toWrite > 0 ? `${back - toWrite} waiting for your approval, ${toWrite} being written` : "waiting for your approval (Needs me)"}.`,
+    undated > 0 ? `${undated === 1 ? "Its date had" : `${undated} had dates that`} passed, so ${undated === 1 ? "it has" : "they have"} no date now: approved, ${undated === 1 ? "it waits" : "they wait"} on the Reserve shelf, or give a new date on the post's page.` : "",
+    problems.length ? `${problems.length} could not be: ${problems[0]}` : "",
+  ];
+  return { ok: true, message: parts.filter(Boolean).join(" ") };
 }
 
 export async function rewriteRow(id: string, note: string): Promise<RowResult> {

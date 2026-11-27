@@ -68,10 +68,6 @@ export default async function NeedsMePage({ searchParams }: { searchParams: Prom
   const answers = slicePage(needs.answer, params.aq);
   const factsPage = slicePage(needs.facts, params.fp, 15);
   const toSchedule = slicePage(needs.schedule, params.sp);
-  const onShelf = slicePage(needs.reserve, params.rp);
-  // Videos being made: for dated posts (then Ready to schedule) and for the shelf.
-  const buildingUndated = needs.building.filter((p) => !p.date).length;
-  const buildingDated = needs.building.length - buildingUndated;
   const toApprove = slicePage(needs.approve, params.ap);
   const toEdit = slicePage(needs.edit, params.ep);
 
@@ -99,12 +95,6 @@ export default async function NeedsMePage({ searchParams }: { searchParams: Prom
               );
             })}
           </ul>
-          <p className="hint mt-2">
-            <Link href="/content/reserve" className="text-accent hover:underline">Reserve shelf</Link>: {needs.reserve.length} post{needs.reserve.length === 1 ? "" : "s"} ready
-            {needs.shelf.approved > needs.reserve.length ? `, ${needs.shelf.approved - needs.reserve.length} with the video being made` : ""}
-            {needs.shelf.waiting > 0 ? `, ${needs.shelf.waiting} waiting for your approval` : ""}. A posting time with no scheduled post is filled from it automatically
-            (Settings → Never an empty posting time).
-          </p>
         </section>
       )}
       {needs.total === 0 && <p className="card text-sm">Nothing needs you right now. New items appear here by themselves, and the menu shows how many are waiting.</p>}
@@ -218,51 +208,22 @@ export default async function NeedsMePage({ searchParams }: { searchParams: Prom
         </ListNavScope>
       </Group>
 
-      {needs.reserve.length > 0 && (
-        <section className="mb-8 scroll-mt-4" id="reserve">
-          <h2 className="text-lg font-semibold">
-            Reserve shelf <span className="badge ml-1">{needs.reserve.length}</span>
-          </h2>
-          <p className="hint mb-3">
-            Nothing to do. Approved posts with a finished video and no date: when a posting time is about to go empty, one of these is
-            scheduled there by itself. Schedule one yourself if you want it out sooner. To add a post, press Keep in reserve on it (under
-            Ready to schedule, or on the post&apos;s page). The whole shelf, with posts still on the way:{" "}
-            <Link href="/content/reserve" className="text-accent hover:underline">Posts → Reserve shelf</Link>.
-          </p>
-          <ListNavScope name="Needs me · Reserve shelf" items={needs.reserve.map(navItem)}>
-            <ul className="space-y-2">
-              {onShelf.rows.map((post) => (
-                <li key={post.id} className="card flex flex-wrap items-center gap-3">
-                  <PostLine post={post} from="nm-reserve">
-                    <span className="badge border-ok text-ok">{post.output}</span>
-                  </PostLine>
-                  <PostRowActions id={post.id} from="nm-reserve" schedule scheduleLabel="Schedule now" />
-                  <PostPreview id={post.id} label="Watch the video and read the script" />
-                </li>
-              ))}
-            </ul>
-            <Pager page={onShelf.page} path="/needs-me" params={params} param="rp" hash="#reserve" label="posts" />
-          </ListNavScope>
-        </section>
-      )}
-
       {needs.building.length > 0 && (
         <details className="card mb-8 text-sm" id="building">
           <summary className="cursor-pointer">
             <span className="font-semibold">
-              Video being made: {needs.building.length} approved post{needs.building.length === 1 ? "" : "s"} in all
-              {buildingDated > 0 && buildingUndated > 0 ? ` (${buildingDated} with a date, ${buildingUndated} for the reserve shelf)` : buildingUndated > 0 ? " (all for the reserve shelf)" : " (all with a date)"}
+              Video being made: {needs.building.length} approved post{needs.building.length === 1 ? "" : "s"}
             </span>
             <span className="text-muted">
-              {" "}— nothing to do. The video or slides are made by themselves (usually within 30 minutes). Then a post with a date moves to Ready to
-              schedule, and one without a date joins the Reserve shelf (the shelf page counts only these).
+              {" "}— nothing to do. The video or slides are made by themselves (usually within 30 minutes), then the post moves to Ready to schedule.
+              Posts without a date are on the Reserve shelf page.
             </span>
           </summary>
           <ul className="mt-3 space-y-1">
             {needs.building.map((post) => (
               <li key={post.id} className="flex flex-wrap items-center gap-2">
                 <Link href={`/content/${post.id}?from=nm-building`} className="hover:underline">{post.title}</Link>
-                <span className="hint">{post.date ?? "no date: for the reserve shelf"}</span>
+                <span className="hint">{day(post.date)}</span>
                 <span className="badge">{post.output}</span>
               </li>
             ))}
@@ -412,6 +373,12 @@ export default async function NeedsMePage({ searchParams }: { searchParams: Prom
         count={needs.collabs.length}
         hint="Optional. YouTube does not let apps add a Collab, so it takes two clicks per video: open it in YouTube, add the name shown under Collaborations and press Save there, then press the second button here. Their @handle is already in the description either way."
       >
+        <p className="hint mb-3 rounded-lg border border-border px-3 py-2 text-sm">
+          <span className="font-medium text-text">They must accept it.</span> YouTube&apos;s notification often does not reach the other channel, so send them the
+          invite link yourself: after Save (wait for &ldquo;Edits saved&rdquo;), copy the invite link YouTube offers under Collaborations and send it by
+          WhatsApp or email. They open it while signed in to their own channel in YouTube Studio and press Accept (on a phone, open it in the
+          YouTube Studio app). Their name shows on the video only after they accept.
+        </p>
         <form action={setCollabReminders.bind(null, false)} className="mb-3">
           <button className="text-sm font-medium text-accent hover:underline">Stop reminding me (keep only the @handle in the description)</button>
         </form>
@@ -421,7 +388,7 @@ export default async function NeedsMePage({ searchParams }: { searchParams: Prom
               <div className="min-w-0 flex-1">
                 <Link href={`/content/${c.contentId}`} className="font-medium hover:underline">{c.title}</Link>
                 <p className="mt-0.5 text-sm">
-                  Add <span className="font-semibold">{c.who || "your collaborator"}</span> under Collaborations, then Save.
+                  Add <span className="font-semibold">{c.who || "your collaborator"}</span> under Collaborations, Save, then send them the invite link to accept.
                 </p>
               </div>
               <a href={c.studioUrl} target="_blank" rel="noopener noreferrer" className="btn min-h-9 px-3">1. Open in YouTube ↗</a>
