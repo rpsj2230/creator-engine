@@ -18,6 +18,7 @@ import { calendarOrder, postStage, STAGE_DOT, STAGE_LABEL, STAGE_ORDER, STAGE_TO
 import { isSocialPlatform, PLATFORM_LABEL, postLinks, publishedAt, publishSummary, type PublishJobView } from "@/lib/social/core";
 import { dateInZone, monthInZone, parseSchedule, zoneLabel } from "@/lib/content/posting-schedule";
 import { AgendaPanel } from "@/components/agenda-panel";
+import { CalendarDnd, DragPost, DropDay } from "@/components/calendar-dnd";
 import { columnReady, tableReady } from "@/lib/guard";
 import { createClient } from "@/lib/supabase/server";
 import { campaignColor, type Campaign } from "@/lib/campaigns/types";
@@ -607,6 +608,7 @@ export default async function ContentPage({
             <div className="grid grid-cols-7 border-b border-border bg-surface-2 text-center text-xs font-semibold text-muted">
               {WEEKDAYS.map((d) => <div key={d} className="py-2">{d}</div>)}
             </div>
+            <CalendarDnd>
             <div className="grid grid-cols-7">
               {Array.from({ length: weeks * 7 }).map((_, cell) => {
                 const dayNum = cell - firstWeekday + 1;
@@ -614,8 +616,9 @@ export default async function ContentPage({
                 // Every post of the day: scheduled first, then approved, then the rest (each by time).
                 const dayItems = inMonth ? calendarOrder(byDay.get(dayNum) ?? [], stageOf, (i) => timeOf.get(i.id)?.at) : [];
                 const isToday = dayNum === todayNum;
+                const dayDate = `${month}-${String(dayNum).padStart(2, "0")}`;
                 return (
-                  <div key={cell} className={`min-h-24 border-b border-r border-border p-1.5 ${inMonth ? "" : "bg-surface-2/40"} ${cell % 7 === 6 ? "border-r-0" : ""}`}>
+                  <DropDay key={cell} date={dayDate} droppable={editable && inMonth && dayDate >= todayThere} className={`min-h-24 border-b border-r border-border p-1.5 ${inMonth ? "" : "bg-surface-2/40"} ${cell % 7 === 6 ? "border-r-0" : ""}`}>
                     {inMonth && (
                       <>
                         <div className={`mb-1 text-right text-xs ${isToday ? "font-bold text-accent" : "text-muted"}`}>
@@ -623,22 +626,28 @@ export default async function ContentPage({
                         </div>
                         <div className="space-y-1">
                           {dayItems.map((item) => {
+                            // Published and rejected posts stay where they are; anything else can be dragged to another day.
+                            const movable = editable && item.status !== "published" && item.status !== "rejected";
                             return (
-                              <Link key={item.id} href={`/content/${item.id}?from=month-${month}`} title={`${timeLabel(item.id) ? `${timeLabel(item.id)} · ` : ""}${item.title} — ${STAGE_LABEL[stageOf(item)]}`} className="flex items-center gap-1 rounded bg-surface-2 px-1 py-0.5 text-[11px] leading-tight hover:bg-border" style={campaignBorder(item)}>
+                              <DragPost key={item.id} id={item.id} movable={movable} href={`/content/${item.id}?from=month-${month}`} title={`${timeLabel(item.id) ? `${timeLabel(item.id)} · ` : ""}${item.title} — ${STAGE_LABEL[stageOf(item)]}`} className="flex items-center gap-1 rounded bg-surface-2 px-1 py-0.5 text-[11px] leading-tight hover:bg-border" style={campaignBorder(item)}>
                                 <span className="h-2 w-2 shrink-0 rounded-full" style={{ backgroundColor: STAGE_DOT[stageOf(item)] ?? "#94a3b8" }} />
                                 <span className="truncate">{item.title}</span>
-                              </Link>
+                              </DragPost>
                             );
                           })}
                         </div>
                       </>
                     )}
-                  </div>
+                  </DropDay>
                 );
               })}
             </div>
+            </CalendarDnd>
           </div>
-          <p className="mt-3 text-xs text-muted">Each day lists every post: scheduled (and published) first, then approved, then the rest; each group by posting time.</p>
+          <p className="mt-3 text-xs text-muted">
+            Each day lists every post: scheduled (and published) first, then approved, then the rest; each group by posting time.
+            {editable && " Drag a post to another day to move it (on a computer): your date is kept, a scheduled post is scheduled again for its new day, and its campaign's dates widen to include it when needed. On a phone, change the date on the post's page."}
+          </p>
           <div className="mt-1 flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted">
             {STAGE_ORDER.filter((key) => key !== "reserve").map((key) => (
               <span key={key} className="flex items-center gap-1.5"><span className="h-2 w-2 rounded-full" style={{ backgroundColor: STAGE_DOT[key] }} />{STAGE_LABEL[key]}</span>
