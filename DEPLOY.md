@@ -218,9 +218,9 @@ night a full, encrypted copy of the database is saved on the repository's `backu
 - The `client-template` branch of `rpsj2230/creator-engine` is **rebuilt automatically after every change to `main`**, by
   the **client-template** workflow (`.github/workflows/template-sync.yml`, a minute or two). Each client's copy then picks
   the change up the same night (step 9).
-- **What it leaves out or replaces** (`scripts/build-template.sh`):
+- **What it leaves out or replaces** (`scripts/build-template.sh`). The app icon is kept: every copy carries the owner's
+  brand icon.
   - the owner's setup notes (`SETUP_CHECKLIST.md`), and developer tests whose sample data names the owner's brand;
-  - the owner's app icon, replaced with a neutral one;
   - the owner's brand template (`src/lib/templates-own.ts`, empty in the template);
   - the owner's web addresses, replaced with placeholders.
 
