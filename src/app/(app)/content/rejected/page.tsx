@@ -35,6 +35,9 @@ const shortDay = (iso: string | null) =>
 export default async function RejectedPage({ searchParams }: { searchParams: Promise<Record<string, string | undefined>> }) {
   const params = await searchParams;
   const tab = params.tab === "closed" ? "closed" : "review";
+  // Sort: by posting date, soonest first (the default, to fix what goes out
+  // first), or by when each was rejected, newest first.
+  const sort = params.sort === "rejected" ? "rejected" : "date";
   const brand = await getActiveBrand();
   const supabase = await createClient();
   const isOwner = brand.role === "owner";
@@ -55,16 +58,29 @@ export default async function RejectedPage({ searchParams }: { searchParams: Pro
   // Newest first: by when each was rejected (or closed).
   const when = (r: Row) => markedAt(marks.get(r.id), r.updated_at) ?? "";
   const byNewest = (a: Row, b: Row) => when(b).localeCompare(when(a));
-  toReview.sort(byNewest);
-  closed.sort(byNewest);
+  // Soonest posting date first; posts without a date last (newest rejected first among them).
+  const byDate = (a: Row, b: Row) => (a.proposed_date ?? "9999-12-31").localeCompare(b.proposed_date ?? "9999-12-31") || byNewest(a, b);
+  const order = sort === "date" ? byDate : byNewest;
+  toReview.sort(order);
+  closed.sort(order);
+  const today = new Date().toISOString().slice(0, 10);
   const list = tab === "closed" ? closed : toReview;
   const shown = slicePage(list, params.page);
   const campaignName = new Map(((campaignRows ?? []) as { id: string; name: string }[]).map((c) => [c.id, c.name]));
-  const from = tab === "closed" ? "rejected-closed" : "rejected";
+  const from = `${tab === "closed" ? "rejected-closed" : "rejected"}${sort === "date" ? "-date" : ""}`;
+  const query = (over: { tab?: string; sort?: string }) => {
+    const sp = new URLSearchParams();
+    const t = over.tab ?? tab;
+    const o = over.sort ?? sort;
+    if (t === "closed") sp.set("tab", "closed");
+    if (o === "rejected") sp.set("sort", "rejected");
+    const q = sp.toString();
+    return `/content/rejected${q ? `?${q}` : ""}`;
+  };
 
   const tabLink = (key: "review" | "closed", label: string, count: number) => (
     <Link
-      href={key === "closed" ? "/content/rejected?tab=closed" : "/content/rejected"}
+      href={query({ tab: key })}
       className={`min-h-9 px-3 leading-9 ${tab === key ? "bg-accent text-accent-text" : "bg-surface hover:bg-surface-2"}`}
       aria-current={tab === key ? "page" : undefined}
     >
@@ -90,6 +106,22 @@ export default async function RejectedPage({ searchParams }: { searchParams: Pro
         {tabLink("closed", "Closed", closed.length)}
       </div>
 
+      <div className="mb-4 flex flex-wrap items-center gap-2 text-sm">
+        <span className="text-muted">Sort by</span>
+        <div className="flex items-center overflow-hidden rounded-lg border border-border font-semibold">
+          {(
+            [
+              ["date", "Posting date (soonest first)"],
+              ["rejected", "Rejected (newest first)"],
+            ] as const
+          ).map(([key, label]) => (
+            <Link key={key} href={query({ sort: key })} className={`min-h-9 px-3 leading-9 ${sort === key ? "bg-accent text-accent-text" : "bg-surface hover:bg-surface-2"}`} aria-current={sort === key ? "true" : undefined}>
+              {label}
+            </Link>
+          ))}
+        </div>
+      </div>
+
       {list.length === 0 ? (
         <p className="card text-sm">
           {tab === "closed"
@@ -111,7 +143,7 @@ export default async function RejectedPage({ searchParams }: { searchParams: Pro
                     <div className="min-w-0 flex-1">
                       <Link href={`/content/${r.id}?from=${from}`} className="font-semibold hover:underline">{r.title}</Link>
                       <p className="hint mt-1">
-                        {r.proposed_date ? `For ${shortDay(r.proposed_date)}` : "No date"} · {FORMAT_LABEL[r.format] ?? r.format}
+                        {r.proposed_date ? `For ${shortDay(r.proposed_date)}${r.proposed_date < today ? " (date passed)" : ""}` : "No date"} · {FORMAT_LABEL[r.format] ?? r.format}
                         {r.campaign_id && campaignName.has(r.campaign_id) ? ` · ${campaignName.get(r.campaign_id)}` : " · Single post"}
                         {r.quality_score !== null ? ` · ${r.quality_score}/100` : ""}
                         {tab === "closed"
