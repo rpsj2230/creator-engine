@@ -391,6 +391,26 @@ export async function GET(request: NextRequest) {
     return NextResponse.json(out);
   }
 
+  // ?rewrite=<title words>: how a post's rewrite will run: by the app's AI,
+  // or held for ChatGPT (and why), with the note the writer will get.
+  if (params.get("rewrite")) {
+    const words = params.get("rewrite")!.slice(0, 80);
+    const { data: rows } = await admin.from("content_items").select("id, title, status, format, proposed_date, campaign_id, revision_note, written_by").eq("brand_id", brand.id).ilike("title", `%${words}%`).limit(3);
+    const { readWritingMode, claimedIds } = await import("@/lib/content/batch");
+    const { readCampaignWriting } = await import("@/lib/campaigns/writing");
+    const { holdForBatch } = await import("@/lib/content/batch-core");
+    const [mode, claimed, chat] = await Promise.all([readWritingMode(admin, brand.id), claimedIds(admin, brand.id), readCampaignWriting(admin, brand.id)]);
+    const today = new Date().toISOString().slice(0, 10);
+    const out = [];
+    for (const r of (rows ?? []) as { id: string; title: string; status: string; format: string; proposed_date: string | null; campaign_id: string | null; revision_note: string | null; written_by: string | null }[]) {
+      const { data: job } = await admin.from("generation_jobs").select("status, last_error, next_attempt_at").eq("content_id", r.id).maybeSingle();
+      const chatCampaign = Boolean(r.campaign_id && chat.get(r.campaign_id) === "chat");
+      const held = holdForBatch(chatCampaign ? { ...mode, mode: "batch" } : mode, r.proposed_date, today, claimed.has(r.id));
+      out.push({ ...r, brandWritingMode: mode, campaignWrittenInChat: chatCampaign, claimedForChatGPT: claimed.has(r.id), rewriteBy: held ? "held for ChatGPT (no AI)" : "the app's AI", job });
+    }
+    return NextResponse.json(out);
+  }
+
   // ?bucketsize=1: what the storage bucket itself holds under the brand's
   // folder, counting hidden data (deleted files the storage still keeps).
   if (params.get("bucketsize") === "1") {
