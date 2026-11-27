@@ -8,7 +8,7 @@ import { createClient } from "@/lib/supabase/server";
 import { SidebarNav } from "@/components/shell/nav";
 import { MobileNav } from "@/components/shell/mobile-nav";
 import { BusyIndicator } from "@/components/busy-indicator";
-import { needsMeCount } from "@/lib/needs-me";
+import { needsMeCounts } from "@/lib/needs-me";
 import { ALERT_FILTER } from "@/lib/alerts";
 import { AppBadge } from "@/components/app-badge";
 import { cache, Suspense } from "react";
@@ -18,23 +18,23 @@ type ActiveBrand = { id: string; role: string; timezone?: string | null };
 // The menu's counts (unread alerts, what waits for the owner), read once per
 // request. They are shown in Suspense boundaries, so every page appears at
 // once and the counts fill in a moment later.
-const readCounts = cache(async (brand: ActiveBrand): Promise<{ unread: number; needsMe: number }> => {
+const readCounts = cache(async (brand: ActiveBrand): Promise<{ unread: number; needsMe: number; setup: number }> => {
   const supabase = await createClient();
   const [{ count }, needs] = await Promise.all([
     supabase.from("notifications").select("id", { count: "exact", head: true }).eq("brand_id", brand.id).is("read_at", null).or(ALERT_FILTER),
-    needsMeCount(supabase, brand).catch(() => 0),
+    needsMeCounts(supabase, brand).catch(() => ({ total: 0, setup: 0 })),
   ]);
-  return { unread: count ?? 0, needsMe: needs };
+  return { unread: count ?? 0, needsMe: needs.total, setup: needs.setup };
 });
 
 async function CountedSidebarNav({ brand }: { brand: ActiveBrand }) {
-  const { unread, needsMe } = await readCounts(brand);
-  return <SidebarNav unread={unread} needsMe={needsMe} />;
+  const { unread, needsMe, setup } = await readCounts(brand);
+  return <SidebarNav unread={unread} needsMe={needsMe} setupAttention={setup} />;
 }
 
 async function CountedMobileNav({ brand }: { brand: ActiveBrand }) {
-  const { unread, needsMe } = await readCounts(brand);
-  return <MobileNav unread={unread} needsMe={needsMe} />;
+  const { unread, needsMe, setup } = await readCounts(brand);
+  return <MobileNav unread={unread} needsMe={needsMe} setupAttention={setup} />;
 }
 
 function AlertBell({ unread }: { unread: number }) {

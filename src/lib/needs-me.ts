@@ -266,21 +266,25 @@ export const readNeedsMe = cache(async (db: SupabaseClient, brand: { id: string;
 // between pages never waits for it. The Needs me page itself reads afresh.
 const FRESH_MS = 30_000;
 const STALE_MS = 10 * 60_000;
-const counted = new Map<string, { at: number; total: number }>();
+type Counts = { total: number; setup: number };
+const counted = new Map<string, { at: number } & Counts>();
 const refreshing = new Set<string>();
-export async function needsMeCount(db: SupabaseClient, brand: { id: string; role: string; timezone?: string | null }): Promise<number> {
+// Setup only the owner can do (To-do) and connections that ended or stopped:
+// the "!" on the menu's Setup and health section.
+const countsOf = (n: NeedsMe): Counts => ({ total: n.total, setup: n.setup.length + n.channels.filter((c) => c.key.startsWith("conn:") || c.key === "terabox").length });
+
+export async function needsMeCounts(db: SupabaseClient, brand: { id: string; role: string; timezone?: string | null }): Promise<Counts> {
   const key = `${brand.id}:${brand.role}`;
   const hit = counted.get(key);
   const age = hit ? Date.now() - hit.at : Infinity;
-  if (hit && age < FRESH_MS) return hit.total;
+  if (hit && age < FRESH_MS) return hit;
   if (hit && age < STALE_MS && adminConfigured()) {
     if (!refreshing.has(key)) {
       refreshing.add(key);
       // Read with the server's own key: the request's cookies are gone by then.
       after(async () => {
         try {
-          const { total } = await readNeedsMe(createAdminClient(), brand);
-          counted.set(key, { at: Date.now(), total });
+          counted.set(key, { at: Date.now(), ...countsOf(await readNeedsMe(createAdminClient(), brand)) });
         } catch {
           // The next page view tries again.
         } finally {
@@ -288,9 +292,13 @@ export async function needsMeCount(db: SupabaseClient, brand: { id: string; role
         }
       });
     }
-    return hit.total;
+    return hit;
   }
-  const { total } = await readNeedsMe(db, brand);
-  counted.set(key, { at: Date.now(), total });
-  return total;
+  const fresh = countsOf(await readNeedsMe(db, brand));
+  counted.set(key, { at: Date.now(), ...fresh });
+  return fresh;
+}
+
+export async function needsMeCount(db: SupabaseClient, brand: { id: string; role: string; timezone?: string | null }): Promise<number> {
+  return (await needsMeCounts(db, brand)).total;
 }

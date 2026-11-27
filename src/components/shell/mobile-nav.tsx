@@ -10,7 +10,7 @@ import { SidebarNav } from "./nav";
 // a fixed panel to the header's own 56 pixels. The list scrolls when it is
 // taller than the screen, the page behind does not scroll, and Escape or a
 // tap outside closes it.
-export function MobileNav({ unread, needsMe = 0 }: { unread: number; needsMe?: number }) {
+export function MobileNav({ unread, needsMe = 0, setupAttention = 0 }: { unread: number; needsMe?: number; setupAttention?: number }) {
   const [open, setOpen] = useState(false);
   const [mounted, setMounted] = useState(false);
   useEffect(() => setMounted(true), []);
@@ -42,7 +42,7 @@ export function MobileNav({ unread, needsMe = 0 }: { unread: number; needsMe?: n
           </button>
         </div>
         <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-3">
-          <SidebarNav unread={unread} needsMe={needsMe} onNavigate={() => setOpen(false)} />
+          <SidebarNav unread={unread} needsMe={needsMe} setupAttention={setupAttention} onNavigate={() => setOpen(false)} />
         </div>
       </div>
     </div>

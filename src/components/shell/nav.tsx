@@ -2,10 +2,12 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
+import { useState, useSyncExternalStore } from "react";
 import {
   Activity,
   Archive,
-  Bell,
+  ChevronRight,
+  HardDrive,
   BookOpen,
   Bot,
   BrainCircuit,
@@ -22,23 +24,49 @@ import {
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 
-const ITEMS: { href: string; label: string; icon: LucideIcon }[] = [
+type Item = { href: string; label: string; icon: LucideIcon };
+
+// The everyday menu: what is used every day, always in view.
+const MAIN: Item[] = [
   { href: "/needs-me", label: "Needs me", icon: Inbox },
   { href: "/", label: "Dashboard", icon: LayoutDashboard },
-  { href: "/discovery", label: "Brand Discovery", icon: Compass },
-  { href: "/brain", label: "Brand Brain", icon: BrainCircuit },
-  { href: "/campaigns", label: "Campaigns", icon: Megaphone },
   { href: "/content", label: "Posts", icon: CalendarDays },
+  { href: "/campaigns", label: "Campaigns", icon: Megaphone },
   { href: "/content/reserve", label: "Reserve shelf", icon: Archive },
+  { href: "/brain", label: "Brand Brain", icon: BrainCircuit },
+];
+
+// Setup and health: opened when needed (alerts are under the bell at the top).
+const SETUP: Item[] = [
   { href: "/publish", label: "Channels", icon: Send },
   { href: "/ai", label: "AI Gateway", icon: Bot },
-  { href: "/notifications", label: "Notifications", icon: Bell },
+  { href: "/storage", label: "Storage", icon: HardDrive },
   { href: "/connections", label: "Connections", icon: Plug },
   { href: "/system-check", label: "System check", icon: Activity },
-  { href: "/settings", label: "Settings", icon: Settings },
   { href: "/todo", label: "To-do and quality plan", icon: ListChecks },
+  { href: "/discovery", label: "Brand Discovery", icon: Compass },
+  { href: "/settings", label: "Settings", icon: Settings },
   { href: "/guide", label: "Guide", icon: BookOpen },
 ];
+
+const ITEMS: Item[] = [...MAIN, ...SETUP];
+const OPEN_KEY = "menu.setup.open";
+const OPEN_EVENT = "menu-setup-open";
+const subscribeOpen = (onChange: () => void) => {
+  window.addEventListener("storage", onChange);
+  window.addEventListener(OPEN_EVENT, onChange);
+  return () => {
+    window.removeEventListener("storage", onChange);
+    window.removeEventListener(OPEN_EVENT, onChange);
+  };
+};
+const readOpen = () => {
+  try {
+    return localStorage.getItem(OPEN_KEY) === "1";
+  } catch {
+    return false;
+  }
+};
 
 function matches(pathname: string, href: string) {
   return href === "/" ? pathname === "/" : pathname === href || pathname.startsWith(`${href}/`);
@@ -49,31 +77,56 @@ function isActive(pathname: string, href: string) {
   return !ITEMS.some((item) => item.href.length > href.length && item.href.startsWith(href) && matches(pathname, item.href));
 }
 
-export function SidebarNav({ unread, needsMe = 0, onNavigate }: { unread: number; needsMe?: number; onNavigate?: () => void }) {
+export function SidebarNav({ needsMe = 0, setupAttention = 0, onNavigate }: { unread?: number; needsMe?: number; setupAttention?: number; onNavigate?: () => void }) {
   const pathname = usePathname();
+  const inSetup = SETUP.some((item) => isActive(pathname, item.href));
+  // Closed by default. It opens on its own pages, and stays as the owner left
+  // it (remembered in this browser). A click here changes it for this page.
+  const stored = useSyncExternalStore(subscribeOpen, readOpen, () => false);
+  const [override, setOverride] = useState<{ path: string; open: boolean } | null>(null);
+  const open = override && override.path === pathname ? override.open : stored || inSetup;
+  const toggle = () => {
+    const next = !open;
+    setOverride({ path: pathname, open: next });
+    try {
+      localStorage.setItem(OPEN_KEY, next ? "1" : "0");
+      window.dispatchEvent(new Event(OPEN_EVENT));
+    } catch {
+      // The choice is simply not remembered.
+    }
+  };
+  const link = ({ href, label, icon: Icon }: Item) => {
+    const active = isActive(pathname, href);
+    return (
+      <Link key={href} href={href} onClick={onNavigate} aria-current={active ? "page" : undefined} className={cn("nav-link", active && "nav-link-active")}>
+        <Icon className="h-[18px] w-[18px] shrink-0" aria-hidden="true" />
+        <span className="flex-1">{label}</span>
+        {href === "/needs-me" && needsMe > 0 && (
+          <span className="rounded-full bg-warn px-1.5 py-0.5 text-xs font-semibold text-bg" title={`${needsMe} waiting for you`}>
+            {needsMe}
+          </span>
+        )}
+      </Link>
+    );
+  };
   return (
     <nav className="flex flex-col gap-1" aria-label="Main">
-      {ITEMS.map(({ href, label, icon: Icon }) => {
-        const active = isActive(pathname, href);
-        return (
-          <Link
-            key={href}
-            href={href}
-            onClick={onNavigate}
-            aria-current={active ? "page" : undefined}
-            className={cn("nav-link", active && "nav-link-active")}
-          >
-            <Icon className="h-[18px] w-[18px] shrink-0" aria-hidden="true" />
-            <span className="flex-1">{label}</span>
-            {href === "/notifications" && unread > 0 && (
-              <span className="rounded-full bg-accent px-1.5 py-0.5 text-xs font-semibold text-accent-text">{unread}</span>
-            )}
-            {href === "/needs-me" && needsMe > 0 && (
-              <span className="rounded-full bg-warn px-1.5 py-0.5 text-xs font-semibold text-bg" title={`${needsMe} waiting for you`}>{needsMe}</span>
-            )}
-          </Link>
-        );
-      })}
+      {MAIN.map(link)}
+      <div className="my-2 border-t border-border" />
+      <button type="button" onClick={toggle} aria-expanded={open} aria-controls="menu-setup" className="nav-link w-full text-left">
+        <ChevronRight className={cn("h-[18px] w-[18px] shrink-0 transition-transform", open && "rotate-90")} aria-hidden="true" />
+        <span className="flex-1">Setup and health</span>
+        {setupAttention > 0 && (
+          <span className="flex h-5 min-w-5 items-center justify-center rounded-full bg-warn px-1 text-xs font-bold text-bg" title={`${setupAttention} thing${setupAttention === 1 ? "" : "s"} to set up or fix (Connections, To-do)`}>
+            !
+          </span>
+        )}
+      </button>
+      {open && (
+        <div id="menu-setup" className="flex flex-col gap-1 pl-3">
+          {SETUP.map(link)}
+        </div>
+      )}
     </nav>
   );
 }
