@@ -8,9 +8,7 @@ Facebook and LinkedIn.
 This repository is a clean copy for a new installation. It holds the code and
 the empty database structure only; no one else's data is in it.
 
-- **Set it up:** [DEPLOY.md](DEPLOY.md), step by step.
-- **Connect YouTube, Facebook, Instagram, LinkedIn, voices and storage:**
-  [docs/CONNECT_SERVICES.md](docs/CONNECT_SERVICES.md).
+- **Set up and looked after by your provider**, who installs each update.
 - **The database:** `supabase/new-database.sql` creates every table in an empty
   Supabase project; the files in `supabase/migrations` are the same, one update
   at a time. The `database-update` workflow applies them for you.

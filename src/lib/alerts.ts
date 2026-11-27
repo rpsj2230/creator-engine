@@ -37,6 +37,7 @@ export const ALERT_KEYS = {
   storage: "Storage limit reached:",
   storageFull: "Storage nearly full:",
   terabox: "TeraBox archive stopped:",
+  githubMinutes: "GitHub minutes running low:",
   backup: "Backup missing:",
 } as const;
 

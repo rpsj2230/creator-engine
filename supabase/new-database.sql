@@ -1,7 +1,7 @@
 -- A new, empty database for the Social Media app: every table, rule and
 -- starting value, with no one's data. Paste it all into Supabase → SQL
 -- Editor → Run, once, on a new project (or use the database-update
--- workflow, which does the same; see DEPLOY.md, step 4).
+-- workflow, which does the same).
 --
 -- Made from the files in supabase/migrations; each is recorded in
 -- private.schema_migrations, so later updates apply only what is new.

@@ -4,9 +4,11 @@ name: video-renderer
 # images of carousel and image posts. Posts reach this stage
 # once their voiceover is ready. Uses the same two repository secrets as the
 # content worker: APP_URL and CRON_SECRET.
+#
+# Started only when there is work: by the app the moment a voiceover, video or
+# slide set is queued, and by the database timer's check every ten minutes (no
+# GitHub schedule, which would start empty runs and use GitHub minutes).
 on:
-  schedule:
-    - cron: "7,27,47 * * * *" # three times an hour, offset from the content worker
   workflow_dispatch:
     inputs:
       check_voices:
@@ -28,6 +30,7 @@ jobs:
     # Long YouTube videos (6 to 9 minutes, many scenes) take longer to build.
     timeout-minutes: 90
     steps:
+      - run: echo "START=$(date +%s)" >> "$GITHUB_ENV"
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
@@ -227,7 +230,10 @@ jobs:
           RENDER_FONT: /usr/share/fonts/truetype/dejavu/DejaVuSans.ttf
           RENDER_FONT_BOLD: /usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf
           RENDER_FONT_HINDI: ${{ github.workspace }}/assets/fonts/NotoSansDevanagari-Bold.ttf
-          RENDER_MAX_JOBS: "4"
+          # One run makes everything waiting (up to this many of each kind,
+          # within about 50 minutes), so fewer runs start: each start costs
+          # about a minute of setup.
+          RENDER_MAX_JOBS: "10"
           PIPER_ENABLED: ${{ vars.ENABLE_PIPER != 'false' && '1' || '' }}
           POCKET_ENABLED: ${{ steps.voice.outputs.pocket != '0' && '1' || '' }}
           POCKET_HF_HOME: ${{ github.workspace }}/.hf-pocket
@@ -260,3 +266,11 @@ jobs:
           COVERR_API_KEY: ${{ secrets.COVERR_API_KEY }}
           STOCK_PHOTOS: ${{ vars.STOCK_PHOTOS }}
         run: npx tsx scripts/render-worker.ts
+
+      - name: Report the minutes used
+        if: always()
+        continue-on-error: true
+        run: bash scripts/report-minutes.sh video-renderer
+        env:
+          APP_URL: ${{ secrets.APP_URL }}
+          CRON_SECRET: ${{ secrets.CRON_SECRET }}

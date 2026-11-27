@@ -1,6 +1,8 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import type { ReactNode } from "react";
+import { getActiveBrand } from "@/lib/brand";
+import { OWNER_GUIDE_PARTS, OwnerGuide } from "@/components/guide/owner-guide";
 
 export const metadata: Metadata = { title: "Guide" };
 
@@ -193,7 +195,10 @@ const CONTENTS: [string, string][] = [
   ["sources", "Where voices, pictures and music come from"],
 ];
 
-export default function GuidePage() {
+export default async function GuidePage() {
+  // Parts 2 and 3 (clients) exist only in the owner's own installation, for its owner.
+  const owner = (await getActiveBrand()).role === "owner";
+  const parts = owner ? OWNER_GUIDE_PARTS : [];
   return (
     <div className="max-w-5xl">
       <h1 className="mb-1 text-2xl font-bold">Guide</h1>
@@ -205,18 +210,36 @@ export default function GuidePage() {
         .
       </p>
 
-      <nav aria-label="On this page" className="card mb-6">
-        <p className="mb-2 text-sm font-semibold">On this page</p>
-        <ul className="flex flex-wrap gap-x-4 gap-y-1 text-sm">
-          {CONTENTS.map(([id, title]) => (
-            <li key={id}>
-              <a href={`#${id}`} className="text-accent">
-                {title}
-              </a>
-            </li>
-          ))}
-        </ul>
+      <nav aria-label="On this page" className="card mb-6 space-y-3">
+        <div>
+          <p className="mb-1 text-sm font-semibold">{parts.length > 0 ? "Part 1 — How to use this system" : "How to use this system"}</p>
+          <ul className="flex flex-wrap gap-x-4 gap-y-1 text-sm">
+            {CONTENTS.map(([id, title]) => (
+              <li key={id}>
+                <a href={`#${id}`} className="text-accent">
+                  {title}
+                </a>
+              </li>
+            ))}
+          </ul>
+        </div>
+        {parts.length > 0 && (
+          <div>
+            <p className="mb-1 text-sm font-semibold">Your clients</p>
+            <ul className="flex flex-wrap gap-x-4 gap-y-1 text-sm">
+              {parts.map((p) => (
+                <li key={p.id}>
+                  <a href={`#${p.id}`} className="text-accent">
+                    {p.title}
+                  </a>
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
       </nav>
+
+      {parts.length > 0 && <h2 className="mb-3 mt-2 text-xl font-bold">Part 1 — How to use this system</h2>}
 
       <Section id="flow" title="The whole flow">
         <p className="text-sm">
@@ -553,6 +576,8 @@ export default function GuidePage() {
           names Pexels with each of its photos.
         </p>
       </Section>
+
+      {parts.length > 0 && <OwnerGuide />}
     </div>
   );
 }

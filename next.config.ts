@@ -10,6 +10,8 @@ const nextConfig: NextConfig = {
     "/api/cron/cover": ["./assets/fonts/*"],
     // "Keep these covers in my Brand Kit" draws them from this page.
     "/brain/kit/covers": ["./assets/fonts/*"],
+    // The Guide's owner-only parts are read from these documents.
+    "/guide": ["./docs/clients/*.md", "./SETUP_CHECKLIST.md"],
   },
   turbopack: {
     rules: {

@@ -43,6 +43,7 @@ jobs:
     steps:
       - name: Check the two secrets are set
         run: |
+          echo "START=$(date +%s)" >> "$GITHUB_ENV"
           if [ -z "$SUPABASE_DB_URL" ]; then
             echo "::error::Add the SUPABASE_DB_URL secret: Supabase → Connect → Session pooler → copy the string and put your database password in it."
             exit 1
@@ -127,3 +128,11 @@ jobs:
           git commit -q -m "Database backup $night ($(ls -1 nightly | wc -l) nights kept)"
           git push -q --force "$repo" HEAD:backup
           echo "Saved nightly/$night; nights kept: $(ls -1 nightly | tr '\n' ' ')"
+
+      - name: Report the minutes used
+        if: always()
+        continue-on-error: true
+        run: bash scripts/report-minutes.sh database-backup
+        env:
+          APP_URL: ${{ secrets.APP_URL }}
+          CRON_SECRET: ${{ secrets.CRON_SECRET }}

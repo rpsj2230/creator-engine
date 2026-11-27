@@ -205,12 +205,12 @@ export async function readConnections(admin: SupabaseClient, brand: Brand): Prom
   const { readWritingMode } = await import("./content/batch");
   const writing = await readWritingMode(admin, brand.id).catch(() => null);
   const { ago } = await import("./system-check-core");
-  const CLOUD: { file: string; name: string; purpose: string; on?: boolean }[] = [
-    { file: "render.yml", name: "Cloud video worker", purpose: "Records voices, makes videos, covers and slide images (GitHub Actions: started by the app when there is work, and three times an hour)" },
-    { file: "worker.yml", name: "Cloud content worker", purpose: "Writes, checks and plans posts when the database timer misses a turn (GitHub Actions, every 15 minutes)" },
-    { file: "publish.yml", name: "Cloud publisher", purpose: "Sends due posts out when the database timer misses a turn (GitHub Actions, twice an hour)" },
-    { file: "evergreen.yml", name: "Cloud evergreen writer", purpose: "Tops up the reserve of timeless posts (GitHub Actions, Mondays and Thursdays)" },
-    { file: "local-writer.yml", name: "Cloud open-model writer", purpose: "Writes posts with a free open model, no key needed (GitHub Actions, nightly)", on: writing?.worker === true },
+  const CLOUD: { file: string; name: string; purpose: string; on?: boolean; manual?: boolean }[] = [
+    { file: "render.yml", name: "Cloud video worker", purpose: "Records voices, makes videos, covers and slide images (GitHub Actions: started by the app and the database timer only when there is work)" },
+    { file: "worker.yml", name: "Cloud content worker", purpose: "Writes, checks and plans posts by hand if ever needed; the database timer does this every 10 minutes (GitHub Actions, no schedule)", manual: true },
+    { file: "publish.yml", name: "Cloud publisher", purpose: "Sends due posts by hand if ever needed; the database timer does this every 10 minutes, and Vercel once a day (GitHub Actions, no schedule)", manual: true },
+    { file: "evergreen.yml", name: "Cloud evergreen writer", purpose: "Tops up the reserve of timeless posts by hand if ever needed; the database timer does it on Mondays and Thursdays (GitHub Actions, no schedule)", manual: true },
+    { file: "local-writer.yml", name: "Cloud open-model writer", purpose: "Writes posts with a free open model, no key needed (GitHub Actions, started each night by the app while switched on)", on: writing?.worker === true },
   ];
   const allStatuses = await cloudP.catch(() => CLOUD_FILES.map(() => null));
   const statuses = CLOUD.map((w) => (w.on === false ? null : allStatuses[CLOUD_FILES.indexOf(w.file)] ?? null));
@@ -228,7 +228,7 @@ export async function readConnections(admin: SupabaseClient, brand: Brand): Prom
     }
     const run = st.lastRun;
     if (!run) {
-      rows.push({ ...base, state: "warn", detail: "Has not run yet." });
+      rows.push({ ...base, state: w.manual ? "ok" : "warn", detail: w.manual ? "Not needed so far: it runs only when started by hand." : "Has not run yet." });
       return;
     }
     const failed = run.conclusion === "failure" || run.conclusion === "timed_out" || run.conclusion === "startup_failure";

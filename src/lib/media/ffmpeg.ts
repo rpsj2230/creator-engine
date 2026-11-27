@@ -257,10 +257,13 @@ export function buildFfmpegArgs(spec: RenderSpec, files: RenderFiles): string[] 
     "[aout]",
     "-c:v",
     "libx264",
+    // veryfast: about 40% less encoding time than medium (fewer GitHub
+    // minutes), at the same size with CRF 20. YouTube, Instagram and Facebook
+    // re-encode every upload, so the difference is not visible after posting.
     "-preset",
-    "medium",
+    "veryfast",
     "-crf",
-    "19",
+    "20",
     "-pix_fmt",
     "yuv420p",
     "-r",

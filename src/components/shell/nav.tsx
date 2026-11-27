@@ -77,7 +77,14 @@ function isActive(pathname: string, href: string) {
   return !ITEMS.some((item) => item.href.length > href.length && item.href.startsWith(href) && matches(pathname, item.href));
 }
 
-export function SidebarNav({ needsMe = 0, setupAttention = 0, onNavigate }: { unread?: number; needsMe?: number; setupAttention?: number; onNavigate?: () => void }) {
+// What a marked item under Setup and health is waiting for.
+const SETUP_WHY: Record<string, (n: number) => string> = {
+  "/todo": (n) => `${n} setup to-do${n === 1 ? "" : "s"} only you can do`,
+  "/publish": (n) => `${n} channel connection${n === 1 ? "" : "s"} ended or ending soon`,
+  "/storage": () => "The TeraBox archive stopped",
+};
+
+export function SidebarNav({ needsMe = 0, setupAttention = 0, setupBy = {}, onNavigate }: { unread?: number; needsMe?: number; setupAttention?: number; setupBy?: Record<string, number>; onNavigate?: () => void }) {
   const pathname = usePathname();
   const inSetup = SETUP.some((item) => isActive(pathname, item.href));
   // Closed by default. It opens on its own pages, and stays as the owner left
@@ -106,6 +113,11 @@ export function SidebarNav({ needsMe = 0, setupAttention = 0, onNavigate }: { un
             {needsMe}
           </span>
         )}
+        {(setupBy[href] ?? 0) > 0 && (
+          <span className="rounded-full bg-warn px-1.5 py-0.5 text-xs font-semibold text-bg" title={SETUP_WHY[href]?.(setupBy[href]) ?? "Needs you"}>
+            {setupBy[href]}
+          </span>
+        )}
       </Link>
     );
   };
@@ -117,7 +129,10 @@ export function SidebarNav({ needsMe = 0, setupAttention = 0, onNavigate }: { un
         <ChevronRight className={cn("h-[18px] w-[18px] shrink-0 transition-transform", open && "rotate-90")} aria-hidden="true" />
         <span className="flex-1">Setup and health</span>
         {setupAttention > 0 && (
-          <span className="flex h-5 min-w-5 items-center justify-center rounded-full bg-warn px-1 text-xs font-bold text-bg" title={`${setupAttention} thing${setupAttention === 1 ? "" : "s"} to set up or fix (Connections, To-do)`}>
+          <span
+            className="flex h-5 min-w-5 items-center justify-center rounded-full bg-warn px-1 text-xs font-bold text-bg"
+            title={Object.entries(setupBy).map(([href, n]) => SETUP_WHY[href]?.(n)).filter(Boolean).join("; ") || `${setupAttention} to set up or fix`}
+          >
             !
           </span>
         )}

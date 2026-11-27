@@ -48,6 +48,11 @@ const FONTS_DIR = join(dirname(fileURLToPath(import.meta.url)), "..", "assets", 
 const CAPTION_FONT = "Inter";
 const CAPTION_FONT_HINDI = "Noto Sans Devanagari";
 const MAX_JOBS = Number(process.env.RENDER_MAX_JOBS ?? "3") || 3;
+// A run stops taking new work after this long (the job it is on finishes), so
+// one run can make everything waiting without running into GitHub's time limit.
+const RUN_STARTED = Date.now();
+const RUN_BUDGET_MS = (Number(process.env.RENDER_RUN_MINUTES ?? "50") || 50) * 60_000;
+const timeLeft = () => Date.now() - RUN_STARTED < RUN_BUDGET_MS;
 const auth = { Authorization: `Bearer ${SECRET}` };
 
 // Offline voice engines are optional and off unless the workflow set them up.
@@ -1252,7 +1257,7 @@ async function main(): Promise<void> {
 
   // Offline voice first, so a post voiced in this run is also rendered.
   if (offlineReady()) {
-    for (let i = 0; i < MAX_JOBS; i++) {
+    for (let i = 0; i < MAX_JOBS && timeLeft(); i++) {
       let result;
       try {
         result = await voiceClaim();
@@ -1275,7 +1280,7 @@ async function main(): Promise<void> {
     console.log("The built-in voice was not installed in this run (no voiceover was waiting when it started).");
   }
 
-  for (let i = 0; i < MAX_JOBS; i++) {
+  for (let i = 0; i < MAX_JOBS && timeLeft(); i++) {
     let result;
     try {
       result = await claim();
@@ -1295,7 +1300,7 @@ async function main(): Promise<void> {
   // The owner's own footage, edited into shorts.
   let edited = 0;
   if (footageReady()) {
-    for (let i = 0; i < 2; i++) {
+    for (let i = 0; i < 2 && timeLeft(); i++) {
       let result;
       try {
         result = await footageClaim();
@@ -1316,7 +1321,7 @@ async function main(): Promise<void> {
   }
   // Slide images for carousel and image posts.
   let slideSets = 0;
-  for (let i = 0; i < MAX_JOBS; i++) {
+  for (let i = 0; i < MAX_JOBS && timeLeft(); i++) {
     let result;
     try {
       result = await slidesClaim();

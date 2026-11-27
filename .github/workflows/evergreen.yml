@@ -3,9 +3,8 @@ name: evergreen-bank
 # Tops up each brand's bank of evergreen posts while AI is available, so there
 # is a reserve for days when no model can be reached. Uses the same two
 # repository secrets as the other workers: APP_URL and CRON_SECRET.
+# By hand only: the database timer tops up the evergreen bank on Mondays and Thursdays.
 on:
-  schedule:
-    - cron: "17 5 * * 1,4" # Mondays and Thursdays
   workflow_dispatch:
 
 jobs:
