@@ -1,0 +1,81 @@
+name: client-template
+
+# Keeps the client-template branch up to date: after every change to main, it
+# rebuilds the clean copy that new clients are deployed from (the code and an
+# empty database, without the owner's own files; see scripts/build-template.sh
+# and docs/DEPLOY_FOR_A_CLIENT.md) and saves it on that branch.
+#
+# Optional secret TEMPLATE_SYNC_TOKEN: a fine-grained GitHub token with
+# "Contents" and "Workflows" read and write access to this repository. GitHub
+# does not let a workflow write workflow files with its built-in token, so
+# without it a change to a file in .github/workflows stays out of the
+# template (the run says so); everything else is updated.
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: client-template
+  cancel-in-progress: true
+
+jobs:
+  build:
+    if: github.repository == 'rpsj2230/creator-engine'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      HAS_TOKEN: ${{ secrets.TEMPLATE_SYNC_TOKEN != '' }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 1
+          token: ${{ secrets.TEMPLATE_SYNC_TOKEN || github.token }}
+
+      - name: Build the client template
+        run: bash scripts/build-template.sh "$RUNNER_TEMP/template"
+
+      - name: Save it on the client-template branch
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          BRANCH_DIR="$RUNNER_TEMP/branch"
+          if git fetch -q --depth=1 origin client-template; then
+            git worktree add -q --detach "$BRANCH_DIR" FETCH_HEAD
+            NEW=false
+          else
+            git worktree add -q --detach "$BRANCH_DIR"
+            (cd "$BRANCH_DIR" && git checkout -q --orphan client-template && git rm -rfq .)
+            NEW=true
+          fi
+          cd "$BRANCH_DIR"
+          # Replace everything but .git with the new template.
+          find . -mindepth 1 -maxdepth 1 ! -name .git -exec rm -rf {} +
+          cp -a "$RUNNER_TEMP/template/." ./
+          if [ "$HAS_TOKEN" != "true" ] && [ "$NEW" = "false" ]; then
+            changed=$( (git diff --name-only HEAD -- .github/workflows; git ls-files --others --exclude-standard .github/workflows) | sort -u)
+            if [ -n "$changed" ]; then
+              # Keep the branch's current workflow files (see TEMPLATE_SYNC_TOKEN above).
+              rm -rf .github/workflows
+              git checkout HEAD -- .github/workflows
+              {
+                echo "### Workflow files not copied to the template"
+                echo "These changed on main but GitHub does not let this workflow write workflow files with its built-in token."
+                echo "Add the TEMPLATE_SYNC_TOKEN secret (docs/DEPLOY_FOR_A_CLIENT.md, last section) to copy them automatically:"
+                echo "$changed" | sed 's/^/- /'
+              } >> "$GITHUB_STEP_SUMMARY"
+              echo "::warning::Workflow files changed on main and were not copied to client-template; see the run summary."
+            fi
+          fi
+          git add -A
+          if git diff --cached --quiet; then
+            echo "The client template is already up to date." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          git commit -q -m "Client template from main ${GITHUB_SHA::7}"
+          git push -q origin HEAD:refs/heads/client-template
+          echo "client-template updated from main ${GITHUB_SHA::7}." >> "$GITHUB_STEP_SUMMARY"

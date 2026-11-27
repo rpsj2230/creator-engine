@@ -22,30 +22,30 @@ describe("YouTube collab invites by WhatsApp", () => {
   });
 
   it("greets the collaborator by name, without handles", () => {
-    expect(greetingName("Ragini (@raginivlogs)")).toBe("Ragini");
-    expect(greetingName("@raginivlogs")).toBe("there");
-    expect(greetingName("Ragini (@r) and Asha (@a)")).toBe("Ragini and Asha");
+    expect(greetingName("Priya (@priyavlogs)")).toBe("Priya");
+    expect(greetingName("@priyavlogs")).toBe("there");
+    expect(greetingName("Priya (@r) and Asha (@a)")).toBe("Priya and Asha");
   });
 
   it("groups invites per collaborator and skips videos without a link", () => {
     const groups = groupInvites([
-      { videoId: "v1", title: "A", hook: "", who: "Ragini (@r)", links: ["https://x/1"] },
-      { videoId: "v2", title: "B", hook: "", who: "Ragini (@r)", links: [] },
+      { videoId: "v1", title: "A", hook: "", who: "Priya (@r)", links: ["https://x/1"] },
+      { videoId: "v2", title: "B", hook: "", who: "Priya (@r)", links: [] },
       { videoId: "v3", title: "C", hook: "", who: "Asha (@a)", links: ["https://x/3"] },
-      { videoId: "v4", title: "D", hook: "", who: "Ragini (@r)", links: ["https://x/4"] },
+      { videoId: "v4", title: "D", hook: "", who: "Priya (@r)", links: ["https://x/4"] },
     ]);
     expect(groups.map((g) => [g.who, g.items.map((i) => i.videoId)])).toEqual([
-      ["Ragini (@r)", ["v1", "v4"]],
+      ["Priya (@r)", ["v1", "v4"]],
       ["Asha (@a)", ["v3"]],
     ]);
   });
 
   it("writes one message with each title, hook and link", () => {
-    const message = inviteMessage("Ragini (@r)", [
+    const message = inviteMessage("Priya (@r)", [
       { videoId: "v1", title: "Flying home with gold?", hook: "Carrying gold to India? Read this first.", who: "", links: ["https://x/1"] },
       { videoId: "v2", title: "CPF for NRIs", hook: "CPF for NRIs", who: "", links: ["https://x/2", "https://x/2b"] },
     ]);
-    expect(message).toContain("Hi Ragini, here are YouTube collab invites for 2 videos.");
+    expect(message).toContain("Hi Priya, here are YouTube collab invites for 2 videos.");
     expect(message).toContain('1. Flying home with gold?\n"Carrying gold to India? Read this first."\nhttps://x/1');
     // A hook the same as the title is not repeated.
     expect(message).toContain("2. CPF for NRIs\nhttps://x/2\nhttps://x/2b");
@@ -53,7 +53,7 @@ describe("YouTube collab invites by WhatsApp", () => {
   });
 
   it("writes a single invite without numbers", () => {
-    const message = inviteMessage("Ragini", [{ videoId: "v1", title: "Gold", hook: "", who: "", links: ["https://x/1"] }]);
+    const message = inviteMessage("Priya", [{ videoId: "v1", title: "Gold", hook: "", who: "", links: ["https://x/1"] }]);
     expect(message).toContain("here is a YouTube collab invite. Please open it");
     expect(message).toContain("\nGold\nhttps://x/1\n");
   });

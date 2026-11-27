@@ -31,7 +31,10 @@ export function vapidKeys(): { publicKey: string; privateKey: string } | null {
 // Who the push services may contact about these messages: the app's address.
 const subject = () => {
   const url = (process.env.APP_URL || process.env.NEXT_PUBLIC_APP_URL || "").trim();
-  return /^https:\/\//.test(url) ? url : "https://social.rupash.indevs.in";
+  if (/^https:\/\//.test(url)) return url;
+  // Vercel's own name for the production address (the custom domain when there is one).
+  const host = (process.env.VERCEL_PROJECT_PRODUCTION_URL || "").trim();
+  return host ? `https://${host}` : "mailto:admin@example.com";
 };
 
 async function subscriptionsOf(admin: SupabaseClient, brandId: string) {

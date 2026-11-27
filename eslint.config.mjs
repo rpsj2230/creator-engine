@@ -12,6 +12,8 @@ const eslintConfig = defineConfig([
     "out/**",
     "build/**",
     "next-env.d.ts",
+    // The client template's own files (copied into the client-template branch).
+    "template/**",
   ]),
 ]);
 

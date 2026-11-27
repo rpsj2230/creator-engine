@@ -89,7 +89,7 @@ export function knowledgeSeed(f: SeedFacts): SeedEntry[] {
     "experience",
     "I set up my own AI content studio",
     "I set up an AI system that researches topics, writes and reviews scripts, records voiceovers, builds videos and slide sets, and publishes them to my channels. I read and approve every post before it goes out; nothing is published without my approval.",
-    "the system you asked to be built (The NRI Techie Creator Engine), and its rule that every post needs your approval",
+    "the system you asked to be built (this Social Media app), and its rule that every post needs your approval",
   );
   add(
     "automation-view",

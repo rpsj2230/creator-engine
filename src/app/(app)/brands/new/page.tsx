@@ -17,7 +17,7 @@ export default async function NewBrandPage({ searchParams }: { searchParams: Fla
       <form action={createBrand} className="card space-y-4">
         <div>
           <label className="label" htmlFor="name">Brand name</label>
-          <input className="input" id="name" name="name" required minLength={2} maxLength={80} placeholder="The NRI Techie" />
+          <input className="input" id="name" name="name" required minLength={2} maxLength={80} placeholder="Your brand name" />
         </div>
         <div>
           <label className="label" htmlFor="description">Short description (optional)</label>

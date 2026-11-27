@@ -46,7 +46,7 @@ export function colourName(hex: string): string {
   return light < 0.35 ? `deep ${name}` : light > 0.75 ? `pale ${name}` : name;
 }
 
-// "The NRI Techie" -> "TheNRITechie".
+// "The Bright Side" -> "TheBrightSide".
 export function brandHashtag(name: string): string {
   return name
     .split(/[^\p{L}\p{N}]+/u)

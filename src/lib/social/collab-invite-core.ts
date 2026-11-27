@@ -38,7 +38,7 @@ export function parseInviteLinks(text: string): { links: string[]; problem: stri
   return { links, problem: null };
 }
 
-// "Ragini (@raginivlogs)" → "Ragini"; "Ragini and Asha" stays as it is.
+// "Priya (@priyavlogs)" → "Priya"; "Priya and Asha" stays as it is.
 export function greetingName(who: string): string {
   const name = who
     .replace(/\(\s*@[^)]*\)/g, "")

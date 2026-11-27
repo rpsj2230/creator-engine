@@ -1,0 +1,40 @@
+name: database-update
+
+# Sets up the app's tables in a new, empty Supabase database, or brings the
+# database up to date with the code. Each update in supabase/migrations runs
+# once, in order, and is recorded, so running this again is always safe.
+#
+# It needs one repository secret (GitHub → Settings → Secrets and variables →
+# Actions → New repository secret):
+#   SUPABASE_DB_URL   Supabase → Connect → "Session pooler" connection string,
+#                     with the database password in place of [YOUR-PASSWORD].
+#
+# The get-updates workflow runs the same step by itself before each code update.
+on:
+  workflow_dispatch:
+    inputs:
+      mark_all_applied:
+        description: "Only for a database set up by hand: record every current update as done, without running it"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: database-update
+  cancel-in-progress: false
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
+      MARK_ALL_APPLIED: ${{ inputs.mark_all_applied && 'true' || 'false' }}
+    steps:
+      - uses: actions/checkout@v5
+      - name: Install the database client
+        run: command -v psql >/dev/null || (sudo apt-get update -q && sudo apt-get install -y -q postgresql-client)
+      - name: Set up or update the database
+        run: bash scripts/db-update.sh supabase/migrations

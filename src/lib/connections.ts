@@ -136,7 +136,7 @@ export async function readConnections(admin: SupabaseClient, brand: Brand): Prom
   const has = (p: string) => targets.some((t) => t.provider === p);
   if (!has("cloudflare_r2"))
     rows.push({ key: "r2", group: "storage", name: "Cloudflare R2", purpose: "More room for videos, with no download limit", state: "connect", detail: "Not connected yet. 10 GB free (it asks for a card); downloads are never limited or charged, so publishing never waits for Backblaze's daily allowance.", fix: "Storage → Connect a storage account → Provider: Cloudflare R2 (the steps are on that page).", href: "/storage" });
-  const appUrl = (process.env.APP_URL || process.env.NEXT_PUBLIC_APP_URL || "https://social.rupash.indevs.in").replace(/\/$/, "");
+  const appUrl = (process.env.APP_URL || process.env.NEXT_PUBLIC_APP_URL || (process.env.VERCEL_PROJECT_PRODUCTION_URL ? `https://${process.env.VERCEL_PROJECT_PRODUCTION_URL}` : "https://<your-app-address>")).replace(/\/$/, "");
   if (!has("google_drive"))
     rows.push({
       key: "drive",

@@ -28,7 +28,7 @@ export type BrandKit = {
   identity?: unknown;
 };
 
-// Defaults drawn from The NRI Techie assets: dark navy, cyan accent, white text.
+// Defaults: dark navy, cyan accent, white text.
 export const DEFAULT_KIT: Omit<BrandKit, "brand_id"> = {
   logo_asset_id: null,
   watermark_asset_id: null,

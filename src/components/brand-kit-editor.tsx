@@ -180,7 +180,7 @@ export function BrandKitEditor({
             </div>
             <div>
               <label className="label" htmlFor="handle">Handle (optional)</label>
-              <input className="input" id="handle" name="handle" maxLength={60} defaultValue={v.handle ?? ""} placeholder="@thenritechie" />
+              <input className="input" id="handle" name="handle" maxLength={60} defaultValue={v.handle ?? ""} placeholder="@yourbrand" />
             </div>
           </section>
 

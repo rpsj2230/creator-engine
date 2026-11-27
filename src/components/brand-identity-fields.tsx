@@ -81,8 +81,8 @@ export function BrandIdentityFields({ identity, images, ready }: { identity: Bra
       <section className="card space-y-3">
         <h2 className="font-semibold">On every post</h2>
         <p className="hint">Added automatically when a post is published or downloaded as a kit. A hashtag or line already in the post is not repeated.</p>
-        <Line label="Brand hashtags (up to 8)" name="id_hashtags" value={identity.brandHashtags.map((h) => `#${h}`).join(" ")} placeholder="#TheNRITechie #NRILife" />
-        <Line label="Caption sign-off" name="id_signoff" value={identity.signOff} placeholder="Follow @thenritechie for one practical idea a day." />
+        <Line label="Brand hashtags (up to 8)" name="id_hashtags" value={identity.brandHashtags.map((h) => `#${h}`).join(" ")} placeholder="#YourBrand #YourTopic" />
+        <Line label="Caption sign-off" name="id_signoff" value={identity.signOff} placeholder="Follow @yourbrand for one practical idea a day." />
       </section>
 
       <section className="card space-y-3">
@@ -111,11 +111,11 @@ export function BrandIdentityFields({ identity, images, ready }: { identity: Bra
         <h2 className="font-semibold">Profiles</h2>
         <p className="hint">Your handles and links, kept in one place and shown on the brand sheet.</p>
         <div className="grid gap-3 sm:grid-cols-2">
-          <Line label="YouTube" name="id_p_youtube" value={identity.profiles.youtube} placeholder="@thenritechie" />
-          <Line label="Instagram" name="id_p_instagram" value={identity.profiles.instagram} placeholder="@thenritechie" />
-          <Line label="Facebook Page" name="id_p_facebook" value={identity.profiles.facebook} placeholder="facebook.com/thenritechie" />
+          <Line label="YouTube" name="id_p_youtube" value={identity.profiles.youtube} placeholder="@yourbrand" />
+          <Line label="Instagram" name="id_p_instagram" value={identity.profiles.instagram} placeholder="@yourbrand" />
+          <Line label="Facebook Page" name="id_p_facebook" value={identity.profiles.facebook} placeholder="facebook.com/yourbrand" />
           <Line label="LinkedIn" name="id_p_linkedin" value={identity.profiles.linkedin} placeholder="linkedin.com/in/…" />
-          <Line label="X" name="id_p_x" value={identity.profiles.x} placeholder="@thenritechie" />
+          <Line label="X" name="id_p_x" value={identity.profiles.x} placeholder="@yourbrand" />
           <Line label="WhatsApp channel" name="id_p_whatsapp" value={identity.profiles.whatsapp} placeholder="whatsapp.com/channel/…" />
           <Line label="Website" name="id_p_website" value={identity.profiles.website} placeholder="https://…" />
         </div>
@@ -123,7 +123,7 @@ export function BrandIdentityFields({ identity, images, ready }: { identity: Bra
 
       <section className="card space-y-3">
         <h2 className="font-semibold">Legal</h2>
-        <Line label="Copyright line" name="id_copyright" value={identity.copyrightLine} placeholder="© 2026 The NRI Techie. All rights reserved." />
+        <Line label="Copyright line" name="id_copyright" value={identity.copyrightLine} placeholder="© 2026 Your Brand. All rights reserved." />
         <Area label="Standard disclaimer (optional)" name="id_disclaimer" value={identity.disclaimer} placeholder="Views are my own. Not financial or immigration advice." />
       </section>
     </>
