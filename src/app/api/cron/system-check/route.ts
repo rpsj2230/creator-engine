@@ -411,6 +411,27 @@ export async function GET(request: NextRequest) {
     return NextResponse.json(out);
   }
 
+  // ?chatgpt=<days>: posts written with ChatGPT (copy and paste) in the last
+  // days: how many before the newer rules, by stage. Read-only.
+  if (params.get("chatgpt")) {
+    const days = Math.min(365, Math.max(1, Number(params.get("chatgpt")) || 30));
+    const { recentChatGptPosts } = await import("@/lib/content/chatgpt-written");
+    const { redoBlocked } = await import("@/lib/content/chatgpt-written-core");
+    const all = await recentChatGptPosts(admin, brand.id, days);
+    const stage = (p: (typeof all)[number]) => (p.published ? "published" : p.scheduled ? "scheduled" : p.status);
+    const tally = (list: typeof all) => list.reduce<Record<string, number>>((m, p) => ({ ...m, [stage(p)]: (m[stage(p)] ?? 0) + 1 }), {});
+    const before = all.filter((p) => !p.newRules);
+    return NextResponse.json({
+      days,
+      total: all.length,
+      beforeNewRules: before.length,
+      withNewRules: all.length - before.length,
+      byStageBefore: tally(before),
+      rewritable: before.filter((p) => redoBlocked(p) === null).length,
+      posts: before.map((p) => ({ id: p.id, title: p.title, stage: stage(p), date: p.date, writtenAt: p.writtenAt, hook: p.hook })),
+    });
+  }
+
   // ?bucketsize=1: what the storage bucket itself holds under the brand's
   // folder, counting hidden data (deleted files the storage still keeps).
   if (params.get("bucketsize") === "1") {

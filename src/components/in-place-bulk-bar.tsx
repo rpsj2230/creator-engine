@@ -2,7 +2,7 @@
 
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState, useTransition } from "react";
-import { approveMany, bringBackRejected, closeRejected, deleteMany, rejectMany, reviewRejectedAgain, rewriteMany, scheduleMany, writeGeneralMany, type RowResult } from "@/app/row-actions";
+import { approveMany, bringBackRejected, closeRejected, deleteMany, redoWithChatGpt, rejectMany, reviewRejectedAgain, rewriteMany, scheduleMany, writeGeneralMany, type RowResult } from "@/app/row-actions";
 import { showActionToast } from "./action-toast";
 
 // A bar for acting on several ticked posts at once, working in place: the
@@ -10,7 +10,7 @@ import { showActionToast } from "./action-toast";
 // list updates (done posts leave it). It sits inside the list's <form>, whose
 // rows have checkboxes named "ids".
 
-export type BulkKind = "schedule" | "approve" | "approve_as_is" | "rewrite" | "reject" | "delete" | "general" | "close" | "review_again" | "bring_back" | "fix_chat";
+export type BulkKind = "schedule" | "approve" | "approve_as_is" | "rewrite" | "reject" | "delete" | "general" | "close" | "review_again" | "bring_back" | "fix_chat" | "redo_chat";
 
 const LABEL: Record<BulkKind, string> = {
   schedule: "Schedule selected",
@@ -24,6 +24,7 @@ const LABEL: Record<BulkKind, string> = {
   review_again: "Review selected again",
   bring_back: "Bring selected back",
   fix_chat: "Fix selected with ChatGPT",
+  redo_chat: "Rewrite selected with ChatGPT",
 };
 
 export function InPlaceBulkBar({ actions, primary }: { actions: BulkKind[]; primary?: BulkKind }) {
@@ -90,11 +91,18 @@ export function InPlaceBulkBar({ actions, primary }: { actions: BulkKind[]; prim
                         ? await reviewRejectedAgain(ticked)
                         : kind === "bring_back"
                           ? await bringBackRejected(ticked)
-                          : await deleteMany(ticked);
+                          : kind === "redo_chat"
+                            ? await redoWithChatGpt(ticked)
+                            : await deleteMany(ticked);
       } catch {
         result = { ok: false, message: "That did not go through. Check your connection and try again." };
       }
       showActionToast(result.ok, result.message);
+      // Sent to ChatGPT again: their prompts open.
+      if (kind === "redo_chat" && result.ok && result.href) {
+        router.push(result.href);
+        return;
+      }
       setLast(result);
       setBusy(null);
       if (result.ok) {

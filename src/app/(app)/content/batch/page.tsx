@@ -34,17 +34,21 @@ export default async function BatchPage({ searchParams }: { searchParams: Promis
   // not approved yet, to get their scripts once more.
   // ?post=<id>: only that post (a single post, or one to rewrite with ChatGPT).
   const onlyPost = params.post && /^[0-9a-f-]{36}$/i.test(params.post) ? params.post : null;
-  const again = params.again === "1" && (Boolean(campaignId) || Boolean(onlyPost));
+  const again = (params.again === "1" && (Boolean(campaignId) || Boolean(onlyPost))) || (params.redo ?? "").length > 0;
   // ?fix=<id,id,…>: rejected posts to improve with their reason and the reviewers' points (from Rejected posts).
   const fixIds = (params.fix ?? "").split(",").map((x) => x.trim()).filter((x) => /^[0-9a-f-]{36}$/i.test(x)).slice(0, 30);
   const fixing = fixIds.length > 0;
+  // ?redo=<id,id,…>: posts written with ChatGPT before the newer rules, sent
+  // again to be rewritten with them (from Posts → Written with ChatGPT).
+  const redoIds = fixing ? [] : (params.redo ?? "").split(",").map((x) => x.trim()).filter((x) => /^[0-9a-f-]{36}$/i.test(x)).slice(0, 30);
+  const redoing = redoIds.length > 0;
   const { data: campaignRow } = campaignId ? await supabase.from("campaigns").select("id, name").eq("id", campaignId).eq("brand_id", brand.id).maybeSingle() : { data: null };
   const campaign = campaignRow as { id: string; name: string } | null;
   const { batchParts, claimedIds, postsToWrite, readWritingMode } = await import("@/lib/content/batch");
   const [mode, claimed, allPosts] = await Promise.all([
     readWritingMode(supabase, brand.id),
     claimedIds(supabase, brand.id),
-    postsToWrite(supabase, brand, campaign || onlyPost || fixing ? { from: "2000-01-01", to: "2999-12-31", undated: true } : { from, to, undated }, fixing ? { fix: fixIds } : { again }),
+    postsToWrite(supabase, brand, campaign || onlyPost || fixing || redoing ? { from: "2000-01-01", to: "2999-12-31", undated: true } : { from, to, undated }, fixing ? { fix: fixIds } : redoing ? { again: true, only: redoIds } : { again }),
   ]);
   let posts = onlyPost ? allPosts.filter((p) => p.id === onlyPost) : allPosts;
   if (campaign) {
@@ -79,18 +83,28 @@ export default async function BatchPage({ searchParams }: { searchParams: Promis
         <Link href={`/campaigns/${campaign.id}`} className="hint">← {campaign.name}</Link>
       ) : fixing ? (
         <Link href="/content/rejected" className="hint">← Rejected posts</Link>
+      ) : redoing ? (
+        <Link href="/content/chatgpt" className="hint">← Written with ChatGPT</Link>
       ) : (
         <Link href="/content" className="hint">← Posts</Link>
       )}
-      <h1 className="mb-1 mt-2 text-2xl font-bold">{fixing ? "Fix rejected posts with ChatGPT" : campaign ? (again ? "Get the scripts again" : "Get the scripts") : "Write with ChatGPT"}</h1>
+      <h1 className="mb-1 mt-2 text-2xl font-bold">{fixing ? "Fix rejected posts with ChatGPT" : redoing ? "Rewrite with the newer rules" : campaign ? (again ? "Get the scripts again" : "Get the scripts") : "Write with ChatGPT"}</h1>
       <p className="hint mb-4">
         {fixing
           ? `${posts.length} rejected post${posts.length === 1 ? "" : "s"}. Each prompt gives ChatGPT the post's current script, why it was rejected and the reviewers' points to fix. Paste its reply back: each post is checked again and waits for your approval (a date already past is cleared). Until then, the posts stay under Rejected.`
+          : redoing
+          ? `${posts.length} post${posts.length === 1 ? "" : "s"} written with ChatGPT before the newer rules. Each prompt gives ChatGPT the post's current script and asks for a new hook (the hook contest), cover words and a script that pays off within 10 seconds, keeping the facts. Paste its reply back: each post is checked again and waits for your approval, and its video is made again once you approve. The old words are kept as a version.`
           : campaign
           ? `${campaign.name} · ${posts.length} post${posts.length === 1 ? "" : "s"}${batch.parts.length > 0 ? ` in ${batch.parts.length} prompt${batch.parts.length === 1 ? "" : "s"} of up to ${size}` : ""}${again ? " · posts not approved yet: saving replaces each script (the old one is kept as a version)" : ""}`
           : "Get the scripts of your planned posts from a free chat app: copy a prompt, paste the reply back."}
       </p>
-      {!campaign && !fixing && mode.mode === "app" && (
+      {!campaign && !fixing && !redoing && isOwner && (
+        <p className="mb-4 text-sm">
+          <Link href="/content/chatgpt" className="text-accent hover:underline">Posts already written with ChatGPT →</Link>{" "}
+          <span className="hint">rewrite those written before the newer hook, cover and script rules.</span>
+        </p>
+      )}
+      {!campaign && !fixing && !redoing && mode.mode === "app" && (
         <p className="mb-4 rounded-lg border border-warn px-4 py-3 text-sm">
           The app&apos;s AI writes most posts as soon as they are planned, so few wait here.{" "}
           <Link href="/settings#writing" className="text-accent hover:underline">Change who writes in Settings</Link>.
@@ -98,7 +112,7 @@ export default async function BatchPage({ searchParams }: { searchParams: Promis
       )}
       {posts.length > 0 && steps}
 
-      {!campaign && !fixing && <form className="card mb-6 flex flex-wrap items-end gap-3" method="get">
+      {!campaign && !fixing && !redoing && <form className="card mb-6 flex flex-wrap items-end gap-3" method="get">
         <div>
           <label className="label" htmlFor="from">From</label>
           <input className="input" type="date" id="from" name="from" defaultValue={from} />
@@ -129,7 +143,7 @@ export default async function BatchPage({ searchParams }: { searchParams: Promis
       {error && <p className="mb-6 rounded-lg border border-danger px-4 py-3 text-sm text-danger">{error}</p>}
 
       <section className="mb-8">
-        {!campaign && (
+        {!campaign && !fixing && !redoing && (
           <h2 className="mb-2 text-lg font-semibold">
             {posts.length} post{posts.length === 1 ? "" : "s"} without a script, {day(from)} to {day(to)}
             {batch.parts.length > 0 ? ` · ${batch.parts.length} prompt${batch.parts.length === 1 ? "" : "s"}` : ""}
@@ -140,6 +154,8 @@ export default async function BatchPage({ searchParams }: { searchParams: Promis
             <p className="hint">
               {fixing
                 ? "None of these posts is rejected any more: each was fixed or brought back already."
+                : redoing
+                ? "These posts were rewritten already (or approved, published or rejected meanwhile). Back to Written with ChatGPT to choose others."
                 : campaign
                 ? again
                   ? "No post of this campaign is waiting for approval."

@@ -86,12 +86,13 @@ export async function postsToWrite(
   db: SupabaseClient,
   brand: { id: string },
   range: { from: string; to: string; undated: boolean },
-  opts: { limit?: number; formats?: string[]; languages?: string[]; except?: Set<string>; again?: boolean; fix?: string[] } = {},
+  opts: { limit?: number; formats?: string[]; languages?: string[]; except?: Set<string>; again?: boolean; fix?: string[]; only?: string[] } = {},
 ): Promise<BatchPost[]> {
   // "again": also posts that have a script but are not approved yet, to get
   // their script once more (the new one replaces it; the old one stays as a version).
   // "fix": these rejected posts, to be improved with their rejection reason
   // and the reviewers' points (Rejected posts → Fix with ChatGPT).
+  // "only": just these posts (Written with ChatGPT → rewrite with the newer rules).
   const statuses = opts.fix ? ["rejected"] : opts.again ? ["draft", "ready_for_approval", "needs_revision"] : ["draft"];
   const select = "id, title, format, language, status, script, proposed_date, revision_note, rejection_reason, quality_summary, sources, campaign_id, content_pillars(name), ideas(angle, research_items(title, url, published_at))";
   const [datedR, undatedR] = await Promise.all([
@@ -101,6 +102,7 @@ export async function postsToWrite(
   const rows = [...((datedR.data ?? []) as unknown as Row[]), ...((undatedR.data ?? []) as unknown as Row[])]
     .filter((r) => (opts.fix ? opts.fix.includes(r.id) : opts.again || !(r.script ?? "").trim()))
     .filter((r) => !opts.except?.has(r.id))
+    .filter((r) => !opts.only || opts.only.includes(r.id))
     .filter((r) => !opts.formats || opts.formats.includes(r.format))
     .filter((r) => !opts.languages || opts.languages.includes(r.language))
     .slice(0, opts.limit ?? 500);
@@ -187,7 +189,7 @@ export async function workerPrompts(db: SupabaseClient, brand: { id: string; nam
 
 export type ImportResult = { written: { id: string; title: string; status: string; score: number }[]; skipped: string[] };
 
-const WRITER_NOTE = { chat: "Written with ChatGPT (copy and paste)", worker: "Written by the open model on the GitHub worker" } as const;
+export const WRITER_NOTE = { chat: "Written with ChatGPT (copy and paste)", worker: "Written by the open model on the GitHub worker" } as const;
 
 // Reads pasted answers and saves each post it recognises: words checked and
 // tidied by the rules, a version kept, ready for the owner's approval (or

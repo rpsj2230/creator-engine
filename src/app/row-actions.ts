@@ -460,3 +460,58 @@ export async function skipTodoRow(id: string, skip: boolean): Promise<RowResult>
     message: skip ? "Skipped. It no longer shows in Needs me; it stays on the To-do page, where Show again brings it back." : "It shows in Needs me again until it is done.",
   };
 }
+
+// Posts → Written with ChatGPT: the ticked posts go to ChatGPT again, to be
+// rewritten with the newer hook, cover and script rules. Each gets a note
+// asking for it (its current script goes in the prompt); an approved one goes
+// back to approval (its scheduled channel posts are cancelled; approving it
+// again schedules it again); all are kept for ChatGPT so the app's AI does not
+// write them meanwhile. The answer opens their prompts.
+export async function redoWithChatGpt(list: string[]): Promise<RowResult> {
+  const ctx = await owner();
+  if (!ctx) return { ok: false, message: "Only the brand owner can do this." };
+  const { supabase, brand } = ctx;
+  const wanted = ids(list);
+  if (wanted.length === 0) return { ok: false, message: "Tick the posts to rewrite first." };
+  const chosen = wanted.slice(0, 30);
+  const [{ data }, { data: jobs }] = await Promise.all([
+    supabase.from("content_items").select("id, title, status, revision_note").eq("brand_id", brand.id).in("id", chosen),
+    supabase.from("publish_jobs").select("content_id, status").in("content_id", chosen).in("status", ["publishing", "published"]),
+  ]);
+  const { redoBlocked, redoNote } = await import("@/lib/content/chatgpt-written-core");
+  const out = new Map<string, Set<string>>();
+  for (const j of (jobs ?? []) as { content_id: string; status: string }[]) out.set(j.content_id, (out.get(j.content_id) ?? new Set()).add(j.status));
+  const problems: string[] = [];
+  const sent: string[] = [];
+  let reopened = 0;
+  for (const p of (data ?? []) as { id: string; title: string; status: string; revision_note: string | null }[]) {
+    const blocked = redoBlocked({ status: p.status, published: out.get(p.id)?.has("published") ?? false, publishing: out.get(p.id)?.has("publishing") ?? false });
+    if (blocked) {
+      problems.push(`${short(p.title)} ${blocked}`);
+      continue;
+    }
+    if (p.status === "approved") {
+      await supabase.from("content_items").update({ status: "ready_for_approval" }).eq("id", p.id).eq("brand_id", brand.id).eq("status", "approved");
+      await supabase.from("publish_jobs").update({ status: "canceled", error: "Sent back to be rewritten with ChatGPT." }).eq("content_id", p.id).eq("brand_id", brand.id).eq("status", "queued");
+      reopened++;
+    }
+    const { error } = await supabase.from("content_items").update({ revision_note: redoNote(p.revision_note), render_status: "none" }).eq("id", p.id).eq("brand_id", brand.id);
+    if (error) {
+      problems.push(error.message);
+      continue;
+    }
+    sent.push(p.id);
+  }
+  if (sent.length === 0) return { ok: false, message: problems.length ? `None could be sent: ${[...new Set(problems)].slice(0, 3).join("; ")}.` : "Those posts were not found." };
+  const user = await getUser();
+  const { claimPosts } = await import("@/lib/content/batch");
+  await claimPosts(supabase, brand.id, user.id, sent);
+  revalidatePath("/", "layout");
+  const parts = [
+    `${sent.length} post${sent.length === 1 ? "" : "s"} ready to rewrite with ChatGPT: opening the prompts.`,
+    reopened > 0 ? `${reopened} approved ${reopened === 1 ? "one goes" : "ones go"} back to your approval (${reopened === 1 ? "its schedule is" : "their schedules are"} paused until you approve again).` : "",
+    wanted.length > chosen.length ? `Up to 30 at a time: tick the other ${wanted.length - chosen.length} after these.` : "",
+    problems.length ? `${problems.length} left out: ${[...new Set(problems)].slice(0, 3).join("; ")}.` : "",
+  ];
+  return { ok: true, message: parts.filter(Boolean).join(" "), href: `/content/batch?redo=${sent.join(",")}` };
+}
