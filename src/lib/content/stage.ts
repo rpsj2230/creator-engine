@@ -97,3 +97,26 @@ export function postStage(item: StageInput, jobs?: { status: string }[]): Stage 
   if (!output.ready) return "building";
   return item.proposed_date ? "ready_to_schedule" : "reserve";
 }
+
+// The calendar's order inside one day: scheduled (and published) posts first,
+// then approved ones not scheduled yet, then those waiting for approval, then
+// those still being written, and rejected last. Same group: by posting time.
+const CALENDAR_RANK: Record<Stage, number> = {
+  scheduled: 0,
+  published: 0,
+  publish_failed: 0,
+  ready_to_schedule: 1,
+  building: 1,
+  reserve: 1,
+  ready_for_approval: 2,
+  needs_revision: 2,
+  in_review: 3,
+  draft: 3,
+  rejected: 4,
+};
+export function calendarOrder<T>(items: T[], stage: (item: T) => Stage, time: (item: T) => string | null | undefined): T[] {
+  return items
+    .map((item, i) => ({ item, i, rank: CALENDAR_RANK[stage(item)] ?? 3, at: time(item) ?? "9999" }))
+    .sort((a, b) => a.rank - b.rank || a.at.localeCompare(b.at) || a.i - b.i)
+    .map(({ item }) => item);
+}

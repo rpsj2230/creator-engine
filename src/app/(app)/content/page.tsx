@@ -14,7 +14,7 @@ import { postsAwaitingAnswers } from "@/lib/content/owner-questions";
 import { Flash } from "@/components/flash";
 import { canEdit, getActiveBrand } from "@/lib/brand";
 import { FORMAT_LABEL, WRITTEN_BY_SHORT } from "@/lib/content/labels";
-import { postStage, STAGE_DOT, STAGE_LABEL, STAGE_ORDER, STAGE_TONE, type Stage } from "@/lib/content/stage";
+import { calendarOrder, postStage, STAGE_DOT, STAGE_LABEL, STAGE_ORDER, STAGE_TONE, type Stage } from "@/lib/content/stage";
 import { isSocialPlatform, PLATFORM_LABEL, postLinks, publishedAt, publishSummary, type PublishJobView } from "@/lib/social/core";
 import { dateInZone, monthInZone, parseSchedule, zoneLabel } from "@/lib/content/posting-schedule";
 import { AgendaPanel } from "@/components/agenda-panel";
@@ -169,7 +169,7 @@ export default async function ContentPage({
   items = [...items, ...datedByPublishing.filter((item) => item.proposed_date.startsWith(`${month}-`))].sort((a, b) => (a.proposed_date ?? "").localeCompare(b.proposed_date ?? ""));
   // When each dated post goes out: published, scheduled, or the posting time
   // planned for it on its day (see post-time.ts).
-  const { dayTimes, timeText, byTime } = await import("@/lib/content/post-time");
+  const { dayTimes, timeText } = await import("@/lib/content/post-time");
   const timeOf = new Map<string, import("@/lib/content/post-time").PostTime>();
   {
     const days = new Map<string, Item[]>();
@@ -611,10 +611,9 @@ export default async function ContentPage({
               {Array.from({ length: weeks * 7 }).map((_, cell) => {
                 const dayNum = cell - firstWeekday + 1;
                 const inMonth = dayNum >= 1 && dayNum <= lastDay;
-                const dayItems = inMonth ? byTime(byDay.get(dayNum) ?? [], timeOf) : [];
+                // Every post of the day: scheduled first, then approved, then the rest (each by time).
+                const dayItems = inMonth ? calendarOrder(byDay.get(dayNum) ?? [], stageOf, (i) => timeOf.get(i.id)?.at) : [];
                 const isToday = dayNum === todayNum;
-                const shown = isToday ? dayItems : dayItems.slice(0, 4);
-                const dayDate = `${month}-${String(dayNum).padStart(2, "0")}`;
                 return (
                   <div key={cell} className={`min-h-24 border-b border-r border-border p-1.5 ${inMonth ? "" : "bg-surface-2/40"} ${cell % 7 === 6 ? "border-r-0" : ""}`}>
                     {inMonth && (
@@ -623,7 +622,7 @@ export default async function ContentPage({
                           {isToday ? <span className="inline-flex h-5 w-5 items-center justify-center rounded-full bg-accent text-accent-text">{dayNum}</span> : dayNum}
                         </div>
                         <div className="space-y-1">
-                          {shown.map((item) => {
+                          {dayItems.map((item) => {
                             return (
                               <Link key={item.id} href={`/content/${item.id}?from=month-${month}`} title={`${timeLabel(item.id) ? `${timeLabel(item.id)} · ` : ""}${item.title} — ${STAGE_LABEL[stageOf(item)]}`} className="flex items-center gap-1 rounded bg-surface-2 px-1 py-0.5 text-[11px] leading-tight hover:bg-border" style={campaignBorder(item)}>
                                 <span className="h-2 w-2 shrink-0 rounded-full" style={{ backgroundColor: STAGE_DOT[stageOf(item)] ?? "#94a3b8" }} />
@@ -631,7 +630,6 @@ export default async function ContentPage({
                               </Link>
                             );
                           })}
-                          {dayItems.length > shown.length && <Link href={qs({ view: "list", day: dayDate })} className="block px-1 text-[11px] font-medium text-accent">+{dayItems.length - shown.length} more</Link>}
                         </div>
                       </>
                     )}
@@ -640,7 +638,8 @@ export default async function ContentPage({
               })}
             </div>
           </div>
-          <div className="mt-3 flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted">
+          <p className="mt-3 text-xs text-muted">Each day lists every post: scheduled (and published) first, then approved, then the rest; each group by posting time.</p>
+          <div className="mt-1 flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted">
             {STAGE_ORDER.filter((key) => key !== "reserve").map((key) => (
               <span key={key} className="flex items-center gap-1.5"><span className="h-2 w-2 rounded-full" style={{ backgroundColor: STAGE_DOT[key] }} />{STAGE_LABEL[key]}</span>
             ))}

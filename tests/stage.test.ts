@@ -51,3 +51,30 @@ describe("approval refusals", () => {
     expect(approvalProblem("Save changes before approving")).toBe("Save changes before approving");
   });
 });
+
+describe("the calendar's order inside a day", () => {
+  it("puts scheduled first, then approved, then waiting, then being written, rejected last; each by time", async () => {
+    const { calendarOrder } = await import("@/lib/content/stage");
+    type P = { id: string; stage: import("@/lib/content/stage").Stage; at: string | null };
+    const posts: P[] = [
+      { id: "draft", stage: "draft", at: "09:00" },
+      { id: "approved-late", stage: "ready_to_schedule", at: "18:00" },
+      { id: "scheduled-late", stage: "scheduled", at: "19:00" },
+      { id: "rejected", stage: "rejected", at: "08:00" },
+      { id: "waiting", stage: "ready_for_approval", at: "07:00" },
+      { id: "scheduled-early", stage: "scheduled", at: "08:30" },
+      { id: "building", stage: "building", at: null },
+      { id: "published", stage: "published", at: "10:00" },
+    ];
+    expect(calendarOrder(posts, (p) => p.stage, (p) => p.at).map((p) => p.id)).toEqual([
+      "scheduled-early",
+      "published",
+      "scheduled-late",
+      "approved-late",
+      "building",
+      "waiting",
+      "draft",
+      "rejected",
+    ]);
+  });
+});
