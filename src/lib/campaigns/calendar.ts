@@ -78,12 +78,9 @@ export async function campaignDates(db: SupabaseClient, brand: BrandRef, campaig
 export async function campaignsOffDates(db: SupabaseClient, brand: BrandRef): Promise<CampaignDates[]> {
   const { today } = await readCapacity(db, brand);
   const { data } = await db.from("campaigns").select("id, name, starts_on, ends_on").eq("brand_id", brand.id).or(`ends_on.gte.${today},ends_on.is.null`).limit(100);
-  const out: CampaignDates[] = [];
-  for (const c of (data ?? []) as CampaignRow[]) {
-    const fit = await campaignDates(db, brand, c);
-    if (fit.outside.length > 0 || fit.extra.length > 0) out.push(fit);
-  }
-  return out;
+  // Each running campaign is looked at side by side (in turn, they added up).
+  const fits = await Promise.all(((data ?? []) as CampaignRow[]).map((c) => campaignDates(db, brand, c)));
+  return fits.filter((fit) => fit.outside.length > 0 || fit.extra.length > 0);
 }
 
 // The owner's four choices on the campaign's page.
