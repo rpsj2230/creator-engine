@@ -233,11 +233,14 @@ export async function readConnections(admin: SupabaseClient, brand: Brand): Prom
     }
     const failed = run.conclusion === "failure" || run.conclusion === "timed_out" || run.conclusion === "startup_failure";
     const ended = run.conclusion ?? (run.state === "in_progress" ? "running now" : run.state);
+    // A by-hand-only worker's failed run leaves nothing undone: the database
+    // timer does its work. It is mentioned, not flagged.
+    const flagged = failed && !w.manual;
     rows.push({
       ...base,
-      state: failed ? "needs" : "ok",
-      detail: `Connected. Last run ${ago(run.at)}: ${ended === "success" ? "succeeded" : ended}.`,
-      fix: failed ? `GitHub → the repository → Actions → ${w.file} → open the failed run and read its message (or ask Claude to look).` : undefined,
+      state: flagged ? "needs" : "ok",
+      detail: `Connected. Last run ${ago(run.at)}: ${ended === "success" ? "succeeded" : ended}.${failed && w.manual ? " It runs only when started by hand, and the database timer does its work, so nothing is missing." : ""}`,
+      fix: flagged ? `GitHub → the repository → Actions → ${w.file} → open the failed run and read its message (or ask Claude to look).` : undefined,
     });
   });
   fromSystem("queue", "auto", "Posts waiting to be written and checked", { name: "Writing queue" });
