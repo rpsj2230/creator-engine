@@ -250,8 +250,12 @@ export async function importAnswers(db: SupabaseClient, brandId: string, text: s
       const pillar = (Array.isArray(post.content_pillars) ? post.content_pillars[0] : post.content_pillars)?.name ?? "";
       const picked = pickCampaignMedia({ title, hook: words.hook, script: words.script, hashtags: words.hashtags, category: categoryFor(pillar) }, ownForCampaign, refs, usage, { max: 3, exclude: [marks.logo_asset_id, marks.watermark_asset_id, marks.cover_asset_id, marks.avatar_asset_id] });
       if (picked.length > 0) {
-        await db.from("content_assets").delete().eq("content_id", post.id);
-        await db.from("content_assets").insert(picked.map((assetId, index) => ({ content_id: post.id, asset_id: assetId, sort_order: index })));
+        // The owner's own choices (and references) stay; only earlier automatic picks are replaced.
+        await db.from("content_assets").delete().eq("content_id", post.id).is("role", null);
+        const { data: others } = await db.from("content_assets").select("asset_id").eq("content_id", post.id);
+        const kept = new Set(((others ?? []) as { asset_id: string }[]).map((r) => r.asset_id));
+        const fresh = picked.filter((assetId) => !kept.has(assetId));
+        if (fresh.length > 0) await db.from("content_assets").insert(fresh.map((assetId, index) => ({ content_id: post.id, asset_id: assetId, sort_order: 50 + index })));
       }
     }
     // Its place in the app's writing queue is no longer needed.

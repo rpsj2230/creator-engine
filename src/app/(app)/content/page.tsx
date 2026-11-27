@@ -3,6 +3,7 @@ import Link from "next/link";
 import { ChevronLeft, ChevronRight, Download } from "lucide-react";
 import { approveContent, planMonthAction } from "@/app/content-actions";
 import { InPlaceBulkBar } from "@/components/in-place-bulk-bar";
+import { GroupIntoCampaign } from "@/components/group-into-campaign";
 import { PostPreview } from "@/components/post-preview";
 import { PostNoteFields, PostRowActions } from "@/components/post-row-actions";
 import { ListNavScope } from "@/components/detail-nav";
@@ -109,7 +110,9 @@ export default async function ContentPage({
   const campaigns = (campaignsR.data ?? []) as Campaign[];
   const campaignById = new Map(campaigns.map((c) => [c.id, c]));
   const selectedCampaign = params.campaign && campaignById.has(params.campaign) ? params.campaign : null;
-  const keep = (i: Item) => !selectedCampaign || i.campaign_id === selectedCampaign;
+  // "?campaign=none": only posts outside any campaign (single posts).
+  const noCampaign = params.campaign === "none";
+  const keep = (i: Item) => (noCampaign ? !i.campaign_id : !selectedCampaign || i.campaign_id === selectedCampaign);
   // How many of this month's posts each campaign has, for the campaign picker.
   const monthCounts = new Map<string, number>();
   for (const row of (monthR.data ?? []) as unknown as Item[]) if (row.campaign_id && row.status !== "rejected") monthCounts.set(row.campaign_id, (monthCounts.get(row.campaign_id) ?? 0) + 1);
@@ -199,7 +202,7 @@ export default async function ContentPage({
   const editable = canEdit(brand.role);
   const monthLabel = new Date(Date.UTC(year, monthNumber - 1, 1)).toLocaleDateString("en-SG", { month: "long", year: "numeric", timeZone: "UTC" });
   const qs = (over: Record<string, string>) => {
-    const sp = new URLSearchParams({ month, view, ...(selectedCampaign ? { campaign: selectedCampaign } : {}), ...over });
+    const sp = new URLSearchParams({ month, view, ...(selectedCampaign ? { campaign: selectedCampaign } : noCampaign ? { campaign: "none" } : {}), ...over });
     return `/content?${sp.toString()}`;
   };
   const campaignBorder = (i: Item) => (i.campaign_id && campaignById.has(i.campaign_id) ? { borderLeft: `3px solid ${campaignColor(campaignById.get(i.campaign_id)!)}` } : undefined);
@@ -258,6 +261,7 @@ export default async function ContentPage({
         {awaitingAnswers.has(item.id) && <Link href={`/content/${item.id}${from ? `?from=${from}` : ""}`} className="badge border-warn text-warn">Needs your answers</Link>}
         {channelBadge(item.id)}
         {archiveBadge(item)}
+        {!item.campaign_id && <span className="badge whitespace-nowrap" title="Not in a campaign">Single post</span>}
         <span className={`badge ${STAGE_TONE[stageOf(item)] ?? ""}`}>{STAGE_LABEL[stageOf(item)]}</span>
       </span>
       {/* A post waiting for approval gets its own buttons (inside the list's form). */}
@@ -328,7 +332,14 @@ export default async function ContentPage({
   return (
     <div>
       <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
-        <h1 className="text-2xl font-bold">Posts</h1>
+        <div className="flex flex-wrap items-center gap-3">
+          <h1 className="text-2xl font-bold">Posts</h1>
+          {editable && (
+            <Link href="/content/new" className="btn min-h-9 px-3" title="One post on its own: written by the app's AI, by you with ChatGPT, or by you; a campaign is optional">
+              + New post
+            </Link>
+          )}
+        </div>
         <div className="flex flex-wrap items-center gap-2">
           <div className="flex items-center overflow-hidden rounded-lg border border-border">
             <Link href={qs({ month: shift(month, -1) })} className="flex min-h-9 items-center bg-surface px-2 hover:bg-surface-2" aria-label="Previous month"><ChevronLeft className="h-4 w-4" /></Link>
@@ -367,8 +378,9 @@ export default async function ContentPage({
         <div className="mb-4">
           <CampaignFilter
             options={campaignOptions}
-            selected={selectedCampaign}
-            hrefFor={Object.fromEntries([["", qs({ campaign: "" })], ...campaigns.map((c) => [c.id, qs({ campaign: c.id })])])}
+            selected={noCampaign ? "none" : selectedCampaign}
+            singleCount={((monthR.data ?? []) as unknown as Item[]).filter((i) => !i.campaign_id && i.status !== "rejected").length}
+            hrefFor={Object.fromEntries([["", qs({ campaign: "" })], ["none", qs({ campaign: "none" })], ...campaigns.map((c) => [c.id, qs({ campaign: c.id })])])}
           />
         </div>
       )}
@@ -378,7 +390,7 @@ export default async function ContentPage({
       {!dayKey && (<>
       <details className="card mb-6">
         <summary className="cursor-pointer">
-          <span className="font-semibold">{selectedCampaign ? `${campaignById.get(selectedCampaign)!.name}: ${monthLabel}` : `${monthLabel}: where the posts are`}</span>
+          <span className="font-semibold">{selectedCampaign ? `${campaignById.get(selectedCampaign)!.name}: ${monthLabel}` : noCampaign ? `Single posts: ${monthLabel}` : `${monthLabel}: where the posts are`}</span>
           <span className="hint">
             {" "}· {pipelineCount("planned")} post{pipelineCount("planned") === 1 ? "" : "s"}
             {pipelineCount("planned") > 0 ? `: ${shownPipeline.filter((st) => st.key !== "planned" && pipelineCount(st.key) > 0).map((st) => `${pipelineCount(st.key)} ${st.label.toLowerCase()}`).join(" · ")}` : ""}
@@ -564,6 +576,7 @@ export default async function ContentPage({
             <form>
               <input type="hidden" name="back" value={qs({})} />
               <InPlaceBulkBar actions={brand.role === "owner" ? (stageKey === "ready_for_approval" || stageKey === "needs_revision" ? ["approve", "reject", "delete"] : ["reject", "delete"]) : ["delete"]} primary={brand.role === "owner" && (stageKey === "ready_for_approval" || stageKey === "needs_revision") ? "approve" : undefined} />
+              {editable && <GroupIntoCampaign campaigns={campaigns.filter((c) => !c.ends_on || c.ends_on >= todayThere).map((c) => ({ id: c.id, name: c.name }))} />}
               <ListNavScope name={`Posts · ${stageLabel ?? monthLabel}`} items={navItems(listItems)}>
                 <ul className="space-y-2">{slicePage(listItems, params.page).rows.map((item) => row(item, item.status !== "published", `month-${month}`))}</ul>
               </ListNavScope>
@@ -629,6 +642,7 @@ export default async function ContentPage({
             <form>
               <input type="hidden" name="back" value={qs({})} />
               <InPlaceBulkBar actions={brand.role === "owner" ? ["reject", "delete"] : ["delete"]} />
+              {editable && <GroupIntoCampaign campaigns={campaigns.filter((c) => !c.ends_on || c.ends_on >= todayThere).map((c) => ({ id: c.id, name: c.name }))} />}
               <ListNavScope name="Posts · Without a date" items={navItems(undated)}>
                 <ul className="space-y-2">{slicePage(undated, params.up).rows.map((item) => row(item, item.status !== "published", "undated"))}</ul>
               </ListNavScope>

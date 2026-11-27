@@ -10,7 +10,11 @@ import { uploadToBox } from "@/lib/storage/box-upload";
 
 type Row = { name: string; status: "uploading" | "done" | "error"; message?: string };
 
-export function MediaUploader() {
+export type UploadedAsset = { id: string; title: string; kind: "image" | "video" | "other"; description: string | null };
+
+// The library's uploader. With `onUploaded` (the New post form), each file is
+// handed back once saved and described, and the page is not reloaded.
+export function MediaUploader({ onUploaded, title = "Upload media", hint = "Photos, videos, audio or documents. Uploaded once here and reusable across any campaign.", accept = "image/*,video/*,audio/*,application/pdf", tags = [] }: { onUploaded?: (asset: UploadedAsset) => void; title?: string; hint?: string; accept?: string; tags?: string[] } = {}) {
   const router = useRouter();
   const inputRef = useRef<HTMLInputElement>(null);
   const [rows, setRows] = useState<Row[]>([]);
@@ -75,17 +79,19 @@ export function MediaUploader() {
           externalId: planned.externalId,
           mime,
           size: file.size,
-          tags: [],
+          tags,
         });
         if (!recorded.ok) throw new Error(recorded.error);
         setRow(i, { status: "done" });
         // Describe and tag it by looking at it, so it can be found for posts
         // later. The upload has already succeeded; this never undoes it.
         const kind = mime.startsWith("image/") ? "image" : mime.startsWith("video/") ? "video" : null;
+        let description: string | null = null;
         if (kind) {
           try {
             setRow(i, { status: "done", message: "Describing it…" });
             const tagged = await autoTagAsset(recorded.id, await makeThumb(file, kind));
+            if (tagged.ok && "description" in tagged && typeof tagged.description === "string") description = tagged.description;
             setRow(i, {
               status: "done",
               message: !tagged.ok ? `Uploaded. Not described: ${tagged.error}` : tagged.by === "ai" ? `Described and tagged: ${tagged.tags.slice(0, 6).join(", ")}` : `Uploaded. ${tagged.note ?? "No AI model could look at it."}`,
@@ -94,6 +100,7 @@ export function MediaUploader() {
             setRow(i, { status: "done", message: `Uploaded. Not described: ${error instanceof Error ? error.message : "the preview could not be made"}` });
           }
         }
+        onUploaded?.({ id: recorded.id, title: file.name, kind: kind ?? "other", description });
       } catch (error) {
         if (planned) await discardUploadAction(planned.key, planned.targetId, planned.externalId).catch(() => {});
         setRow(i, { status: "error", message: error instanceof Error ? error.message : "Failed" });
@@ -101,13 +108,13 @@ export function MediaUploader() {
     }
     setBusy(false);
     if (inputRef.current) inputRef.current.value = "";
-    router.refresh();
+    if (!onUploaded) router.refresh();
   }
 
   return (
     <div className="card">
-      <h2 className="mb-1 font-semibold">Upload media</h2>
-      <p className="hint mb-3">Photos, videos, audio or documents. Uploaded once here and reusable across any campaign.</p>
+      <h2 className="mb-1 font-semibold">{title}</h2>
+      <p className="hint mb-3">{hint}</p>
       <label className="flex cursor-pointer flex-col items-center justify-center gap-2 rounded-xl border border-dashed border-border bg-surface-2 px-4 py-8 text-center transition hover:border-accent">
         <UploadCloud className="h-7 w-7 text-muted" />
         <span className="text-sm font-medium">{busy ? "Uploading…" : "Choose files or drop them here"}</span>
@@ -116,7 +123,7 @@ export function MediaUploader() {
           ref={inputRef}
           type="file"
           multiple
-          accept="image/*,video/*,audio/*,application/pdf"
+          accept={accept}
           className="sr-only"
           disabled={busy}
           onChange={(e) => handleFiles(e.target.files)}

@@ -1,6 +1,6 @@
 import "server-only";
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { dateInZone, extraSlotOn, formatInZone, nextFreeSlot, parseSchedule, slotFor, zoneLabel, type PostingSchedule } from "@/lib/content/posting-schedule";
+import { dateInZone, extraSlotOn, formatInZone, nextFreeSlot, parseSchedule, slotFor, zonedToUtc, zoneLabel, type PostingSchedule } from "@/lib/content/posting-schedule";
 import { normalizePlatform, PLATFORM_LABEL, type SocialPlatform } from "@/lib/social/core";
 import { channelsThatTake, effectiveChannels, partsFor } from "@/lib/content/default-channels";
 import { hasSlides } from "@/lib/media/slides-queue";
@@ -93,7 +93,18 @@ export async function queuePublishing(supabase: SupabaseClient, brand: ActiveBra
     const day = new Date(`${item.proposed_date}T12:00:00Z`).getUTCDay();
     const count = (day === 0 || day === 6 ? schedule.weekendTimes : schedule.weekdayTimes).length;
     let anyAhead = false;
-    for (let i = 0; i < count; i += 1) {
+    // A time the owner chose for this post on this day (New post): kept as it is.
+    const { OWNER_TIME_ACTION } = await import("@/lib/content/new-post-core");
+    const { data: chosen } = await supabase.from("audit_logs").select("details").eq("brand_id", brand.id).eq("action", OWNER_TIME_ACTION).eq("entity_id", id).order("id", { ascending: false }).limit(1);
+    const pick = ((chosen ?? [])[0] as { details?: { date?: string; time?: string } } | undefined)?.details;
+    if (pick && pick.date === item.proposed_date && pick.time && /^\d{2}:\d{2}$/.test(pick.time)) {
+      const at = zonedToUtc(item.proposed_date, pick.time, schedule.timezone);
+      if (at.getTime() > nowAt.getTime()) {
+        when = at;
+        anyAhead = true;
+      }
+    }
+    for (let i = 0; i < count && !when; i += 1) {
       const at = slotFor(schedule, item.proposed_date, i).at;
       if (at.getTime() <= nowAt.getTime()) continue;
       anyAhead = true;

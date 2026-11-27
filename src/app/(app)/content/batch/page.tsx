@@ -33,15 +33,17 @@ export default async function BatchPage({ searchParams }: { searchParams: Promis
   // ?again=1 (with a campaign): also its posts that have a script but are
   // not approved yet, to get their scripts once more.
   const again = params.again === "1" && Boolean(campaignId);
+  // ?post=<id>: only that post (a single post made with "New post").
+  const onlyPost = params.post && /^[0-9a-f-]{36}$/i.test(params.post) ? params.post : null;
   const { data: campaignRow } = campaignId ? await supabase.from("campaigns").select("id, name").eq("id", campaignId).eq("brand_id", brand.id).maybeSingle() : { data: null };
   const campaign = campaignRow as { id: string; name: string } | null;
   const { batchParts, claimedIds, postsToWrite, readWritingMode } = await import("@/lib/content/batch");
   const [mode, claimed, allPosts] = await Promise.all([
     readWritingMode(supabase, brand.id),
     claimedIds(supabase, brand.id),
-    postsToWrite(supabase, brand, campaign ? { from: "2000-01-01", to: "2999-12-31", undated: true } : { from, to, undated }, { again }),
+    postsToWrite(supabase, brand, campaign || onlyPost ? { from: "2000-01-01", to: "2999-12-31", undated: true } : { from, to, undated }, { again }),
   ]);
-  let posts = allPosts;
+  let posts = onlyPost ? allPosts.filter((p) => p.id === onlyPost) : allPosts;
   if (campaign) {
     const { data: own } = await supabase.from("content_items").select("id").eq("campaign_id", campaign.id).limit(1000);
     const ids = new Set(((own ?? []) as { id: string }[]).map((r) => r.id));

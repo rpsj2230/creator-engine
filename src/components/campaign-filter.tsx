@@ -7,7 +7,7 @@ export type CampaignOption = { id: string; name: string; color: string; count: n
 // One compact control to show the posts of one campaign, however many
 // campaigns there are: those with posts this month first (with how many),
 // then the others. Choosing one opens it at once.
-export function CampaignFilter({ options, selected, hrefFor }: { options: CampaignOption[]; selected: string | null; hrefFor: Record<string, string> }) {
+export function CampaignFilter({ options, selected, hrefFor, singleCount }: { options: CampaignOption[]; selected: string | null; hrefFor: Record<string, string>; singleCount?: number }) {
   const router = useRouter();
   const withPosts = options.filter((o) => o.count > 0).sort((a, b) => b.count - a.count || a.name.localeCompare(b.name));
   const running = options.filter((o) => o.count === 0 && o.current).sort((a, b) => a.name.localeCompare(b.name));
@@ -27,7 +27,8 @@ export function CampaignFilter({ options, selected, hrefFor }: { options: Campai
         value={selected ?? ""}
         onChange={(e) => router.push(hrefFor[e.currentTarget.value] ?? hrefFor[""])}
       >
-        <option value="">All campaigns ({options.reduce((sum, o) => sum + o.count, 0)} posts this month)</option>
+        <option value="">All posts</option>
+        {hrefFor.none && <option value="none">Not in a campaign: single posts{singleCount !== undefined ? ` (${singleCount})` : ""}</option>}
         {withPosts.length > 0 && (
           <optgroup label="With posts this month">
             {withPosts.map((o) => (

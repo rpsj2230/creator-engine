@@ -17,9 +17,14 @@ export async function attachMatchingMedia(client: SupabaseClient, opts: { conten
     const k = (kit ?? {}) as Record<string, string | null>;
     const ids = matchMedia(opts.post, refs, { exclude: [k.logo_asset_id, k.watermark_asset_id, k.cover_asset_id, k.avatar_asset_id] });
     if (ids.length === 0) return 0;
-    await client.from("content_assets").delete().eq("content_id", opts.contentId);
-    const { error } = await client.from("content_assets").insert(ids.map((assetId, index) => ({ content_id: opts.contentId, asset_id: assetId, sort_order: index })));
-    return error ? 0 : ids.length;
+    // The owner's own choices (and references, footage) stay; only earlier automatic picks are replaced.
+    await client.from("content_assets").delete().eq("content_id", opts.contentId).is("role", null);
+    const { data: others } = await client.from("content_assets").select("asset_id").eq("content_id", opts.contentId);
+    const kept = new Set(((others ?? []) as { asset_id: string }[]).map((r) => r.asset_id));
+    const fresh = ids.filter((id) => !kept.has(id));
+    if (fresh.length === 0) return 0;
+    const { error } = await client.from("content_assets").insert(fresh.map((assetId, index) => ({ content_id: opts.contentId, asset_id: assetId, sort_order: 50 + index })));
+    return error ? 0 : fresh.length;
   } catch {
     return 0;
   }

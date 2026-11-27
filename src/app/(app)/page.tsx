@@ -48,7 +48,12 @@ export default async function DashboardPage() {
 
   return (
     <div>
-      <h1 className="text-2xl font-bold">{brand.name}</h1>
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <h1 className="text-2xl font-bold">{brand.name}</h1>
+        <Link href="/content/new" className="btn min-h-9 px-3" title="One post on its own; a campaign is optional">
+          + New post
+        </Link>
+      </div>
       {brand.description && <p className="hint mt-1">{brand.description}</p>}
 
       {!d.setup.constitution.startsWith("Version") && (

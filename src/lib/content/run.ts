@@ -59,6 +59,14 @@ export async function loadBrief(admin: ReturnType<typeof createAdminClient>, con
       .map((m) => ({ id: m.id, kind: m.kind, title: m.title, description: m.description ?? null, tags: m.tags ?? [] }));
   }
   const idea = one(item.ideas as unknown) as { angle: string | null; source_url: string | null; research_items: unknown } | null;
+  // The owner's own photos and clips chosen for this post (New post): offered
+  // first, and kept on the post whatever the writer picks.
+  const { data: ownRows } = await admin.from("content_assets").select("asset_id, media_assets!inner(id, kind, title, description, tags)").eq("content_id", contentId).eq("role", "own").order("sort_order");
+  const ownMedia = ((ownRows ?? []) as { media_assets: unknown }[])
+    .map((r) => one(r.media_assets as MediaItem | MediaItem[] | null))
+    .filter((m): m is MediaItem => m !== null && (m.kind === "image" || m.kind === "video"))
+    .map((m) => ({ id: m.id, kind: m.kind, title: m.title, description: m.description ?? null, tags: m.tags ?? [] }));
+  if (ownMedia.length > 0) media = [...ownMedia, ...media.filter((m) => !ownMedia.some((o) => o.id === m.id))];
   // With no campaign media, the writer is offered the pieces of the brand's own
   // library that fit this post, found by their tags and descriptions. It may
   // use them or not; only ids it was offered can be attached.
@@ -212,9 +220,15 @@ export async function produceForItem(contentId: string, ownerId: string, opts: {
   // Record which library media the writer used, keeping only ids that were offered.
   const offered = new Set(media.map((m) => m.id));
   const used = [...new Set(result.draft.mediaIds)].filter((id) => offered.has(id));
-  await admin.from("content_assets").delete().eq("content_id", contentId);
-  if (used.length > 0) {
-    await admin.from("content_assets").insert(used.map((assetId, index) => ({ content_id: contentId, asset_id: assetId, sort_order: index })));
+  // Only the writer's own earlier picks are replaced: the owner's photos and
+  // clips ("own"), reference pictures and footage stay.
+  await admin.from("content_assets").delete().eq("content_id", contentId).is("role", null);
+  const kept = new Set<string>();
+  const { data: others } = await admin.from("content_assets").select("asset_id").eq("content_id", contentId).not("role", "is", null);
+  for (const r of (others ?? []) as { asset_id: string }[]) kept.add(r.asset_id);
+  const fresh = used.filter((assetId) => !kept.has(assetId));
+  if (fresh.length > 0) {
+    await admin.from("content_assets").insert(fresh.map((assetId, index) => ({ content_id: contentId, asset_id: assetId, sort_order: 50 + index })));
   }
 
   // A post waiting for the owner's own details is not a failure: it waits

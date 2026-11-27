@@ -31,6 +31,7 @@ import { coverLineKey, savedCoverLine } from "@/lib/media/cover-line";
 import { coverLine } from "@/lib/media/cover";
 import { InPlaceForm } from "@/components/in-place-form";
 import { bringBackVideo } from "@/app/archive-actions";
+import { setPostCampaign } from "@/app/new-post-actions";
 
 export const metadata: Metadata = { title: "Content" };
 // AI production runs several model calls in one request.
@@ -70,7 +71,7 @@ export default async function ContentItemPage({ params, searchParams }: { params
       ? supabase.from("media_assets").select("id").eq("brand_id", brand.id).contains("tags", [coverOf(id)]).order("created_at", { ascending: false }).limit(1)
       : Promise.resolve({ data: [] as { id: string }[] }),
     supabase.from("brand_kits").select("*").eq("brand_id", brand.id).maybeSingle(),
-    supabase.from("content_assets").select("media_assets(id, kind, title)").eq("content_id", id).order("sort_order"),
+    supabase.from("content_assets").select("role, media_assets(id, kind, title)").eq("content_id", id).order("sort_order"),
     supabase.from("content_assets").select("asset_id").eq("content_id", id).eq("role", "footage").limit(1),
     readCollaborators(supabase, brand.id),
     item.pillar_id ? supabase.from("content_pillars").select("parent_id").eq("id", item.pillar_id).maybeSingle() : Promise.resolve({ data: null }),
@@ -157,9 +158,20 @@ export default async function ContentItemPage({ params, searchParams }: { params
   // Scenes of the finished video that show no picture (only for videos built from a script).
   const missingPictures = !fromFootage && Array.isArray(item.scene_plan) ? missingPicturesLine((item.scene_plan as { picture?: unknown }[]).map((scene) => scene.picture)) : "";
   const narrated = fromFootage && Array.isArray(item.scene_plan) && (item.scene_plan as { clip?: unknown }[]).some((scene) => Number.isInteger(scene.clip));
-  const usedMedia = (usedRows ?? [])
-    .map((r) => (Array.isArray(r.media_assets) ? r.media_assets[0] : r.media_assets) as { id: string; kind: string; title: string } | null)
-    .filter((m): m is { id: string; kind: string; title: string } => m !== null);
+  type Attached = { id: string; kind: string; title: string; role: string | null };
+  const attached = (usedRows ?? [])
+    .map((r) => {
+      const m = (Array.isArray(r.media_assets) ? r.media_assets[0] : r.media_assets) as { id: string; kind: string; title: string } | null;
+      return m ? { ...m, role: ((r as { role?: string | null }).role ?? null) as string | null } : null;
+    })
+    .filter((m): m is Attached => m !== null);
+  // Reference pictures (New post) guide the writing only; the rest is used in the video.
+  const usedMedia = attached.filter((m) => m.role !== "reference" && m.role !== "footage");
+  const referenceMedia = attached.filter((m) => m.role === "reference");
+  // The campaign choice on the page (a single post, or one of the running campaigns).
+  const { data: campaignChoices } = canEdit(brand.role)
+    ? await supabase.from("campaigns").select("id, name, ends_on").eq("brand_id", brand.id).order("created_at", { ascending: false }).limit(50)
+    : { data: [] };
   const month = item.proposed_date ? `?month=${String(item.proposed_date).slice(0, 7)}` : "";
 
   return (
@@ -176,7 +188,23 @@ export default async function ContentItemPage({ params, searchParams }: { params
         })()}
         {item.written_by && WRITTEN_BY_LABEL[item.written_by] && <span className="badge">{WRITTEN_BY_LABEL[item.written_by]}</span>}
         {archivedVideo && <span className={`badge ${archivedVideo.broken ? "border-danger text-danger" : ""}`}>In TeraBox archive</span>}
+        {!item.campaign_id && <span className="badge">Single post</span>}
       </div>
+      {canEdit(brand.role) && item.status !== "published" && (
+        <InPlaceForm action={setPostCampaign.bind(null, id)} submitLabel="Save" className="mb-3 flex flex-wrap items-center gap-2 text-sm">
+          <label htmlFor="post-campaign" className="hint">Campaign</label>
+          <select id="post-campaign" name="campaign_id" defaultValue={item.campaign_id ?? ""} className="input h-9 w-auto py-1">
+            <option value="">None: a single post</option>
+            {((campaignChoices ?? []) as { id: string; name: string; ends_on: string | null }[])
+              .filter((c) => c.id === item.campaign_id || !c.ends_on || c.ends_on >= new Date().toISOString().slice(0, 10))
+              .map((c) => (
+                <option key={c.id} value={c.id}>
+                  {c.name}
+                </option>
+              ))}
+          </select>
+        </InPlaceForm>
+      )}
       <Flash {...flash} />
       <p className="hint mb-4">
         {pillar?.name ?? "No pillar"} · {FORMAT_LABEL[item.format]}
@@ -476,7 +504,29 @@ export default async function ContentItemPage({ params, searchParams }: { params
           <h2 className="mb-2 font-semibold">Media used</h2>
           <ul className="list-disc pl-5 text-sm">
             {usedMedia.map((m) => (
-              <li key={m.id}>{m.title} <span className="hint">({m.kind})</span></li>
+              <li key={m.id}>
+                {m.title} <span className="hint">({m.kind}{m.role === "own" ? ", chosen by you" : ""})</span>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+      {referenceMedia.length > 0 && (
+        <section className="card mb-6">
+          <h2 className="mb-1 font-semibold">References for the writer</h2>
+          <p className="hint mb-2 text-sm">Given to the writer to guide the post; not shown in the video.</p>
+          <ul className="flex flex-wrap gap-2">
+            {referenceMedia.map((m) => (
+              <li key={m.id} className="w-24">
+                <a href={`/api/media/${m.id}`} target="_blank" rel="noreferrer" className="block overflow-hidden rounded-md border border-border" title={m.title}>
+                  {m.kind === "image" ? (
+                    // eslint-disable-next-line @next/next/no-img-element
+                    <img src={`/api/media/${m.id}`} alt={m.title} loading="lazy" className="aspect-square w-full object-cover" />
+                  ) : (
+                    <span className="flex aspect-square w-full items-center justify-center bg-surface-2 text-xs text-muted">{m.kind}</span>
+                  )}
+                </a>
+              </li>
             ))}
           </ul>
         </section>

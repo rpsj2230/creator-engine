@@ -68,6 +68,8 @@ export async function POST(request: NextRequest) {
     .select("sort_order, media_assets!inner(id, kind, title, description, tags)")
     .eq("content_id", candidate.id)
     .in("media_assets.kind", ["image", "video"])
+    // Reference pictures guide the writing only; they are never shown in the video.
+    .or("role.is.null,role.neq.reference")
     .order("sort_order", { ascending: true });
   const media = ((assetRows ?? []) as AssetJoin[])
     .map((row) => {

@@ -45,7 +45,8 @@ export function matchMedia(post: MatchPost, media: MediaRef[], opts: { max?: num
   const excluded = new Set((opts.exclude ?? []).filter((id): id is string => typeof id === "string"));
   return media
     // Slide images and videos the system made itself are not visuals for another post.
-    .filter((m) => (m.kind === "image" || m.kind === "video") && !excluded.has(m.id) && !isSystemMade(m.tags))
+    // Reference pictures (New post) guide one post's writing; they are never picked for videos.
+    .filter((m) => (m.kind === "image" || m.kind === "video") && !excluded.has(m.id) && !isSystemMade(m.tags) && !(m.tags ?? []).includes("reference"))
     .map((m, index) => ({ id: m.id, index, score: mediaScore(post, m) }))
     .filter((m) => m.score > 0)
     .sort((a, b) => b.score - a.score || a.index - b.index)
@@ -67,7 +68,7 @@ export function pickCampaignMedia(
 ): string[] {
   const max = Math.max(0, opts.max ?? 3);
   const excluded = new Set((opts.exclude ?? []).filter((id): id is string => typeof id === "string"));
-  const usable = campaignMedia.filter((m) => (m.kind === "image" || m.kind === "video") && !excluded.has(m.id) && !isSystemMade(m.tags));
+  const usable = campaignMedia.filter((m) => (m.kind === "image" || m.kind === "video") && !excluded.has(m.id) && !isSystemMade(m.tags) && !(m.tags ?? []).includes("reference"));
   let chosen = matchMedia(post, usable, { max, exclude: opts.exclude });
   if (chosen.length === 0 && usable.length > 0 && max > 0) {
     const least = usable.map((m, index) => ({ id: m.id, index, used: usage.get(m.id) ?? 0 })).sort((a, b) => a.used - b.used || a.index - b.index)[0];

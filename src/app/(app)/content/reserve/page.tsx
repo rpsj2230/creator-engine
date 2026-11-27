@@ -95,7 +95,9 @@ export default async function ReservePage({ searchParams }: { searchParams: Prom
           <summary className="cursor-pointer font-semibold">Add a reserve post (no AI)</summary>
           <p className="hint mt-1">
             Your own words, or ChatGPT&apos;s pasted. The post has no date: once approved, its video is made and it joins the shelf by itself. Leave the
-            script empty to get it from ChatGPT later (Posts → Write with ChatGPT); the app&apos;s AI never writes it.
+            script empty to get it from ChatGPT later (Posts → Write with ChatGPT); the app&apos;s AI never writes it.{" "}
+            For the app&apos;s AI to write it, or to add reference links and pictures, use{" "}
+            <Link href="/content/new?when=none" className="text-accent hover:underline">New post</Link> with “No date”.
           </p>
           <InPlaceForm action={createReservePost} className="mt-3 space-y-3" submitLabel="Add to the reserve" resetOnSuccess>
             <div className="grid gap-3 sm:grid-cols-[1fr_12rem_14rem]">
