@@ -8,8 +8,8 @@
 #
 # What it does, from the committed files of this repository:
 #   1. leaves out what template/exclude.txt lists (the owner's setup notes, tests…);
-#   2. puts in the template's own files from template/overlay (a neutral app
-#      icon in place of the owner's, no brand templates of the owner's brand);
+#   2. puts in the template's own files from template/overlay (no brand
+#      templates of the owner's brand; the app icon is the owner's and stays);
 #   3. adds the workflows only a client's copy needs (template/workflows);
 #   4. writes the documents: README.md, DEPLOY.md and docs/CONNECT_SERVICES.md,
 #      with the owner's web addresses replaced by placeholders;
@@ -117,11 +117,5 @@ if left=$(grep -rIil -E "$FORBIDDEN" "$OUT"); then
   echo "$left" >&2
   exit 1
 fi
-for f in src/app/icon.png src/app/apple-icon.png public/logo-mask.png public/icons/icon-192.png; do
-  if cmp -s "$f" "$OUT/$f"; then
-    echo "error: $f is still the owner's icon" >&2
-    exit 1
-  fi
-done
 
 echo "Client template built in $OUT ($(find "$OUT" -type f | wc -l) files)."
