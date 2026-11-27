@@ -20,3 +20,5 @@ scripts/build-template.sh
 .github/workflows/push-to-client.yml
 scripts/push-to-client.sh
 scripts/save-template-branch.sh
+# Settings for the AI coding tool used to work on this code (not part of the app).
+.claude
