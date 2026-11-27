@@ -339,6 +339,46 @@ export async function GET(request: NextRequest) {
     return NextResponse.json(rows.map((r) => ({ group: r.group, name: r.name, state: r.state, detail: r.detail.slice(0, 160) })));
   }
 
+  // ?timing=1: where page time goes, measured on the server: the server's
+  // region, one database round trip, and each loader the pages wait for.
+  if (params.get("timing") === "1") {
+    const out: Record<string, number | string> = { region: process.env.VERCEL_REGION ?? "unknown" };
+    const time = async (name: string, run: () => Promise<unknown>) => {
+      const t = Date.now();
+      try {
+        await run();
+        out[name] = Date.now() - t;
+      } catch (error) {
+        out[name] = `failed after ${Date.now() - t} ms: ${error instanceof Error ? error.message.slice(0, 80) : "error"}`;
+      }
+    };
+    const trips: number[] = [];
+    for (let i = 0; i < 5; i++) {
+      const t = Date.now();
+      await admin.from("brands").select("id").eq("id", brand.id).maybeSingle();
+      trips.push(Date.now() - t);
+    }
+    out.dbRoundTripMs = Math.round(trips.slice(1).reduce((a, b) => a + b, 0) / 4);
+    out.dbFirstTripMs = trips[0];
+    const owner = { id: brand.id, role: "owner", timezone: brand.timezone };
+    const { ALERT_FILTER } = await import("@/lib/alerts");
+    await time("layout_alertCount", () => Promise.resolve(admin.from("notifications").select("id", { count: "exact", head: true }).eq("brand_id", brand.id).is("read_at", null).or(ALERT_FILTER)));
+    const { readNeedsMe } = await import("@/lib/needs-me");
+    await time("layout_needsMe", () => readNeedsMe(admin, owner));
+    const { readDashboard } = await import("@/lib/dashboard");
+    await time("page_dashboard", () => readDashboard(admin, brand as never, brand.created_by));
+    const { readAgenda } = await import("@/lib/content/agenda");
+    await time("panel_todayTomorrow", () => readAgenda(admin, brand));
+    await time("page_systemCheck", () => runSystemCheck(admin, brand));
+    const { readConnections } = await import("@/lib/connections");
+    await time("page_connections", () => readConnections(admin, brand as never));
+    const { loadCleanupPlan, readCleanupSettings } = await import("@/lib/storage/cleanup");
+    await time("page_storage_cleanupPlan", async () => loadCleanupPlan(admin, brand.id, await readCleanupSettings(admin, brand.id)));
+    const { readOwnerTodos } = await import("@/lib/owner-todos");
+    await time("page_todo", () => readOwnerTodos(admin, brand.id));
+    return NextResponse.json(out);
+  }
+
   // ?bucketsize=1: what the storage bucket itself holds under the brand's
   // folder, counting hidden data (deleted files the storage still keeps).
   if (params.get("bucketsize") === "1") {
