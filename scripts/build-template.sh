@@ -32,7 +32,8 @@ git archive --format=tar HEAD | tar -x -C "$OUT"
 
 # Which version of main this template is: read by the Clients page to tell
 # how far each client's copy is behind.
-printf '{\n  "main": "%s",\n  "date": "%s"\n}\n' "$(git rev-parse HEAD)" "$(git log -1 --format=%cI HEAD)" > "$OUT/.template-version"
+# The date in UTC, written the same way by every git version.
+printf '{\n  "main": "%s",\n  "date": "%s"\n}\n' "$(git rev-parse HEAD)" "$(date -u -d "@$(git log -1 --format=%ct HEAD)" +%Y-%m-%dT%H:%M:%SZ)" > "$OUT/.template-version"
 
 # 1. Leave out the owner's own files.
 grep -v '^[[:space:]]*#' template/exclude.txt | sed '/^[[:space:]]*$/d' | while IFS= read -r path; do
