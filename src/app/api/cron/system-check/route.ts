@@ -376,6 +376,18 @@ export async function GET(request: NextRequest) {
     await time("page_storage_cleanupPlan", async () => loadCleanupPlan(admin, brand.id, await readCleanupSettings(admin, brand.id)));
     const { readOwnerTodos } = await import("@/lib/owner-todos");
     await time("page_todo", () => readOwnerTodos(admin, brand.id));
+    // The parts of Needs me, one by one.
+    await time("nm_campaignsOffDates", async () => (await import("@/lib/campaigns/calendar")).campaignsOffDates(admin, brand));
+    await time("nm_collabs", async () => (await import("@/lib/social/collab-todo")).openCollabTodos(admin, brand.id));
+    await time("nm_keeperComing", async () => {
+      const { comingDays, readKeeper } = await import("@/lib/content/keeper");
+      await comingDays(admin, { id: brand.id, timezone: brand.timezone ?? null }, await readKeeper(admin, brand.id), 3);
+    });
+    await time("nm_connectionHealth", async () => {
+      const { data } = await admin.from("social_connections").select("id").eq("brand_id", brand.id).eq("enabled", true);
+      await (await import("@/lib/social/health")).readHealth(admin, ((data ?? []) as { id: string }[]).map((c) => c.id));
+    });
+    await time("nm_lastBackup_github", async () => (await import("@/lib/system-check")).lastBackup());
     return NextResponse.json(out);
   }
 
