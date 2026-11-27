@@ -196,10 +196,47 @@ export async function readConnections(admin: SupabaseClient, brand: Brand): Prom
 
   // ------------------------------------------------------------ runs by itself
   fromSystem("timer", "auto", "Starts the work every 10 minutes (Supabase)", { name: "Database timer" });
-  fromSystem("github_timer", "auto", "Starts the work if the database timer stops (GitHub)", { name: "GitHub backup timer" });
-  fromSystem("autostart", "auto", "Records voices, makes videos and slides (GitHub Actions)", { name: "Video and slide worker" });
-  fromSystem("queue", "auto", "Writes and checks posts with AI", { name: "Writing worker" });
-  fromSystem("publish_jobs", "auto", "Sends posts out at their time", { name: "Publisher" });
+  // The cloud workers (GitHub Actions), each with its latest run as GitHub reports it.
+  const { workflowStatus } = await import("./worker-dispatch");
+  const { readWritingMode } = await import("./content/batch");
+  const writing = await readWritingMode(admin, brand.id).catch(() => null);
+  const { ago } = await import("./system-check-core");
+  const CLOUD: { file: string; name: string; purpose: string; on?: boolean }[] = [
+    { file: "render.yml", name: "Cloud video worker", purpose: "Records voices, makes videos, covers and slide images (GitHub Actions: started by the app when there is work, and three times an hour)" },
+    { file: "worker.yml", name: "Cloud content worker", purpose: "Writes, checks and plans posts when the database timer misses a turn (GitHub Actions, every 15 minutes)" },
+    { file: "publish.yml", name: "Cloud publisher", purpose: "Sends due posts out when the database timer misses a turn (GitHub Actions, twice an hour)" },
+    { file: "evergreen.yml", name: "Cloud evergreen writer", purpose: "Tops up the reserve of timeless posts (GitHub Actions, Mondays and Thursdays)" },
+    { file: "local-writer.yml", name: "Cloud open-model writer", purpose: "Writes posts with a free open model, no key needed (GitHub Actions, nightly)", on: writing?.worker === true },
+  ];
+  const statuses = await Promise.all(CLOUD.map((w) => (w.on === false ? Promise.resolve(null) : workflowStatus(w.file).catch(() => null))));
+  CLOUD.forEach((w, i) => {
+    if (w.on === false) return;
+    const st = statuses[i];
+    const base = { key: `cloud:${w.file}`, group: "auto" as const, name: w.name, purpose: w.purpose, href: "/system-check" };
+    if (!st || !st.configured) {
+      rows.push({ ...base, state: "warn", detail: "The app cannot ask GitHub about it (no GitHub token set), so it cannot be checked here.", fix: "Add a GitHub token as GITHUB_DISPATCH_TOKEN in Vercel, then redeploy." });
+      return;
+    }
+    if (!st.reachable) {
+      rows.push({ ...base, state: "needs", detail: `GitHub did not answer the app: ${st.reason ?? "unknown reason"}.`, fix: "Create a new fine-grained GitHub token with “Actions: Read and write” for this repository and update GITHUB_DISPATCH_TOKEN in Vercel, then redeploy." });
+      return;
+    }
+    const run = st.lastRun;
+    if (!run) {
+      rows.push({ ...base, state: "warn", detail: "Has not run yet." });
+      return;
+    }
+    const failed = run.conclusion === "failure" || run.conclusion === "timed_out" || run.conclusion === "startup_failure";
+    const ended = run.conclusion ?? (run.state === "in_progress" ? "running now" : run.state);
+    rows.push({
+      ...base,
+      state: failed ? "needs" : "ok",
+      detail: `Connected. Last run ${ago(run.at)}: ${ended === "success" ? "succeeded" : ended}.`,
+      fix: failed ? `GitHub → the repository → Actions → ${w.file} → open the failed run and read its message (or ask Claude to look).` : undefined,
+    });
+  });
+  fromSystem("queue", "auto", "Posts waiting to be written and checked", { name: "Writing queue" });
+  fromSystem("publish_jobs", "auto", "Posts waiting for their posting time", { name: "Publishing queue" });
   fromSystem("voice_engines", "auto", "The voices installed on the video worker", { name: "Voice engines" });
   fromSystem("backup", "auto", "Copies the database every night (GitHub Actions)", { name: "Nightly backup" });
   // Never set up yet: it waits for two GitHub secrets from you.

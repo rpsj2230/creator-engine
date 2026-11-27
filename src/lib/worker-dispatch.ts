@@ -96,10 +96,15 @@ export type WorkerStatus =
 // Asks GitHub about the render workflow's latest run: proves the token is
 // accepted, and says when the worker last ran and how it ended.
 export async function renderWorkerStatus(): Promise<WorkerStatus> {
+  return workflowStatus(RENDER_WORKFLOW);
+}
+
+// The same for any of the app's GitHub Actions workflows (by file name).
+export async function workflowStatus(workflow: string): Promise<WorkerStatus> {
   const target = dispatchTarget(process.env);
   if (!target) return { configured: false };
   try {
-    const request = latestRunRequest(target, RENDER_WORKFLOW);
+    const request = latestRunRequest(target, workflow);
     const res = await quick(request.url, request.init, 6000);
     if (!res.ok) return { configured: true, reachable: false, reason: dispatchProblem(res.status) };
     const data = (await res.json()) as { workflow_runs?: { created_at: string; status: string; conclusion: string | null }[] };
