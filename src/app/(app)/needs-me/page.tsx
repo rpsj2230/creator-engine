@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import type { ReactNode } from "react";
-import { answerCommonQuestionsInPlace, approveContent, markCollabDone, setCollabReminders, fixSelectedWithAI, scheduleSelected, writeManyWithoutDetails } from "@/app/content-actions";
+import { answerCommonQuestionsInPlace, approveContent, setCollabReminders, fixSelectedWithAI, scheduleSelected, writeManyWithoutDetails } from "@/app/content-actions";
 import { acceptProposal, rejectProposal } from "@/app/campaign-proposal-actions";
 import { InPlaceBulkBar } from "@/components/in-place-bulk-bar";
 import { InPlaceForm } from "@/components/in-place-form";
@@ -14,6 +14,7 @@ import { readNeedsMe, type NeedPost } from "@/lib/needs-me";
 import { PostPreview } from "@/components/post-preview";
 import { KeepBothButton, PostNoteFields, PostRowActions, SkipTodoButton } from "@/components/post-row-actions";
 import { CampaignDatesPanel } from "@/components/campaign-dates-panel";
+import { CollabInvites } from "@/components/collab-invites";
 import { ListNavScope } from "@/components/detail-nav";
 import { createClient } from "@/lib/supabase/server";
 
@@ -371,33 +372,15 @@ export default async function NeedsMePage({ searchParams }: { searchParams: Prom
         title="Add your collaborator on YouTube"
         id="collabs"
         count={needs.collabs.length}
-        hint="Optional. YouTube does not let apps add a Collab, so it takes two clicks per video: open it in YouTube, add the name shown under Collaborations and press Save there, then press the second button here. Their @handle is already in the description either way."
+        hint="Optional. YouTube does not let apps add a Collab or read its invite link, so per video: open it in YouTube, add the name shown under Collaboration and Save, then copy the invite link and paste it below. The app then writes one WhatsApp message with every invite (title, hook and link) for you to send. Their @handle is already in the description either way."
       >
-        <p className="hint mb-3 rounded-lg border border-border px-3 py-2 text-sm">
-          <span className="font-medium text-text">They must accept it.</span> YouTube&apos;s notification often does not reach the other channel, so send them the
-          invite link yourself: after Save (wait for &ldquo;Edits saved&rdquo;), copy the invite link YouTube offers under Collaborations and send it by
-          WhatsApp or email. They open it while signed in to their own channel in YouTube Studio and press Accept (on a phone, open it in the
-          YouTube Studio app). Their name shows on the video only after they accept.
-        </p>
-        <form action={setCollabReminders.bind(null, false)} className="mb-3">
-          <button className="text-sm font-medium text-accent hover:underline">Stop reminding me (keep only the @handle in the description)</button>
-        </form>
-        <ul className="space-y-2">
-          {needs.collabs.map((c) => (
-            <li key={c.videoId} className="card flex flex-wrap items-center gap-3">
-              <div className="min-w-0 flex-1">
-                <Link href={`/content/${c.contentId}`} className="font-medium hover:underline">{c.title}</Link>
-                <p className="mt-0.5 text-sm">
-                  Add <span className="font-semibold">{c.who || "your collaborator"}</span> under Collaborations, Save, then send them the invite link to accept.
-                </p>
-              </div>
-              <a href={c.studioUrl} target="_blank" rel="noopener noreferrer" className="btn min-h-9 px-3">1. Open in YouTube ↗</a>
-              <form action={markCollabDone.bind(null, c.videoId)}>
-                <button className="btn-secondary min-h-9 px-3">2. I&apos;ve added them</button>
-              </form>
-            </li>
-          ))}
-        </ul>
+        <div className="mb-3 flex flex-wrap gap-x-4 gap-y-1 text-sm">
+          <Link href="/settings#collaborators" className="text-accent hover:underline">Ticked one off too early? Settings → Collaborators</Link>
+          <form action={setCollabReminders.bind(null, false)} className="inline">
+            <button className="font-medium text-accent hover:underline">Stop reminding me (keep only the @handle in the description)</button>
+          </form>
+        </div>
+        <CollabInvites items={needs.collabs} />
       </Group>
 
       <Group title="Campaign suggestions" count={needs.suggestions.length} hint="Accepting one creates the campaign, plans its posts on dates and starts writing them.">

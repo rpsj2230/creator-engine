@@ -1,9 +1,11 @@
 import type { Metadata } from "next";
+import Link from "next/link";
 import { headers } from "next/headers";
 import { checkCollaboratorsAction, saveAppUrl, saveKeeper, saveBackupUrl, saveCollaborators, savePersonalQuestions, saveHindiVersions, saveLongVideos, saveSeasonalEvents, saveWritingMode, saveVideoStyle, saveVectorMode, saveDefaultChannels, savePostingSchedule, savePublicPages, saveTechTopics, saveVoiceChoice, updateBrandSettings } from "@/app/settings-actions";
 import { readCollaborators } from "@/lib/social/collaborators-server";
 import { setCollabReminders } from "@/app/content-actions";
 import { MAX_COLLABORATORS } from "@/lib/social/collaborators";
+import { ReopenCollabButton } from "@/components/collab-invites";
 import { CollaboratorRows } from "@/components/collaborator-rows";
 import { parsePersonalQuestionsMode, PERSONAL_QUESTIONS_ACTION } from "@/lib/content/owner-questions-core";
 import { RETRIEVAL_THRESHOLD } from "@/lib/knowledge/topics";
@@ -85,7 +87,11 @@ export default async function SettingsPage({ searchParams }: { searchParams: Fla
   const pillars = ((pillarRows.data ?? []) as { id: string; name: string; parent_id: string | null; status: string }[]).filter((p) => p.status === "approved" && !p.parent_id);
   // The last "Check these accounts" result.
   const { data: checkRows } = await supabase.from("audit_logs").select("details").eq("brand_id", active.id).eq("action", "brand.collaborators_check").order("id", { ascending: false }).limit(1);
-  const collabReminders = await (await import("@/lib/social/collab-todo")).collabRemindersOn(supabase, active.id);
+  const collabTodo = await import("@/lib/social/collab-todo");
+  const [collabReminders, collabsDone] = await Promise.all([
+    collabTodo.collabRemindersOn(supabase, active.id),
+    active.role === "owner" ? collabTodo.recentlyDoneCollabs(supabase, active.id).catch(() => []) : Promise.resolve([]),
+  ]);
   const collabCheck = (checkRows?.[0] as { details?: { at: string; lines: { name: string; channel: string; ok: boolean; detail: string }[] } } | undefined)?.details ?? null;
   const techTopics = parseTechTopics((techRows.data?.[0] as { details?: unknown } | undefined)?.details ?? null);
   const nextTechTopics = techTopicsFor(nextMonthWindow(new Date().toISOString().slice(0, 10)).start.slice(0, 7), techTopics);
@@ -515,6 +521,23 @@ export default async function SettingsPage({ searchParams }: { searchParams: Fla
           </li>
           <li><span className="font-medium">LinkedIn</span>: has no collaborator posts; their name is added at the end of the text.</li>
         </ul>
+        {collabsDone.length > 0 && (
+          <details className="mt-3 rounded-lg border border-border px-3 py-2 text-sm">
+            <summary className="cursor-pointer font-medium">YouTube videos you ticked off in the last 30 days ({collabsDone.length})</summary>
+            <p className="hint mt-1">
+              Ticked off without sending the invite link? Put one back on Needs me, paste its invite link there, and it goes into the WhatsApp message.
+            </p>
+            <ul className="mt-2 space-y-1.5">
+              {collabsDone.map((c) => (
+                <li key={c.videoId} className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                  <Link href={`/content/${c.contentId}`} className="min-w-0 hover:underline">{c.title}</Link>
+                  <span className="hint text-xs">{c.who ? `${c.who} · ` : ""}ticked off {new Date(c.doneAt).toLocaleDateString("en-SG", { day: "numeric", month: "short" })}</span>
+                  <ReopenCollabButton videoId={c.videoId} />
+                </li>
+              ))}
+            </ul>
+          </details>
+        )}
         <form action={saveCollaborators} className="mt-4 space-y-4">
           <CollaboratorRows saved={collaborators} pillars={pillars} disabled={active.role !== "owner"} max={MAX_COLLABORATORS} />
           {active.role === "owner" && (
