@@ -1,10 +1,10 @@
-# Deploying the Social Media app for a new client
+# Part 2 — Deploy the app to a new client
 
 This guide sets up a complete, separate copy of the app for a client: their own code repository, their own app address,
 their own database and their own accounts. Nothing of yours, or of any other client, is copied: the copy starts from the
 **`client-template`** branch, which holds only the code and an empty database.
 
-**Time:** about 45 minutes for the app itself (steps 1–8). Connecting YouTube, Facebook, Instagram and LinkedIn (step 10)
+**Time:** about 45 minutes for the app itself (steps 1–8). Connecting YouTube, Facebook, Instagram and LinkedIn (step 9)
 takes longer, mostly waiting for those companies' screens.
 
 **Throughout this guide:** `YOUR-APP-ADDRESS` means the client's app address, for example `social.clientname.com` or
@@ -19,17 +19,22 @@ takes longer, mostly waiting for those companies' screens.
 | Code | The client's own GitHub repository, a copy of the `client-template` branch | Free |
 | The app (web pages, background routes) | A Vercel project linked to that repository | Free *Hobby* plan for personal, non-commercial use; *Pro* for commercial use (see below) |
 | Database and sign-in | A Supabase project | Free plan (two free projects per Supabase account) |
-| Video and slide making, publishing | GitHub Actions in the client's repository | Free on a **public** repository |
+| Video and slide making, publishing | GitHub Actions in the client's repository | The client's GitHub allowance: 2,000 minutes a month free on a private repository |
 | Uploaded media | Supabase Storage at first, then Backblaze B2 or Cloudflare R2 (connected inside the app) | Free tiers |
 
-**Whose accounts?** Create the GitHub, Vercel and Supabase accounts in the **client's name** (with their email), and ask
-them to invite you as a member. The client then owns their data and their bills, and nothing of theirs sits in your
-accounts. Vercel's free Hobby plan is for personal, non-commercial use; for a business, use Vercel Pro on the client's
-account.
+**Whose accounts?** Each client has their **own** GitHub, Supabase and Vercel accounts, created in the client's name
+(with their email); you keep the logins. The client then owns their data and their bills, nothing of theirs sits in your
+accounts, and nothing of yours in theirs. Vercel's free Hobby plan is for personal, non-commercial use; for a business,
+use Vercel Pro on the client's account.
 
-**Why a public repository?** The video worker runs on GitHub Actions, which is free without limit on public repositories
-but limited to 2,000 minutes a month on private ones, which the worker's regular checks alone would use up. The code holds
-no passwords, keys or data: those live in the GitHub, Vercel and Supabase settings, which are never public.
+**A private repository.** The client's repository is private, so nobody else can see their copy. The video worker then
+uses the client's GitHub minutes: 2,000 a month on GitHub's free plan, plenty with the worker's savings (it starts only
+when there is work). **System check → GitHub minutes** shows the month's use; in a client's Vercel, set
+`GITHUB_MINUTES_BUDGET` to `2000` so it warns at the right point.
+
+**Your code stays yours.** Your own repository is private too, and clients get no access to it. A client's copy changes
+only when you send an update with the **send-to-clients** button, using a token that can write to that one client's
+repository and nothing else.
 
 **Have ready:** the client's email address, a password manager (for the passwords and keys you will create), and,
 optionally, the client's own domain name.
@@ -54,38 +59,39 @@ optionally, the client's own domain name.
 4. Make up one more value and save it: the **worker password** (`CRON_SECRET`), a random string of at least 40 letters and
    numbers (let the password manager generate it, without symbols).
 
-## Step 2 — Copy the code into the client's GitHub (3 minutes)
+## Step 2 — Put the app in the client's GitHub (10 minutes)
 
-**Option A — the Deploy button (does steps 2 and 3 together).** Signed in to GitHub and Vercel with the client's accounts,
-open:
+**In the client's GitHub account** (you are signed in with their login):
 
-<https://vercel.com/new/clone?repository-url=https%3A%2F%2Fgithub.com%2Frpsj2230%2Fcreator-engine%2Ftree%2Fclient-template&project-name=social-media&repository-name=social-media&env=NEXT_PUBLIC_SUPABASE_URL%2CNEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY%2CSUPABASE_SECRET_KEY%2CCRON_SECRET&envDescription=The%20three%20Supabase%20values%20from%20step%201%20and%20the%20worker%20password&envLink=https%3A%2F%2Fgithub.com%2Frpsj2230%2Fcreator-engine%2Fblob%2Fclient-template%2FDEPLOY.md>
+1. **+ → New repository** → a name such as `social-sharma`, **Private**, no README → **Create repository**.
+2. A token for that one repository: profile picture → **Settings → Developer settings → Personal access tokens →
+   Fine-grained tokens → Generate new token**:
+   - **Name:** `social-media-updates`; **Expiration:** one year (note the date to renew it);
+   - **Repository access:** *Only select repositories* → this repository only;
+   - **Repository permissions:** **Contents**, **Workflows** and **Actions**: *Read and write*. (Contents to send the
+     code; Workflows because the app includes workflow files, which GitHub otherwise refuses to change; Actions to run
+     the client's database update before their new code goes live.)
 
-- Choose the client's GitHub account and a repository name (e.g. `social-media`). **Untick** *Create private Git
-  Repository* (see *Why a public repository?* above).
-- Fill in the four values Vercel asks for (the table in step 3 says which is which) → **Deploy**.
-- Then go straight to step 3, point 4.
+   **Generate token** and copy it.
 
-**Option B — by hand**, if the button does not suit (for example, to use an existing repository). On any computer with
-Git, replacing `CLIENT-ACCOUNT/REPOSITORY` with an **empty, public** repository you have just created in the client's
-GitHub (**+ → New repository**, without a README):
+**In your own GitHub account**, in your repository `rpsj2230/creator-engine` → **Settings → Secrets and variables →
+Actions**:
 
-```bash
-git clone --branch client-template --single-branch --depth 1 https://github.com/rpsj2230/creator-engine.git social-media
-cd social-media
-rm -rf .git
-git init -b main
-git add -A
-git commit -m "Social Media app"
-git remote add origin https://github.com/CLIENT-ACCOUNT/REPOSITORY.git
-git push -u origin main
-```
+3. **Secrets → New repository secret:** name `CLIENT_TOKEN_SHARMA` (the client's short name in capitals after
+   `CLIENT_TOKEN_`; a hyphen in the short name becomes `_`), value the token.
+4. **Variables → `CLIENTS`** (create it the first time): add one line for the client, the short name and then their
+   account and repository, for example:
 
-(Claude Code can run these for you: give it the repository's address.)
+   ```
+   sharma sharma-family/social-sharma
+   ```
+
+5. **Actions → send-to-clients → Run workflow:** client `sharma`, **Preview unticked** → **Run workflow**. About two
+   minutes later the client's repository holds the app (the code and the empty database structure).
+
+Then set up Supabase and Vercel in the client's own accounts (steps 1 and 3 to 8).
 
 ## Step 3 — Create the app (Vercel, 5 minutes)
-
-Skip points 1–3 if you used the Deploy button.
 
 1. <https://vercel.com> → **Add New… → Project** → import the client's repository.
 2. **Environment Variables** — add each of these:
@@ -115,7 +121,7 @@ In the client's GitHub repository:
    tick: every table now exists, empty. (Running it again later is always safe: it only applies what is new.)
 
 *Instead, by hand:* Supabase → **SQL Editor** → **New query** → paste the whole of `supabase/new-database.sql` from the
-repository → **Run**. Keep the `SUPABASE_DB_URL` secret anyway: updates (step 9) use it.
+repository → **Run**. Keep the `SUPABASE_DB_URL` secret anyway: every update you send uses it (see **Send changes to clients**).
 
 ## Step 5 — Sign-in settings (Supabase, 2 minutes)
 
@@ -134,9 +140,9 @@ Supabase → **Authentication → URL Configuration**:
    | `APP_URL` | `https://YOUR-APP-ADDRESS` (or the Vercel address) |
    | `CRON_SECRET` | The same worker password as in Vercel |
 
-2. So the app can start a video the moment it is needed (instead of at the worker's next scheduled check), give it a
-   GitHub token: GitHub (client's account) → profile picture → **Settings → Developer settings → Personal access tokens →
-   Fine-grained tokens → Generate new token**:
+2. **Required:** the video worker has no timer of its own (to save GitHub minutes), so the app must be able to start it.
+   Give it a GitHub token: GitHub (client's account) → profile picture → **Settings → Developer settings → Personal
+   access tokens → Fine-grained tokens → Generate new token**:
    - **Name:** `social-media-worker`; **Expiration:** one year (note the date to renew it);
    - **Repository access:** *Only select repositories* → the client's repository;
    - **Permissions → Repository permissions → Actions:** *Read and write*.
@@ -165,26 +171,9 @@ select private.set_timer_secrets('https://YOUR-APP-ADDRESS', 'THE-WORKER-PASSWOR
 4. **Settings:** the posting schedule and time zone, the public site details (contact email, privacy and terms pages).
 5. **Setup and health → System check** should show no red items apart from services not connected yet.
 
-## Step 9 — Updates (only when you install them)
+## Step 9 — Connect channels and extras
 
-A client's copy **never updates itself** and has no way to fetch new versions: it has no update workflow and no link to
-the source. It changes only when you, the provider, install a new version.
-
-To install a new version for a client, by hand (about 5 minutes):
-
-1. Take the latest template (the `client-template` branch) and replace the files of the client's repository with it,
-   on a new branch called `app-update` (not on `main`), and push that branch.
-2. In the client's repository: **Actions → database-update → Run workflow**, choose the branch **`app-update`** → **Run
-   workflow**. Wait for the green tick: the client's database now has every new table and column.
-3. Then bring the code in: **Pull requests → New pull request** → `app-update` into `main` → **Create** → **Merge**.
-   Vercel deploys it in a few minutes.
-
-The database goes first, so the new code never runs against an old database. If step 2 fails, stop there: the client's
-app is unchanged. **Do not change files in the client's repository yourself**: the next update replaces them.
-
-## Step 10 — Connect channels and extras
-
-Follow [docs/CONNECT_SERVICES.md](docs/CONNECT_SERVICES.md), using the client's address and accounts:
+Follow **Connecting services for a client** at the end of this Guide, using the client's address and accounts:
 
 - **YouTube** (a Google Cloud project), **Facebook and Instagram** (a Meta app), **LinkedIn** (a LinkedIn app). Create
   these developer apps in the client's own accounts. While an app is in *Testing*, only the people listed as its testers
@@ -194,12 +183,13 @@ Follow [docs/CONNECT_SERVICES.md](docs/CONNECT_SERVICES.md), using the client's 
 - **Voice, AI pictures, stock photos:** optional keys, each explained in that guide.
 - **Phone alerts:** nothing to set up; the client installs the app from the browser and turns alerts on in Settings.
 
-## Step 11 — Nightly backups (recommended, 2 minutes)
+## Step 10 — Nightly backups (recommended, 2 minutes)
 
 The repository already has the backup workflow. Add one more repository secret, **`BACKUP_PASSPHRASE`**: a random
 passphrase of at least 20 characters (keep it in the password manager; without it a backup cannot be opened). Every
-night a full, encrypted copy of the database is saved on the repository's `backup` branch. Details:
-[docs/BACKUP.md](docs/BACKUP.md).
+night a full, encrypted copy of the database is saved on the repository's `backup` branch. Details: `docs/BACKUP.md` in the repository.
+
+---
 
 ---
 
@@ -211,31 +201,8 @@ night a full, encrypted copy of the database is saved on the repository's `backu
 | **database-update** fails with *password authentication failed* | The connection string still has `[YOUR-PASSWORD]`, or a wrong password. Copy it again (step 1) and update the secret. |
 | **database-update** says the database *already has the app's tables but no record* | The tables were made by hand without `new-database.sql`. If they are complete, run the workflow once with *mark_all_applied* ticked. |
 | Sign-in emails link to the wrong address | Step 5: the Site URL and Redirect URLs. |
-| Videos wait a long time to start | Step 6, point 2 (`GITHUB_DISPATCH_TOKEN`), and check that **Actions** is enabled in the repository. |
+| Videos are never made | Step 6, point 2 (`GITHUB_DISPATCH_TOKEN`, required), and check that **Actions** is enabled in the repository. |
 | Nothing happens in the background | Step 7 (the timer), and the `APP_URL` and `CRON_SECRET` secrets of step 6. **System check** says which part is missing. |
 | *Create owner account* is not shown | The app already has its owner; sign in with that account. |
 
 ---
-
-## For the owner of the source repository: how the template stays current
-
-- The `client-template` branch of `rpsj2230/creator-engine` is **rebuilt automatically after every change to `main`**, by
-  the **client-template** workflow (`.github/workflows/template-sync.yml`, a minute or two): code and database changes
-  alike. New deployments start from it. Copies already deployed do not change until you install the update (step 9).
-- **What it leaves out or replaces** (`scripts/build-template.sh`). The app icon is kept: every copy carries the owner's
-  brand icon.
-  - the owner's setup notes (`SETUP_CHECKLIST.md`), and developer tests whose sample data names the owner's brand;
-  - the owner's brand template (`src/lib/templates-own.ts`, empty in the template);
-  - the owner's web addresses, replaced with placeholders.
-
-  It then checks that none of these is left, and stops without saving if one is.
-- **The owner's data is never in the code.** It lives only in the owner's Supabase project and in the `backup` branch
-  (encrypted), which the template never touches. A client's copy starts with an empty database.
-- **Database changes** are files in `supabase/migrations`. A new file added to `main` is in the template a minute later,
-  and `supabase/new-database.sql` (all of them in one file) is rebuilt with it, so a new deployment always gets the latest
-  structure. An existing client gets it when you install the update (step 9), database first.
-- **Workflow files:** GitHub does not let the built-in token write them. Until the source repository has a secret
-  **`TEMPLATE_SYNC_TOKEN`** (a fine-grained token with *Contents* and *Workflows: Read and write* on `creator-engine`), a
-  change to a workflow file stays out of the template, and the run shows a warning saying so. Everything else is updated.
-- **To leave something new out of the template**, add its path to `template/exclude.txt`. **To give clients a different
-  version of a file**, put that version under `template/overlay/` at the same path.

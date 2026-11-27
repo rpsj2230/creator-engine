@@ -20,6 +20,20 @@ async function quick(url: string, init: RequestInit, ms: number): Promise<Respon
 // skipped when a run is already waiting — that run will pick the new work up —
 // and it never throws: without a token, or if GitHub refuses, the work simply
 // waits for the timer as before.
+// Starts another workflow of this repository (for example the open-model
+// writer), when a GitHub token is set. Never throws.
+export async function startWorkflow(workflow: string, inputs?: Record<string, string>): Promise<StartResult> {
+  const target = dispatchTarget(process.env);
+  if (!target) return { started: false, reason: "No GITHUB_DISPATCH_TOKEN is set." };
+  try {
+    const request = dispatchRequest(target, workflow, inputs);
+    const res = await quick(request.url, request.init, 6000);
+    return res.ok ? { started: true } : { started: false, reason: dispatchProblem(res.status) };
+  } catch (error) {
+    return { started: false, reason: error instanceof Error ? error.message : "Could not reach GitHub." };
+  }
+}
+
 export async function startRenderWorker(): Promise<StartResult> {
   const target = dispatchTarget(process.env);
   if (!target) return { started: false, reason: "No GITHUB_DISPATCH_TOKEN is set, so the worker starts on its timer." };

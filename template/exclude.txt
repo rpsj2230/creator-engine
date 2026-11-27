@@ -1,16 +1,22 @@
 # Files and folders of the owner's installation that are left out of the
 # client template (paths from the repository root, one per line).
 
-# The owner's own setup notes (their address, accounts and status). The
-# service steps in it are copied, made general, into docs/CONNECT_SERVICES.md.
+# The owner's own setup notes (their address, accounts and status).
 SETUP_CHECKLIST.md
 # The workflow that builds the client template: it runs only in the source repository.
 .github/workflows/template-sync.yml
 # This folder: its contents are already applied.
 template
-# Moved to DEPLOY.md at the root.
-docs/DEPLOY_FOR_A_CLIENT.md
+# The owner's guide to deploying clients and sending them changes: it is shown
+# only in the owner's own app (Guide), never in the template or a client's copy.
+docs/clients
+src/components/guide/owner-guide.tsx
 # Developer tests: their sample data uses the owner's brand.
 tests
 # The script that builds this template (it names the owner's addresses to remove them).
 scripts/build-template.sh
+# The owner's tools for clients: the button that sends the template to clients,
+# and the scripts behind it and the template branch.
+.github/workflows/push-to-client.yml
+scripts/push-to-client.sh
+scripts/save-template-branch.sh

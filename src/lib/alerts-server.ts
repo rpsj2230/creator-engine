@@ -114,6 +114,16 @@ export async function sweepAlerts(admin: SupabaseClient, deadline: number): Prom
     } catch (error) {
       console.error(`alerts (storage) ${brand.id}: ${error instanceof Error ? error.message : "failed"}`);
     }
+    // GitHub minutes: on a private repository, video making stops when the month's allowance runs out.
+    try {
+      const { githubMinutes } = await import("./github-minutes");
+      const m = await githubMinutes(admin);
+      if (m.reported && m.level !== "ok") {
+        if (await raiseAlert(admin, brand.id, { key: ALERT_KEYS.githubMinutes, title: `${ALERT_KEYS.githubMinutes} ${m.used} of ${m.budget} used this month`, body: `About ${m.projected} by the month's end at this pace. On a private repository, video making stops when the minutes run out. Re-make fewer videos this month, or raise the budget if your GitHub plan allows more.`, link: "/system-check", everyHours: 24 })) raised += 1;
+      } else await clearAlert(admin, brand.id, ALERT_KEYS.githubMinutes);
+    } catch (error) {
+      console.error(`alerts (minutes) ${brand.id}: ${error instanceof Error ? error.message : "failed"}`);
+    }
     const { lastBackup } = await import("./system-check");
     const backup = await lastBackup().catch(() => ({ at: null, known: false }));
     // Only a backup that used to run and stopped: never set up is a to-do, not an alert.

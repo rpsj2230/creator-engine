@@ -8,9 +8,9 @@ name: local-writer
 # by the rules and wait for the owner's approval. Switched on in the app under
 # Settings → How posts are written. Uses the APP_URL and CRON_SECRET secrets.
 # Only post codes and outcomes are logged (these logs are public).
+# Started by the app's daily timer (Vercel) only when the open-model writer is
+# switched on in Settings, so it uses no GitHub minutes while it is off.
 on:
-  schedule:
-    - cron: "17 20 * * *" # 01:47 in India, 04:17 in Singapore
   workflow_dispatch:
     inputs:
       limit:
@@ -41,6 +41,7 @@ jobs:
       DAYS: "7"
       BUDGET_MINUTES: "270"
     steps:
+      - run: echo "START=$(date +%s)" >> "$GITHUB_ENV"
       # Nothing is installed or downloaded when there is nothing to write.
       - name: Anything to write?
         id: check
@@ -80,3 +81,16 @@ jobs:
       - name: Write posts
         if: steps.check.outputs.count != '0'
         run: python scripts/local_writer.py
+
+      - name: Report the minutes used
+        if: always()
+        continue-on-error: true
+        # Written out here: the repository is not checked out when there was nothing to write.
+        run: |
+          [ -n "${APP_URL:-}" ] && [ -n "${CRON_SECRET:-}" ] || exit 0
+          curl -fsS -m 20 -X POST -H "Authorization: Bearer ${CRON_SECRET}" -H "Content-Type: application/json" \
+            -d "{\"workflow\":\"local-writer\",\"seconds\":$(( $(date +%s) - START + 15 )),\"run\":\"${GITHUB_RUN_ID}\",\"attempt\":\"${GITHUB_RUN_ATTEMPT}\"}" \
+            "${APP_URL%/}/api/cron/usage" > /dev/null || true
+        env:
+          APP_URL: ${{ secrets.APP_URL }}
+          CRON_SECRET: ${{ secrets.CRON_SECRET }}

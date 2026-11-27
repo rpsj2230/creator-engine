@@ -10,7 +10,7 @@ name: database-update
 #                     with the database password in place of [YOUR-PASSWORD].
 #
 # When a new version is installed, it is run on the update's branch first, so
-# the database is ready before the new code goes live (DEPLOY.md, step 9).
+# the database is ready before the new code goes live.
 on:
   workflow_dispatch:
     inputs:

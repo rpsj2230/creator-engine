@@ -23,5 +23,20 @@ export async function GET(request: NextRequest) {
   const unqueued = (drafts ?? []).filter((d) => !(Array.isArray(d.generation_jobs) ? d.generation_jobs.length : d.generation_jobs));
   for (const draft of unqueued) await enqueue(admin, draft.brand_id, [draft.id]);
   const results = await processQueue(2);
-  return NextResponse.json({ ran_at: new Date().toISOString(), queued: unqueued.length, results });
+  // The open-model writer on GitHub: started once a day, only when a brand has
+  // it switched on (it has no GitHub schedule, so it uses no minutes while off).
+  let localWriter: string | null = null;
+  try {
+    const { readWritingMode } = await import("@/lib/content/batch");
+    const { data: brands } = await admin.from("brands").select("id").limit(50);
+    const on = await Promise.all(((brands ?? []) as { id: string }[]).map((b) => readWritingMode(admin, b.id).then((m) => m.worker === true).catch(() => false)));
+    if (on.some(Boolean)) {
+      const { startWorkflow } = await import("@/lib/worker-dispatch");
+      const started = await startWorkflow("local-writer.yml");
+      localWriter = started.started ? "started" : (started.reason ?? "not started");
+    }
+  } catch (error) {
+    localWriter = error instanceof Error ? error.message : "failed";
+  }
+  return NextResponse.json({ ran_at: new Date().toISOString(), queued: unqueued.length, results, localWriter });
 }

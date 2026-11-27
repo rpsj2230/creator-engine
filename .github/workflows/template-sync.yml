@@ -1,18 +1,23 @@
 name: client-template
 
-# Keeps the client-template branch up to date: after every change to main, it
-# rebuilds the clean copy that new clients are deployed from (the code and an
-# empty database, without the owner's own files; see scripts/build-template.sh
-# and docs/DEPLOY_FOR_A_CLIENT.md) and saves it on that branch.
+# Keeps the client-template branch current: every night, and whenever started
+# by hand, it rebuilds the clean copy that new
+# clients are deployed from (the code and an empty database, without the
+# owner's own files; see scripts/build-template.sh and
+# the app's Guide → Send changes to clients) and saves it on that branch. The send-to-clients
+# button builds it afresh from main too, so a client always gets the latest.
 #
-# Optional secret TEMPLATE_SYNC_TOKEN: a fine-grained GitHub token with
-# "Contents" and "Workflows" read and write access to this repository. GitHub
-# does not let a workflow write workflow files with its built-in token, so
-# without it a change to a file in .github/workflows stays out of the
-# template (the run says so); everything else is updated.
+# It runs nightly rather than after every change to main to keep GitHub
+# minutes low once the repository is private.
+#
+# Secret TEMPLATE_SYNC_TOKEN (optional): a fine-grained token of your own
+# account for this repository only (Contents and Workflows: Read and write).
+# It lets this copy changes to workflow files too, which GitHub's built-in
+# token cannot write; without it those wait (the run summary says so). Clients
+# always get every file: the send button builds the template afresh.
 on:
-  push:
-    branches: [main]
+  schedule:
+    - cron: "11 22 * * *" # every night (03:41 in India)
   workflow_dispatch:
 
 permissions:
@@ -30,6 +35,8 @@ jobs:
     env:
       HAS_TOKEN: ${{ secrets.TEMPLATE_SYNC_TOKEN != '' }}
     steps:
+      - run: echo "START=$(date +%s)" >> "$GITHUB_ENV"
+
       - uses: actions/checkout@v5
         with:
           fetch-depth: 1
@@ -39,43 +46,12 @@ jobs:
         run: bash scripts/build-template.sh "$RUNNER_TEMP/template"
 
       - name: Save it on the client-template branch
-        run: |
-          set -euo pipefail
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          BRANCH_DIR="$RUNNER_TEMP/branch"
-          if git fetch -q --depth=1 origin client-template; then
-            git worktree add -q --detach "$BRANCH_DIR" FETCH_HEAD
-            NEW=false
-          else
-            git worktree add -q --detach "$BRANCH_DIR"
-            (cd "$BRANCH_DIR" && git checkout -q --orphan client-template && git rm -rfq .)
-            NEW=true
-          fi
-          cd "$BRANCH_DIR"
-          # Replace everything but .git with the new template.
-          find . -mindepth 1 -maxdepth 1 ! -name .git -exec rm -rf {} +
-          cp -a "$RUNNER_TEMP/template/." ./
-          if [ "$HAS_TOKEN" != "true" ] && [ "$NEW" = "false" ]; then
-            changed=$( (git diff --name-only HEAD -- .github/workflows; git ls-files --others --exclude-standard .github/workflows) | sort -u)
-            if [ -n "$changed" ]; then
-              # Keep the branch's current workflow files (see TEMPLATE_SYNC_TOKEN above).
-              rm -rf .github/workflows
-              git checkout HEAD -- .github/workflows
-              {
-                echo "### Workflow files not copied to the template"
-                echo "These changed on main but GitHub does not let this workflow write workflow files with its built-in token."
-                echo "Add the TEMPLATE_SYNC_TOKEN secret (docs/DEPLOY_FOR_A_CLIENT.md, last section) to copy them automatically:"
-                echo "$changed" | sed 's/^/- /'
-              } >> "$GITHUB_STEP_SUMMARY"
-              echo "::warning::Workflow files changed on main and were not copied to client-template; see the run summary."
-            fi
-          fi
-          git add -A
-          if git diff --cached --quiet; then
-            echo "The client template is already up to date." >> "$GITHUB_STEP_SUMMARY"
-            exit 0
-          fi
-          git commit -q -m "Client template from main ${GITHUB_SHA::7}"
-          git push -q origin HEAD:refs/heads/client-template
-          echo "client-template updated from main ${GITHUB_SHA::7}." >> "$GITHUB_STEP_SUMMARY"
+        run: bash scripts/save-template-branch.sh "$RUNNER_TEMP/template"
+
+      - name: Report the minutes used
+        if: always()
+        continue-on-error: true
+        run: bash scripts/report-minutes.sh client-template
+        env:
+          APP_URL: ${{ secrets.APP_URL }}
+          CRON_SECRET: ${{ secrets.CRON_SECRET }}

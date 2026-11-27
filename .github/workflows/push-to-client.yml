@@ -1,0 +1,205 @@
+name: send-to-clients
+run-name: ${{ inputs.preview && 'Preview' || 'Send' }} the template to ${{ inputs.client }}
+
+# The button for clients' copies of the app. The flow is always: your
+# project (main) → the blank template (the client-template branch) → each
+# client's copy. The button first brings the template branch up to date from
+# main, then sends each client exactly what is on that branch.
+#
+# Press "Run workflow":
+#   client   a client's short name from the CLIENTS variable, or "all";
+#   Preview  ticked (the default): only shows how far each copy is behind the
+#            template (changes and files), and sends nothing;
+#            unticked: installs the template in an empty repository, or brings
+#            a copy up to date (the client's database first, then the code).
+#
+# Set up per client (the app's Guide → Deploy the app to a new client, step 2):
+#   - repository variable CLIENTS, one line per client: "short-name owner/repository";
+#   - repository secret CLIENT_TOKEN_<SHORT_NAME> (capitals; "-" becomes "_"):
+#     a fine-grained token made in that client's GitHub account, for their one
+#     repository only (Contents, Workflows and Actions: Read and write).
+# Each client's job sees only that client's token. CLIENTS_TOKEN, if set, is
+# used for a client without a token of their own.
+on:
+  workflow_dispatch:
+    inputs:
+      client:
+        description: "Client's short name, or all"
+        required: true
+        default: "all"
+        type: string
+      preview:
+        description: "Preview only: show how far behind, send nothing"
+        type: boolean
+        default: true
+      skip_database:
+        description: "Skip the database update (only for a copy made before the template)"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  plan:
+    if: github.repository == 'rpsj2230/creator-engine'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    env:
+      HAS_TOKEN: ${{ secrets.TEMPLATE_SYNC_TOKEN != '' }}
+    outputs:
+      matrix: ${{ steps.list.outputs.matrix }}
+      template: ${{ steps.template.outputs.sha }}
+    steps:
+      - run: echo "START=$(date +%s)" >> "$GITHUB_ENV"
+
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 1
+          token: ${{ secrets.TEMPLATE_SYNC_TOKEN || github.token }}
+
+      - name: Bring the template up to date from main
+        id: template
+        run: |
+          bash scripts/build-template.sh "$RUNNER_TEMP/template"
+          bash scripts/save-template-branch.sh "$RUNNER_TEMP/template"
+          echo "sha=$(git ls-remote origin refs/heads/client-template | cut -f1)" >> "$GITHUB_OUTPUT"
+
+      - name: Read the CLIENTS list
+        id: list
+        env:
+          CLIENTS: ${{ vars.CLIENTS }}
+          WANT: ${{ inputs.client }}
+        run: |
+          python3 - <<'PY'
+          import json, os, re, sys
+          lines = [l.split("#")[0].strip() for l in os.environ.get("CLIENTS", "").splitlines()]
+          clients, bad = [], []
+          for line in filter(None, lines):
+              parts = line.split()
+              if len(parts) != 2 or not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,29}", parts[0]) or not re.fullmatch(r"[A-Za-z0-9-]+/[A-Za-z0-9_.-]+", parts[1]):
+                  bad.append(line)
+                  continue
+              name, repo = parts
+              clients.append({"name": name, "repo": repo, "secret": "CLIENT_TOKEN_" + name.upper().replace("-", "_")})
+          for line in bad:
+              print(f"::warning::Ignored a line of CLIENTS (write 'short-name owner/repository'): {line}")
+          if not clients:
+              print("::error::No clients yet. Add a repository variable CLIENTS with one line per client: short-name owner/repository (the app's Guide → Deploy the app to a new client, step 2).")
+              sys.exit(1)
+          want = os.environ.get("WANT", "all").strip().lower()
+          chosen = clients if want == "all" else [c for c in clients if c["name"] == want]
+          if not chosen:
+              print(f"::error::No client called '{want}'. The CLIENTS variable has: {', '.join(c['name'] for c in clients)}.")
+              sys.exit(1)
+          with open(os.environ["GITHUB_OUTPUT"], "a") as f:
+              f.write("matrix=" + json.dumps(chosen) + "\n")
+          print("Clients:", ", ".join(f"{c['name']} ({c['repo']})" for c in chosen))
+          PY
+
+      - name: Report the minutes used
+        if: always()
+        continue-on-error: true
+        run: bash scripts/report-minutes.sh send-to-clients
+        env:
+          APP_URL: ${{ secrets.APP_URL }}
+          CRON_SECRET: ${{ secrets.CRON_SECRET }}
+
+  client:
+    needs: plan
+    name: ${{ matrix.name }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      max-parallel: 3
+      matrix:
+        include: ${{ fromJSON(needs.plan.outputs.matrix) }}
+    env:
+      CLIENT_NAME: ${{ matrix.name }}
+      CLIENT: ${{ matrix.repo }}
+      SECRET_NAME: ${{ matrix.secret }}
+      # Only this client's token (or the shared fallback, if one is set).
+      GH_TOKEN: ${{ secrets[matrix.secret] || secrets.CLIENTS_TOKEN }}
+      PREVIEW: ${{ inputs.preview }}
+      SKIP_DB: ${{ inputs.skip_database }}
+    steps:
+      - run: echo "START=$(date +%s)" >> "$GITHUB_ENV"
+
+      - uses: actions/checkout@v5
+        with:
+          # The history of main, to tell how many changes each copy is missing.
+          fetch-depth: 0
+
+      - name: Take the template exactly as it is on the client-template branch
+        env:
+          TEMPLATE_SHA: ${{ needs.plan.outputs.template }}
+        run: |
+          git fetch -q --depth=1 origin "$TEMPLATE_SHA"
+          mkdir -p "$RUNNER_TEMP/template"
+          git archive "$TEMPLATE_SHA" | tar -x -C "$RUNNER_TEMP/template"
+          test -f "$RUNNER_TEMP/template/.template-version" || { echo "::error::The client-template branch has no version file; run the client-template workflow once."; exit 1; }
+
+      - name: ${{ inputs.preview && 'Compare' || 'Send' }}
+        env:
+          SOURCE_DIR: ${{ github.workspace }}
+          RESULT: ${{ runner.temp }}/result.json
+        run: bash scripts/push-to-client.sh "$RUNNER_TEMP/template"
+
+      - name: Keep the result for the summary
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: result-${{ matrix.name }}
+          path: ${{ runner.temp }}/result.json
+          if-no-files-found: ignore
+          retention-days: 7
+
+      - name: Report the minutes used
+        if: always()
+        continue-on-error: true
+        run: bash scripts/report-minutes.sh send-to-clients
+        env:
+          APP_URL: ${{ secrets.APP_URL }}
+          CRON_SECRET: ${{ secrets.CRON_SECRET }}
+
+  report:
+    needs: [plan, client]
+    if: always() && needs.plan.result == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: result-*
+          path: results
+          merge-multiple: false
+      - name: One table for every client
+        env:
+          MATRIX: ${{ needs.plan.outputs.matrix }}
+          PREVIEW: ${{ inputs.preview }}
+        run: |
+          python3 - <<'PY' >> "$GITHUB_STEP_SUMMARY"
+          import glob, json, os
+          clients = json.loads(os.environ["MATRIX"])
+          found = {}
+          for path in glob.glob("results/*/result.json"):
+              try:
+                  r = json.load(open(path))
+                  found[r["name"]] = r
+              except Exception:
+                  pass
+          title = "Preview: how far each client is behind the template" if os.environ.get("PREVIEW") == "true" else "Sent to clients"
+          print(f"## {title}\n")
+          print("| Client | Repository | State | Changes behind | Files differing | Result |")
+          print("| --- | --- | --- | --- | --- | --- |")
+          for c in clients:
+              r = found.get(c["name"])
+              if r is None:
+                  print(f"| {c['name']} | {c['repo']} | did not finish | | | Open this client's job above for the reason. |")
+                  continue
+              msg = r["message"].replace("|", "/")
+              print(f"| {c['name']} | {c['repo']} | {r['state']} | {r['changes']} | {r['files']} | {msg} |")
+          PY

@@ -252,12 +252,22 @@ export const readNeedsMe = cache(async (db: SupabaseClient, brand: { id: string;
 // between pages never waits for it. The Needs me page itself reads afresh.
 const FRESH_MS = 30_000;
 const STALE_MS = 10 * 60_000;
-type Counts = { total: number; setup: number };
+// setupBy: which page under "Setup and health" each of those is on, so the
+// menu marks the item itself, not only the section.
+type Counts = { total: number; setup: number; setupBy: Record<string, number> };
 const counted = new Map<string, { at: number } & Counts>();
 const refreshing = new Set<string>();
 // Setup only the owner can do (To-do) and connections that ended or stopped:
 // the "!" on the menu's Setup and health section.
-const countsOf = (n: NeedsMe): Counts => ({ total: n.total, setup: n.setup.length + n.channels.filter((c) => c.key.startsWith("conn:") || c.key === "terabox").length });
+const countsOf = (n: NeedsMe): Counts => {
+  const channels = n.channels.filter((c) => c.key.startsWith("conn:")).length;
+  const storage = n.channels.filter((c) => c.key === "terabox").length;
+  const setupBy: Record<string, number> = {};
+  if (n.setup.length > 0) setupBy["/todo"] = n.setup.length;
+  if (channels > 0) setupBy["/publish"] = channels;
+  if (storage > 0) setupBy["/storage"] = storage;
+  return { total: n.total, setup: n.setup.length + channels + storage, setupBy };
+};
 
 export async function needsMeCounts(db: SupabaseClient, brand: { id: string; role: string; timezone?: string | null }): Promise<Counts> {
   const key = `${brand.id}:${brand.role}`;

@@ -64,7 +64,7 @@ describe("buildFfmpegArgs", () => {
     expect(joined).toContain("-map [vout]");
     expect(graph).toContain("loudnorm=");
     expect(joined).toContain("-map [aout]");
-    expect(joined).toContain("-crf 19");
+    expect(joined).toContain("-preset veryfast -crf 20");
     expect(joined).toContain("-shortest");
     expect(args[0]).toBe("-y");
     expect(args[args.length - 1]).toBe("/t/out.mp4");

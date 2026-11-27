@@ -229,12 +229,29 @@ export async function runSystemCheck(admin: SupabaseClient, brand: Brand, opts: 
     .sort((a, b) => b.at.localeCompare(a.at))[0];
   add({ id: "timer", stage: "background", label: "Database timer (every 10 minutes)", ...timerCheck(timerBeat?.at ?? null, now) });
 
-  const githubBeat = [lastBeat(beats, "worker", "GitHub"), lastBeat(beats, "publish", "GitHub")].filter((b): b is NonNullable<typeof b> => b !== null).sort((a, b) => b.at.localeCompare(a.at))[0];
-  add(
-    githubBeat
-      ? { id: "github_timer", stage: "background", label: "GitHub's backup timer", state: "ok", detail: `GitHub last called the app ${ago(githubBeat.at, now)}. It is only a backup: GitHub's own timer fires every few hours.` }
-      : { id: "github_timer", stage: "background", label: "GitHub's backup timer", state: "off", detail: "GitHub has not called the app since this check was added. It is only a backup and fires every few hours, so this fills in by itself." },
-  );
+  // GitHub minutes: what the video worker and the other GitHub Actions runs
+  // use this month, against the budget (free without limit while the
+  // repository is public; limited once it is private).
+  const { githubMinutes } = await import("./github-minutes");
+  const minutes = await githubMinutes(admin, now).catch(() => null);
+  if (minutes) {
+    const parts = minutes.byWorkflow.slice(0, 3).map((w) => `${w.workflow} ${w.minutes}`).join(", ");
+    const line = `${minutes.used} of ${minutes.budget} minutes used this month${minutes.reported ? `, about ${minutes.projected} by the month's end at this pace` : ""}${parts ? ` (${parts})` : ""}.`;
+    add(
+      !minutes.reported
+        ? { id: "github_minutes", stage: "background", label: "GitHub minutes", state: "off", detail: "No GitHub run has reported its time this month yet. Each run of the video worker reports it when it ends." }
+        : minutes.level === "ok"
+          ? { id: "github_minutes", stage: "background", label: "GitHub minutes", state: "ok", detail: line }
+          : {
+              id: "github_minutes",
+              stage: "background",
+              label: "GitHub minutes",
+              state: minutes.level === "over" ? "problem" : "attention",
+              detail: `${line} On a private repository, video making stops when the month's minutes run out.`,
+              fix: "Fewer re-made videos this month, long videos only when needed; or raise the budget (GITHUB_MINUTES_BUDGET in Vercel) if your GitHub plan has more minutes.",
+            },
+    );
+  }
 
   const backup = await lastBackup();
   add({ id: "backup", stage: "background", label: "Nightly database backup", ...backupCheck(backup.at, backup.known, now) });

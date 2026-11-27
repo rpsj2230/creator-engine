@@ -1,12 +1,11 @@
 name: content-worker
 
-# Runs the app's generation queue every fifteen minutes. Set two repository
+# Runs the app's generation queue, by hand only: the database timer already
+# does this every ten minutes (a GitHub schedule would use GitHub minutes). Set two repository
 # secrets: APP_URL (the backup address, for example https://your-project.vercel.app,
 # which keeps working if a custom domain is down) and
 # CRON_SECRET (the same value as in Vercel).
 on:
-  schedule:
-    - cron: "*/15 * * * *"
   workflow_dispatch:
 
 jobs:

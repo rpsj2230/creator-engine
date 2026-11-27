@@ -11,8 +11,8 @@
 #   2. puts in the template's own files from template/overlay (no brand
 #      templates of the owner's brand; the app icon is the owner's and stays);
 #   3. adds the workflows only a client's copy needs (template/workflows);
-#   4. writes the documents: README.md, DEPLOY.md and docs/CONNECT_SERVICES.md,
-#      with the owner's web addresses replaced by placeholders;
+#   4. writes a README for the copy (the owner's deployment guide is never
+#      copied), and replaces any owner's web address left with a placeholder;
 #   5. makes supabase/new-database.sql: every table of an empty database in one file;
 #   6. checks that none of the owner's addresses or names is left.
 set -euo pipefail
@@ -30,6 +30,10 @@ rm -rf "$OUT"
 mkdir -p "$OUT"
 git archive --format=tar HEAD | tar -x -C "$OUT"
 
+# Which version of main this template is: read by the Clients page to tell
+# how far each client's copy is behind.
+printf '{\n  "main": "%s",\n  "date": "%s"\n}\n' "$(git rev-parse HEAD)" "$(git log -1 --format=%cI HEAD)" > "$OUT/.template-version"
+
 # 1. Leave out the owner's own files.
 grep -v '^[[:space:]]*#' template/exclude.txt | sed '/^[[:space:]]*$/d' | while IFS= read -r path; do
   case "$path" in
@@ -44,23 +48,9 @@ cp -R template/overlay/. "$OUT/"
 # 3. Workflows only a client's copy needs.
 cp template/workflows/*.yml "$OUT/.github/workflows/"
 
-# 4. Documents.
+# 4. The README. (The deployment guide is the owner's: it stays in the owner's
+#    app, under Guide, and is never copied.)
 cp template/README.md "$OUT/README.md"
-cp docs/DEPLOY_FOR_A_CLIENT.md "$OUT/DEPLOY.md"
-{
-  echo "# Connecting services"
-  echo
-  echo "Step-by-step setup of each optional service: YouTube, Facebook and Instagram, LinkedIn, voices, AI pictures and"
-  echo "storage. Wherever an address is asked for, use the app's own address in place of \`YOUR-APP-ADDRESS\` (and the"
-  echo "Vercel address, \`YOUR-PROJECT.vercel.app\`, as the second address). Start with [DEPLOY.md](../DEPLOY.md)."
-  echo
-  echo "A note on the outside services below: the steps are correct in substance, but those companies rename their menus"
-  echo "often, so a button may be worded slightly differently from what is written here."
-  echo
-  awk '/^## Part B/{f=1} /^## Not yet proven/{f=0} f' SETUP_CHECKLIST.md \
-    | sed -e 's/^## Part B — Optional extras: where to get them, where they go/## Optional extras: where to get them, where they go/' \
-          -e 's/^## Part C — Check the system yourself/## Checking the system yourself/'
-} > "$OUT/docs/CONNECT_SERVICES.md"
 
 # The owner's addresses become placeholders: in documents a placeholder to
 # fill in, elsewhere an example address.
@@ -71,14 +61,17 @@ done
   sed -i -e "s#$OWNER_HOST#app.example.com#g" -e "s#$OWNER_BACKUP_HOST#example-project.vercel.app#g" "$f"
 done
 
-# vercel.json: the source repository's own Vercel project builds no preview
-# of the client-template branch (a client's copy deploys its own main branch).
+# vercel.json: no preview builds of the template branch (in the source
+# repository's Vercel project) or of a client's update branch.
 python3 - "$OUT/vercel.json" <<'PY'
 import json, sys
 path = sys.argv[1]
 with open(path) as f:
     config = json.load(f)
-config.setdefault("git", {}).setdefault("deploymentEnabled", {})["client-template"] = False
+enabled = config.setdefault("git", {}).setdefault("deploymentEnabled", {})
+enabled["client-template"] = False
+# A client's copy: the branch an update is staged on is not deployed (only main is).
+enabled["app-update"] = False
 with open(path, "w") as f:
     json.dump(config, f, indent=2)
     f.write("\n")
@@ -89,7 +82,7 @@ PY
   echo "-- A new, empty database for the Social Media app: every table, rule and"
   echo "-- starting value, with no one's data. Paste it all into Supabase → SQL"
   echo "-- Editor → Run, once, on a new project (or use the database-update"
-  echo "-- workflow, which does the same; see DEPLOY.md, step 4)."
+  echo "-- workflow, which does the same)."
   echo "--"
   echo "-- Made from the files in supabase/migrations; each is recorded in"
   echo "-- private.schema_migrations, so later updates apply only what is new."

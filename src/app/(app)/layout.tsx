@@ -18,23 +18,23 @@ type ActiveBrand = { id: string; role: string; timezone?: string | null };
 // The menu's counts (unread alerts, what waits for the owner), read once per
 // request. They are shown in Suspense boundaries, so every page appears at
 // once and the counts fill in a moment later.
-const readCounts = cache(async (brand: ActiveBrand): Promise<{ unread: number; needsMe: number; setup: number }> => {
+const readCounts = cache(async (brand: ActiveBrand): Promise<{ unread: number; needsMe: number; setup: number; setupBy: Record<string, number> }> => {
   const supabase = await createClient();
   const [{ count }, needs] = await Promise.all([
     supabase.from("notifications").select("id", { count: "exact", head: true }).eq("brand_id", brand.id).is("read_at", null).or(ALERT_FILTER),
-    needsMeCounts(supabase, brand).catch(() => ({ total: 0, setup: 0 })),
+    needsMeCounts(supabase, brand).catch(() => ({ total: 0, setup: 0, setupBy: {} as Record<string, number> })),
   ]);
-  return { unread: count ?? 0, needsMe: needs.total, setup: needs.setup };
+  return { unread: count ?? 0, needsMe: needs.total, setup: needs.setup, setupBy: needs.setupBy ?? {} };
 });
 
 async function CountedSidebarNav({ brand }: { brand: ActiveBrand }) {
-  const { unread, needsMe, setup } = await readCounts(brand);
-  return <SidebarNav unread={unread} needsMe={needsMe} setupAttention={setup} />;
+  const { unread, needsMe, setup, setupBy } = await readCounts(brand);
+  return <SidebarNav unread={unread} needsMe={needsMe} setupAttention={setup} setupBy={setupBy} />;
 }
 
 async function CountedMobileNav({ brand }: { brand: ActiveBrand }) {
-  const { unread, needsMe, setup } = await readCounts(brand);
-  return <MobileNav unread={unread} needsMe={needsMe} setupAttention={setup} />;
+  const { unread, needsMe, setup, setupBy } = await readCounts(brand);
+  return <MobileNav unread={unread} needsMe={needsMe} setupAttention={setup} setupBy={setupBy} />;
 }
 
 function AlertBell({ unread }: { unread: number }) {
