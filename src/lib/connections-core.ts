@@ -1,7 +1,8 @@
 // The Connections page: every account, key and background job the app uses,
 // with whether it works, what it is for, and what to do. Pure helpers here.
 
-export type ConnState = "ok" | "needs" | "warn" | "off" | "optional";
+// "connect": something you were asked to connect and have not yet (not a fault).
+export type ConnState = "ok" | "needs" | "warn" | "connect" | "off" | "optional";
 export type ConnGroup = "channels" | "storage" | "ai" | "media" | "auto" | "setup";
 export type ConnRow = { key: string; group: ConnGroup; name: string; purpose: string; state: ConnState; detail: string; fix?: string; href?: string };
 
@@ -14,7 +15,7 @@ export const GROUPS: { id: ConnGroup; title: string; about: string }[] = [
   { id: "setup", title: "Set once", about: "The foundations everything else stands on." },
 ];
 
-export const STATE_TEXT: Record<ConnState, string> = { ok: "Working", needs: "Needs you", warn: "Check", off: "Switched off", optional: "Optional" };
+export const STATE_TEXT: Record<ConnState, string> = { ok: "Working", needs: "Needs you", warn: "Check", connect: "To connect", off: "Switched off", optional: "Optional" };
 
 // A System check row's state as a connection state.
 export function fromCheck(state: "ok" | "attention" | "problem" | "off", optional = false): ConnState {
@@ -52,18 +53,18 @@ export function aiRows(presets: Preset[], saved: SavedProvider[]): ConnRow[] {
 function savedRow(key: string, name: string, s: SavedProvider): ConnRow {
   const base = { key: `ai:${key}`, group: "ai" as const, name, purpose: "AI models", href: "/ai" };
   if (!s.enabled) return { ...base, state: "off", detail: "Added, but switched off." };
-  if (!s.has_key) return { ...base, state: "needs", detail: "Switched on, but its key is missing.", fix: "AI Gateway → this provider → add the key." };
+  if (!s.has_key) return { ...base, state: "connect", detail: "Added and switched on, waiting for its key (free).", fix: "AI Gateway → this provider → add the key. Or switch it off if you do not want it." };
   if (s.last_status === "error" && s.last_error) return { ...base, state: "warn", detail: `Switched on. The last call failed: ${s.last_error.slice(0, 160)}` };
   return { ...base, state: "ok", detail: "Switched on, with a key." };
 }
 
-const ORDER: Record<ConnState, number> = { needs: 0, warn: 1, ok: 2, off: 3, optional: 4 };
+const ORDER: Record<ConnState, number> = { needs: 0, warn: 1, connect: 2, ok: 3, off: 4, optional: 5 };
 export function sortRows(rows: ConnRow[]): ConnRow[] {
   return [...rows].sort((a, b) => ORDER[a.state] - ORDER[b.state]);
 }
 
 export function summary(rows: ConnRow[]): Record<ConnState, number> {
-  const out: Record<ConnState, number> = { ok: 0, needs: 0, warn: 0, off: 0, optional: 0 };
+  const out: Record<ConnState, number> = { ok: 0, needs: 0, warn: 0, connect: 0, off: 0, optional: 0 };
   for (const r of rows) out[r.state] += 1;
   return out;
 }

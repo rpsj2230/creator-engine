@@ -12,6 +12,7 @@ const BADGE: Record<ConnState, string> = {
   ok: "border-ok text-ok",
   needs: "border-danger text-danger",
   warn: "border-warn text-warn",
+  connect: "border-accent text-accent",
   off: "text-muted",
   optional: "text-muted",
 };
@@ -37,12 +38,13 @@ export default async function ConnectionsPage() {
     <div className="max-w-4xl">
       <h1 className="text-2xl font-bold">Connections</h1>
       <p className="hint mb-4 mt-1">
-        Every account, key and background job the app uses, and anything waiting for you to connect: what it is for, whether it works, and
-        what to do when it does not. Services the app could use but that you never set up are not listed. For the full health report, see <Link href="/system-check" className="text-accent hover:underline">System check</Link>.
+        Every account, key and background job the app uses, and everything waiting for you to connect (marked “To connect”, with the steps):
+        what it is for, whether it works, and what to do. For the full health report, see <Link href="/system-check" className="text-accent hover:underline">System check</Link>.
       </p>
       <div className="mb-6 flex flex-wrap gap-2 text-sm">
         {count.needs > 0 && <span className="badge border-danger text-danger">{count.needs} need you</span>}
         {count.warn > 0 && <span className="badge border-warn text-warn">{count.warn} to check</span>}
+        {count.connect > 0 && <span className="badge border-accent text-accent">{count.connect} to connect</span>}
         <span className="badge border-ok text-ok">{count.ok} working</span>
         {count.off > 0 && <span className="badge text-muted">{count.off} switched off</span>}
       </div>

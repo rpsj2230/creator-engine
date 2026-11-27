@@ -35,15 +35,15 @@ describe("connections", () => {
       saved("Anthropic (Claude)", "https://api.anthropic.com/v1", { last_status: "error", last_error: "credit balance too low" }),
     ]);
     const by = Object.fromEntries(rows.map((r) => [r.name, r.state]));
-    expect(by).toEqual({ OpenRouter: "ok", "NVIDIA NIM": "off", "Your computer (Ollama / LM Studio)": "needs", "Anthropic (Claude)": "warn" });
+    expect(by).toEqual({ OpenRouter: "ok", "NVIDIA NIM": "off", "Your computer (Ollama / LM Studio)": "connect", "Anthropic (Claude)": "warn" });
     // Services never added (Gemini, Cloudflare Workers AI) are not listed.
     expect(rows.some((r) => /Gemini|Cloudflare/.test(r.name))).toBe(false);
   });
 
   it("puts what needs you first and counts each state", () => {
     const row = (key: string, state: ConnRow["state"]): ConnRow => ({ key, group: "ai", name: key, purpose: "", state, detail: "" });
-    const rows = [row("a", "ok"), row("b", "optional"), row("c", "needs"), row("d", "warn")];
-    expect(sortRows(rows).map((r) => r.key)).toEqual(["c", "d", "a", "b"]);
-    expect(summary(rows)).toEqual({ ok: 1, needs: 1, warn: 1, off: 0, optional: 1 });
+    const rows = [row("a", "ok"), row("b", "optional"), row("c", "needs"), row("d", "warn"), row("e", "connect")];
+    expect(sortRows(rows).map((r) => r.key)).toEqual(["c", "d", "e", "a", "b"]);
+    expect(summary(rows)).toEqual({ ok: 1, needs: 1, warn: 1, connect: 1, off: 0, optional: 1 });
   });
 });

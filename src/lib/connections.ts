@@ -119,12 +119,45 @@ export async function readConnections(admin: SupabaseClient, brand: Brand): Prom
       group: "storage",
       name: "TeraBox archive",
       purpose: "Keeps published videos",
-      state: "needs",
+      state: "connect",
       detail: needsUpdate ? "Waiting for you to connect it. The database needs one update first." : "Waiting for you to connect it.",
       fix: needsUpdate
         ? "1. Supabase → SQL Editor → run: alter type public.storage_provider add value if not exists 'terabox';  2. Storage → TeraBox archive → paste your TeraBox login (the “ndus” value) → Connect."
         : "Storage → TeraBox archive → paste your TeraBox login (the “ndus” value) → Connect.",
       href: "/storage#terabox",
+    });
+  }
+  // Storage you chose (or were advised) to connect.
+  const has = (p: string) => targets.some((t) => t.provider === p);
+  if (!has("cloudflare_r2"))
+    rows.push({ key: "r2", group: "storage", name: "Cloudflare R2", purpose: "More room for videos, with no download limit", state: "connect", detail: "Not connected yet. 10 GB free (it asks for a card); downloads are never limited or charged, so publishing never waits for Backblaze's daily allowance.", fix: "Storage → Connect a storage account → Provider: Cloudflare R2 (the steps are on that page).", href: "/storage" });
+  const appUrl = (process.env.APP_URL || process.env.NEXT_PUBLIC_APP_URL || "https://social.rupash.indevs.in").replace(/\/$/, "");
+  if (!has("google_drive"))
+    rows.push({
+      key: "drive",
+      group: "storage",
+      name: "Google Drive",
+      purpose: "Room for your own uploads",
+      state: "connect",
+      detail: "Not connected yet. 15 GB free (shared with Gmail and Google Photos). It holds your uploads; new videos stay in Backblaze or R2. It uses the same Google app as YouTube.",
+      fix: `1. Google Cloud console (the project used for YouTube) → APIs & Services → Library → enable “Google Drive API”. 2. Credentials → your OAuth client → Authorized redirect URIs → add ${appUrl}/api/google/callback → Save. 3. Storage → Google Drive → Connect Google Drive, and allow access.`,
+      href: "/storage",
+    });
+  if (!has("box")) {
+    const boxKeys = Boolean(process.env.BOX_CLIENT_ID && process.env.BOX_CLIENT_SECRET);
+    rows.push({
+      key: "box",
+      group: "storage",
+      name: "Box",
+      purpose: "Room for your own uploads",
+      state: "connect",
+      detail: boxKeys
+        ? "Not connected yet. 10 GB free, no card. It holds your uploads; new videos stay in Backblaze or R2."
+        : "Not connected yet. 10 GB free, no card. The app first needs its own Box keys (one-time), then you connect your account.",
+      fix: boxKeys
+        ? "Storage → Box → Connect Box."
+        : `1. developer.box.com → My Apps → Create New App → Custom App → User Authentication (OAuth 2.0), name it “Social Media”. 2. Configuration → Redirect URI: ${appUrl}/api/box/callback; Application Scopes: “Read and write all files and folders” → Save Changes. 3. Copy the Client ID and Client Secret → Vercel → the project → Settings → Environment Variables → add BOX_CLIENT_ID and BOX_CLIENT_SECRET (Production) → Redeploy. 4. Storage → Box → Connect Box.`,
+      href: "/storage",
     });
   }
 
@@ -155,7 +188,7 @@ export async function readConnections(admin: SupabaseClient, brand: Brand): Prom
     group: "media",
     name: "Alerts on your devices",
     purpose: "A notification when something needs you",
-    state: devices > 0 ? "ok" : "warn",
+    state: devices > 0 ? "ok" : "connect",
     detail: devices > 0 ? `${devices} device${devices === 1 ? "" : "s"} get alerts.` : "No device gets alerts yet, so nothing appears on your phone or the app's icon.",
     fix: devices > 0 ? undefined : "Open the installed app → Notifications → Turn on alerts → Send a test alert.",
     href: "/notifications",
@@ -169,6 +202,14 @@ export async function readConnections(admin: SupabaseClient, brand: Brand): Prom
   fromSystem("publish_jobs", "auto", "Sends posts out at their time", { name: "Publisher" });
   fromSystem("voice_engines", "auto", "The voices installed on the video worker", { name: "Voice engines" });
   fromSystem("backup", "auto", "Copies the database every night (GitHub Actions)", { name: "Nightly backup" });
+  // Never set up yet: it waits for two GitHub secrets from you.
+  const backupRow = rows.find((r) => r.key === "backup");
+  if (backupRow && /no nightly database backup has been made yet/i.test(backupRow.detail)) {
+    backupRow.state = "connect";
+    backupRow.detail = "Not set up yet: it waits for two secrets in GitHub.";
+    backupRow.fix = "GitHub → the repository → Settings → Secrets and variables → Actions → add SUPABASE_DB_URL (Supabase → Connect → Session pooler address with your database password) and BACKUP_PASSPHRASE (a long passphrase you keep in your password manager). The To-do page has the steps.";
+    backupRow.href = "/todo#backup";
+  }
 
   // ------------------------------------------------------------ set once
   fromSystem("database", "setup", "The app's data (Supabase)", { name: "Database" });
