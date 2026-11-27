@@ -14,8 +14,8 @@ the empty database structure only; no one else's data is in it.
 - **The database:** `supabase/new-database.sql` creates every table in an empty
   Supabase project; the files in `supabase/migrations` are the same, one update
   at a time. The `database-update` workflow applies them for you.
-- **Updates** arrive by themselves every night through the `get-updates`
-  workflow (see DEPLOY.md, step 9).
+- **Updates** are installed by your provider; this copy does not change by
+  itself.
 
-Please do not change files in this repository: each update replaces the code
-with the latest version.
+Please do not change files in this repository: an update replaces the code
+with the new version.

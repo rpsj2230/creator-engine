@@ -165,18 +165,22 @@ select private.set_timer_secrets('https://YOUR-APP-ADDRESS', 'THE-WORKER-PASSWOR
 4. **Settings:** the posting schedule and time zone, the public site details (contact email, privacy and terms pages).
 5. **Setup and health → System check** should show no red items apart from services not connected yet.
 
-## Step 9 — Updates (automatic)
+## Step 9 — Updates (only when you install them)
 
-Every night, the **get-updates** workflow in the client's repository fetches the latest version from the
-`client-template` branch. It updates the database first (using the `SUPABASE_DB_URL` secret from step 4), then the code;
-Vercel then deploys the new code by itself. If the database update fails, the code is left as it was, so the two never
-get out of step. To update at once: **Actions → get-updates → Run workflow**.
+A client's copy **never updates itself** and has no way to fetch new versions: it has no update workflow and no link to
+the source. It changes only when you, the provider, install a new version.
 
-- **Do not change files in the client's repository:** each update replaces the code with the latest version.
-- **Optional, for full automation:** GitHub does not let a workflow change workflow files (`.github/workflows`) with its
-  built-in permission. When a new version changes one, the update leaves it out and says so in the run's summary. To
-  have those updated too, create a fine-grained token as in step 6 with **Contents: Read and write** and **Workflows:
-  Read and write** for the client's repository, and add it as the repository secret **`TEMPLATE_UPDATE_TOKEN`**.
+To install a new version for a client, by hand (about 5 minutes):
+
+1. Take the latest template (the `client-template` branch) and replace the files of the client's repository with it,
+   on a new branch called `app-update` (not on `main`), and push that branch.
+2. In the client's repository: **Actions → database-update → Run workflow**, choose the branch **`app-update`** → **Run
+   workflow**. Wait for the green tick: the client's database now has every new table and column.
+3. Then bring the code in: **Pull requests → New pull request** → `app-update` into `main` → **Create** → **Merge**.
+   Vercel deploys it in a few minutes.
+
+The database goes first, so the new code never runs against an old database. If step 2 fails, stop there: the client's
+app is unchanged. **Do not change files in the client's repository yourself**: the next update replaces them.
 
 ## Step 10 — Connect channels and extras
 
@@ -216,8 +220,8 @@ night a full, encrypted copy of the database is saved on the repository's `backu
 ## For the owner of the source repository: how the template stays current
 
 - The `client-template` branch of `rpsj2230/creator-engine` is **rebuilt automatically after every change to `main`**, by
-  the **client-template** workflow (`.github/workflows/template-sync.yml`, a minute or two). Each client's copy then picks
-  the change up the same night (step 9).
+  the **client-template** workflow (`.github/workflows/template-sync.yml`, a minute or two): code and database changes
+  alike. New deployments start from it. Copies already deployed do not change until you install the update (step 9).
 - **What it leaves out or replaces** (`scripts/build-template.sh`). The app icon is kept: every copy carries the owner's
   brand icon.
   - the owner's setup notes (`SETUP_CHECKLIST.md`), and developer tests whose sample data names the owner's brand;
@@ -227,9 +231,9 @@ night a full, encrypted copy of the database is saved on the repository's `backu
   It then checks that none of these is left, and stops without saving if one is.
 - **The owner's data is never in the code.** It lives only in the owner's Supabase project and in the `backup` branch
   (encrypted), which the template never touches. A client's copy starts with an empty database.
-- **Database changes** are files in `supabase/migrations`. A new file added to `main` reaches every client: their
-  get-updates run applies it to their database before their code changes. `supabase/new-database.sql` (all of them in
-  one file) is rebuilt each time.
+- **Database changes** are files in `supabase/migrations`. A new file added to `main` is in the template a minute later,
+  and `supabase/new-database.sql` (all of them in one file) is rebuilt with it, so a new deployment always gets the latest
+  structure. An existing client gets it when you install the update (step 9), database first.
 - **Workflow files:** GitHub does not let the built-in token write them. Until the source repository has a secret
   **`TEMPLATE_SYNC_TOKEN`** (a fine-grained token with *Contents* and *Workflows: Read and write* on `creator-engine`), a
   change to a workflow file stays out of the template, and the run shows a warning saying so. Everything else is updated.
