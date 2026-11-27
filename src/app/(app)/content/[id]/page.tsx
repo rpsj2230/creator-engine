@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { Download } from "lucide-react";
-import { answerOwnerQuestions, writeWithoutDetails, approveContent, fixSelectedWithAI, saveAndApproveContent, buildWithoutPictures, cancelPublish, deleteContent, generateContent, generateVoiceoverAction, markPublished, recreateWithFeedback, rejectContent, renderSlidesAction, renderVideoAction, reopenContent, saveContent, schedulePublish, setPostMusic, fillFromLibraryAction } from "@/app/content-actions";
+import { answerOwnerQuestions, writeWithoutDetails, approveContent, fixSelectedWithAI, saveAndApproveContent, buildWithoutPictures, cancelPublish, deleteContent, generateContent, generateVoiceoverAction, markPublished, recreateWithFeedback, rewriteWithChatGpt, rejectContent, renderSlidesAction, renderVideoAction, reopenContent, saveContent, schedulePublish, setPostMusic, fillFromLibraryAction } from "@/app/content-actions";
 import { hasSlides } from "@/lib/media/slides-queue";
 import { coverOf } from "@/lib/media/system-media";
 import { MUSIC_AUTO, MUSIC_NONE, MUSIC_TRACKS, resolveMusic } from "@/lib/media/music";
@@ -873,11 +873,21 @@ export default async function ContentItemPage({ params, searchParams }: { params
       {isOwner && item.status !== "published" && (
         <section className="card mb-6">
           <h2 className="mb-2 font-semibold">Not happy with it?</h2>
-          <p className="hint mb-3">Say what you want changed and the AI rewrites the whole post, then re-voices it. For a small wording fix, edit the script above instead.</p>
+          <p className="hint mb-3">
+            Say what you want changed, then choose who rewrites it. <span className="font-medium text-text">Recreate with this feedback</span>: the
+            app&apos;s AI rewrites the whole post and re-voices it. <span className="font-medium text-text">Rewrite with ChatGPT (no AI)</span>: opens one
+            prompt with the current script and your comment; copy it into ChatGPT and paste the reply back, and the post comes back for your approval.
+            For a small wording fix, edit the script above instead.
+          </p>
           <form action={recreateWithFeedback} className="space-y-2">
             <input type="hidden" name="id" value={id} />
-            <textarea className="input" name="note" rows={2} maxLength={2000} placeholder="e.g. Make the hook punchier, add a real Singapore rent figure, and end with a clearer call to action." required />
-            <button className="btn-secondary">Recreate with this feedback</button>
+            <textarea className="input" name="note" rows={3} maxLength={2000} placeholder="e.g. Make the hook punchier, add a real Singapore rent figure, and end with a clearer call to action." required />
+            <div className="flex flex-wrap gap-2">
+              <button className="btn-secondary">Recreate with this feedback</button>
+              <button className="btn-secondary" formAction={rewriteWithChatGpt} title="No AI from the app: a ready prompt for ChatGPT with the current script and your comment">
+                Rewrite with ChatGPT (no AI)
+              </button>
+            </div>
           </form>
         </section>
       )}

@@ -128,7 +128,7 @@ export async function postsToWrite(
       sources: [...(r.sources ?? []), ...(research ? [{ title: research.title, url: research.url, date: research.published_at?.slice(0, 10) ?? null }] : [])],
       campaign: c ? { name: String(c.name ?? "Campaign"), objective: c.objective, audience: c.audience, brief: c.brief, keyPoints: c.key_points, examples: c.examples, avoid: c.avoid_notes, callToAction: c.call_to_action } : null,
       narrator: narratorGender(identity, r.language),
-      note: opts.fix ? rejectedNote(r.rejection_reason, r.quality_summary) : r.revision_note,
+      note: opts.fix ? [r.revision_note ? `The owner's comment: ${r.revision_note}` : "", rejectedNote(r.rejection_reason, r.quality_summary)].filter(Boolean).join(" ") : r.revision_note,
       // Sent back with a note (or rejected, to fix): ChatGPT revises the words it has now.
       current: (opts.fix || r.revision_note) && (r.script ?? "").trim() ? r.script : null,
     };
