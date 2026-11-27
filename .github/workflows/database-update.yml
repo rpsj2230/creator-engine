@@ -9,7 +9,8 @@ name: database-update
 #   SUPABASE_DB_URL   Supabase → Connect → "Session pooler" connection string,
 #                     with the database password in place of [YOUR-PASSWORD].
 #
-# The get-updates workflow runs the same step by itself before each code update.
+# When a new version is installed, it is run on the update's branch first, so
+# the database is ready before the new code goes live (DEPLOY.md, step 9).
 on:
   workflow_dispatch:
     inputs:
