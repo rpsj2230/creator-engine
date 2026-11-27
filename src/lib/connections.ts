@@ -28,7 +28,12 @@ async function downloadsBlocked(admin: SupabaseClient, brandId: string, targetId
   }
 }
 
+const CLOUD_FILES = ["render.yml", "worker.yml", "publish.yml", "evergreen.yml", "local-writer.yml"];
+
 export async function readConnections(admin: SupabaseClient, brand: Brand): Promise<ConnRow[]> {
+  // GitHub is asked about the cloud workers while the system check runs.
+  const cloudP = import("./worker-dispatch").then(({ workflowStatus }) => Promise.all(CLOUD_FILES.map((f) => workflowStatus(f).catch(() => null))));
+  cloudP.catch(() => undefined);
   const report = await runSystemCheck(admin, brand);
   const check = new Map<string, Check>(report.checks.map((c) => [c.id, c]));
   const rows: ConnRow[] = [];
@@ -197,7 +202,6 @@ export async function readConnections(admin: SupabaseClient, brand: Brand): Prom
   // ------------------------------------------------------------ runs by itself
   fromSystem("timer", "auto", "Starts the work every 10 minutes (Supabase)", { name: "Database timer" });
   // The cloud workers (GitHub Actions), each with its latest run as GitHub reports it.
-  const { workflowStatus } = await import("./worker-dispatch");
   const { readWritingMode } = await import("./content/batch");
   const writing = await readWritingMode(admin, brand.id).catch(() => null);
   const { ago } = await import("./system-check-core");
@@ -208,7 +212,8 @@ export async function readConnections(admin: SupabaseClient, brand: Brand): Prom
     { file: "evergreen.yml", name: "Cloud evergreen writer", purpose: "Tops up the reserve of timeless posts (GitHub Actions, Mondays and Thursdays)" },
     { file: "local-writer.yml", name: "Cloud open-model writer", purpose: "Writes posts with a free open model, no key needed (GitHub Actions, nightly)", on: writing?.worker === true },
   ];
-  const statuses = await Promise.all(CLOUD.map((w) => (w.on === false ? Promise.resolve(null) : workflowStatus(w.file).catch(() => null))));
+  const allStatuses = await cloudP.catch(() => CLOUD_FILES.map(() => null));
+  const statuses = CLOUD.map((w) => (w.on === false ? null : allStatuses[CLOUD_FILES.indexOf(w.file)] ?? null));
   CLOUD.forEach((w, i) => {
     if (w.on === false) return;
     const st = statuses[i];

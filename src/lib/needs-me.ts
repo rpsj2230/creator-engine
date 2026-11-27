@@ -1,4 +1,5 @@
 import "server-only";
+import { after } from "next/server";
 import { cache } from "react";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { COMMON_QUESTIONS_ACTION, missingFacts, OWNER_QUESTIONS_ACTION, parseCommonQuestions, parseOwnerQuestions, type MissingFact, type OwnerQuestions } from "@/lib/content/owner-questions-core";
@@ -65,6 +66,61 @@ const post = (r: PostRow): NeedPost => ({ id: r.id, title: r.title, date: r.prop
 export const readNeedsMe = cache(async (db: SupabaseClient, brand: { id: string; role: string; timezone?: string | null }): Promise<NeedsMe> => {
   const owner = brand.role === "owner";
   const yearAgo = new Date(Date.now() - 365 * 86_400_000).toISOString();
+  // The parts that depend on nothing below start now and run alongside the
+  // rest (each is a few database reads; together they took a second in turn).
+  const collabsP = owner ? openCollabTodos(db, brand.id).catch(() => []) : Promise.resolve([]);
+  const offDatesP = owner ? import("@/lib/campaigns/calendar").then((m) => m.campaignsOffDates(db, brand)).catch(() => []) : Promise.resolve([]);
+  const setupP = owner ? readOwnerTodos(db, brand.id).then((todos) => todos.filter((t) => t.state === "todo")).catch(() => []) : Promise.resolve([]);
+  const comingP = (async (): Promise<{ coming: NeedsMe["coming"]; shelf: NeedsMe["shelf"] }> => {
+    try {
+      const { comingDays, readKeeper } = await import("@/lib/content/keeper");
+      const [settings, { data: undated }] = await Promise.all([
+        readKeeper(db, brand.id),
+        db.from("content_items").select("status").eq("brand_id", brand.id).is("proposed_date", null).in("status", ["approved", "ready_for_approval"]).limit(500),
+      ]);
+      const { state } = await comingDays(db, { id: brand.id, timezone: brand.timezone ?? null }, settings, 3);
+      const rows = (undated ?? []) as { status: string }[];
+      return {
+        coming: state.map(({ date, slots, scheduled, approved, planned }) => ({ date, slots, scheduled, approved, planned })),
+        shelf: { approved: rows.filter((r) => r.status === "approved").length, waiting: rows.filter((r) => r.status === "ready_for_approval").length },
+      };
+    } catch {
+      // The panel is a convenience; Needs me works without it.
+      return { coming: [], shelf: { approved: 0, waiting: 0 } };
+    }
+  })();
+  const scriptsP = (async (): Promise<number> => {
+    if (!owner) return 0;
+    try {
+      const { claimedIds, readWritingMode } = await import("@/lib/content/batch");
+      const { readCampaignWriting } = await import("@/lib/campaigns/writing");
+      const [mode, claimed, chat, { data: drafts }] = await Promise.all([
+        readWritingMode(db, brand.id),
+        claimedIds(db, brand.id),
+        readCampaignWriting(db, brand.id),
+        db.from("content_items").select("id, script, campaign_id").eq("brand_id", brand.id).eq("status", "draft").limit(500),
+      ]);
+      return ((drafts ?? []) as { id: string; script: string | null; campaign_id: string | null }[]).filter(
+        (r) => !(r.script ?? "").trim() && (mode.mode === "batch" || claimed.has(r.id) || (r.campaign_id !== null && chat.get(r.campaign_id) === "chat")),
+      ).length;
+    } catch {
+      // A convenience; Needs me works without it.
+      return 0;
+    }
+  })();
+  // The TeraBox archive, when it has stopped (an expired login, or TeraBox changed).
+  const archiveP = (async (): Promise<NeedsMe["channels"][number] | null> => {
+    if (!owner || !adminConfigured()) return null;
+    const admin = createAdminClient();
+    const { count: hasArchive } = await admin.from("storage_targets").select("id", { count: "exact", head: true }).eq("brand_id", brand.id).eq("provider", "terabox");
+    if ((hasArchive ?? 0) === 0) return null;
+    const { readArchiveHealth } = await import("@/lib/storage/archive");
+    const { KIND_TEXT } = await import("@/lib/storage/terabox-core");
+    const archive = await readArchiveHealth(admin, brand.id).catch(() => null);
+    return archive?.state === "broken" && archive.kind
+      ? { key: "terabox", title: `TeraBox archive stopped: ${KIND_TEXT[archive.kind].title}`, detail: `${KIND_TEXT[archive.kind].fix} Videos already in TeraBox are safe; new ones stay in your main storage meanwhile.`, href: "/storage#terabox" }
+      : null;
+  })().catch(() => null);
   const [approveR, editR, questionsR, proposalsR, failedR, knowledgeR, docsR, connsR, staleR, approvedR] = await Promise.all([
     db.from("content_items").select("id, title, proposed_date, format, quality_score, status").eq("brand_id", brand.id).eq("status", "ready_for_approval").order("proposed_date", { ascending: true, nullsFirst: false }).limit(200),
     db.from("content_items").select("id, title, proposed_date, format, quality_score, status, quality_summary").eq("brand_id", brand.id).eq("status", "needs_revision").order("proposed_date", { ascending: true, nullsFirst: false }).limit(200),
@@ -146,17 +202,8 @@ export const readNeedsMe = cache(async (db: SupabaseClient, brand: { id: string;
       if (notice.tone === "ended" || notice.tone === "soon") channels.push({ key: `conn:${c.id}`, title: `${PLATFORM_LABEL[c.platform]}: ${notice.tone === "ended" ? "connect again" : "connect again soon"}`, detail: notice.text, href: "/publish" });
     }
   }
-  // The TeraBox archive, when it has stopped (an expired login, or TeraBox changed).
-  if (owner && adminConfigured()) {
-    const admin = createAdminClient();
-    const { count: hasArchive } = await admin.from("storage_targets").select("id", { count: "exact", head: true }).eq("brand_id", brand.id).eq("provider", "terabox");
-    if ((hasArchive ?? 0) > 0) {
-      const { readArchiveHealth } = await import("@/lib/storage/archive");
-      const { KIND_TEXT } = await import("@/lib/storage/terabox-core");
-      const archive = await readArchiveHealth(admin, brand.id).catch(() => null);
-      if (archive?.state === "broken" && archive.kind) channels.push({ key: "terabox", title: `TeraBox archive stopped: ${KIND_TEXT[archive.kind].title}`, detail: `${KIND_TEXT[archive.kind].fix} Videos already in TeraBox are safe; new ones stay in your main storage meanwhile.`, href: "/storage#terabox" });
-    }
-  }
+  const archiveEntry = await archiveP;
+  if (archiveEntry) channels.push(archiveEntry);
 
   const proposals = ((proposalsR.data ?? []) as { id: string; payload: { name?: string; objective?: string; startDate?: string; endDate?: string; targetCount?: number } }[]).map((p) => ({
     id: p.id,
@@ -167,44 +214,10 @@ export const readNeedsMe = cache(async (db: SupabaseClient, brand: { id: string;
     posts: p.payload.targetCount ?? 0,
   }));
 
-  // The coming days and the reserve shelf (slot keeper).
-  let coming: NeedsMe["coming"] = [];
-  let shelf = { approved: 0, waiting: 0 };
-  try {
-    const { comingDays, readKeeper } = await import("@/lib/content/keeper");
-    const settings = await readKeeper(db, brand.id);
-    const { state } = await comingDays(db, { id: brand.id, timezone: brand.timezone ?? null }, settings, 3);
-    coming = state.map(({ date, slots, scheduled, approved, planned }) => ({ date, slots, scheduled, approved, planned }));
-    const { data: undated } = await db.from("content_items").select("status").eq("brand_id", brand.id).is("proposed_date", null).in("status", ["approved", "ready_for_approval"]).limit(500);
-    const rows = (undated ?? []) as { status: string }[];
-    shelf = { approved: rows.filter((r) => r.status === "approved").length, waiting: rows.filter((r) => r.status === "ready_for_approval").length };
-  } catch {
-    // The panel is a convenience; Needs me works without it.
-  }
-
-  let scripts = 0;
-  if (owner) {
-    try {
-      const { claimedIds, readWritingMode } = await import("@/lib/content/batch");
-      const { readCampaignWriting } = await import("@/lib/campaigns/writing");
-      const [mode, claimed, chat, { data: drafts }] = await Promise.all([
-        readWritingMode(db, brand.id),
-        claimedIds(db, brand.id),
-        readCampaignWriting(db, brand.id),
-        db.from("content_items").select("id, script, campaign_id").eq("brand_id", brand.id).eq("status", "draft").limit(500),
-      ]);
-      scripts = ((drafts ?? []) as { id: string; script: string | null; campaign_id: string | null }[]).filter(
-        (r) => !(r.script ?? "").trim() && (mode.mode === "batch" || claimed.has(r.id) || (r.campaign_id !== null && chat.get(r.campaign_id) === "chat")),
-      ).length;
-    } catch {
-      // A convenience; Needs me works without it.
-    }
-  }
-
-  const collabs = owner ? await openCollabTodos(db, brand.id).catch(() => []) : [];
-  // Campaigns whose posts do not fit their dates: the owner chooses.
-  const offDates = owner ? await (await import("@/lib/campaigns/calendar")).campaignsOffDates(db, brand).catch(() => []) : [];
-  const setup = owner ? (await readOwnerTodos(db, brand.id).catch(() => [])).filter((t) => t.state === "todo") : [];
+  // The coming days and the reserve shelf (slot keeper), the scripts waiting
+  // for ChatGPT, collaborator steps, campaigns off their dates (the owner
+  // chooses), and setup only the owner can do: started at the top.
+  const [{ coming, shelf }, scripts, collabs, offDates, setup] = await Promise.all([comingP, scriptsP, collabsP, offDatesP, setupP]);
   const result: NeedsMe = {
     approve: owner ? ((approveR.data ?? []) as PostRow[]).map(post) : [],
     schedule: owner ? schedule : [],
@@ -231,15 +244,36 @@ export const readNeedsMe = cache(async (db: SupabaseClient, brand: { id: string;
   return result;
 });
 
-// How many things wait for the owner, for the badge in the menu. Remembered
-// for half a minute per brand, so moving between pages does not repeat the
-// reads; the Needs me page itself always reads afresh.
-const COUNT_TTL_MS = 30_000;
+// How many things wait for the owner, for the badge in the menu. A count
+// under 30 seconds old is used as it is; one up to 10 minutes old is shown at
+// once and read again in the background (after the page is sent), so moving
+// between pages never waits for it. The Needs me page itself reads afresh.
+const FRESH_MS = 30_000;
+const STALE_MS = 10 * 60_000;
 const counted = new Map<string, { at: number; total: number }>();
+const refreshing = new Set<string>();
 export async function needsMeCount(db: SupabaseClient, brand: { id: string; role: string; timezone?: string | null }): Promise<number> {
   const key = `${brand.id}:${brand.role}`;
   const hit = counted.get(key);
-  if (hit && Date.now() - hit.at < COUNT_TTL_MS) return hit.total;
+  const age = hit ? Date.now() - hit.at : Infinity;
+  if (hit && age < FRESH_MS) return hit.total;
+  if (hit && age < STALE_MS && adminConfigured()) {
+    if (!refreshing.has(key)) {
+      refreshing.add(key);
+      // Read with the server's own key: the request's cookies are gone by then.
+      after(async () => {
+        try {
+          const { total } = await readNeedsMe(createAdminClient(), brand);
+          counted.set(key, { at: Date.now(), total });
+        } catch {
+          // The next page view tries again.
+        } finally {
+          refreshing.delete(key);
+        }
+      });
+    }
+    return hit.total;
+  }
   const { total } = await readNeedsMe(db, brand);
   counted.set(key, { at: Date.now(), total });
   return total;

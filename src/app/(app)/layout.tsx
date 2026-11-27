@@ -11,6 +11,54 @@ import { BusyIndicator } from "@/components/busy-indicator";
 import { needsMeCount } from "@/lib/needs-me";
 import { ALERT_FILTER } from "@/lib/alerts";
 import { AppBadge } from "@/components/app-badge";
+import { cache, Suspense } from "react";
+
+type ActiveBrand = { id: string; role: string; timezone?: string | null };
+
+// The menu's counts (unread alerts, what waits for the owner), read once per
+// request. They are shown in Suspense boundaries, so every page appears at
+// once and the counts fill in a moment later.
+const readCounts = cache(async (brand: ActiveBrand): Promise<{ unread: number; needsMe: number }> => {
+  const supabase = await createClient();
+  const [{ count }, needs] = await Promise.all([
+    supabase.from("notifications").select("id", { count: "exact", head: true }).eq("brand_id", brand.id).is("read_at", null).or(ALERT_FILTER),
+    needsMeCount(supabase, brand).catch(() => 0),
+  ]);
+  return { unread: count ?? 0, needsMe: needs };
+});
+
+async function CountedSidebarNav({ brand }: { brand: ActiveBrand }) {
+  const { unread, needsMe } = await readCounts(brand);
+  return <SidebarNav unread={unread} needsMe={needsMe} />;
+}
+
+async function CountedMobileNav({ brand }: { brand: ActiveBrand }) {
+  const { unread, needsMe } = await readCounts(brand);
+  return <MobileNav unread={unread} needsMe={needsMe} />;
+}
+
+function AlertBell({ unread }: { unread: number }) {
+  return (
+    <Link href="/notifications" className="btn-secondary relative min-h-9 px-2.5" aria-label={`Notifications${unread > 0 ? `, ${unread} unread alert${unread === 1 ? "" : "s"}` : ""}`} title={unread > 0 ? `${unread} alert${unread === 1 ? "" : "s"} need you` : "No alerts"}>
+      <Bell className="h-[18px] w-[18px]" />
+      {unread > 0 && (
+        <span className="absolute -right-1 -top-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-accent px-1 text-[10px] font-semibold text-accent-text">
+          {unread > 99 ? "99+" : unread}
+        </span>
+      )}
+    </Link>
+  );
+}
+
+async function CountedAlertBell({ brand }: { brand: ActiveBrand }) {
+  const { unread } = await readCounts(brand);
+  return (
+    <>
+      <AppBadge count={unread} />
+      <AlertBell unread={unread} />
+    </>
+  );
+}
 
 export default async function AppLayout({ children }: { children: React.ReactNode }) {
   const [user, brands, cookieStore] = await Promise.all([getUser(), getBrands(), cookies()]);
@@ -19,18 +67,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
 
   // Unread alerts only (something broke, or needs the owner before a
   // deadline): routine activity is kept in Notifications without a count.
-  let unread = 0;
-  let needsMe = 0;
-  if (active) {
-    const supabase = await createClient();
-    // The unread notifications and what waits for the owner, read together.
-    const [{ count }, needs] = await Promise.all([
-      supabase.from("notifications").select("id", { count: "exact", head: true }).eq("brand_id", active.id).is("read_at", null).or(ALERT_FILTER),
-      needsMeCount(supabase, active).catch(() => 0),
-    ]);
-    unread = count ?? 0;
-    needsMe = needs;
-  }
+  // Read in the background of the page (see readCounts).
 
   const brandSwitcher =
     brands.length > 0 ? (
@@ -76,7 +113,9 @@ export default async function AppLayout({ children }: { children: React.ReactNod
           Social Media
         </Link>
         <div className="flex-1 overflow-y-auto p-3">
-          <SidebarNav unread={unread} needsMe={needsMe} />
+          <Suspense fallback={<SidebarNav unread={0} needsMe={0} />}>
+            <CountedSidebarNav brand={active} />
+          </Suspense>
         </div>
         <div className="border-t border-border p-3">
           <Link href="/brands/new" className="btn-secondary w-full justify-start min-h-9 px-3">
@@ -88,18 +127,14 @@ export default async function AppLayout({ children }: { children: React.ReactNod
 
       <div className="flex min-w-0 flex-1 flex-col">
         <header className="sticky top-0 z-20 flex h-14 items-center gap-3 border-b border-border bg-surface/85 px-4 backdrop-blur">
-          <MobileNav unread={unread} needsMe={needsMe} />
+          <Suspense fallback={<MobileNav unread={0} needsMe={0} />}>
+            <CountedMobileNav brand={active} />
+          </Suspense>
           {brandSwitcher}
           <div className="ml-auto flex items-center gap-2">
-            <AppBadge count={unread} />
-            <Link href="/notifications" className="btn-secondary relative min-h-9 px-2.5" aria-label={`Notifications${unread > 0 ? `, ${unread} unread alert${unread === 1 ? "" : "s"}` : ""}`} title={unread > 0 ? `${unread} alert${unread === 1 ? "" : "s"} need you` : "No alerts"}>
-              <Bell className="h-[18px] w-[18px]" />
-              {unread > 0 && (
-                <span className="absolute -right-1 -top-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-accent px-1 text-[10px] font-semibold text-accent-text">
-                  {unread > 99 ? "99+" : unread}
-                </span>
-              )}
-            </Link>
+            <Suspense fallback={<AlertBell unread={0} />}>
+              <CountedAlertBell brand={active} />
+            </Suspense>
             {signOutButton}
           </div>
         </header>

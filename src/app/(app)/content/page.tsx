@@ -75,6 +75,16 @@ export default async function ContentPage({
   const lastDay = new Date(Date.UTC(year, monthNumber, 0)).getUTCDate();
   const brand = await getActiveBrand();
   const supabase = await createClient();
+  // Reads that depend on nothing else on this page start now and run while
+  // the month's posts are read (each is a database round trip).
+  const agendaP = import("@/lib/content/agenda").then(({ readAgenda }) => readAgenda(supabase, brand));
+  const writingP = Promise.all([import("@/lib/campaigns/writing"), import("@/lib/content/batch")]).then(([w, b]) => Promise.all([w.readCampaignWriting(supabase, brand.id), b.readWritingMode(supabase, brand.id)]));
+  // Posts in the next 30 days still without a script: what the "Write with
+  // ChatGPT" tab would list. The tab shows only when there is something.
+  const soon = new Date(Date.now() + 30 * 86_400_000).toISOString().slice(0, 10);
+  const unwrittenP = Promise.resolve(supabase.from("content_items").select("id, script").eq("brand_id", brand.id).eq("status", "draft").or(`proposed_date.is.null,and(proposed_date.gte.${new Date().toISOString().slice(0, 10)},proposed_date.lte.${soon})`).limit(500));
+  // Awaited below; a failure here must not go unnoticed before then.
+  for (const p of [agendaP, writingP, unwrittenP]) p.catch(() => undefined);
 
   // "How it was written" arrives with migration 0022; include it only once it
   // exists. These checks, the time zone and the publishing table are read together.
@@ -122,11 +132,21 @@ export default async function ContentPage({
   // Where each listed post has gone: one badge per post, e.g. "On 2 of 3 channels".
   const channelsOf = new Map<string, PublishJobView[]>();
   const listedIds = [...items, ...undated].filter((i) => i.status === "approved" || i.status === "published").map((i) => i.id);
-  if (listedIds.length > 0 && publishReady) {
-    const full = await supabase.from("publish_jobs").select("content_id, platform, status, published_at, updated_at, scheduled_at").in("content_id", listedIds);
-    const jobRows = full.error ? (await supabase.from("publish_jobs").select("content_id, platform, status, updated_at").in("content_id", listedIds)).data : full.data;
-    for (const job of (jobRows ?? []) as (PublishJobView & { content_id: string })[]) channelsOf.set(job.content_id, [...(channelsOf.get(job.content_id) ?? []), job]);
-  }
+  // The channels each post went to, the posts waiting for the owner's answers,
+  // and which published videos are in the TeraBox archive: read together.
+  const pendingIds = [...items, ...undated].filter((i) => i.status !== "approved" && i.status !== "published").map((i) => i.id);
+  const publishedVideos = [...items, ...undated].filter((i) => i.status === "published" && i.video_asset_id).map((i) => i.video_asset_id as string);
+  const [jobRows, awaitingAnswers, taggedR] = await Promise.all([
+    listedIds.length > 0 && publishReady
+      ? (async () => {
+          const full = await supabase.from("publish_jobs").select("content_id, platform, status, published_at, updated_at, scheduled_at").in("content_id", listedIds);
+          return full.error ? (await supabase.from("publish_jobs").select("content_id, platform, status, updated_at").in("content_id", listedIds)).data : full.data;
+        })()
+      : Promise.resolve([]),
+    postsAwaitingAnswers(supabase, brand.id, pendingIds),
+    publishedVideos.length > 0 ? Promise.resolve(supabase.from("media_assets").select("id").in("id", publishedVideos).contains("tags", ["archived"])) : Promise.resolve({ data: [] as { id: string }[] }),
+  ]);
+  for (const job of (jobRows ?? []) as (PublishJobView & { content_id: string })[]) channelsOf.set(job.content_id, [...(channelsOf.get(job.content_id) ?? []), job]);
   // A post that went out without a date is shown on the day it first went
   // out, in that month, rather than under "Without a date".
   const zone = schedule.timezone;
@@ -150,15 +170,8 @@ export default async function ContentPage({
     for (const [date, list] of days) for (const [id, t] of dayTimes(date, list.map((i) => ({ id: i.id, createdAt: i.created_at })), channelsOf, schedule)) timeOf.set(id, t);
   }
   const timeLabel = (id: string) => timeText(timeOf.get(id), zone);
-  // The posts waiting for the owner's answers about their own experience.
-  const awaitingAnswers = await postsAwaitingAnswers(supabase, brand.id, [...items, ...undated].filter((i) => i.status !== "approved" && i.status !== "published").map((i) => i.id));
   // Published posts whose video now lives in the TeraBox archive.
-  const publishedVideos = [...items, ...undated].filter((i) => i.status === "published" && i.video_asset_id).map((i) => i.video_asset_id as string);
-  const archivedVideos = new Set<string>();
-  if (publishedVideos.length > 0) {
-    const { data: tagged } = await supabase.from("media_assets").select("id").in("id", publishedVideos).contains("tags", ["archived"]);
-    for (const r of (tagged ?? []) as { id: string }[]) archivedVideos.add(r.id);
-  }
+  const archivedVideos = new Set<string>(((taggedR.data ?? []) as { id: string }[]).map((r) => r.id));
   const archiveBadge = (item: Item) => (item.video_asset_id && archivedVideos.has(item.video_asset_id) ? <span className="badge whitespace-nowrap">In TeraBox archive</span> : null);
   const channelBadge = (id: string) => {
     const jobs = channelsOf.get(id);
@@ -199,12 +212,7 @@ export default async function ContentPage({
   // owner's to act on now.
   // A post not written yet waits for a ChatGPT script when its campaign (or
   // the brand) is written with ChatGPT; otherwise the app's AI writes it.
-  const [{ readCampaignWriting }, { readWritingMode }] = await Promise.all([import("@/lib/campaigns/writing"), import("@/lib/content/batch")]);
-  const [campaignWriting, writingMode] = await Promise.all([readCampaignWriting(supabase, brand.id), readWritingMode(supabase, brand.id)]);
-  // Posts in the next 30 days still without a script: what the "Write with
-  // ChatGPT" tab would list. The tab shows only when there is something.
-  const soon = new Date(Date.now() + 30 * 86_400_000).toISOString().slice(0, 10);
-  const { data: unwrittenRows } = await supabase.from("content_items").select("id, script").eq("brand_id", brand.id).eq("status", "draft").or(`proposed_date.is.null,and(proposed_date.gte.${new Date().toISOString().slice(0, 10)},proposed_date.lte.${soon})`).limit(500);
+  const [[campaignWriting, writingMode], { data: unwrittenRows }] = await Promise.all([writingP, unwrittenP]);
   const toWrite = ((unwrittenRows ?? []) as { script: string | null }[]).filter((r) => !(r.script ?? "").trim()).length;
   const byChat = (i: Item) => (i.campaign_id ? campaignWriting.get(i.campaign_id) === "chat" : false) || writingMode.mode === "batch";
   const PIPELINE: { key: string; label: string; match: (i: Item) => boolean; optional?: boolean }[] = [
@@ -315,8 +323,7 @@ export default async function ContentPage({
   // Today in the audience's time zone (not UTC), for the calendar's marker.
   const todayThere = dateInZone(now, zone);
   const todayNum = todayThere.startsWith(`${month}-`) ? Number(todayThere.slice(8, 10)) : -1;
-  const { readAgenda } = await import("@/lib/content/agenda");
-  const agenda = await readAgenda(supabase, brand);
+  const agenda = await agendaP;
 
   return (
     <div>
