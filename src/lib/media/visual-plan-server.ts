@@ -1,0 +1,63 @@
+import "server-only";
+import type { SupabaseClient } from "@supabase/supabase-js";
+import { isTechnical, parseVisualPlan, phrasePlan, planKey, rulePlan, visualPrompt, type SceneVisual } from "./visual-plan";
+import { footageQueries } from "./stock";
+import { safeQuery } from "./visual-rules";
+
+type Row = { caption?: unknown; narration?: unknown; visual?: unknown; visualKey?: unknown; visualNote?: unknown };
+
+const textOf = (r: Row) => (typeof r.narration === "string" && r.narration.trim() ? r.narration : typeof r.caption === "string" ? r.caption : "").replace(/\s+/g, " ").trim();
+
+// The plan for a post's scenes: kept with the scene plan and made again only
+// when the words change. One short AI request (the writer's model, low
+// effort); without an answer the scenes fall back to footage searched by
+// their own words, and the plan is asked for again next time.
+export async function ensureVisualPlan(admin: SupabaseClient, post: { id: string; brand_id: string; title: string | null; pillarName: string; scene_plan: unknown; language?: string | null; visualRules?: string; blocked?: string[] }): Promise<SceneVisual[] | null> {
+  const rows = (Array.isArray(post.scene_plan) ? post.scene_plan : []) as Row[];
+  if (rows.length === 0) return null;
+  const narrations = rows.map(textOf);
+  const key = planKey(narrations);
+  const blocked = post.blocked ?? [];
+  // A kept plan is used as it is, except a search that touches a blocked
+  // visual word (rules added after it was made), which becomes a neutral one.
+  const withinRules = (plan: SceneVisual[]) => plan.map((v, i) => (v.kind === "footage" ? { ...v, query: safeQuery(v.query, blocked, i) } : v));
+  if (rows[0]?.visualKey === key && rows.every((r) => r.visual && typeof r.visual === "object")) return withinRules(rows.map((r) => r.visual as SceneVisual));
+
+  // Without a plan from a model: the specific subject each sentence names
+  // (MRT, hawker centre, payslip…), else a general shot.
+  const fallback = (i: number) => footageQueries(narrations[i] || (typeof rows[i]?.caption === "string" ? (rows[i].caption as string) : ""), i)[0] ?? "city street people";
+  // Search phrases written with the script (ChatGPT): the plan is made from
+  // them, with no AI request.
+  const { VISUAL_PHRASES_ACTION } = await import("@/lib/content/batch-core");
+  const { data: phraseRows } = await admin.from("audit_logs").select("details").eq("action", VISUAL_PHRASES_ACTION).eq("entity_id", post.id).order("id", { ascending: false }).limit(1);
+  const phrases = ((phraseRows?.[0] as { details?: { phrases?: unknown } } | undefined)?.details?.phrases ?? []) as unknown[];
+  if (Array.isArray(phrases) && phrases.length > 0 && !(typeof rows[0]?.visualNote === "string" && rows[0].visualNote)) {
+    const plan = withinRules(phrasePlan(narrations, phrases.filter((p): p is string => typeof p === "string"), fallback));
+    await admin.from("content_items").update({ scene_plan: rows.map((r, i) => ({ ...r, visual: plan[i], ...(i === 0 ? { visualKey: key } : {}) })) }).eq("id", post.id);
+    return plan;
+  }
+  const { data: brand } = await admin.from("brands").select("created_by").eq("id", post.brand_id).maybeSingle();
+  const ownerId = (brand as { created_by?: string } | null)?.created_by;
+  if (!ownerId) return null;
+  const { runAgent } = await import("@/lib/ai/gateway");
+  const reply = await runAgent({
+    brandId: post.brand_id,
+    ownerId,
+    agentKey: "scriptwriter",
+    task: "visual_plan",
+    input: visualPrompt({ title: post.title ?? "", pillar: post.pillarName, technical: isTechnical(post.pillarName, post.title ?? ""), scenes: narrations, language: post.language ?? undefined, rules: post.visualRules, note: typeof rows[0]?.visualNote === "string" ? rows[0].visualNote : undefined }),
+    // A long video has many scenes: more room to answer, and more time.
+    maxTokens: Math.min(16_000, 600 + narrations.length * 80),
+    budgetMs: narrations.length > 25 ? 150_000 : 30_000,
+    effort: "low",
+  }).catch(() => null);
+  // No model answered: boards by rules (numbered points, figures), footage
+  // for the rest; the AI plan is asked for again next time.
+  if (!reply?.ok) return withinRules(rulePlan(narrations, fallback));
+  const plan = withinRules(parseVisualPlan(reply.text, narrations, fallback));
+  await admin
+    .from("content_items")
+    .update({ scene_plan: rows.map((r, i) => ({ ...r, visual: plan[i], ...(i === 0 ? { visualKey: key } : {}) })) })
+    .eq("id", post.id);
+  return plan;
+}

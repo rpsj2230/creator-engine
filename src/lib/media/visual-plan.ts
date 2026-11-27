@@ -1,0 +1,264 @@
+// What each scene of a video shows, decided once per post from its words:
+// - "board": a teacher-style explainer drawn in the brand's colours (a big
+//   number, a term and its meaning, steps, a flow, a comparison, a sum), its
+//   parts appearing one by one while the voice explains them;
+// - "footage": a real stock video clip of something concrete (people,
+//   places, objects), found with a short search phrase.
+// Boards carry only what the narration says: no number or fact is added.
+// Pure: the prompt and the checks on the answer are tested directly.
+
+export type Board =
+  | { type: "stat"; value: string; label: string }
+  | { type: "term"; term: string; meaning: string }
+  | { type: "steps"; title?: string; items: string[] }
+  | { type: "flow"; items: string[] }
+  | { type: "compare"; left: { title: string; points: string[] }; right: { title: string; points: string[] } }
+  | { type: "math"; expression: string; note?: string };
+
+export type SceneVisual = { kind: "board"; board: Board } | { kind: "footage"; query: string };
+
+export type VisualPlan = { version: 1; key: string; scenes: SceneVisual[] };
+
+const clip = (s: unknown, max: number): string => (typeof s === "string" ? s.replace(/\s+/g, " ").trim().slice(0, max) : "");
+const list = (v: unknown, maxItems: number, maxLen: number): string[] => (Array.isArray(v) ? v.map((x) => clip(x, maxLen)).filter(Boolean).slice(0, maxItems) : []);
+
+// A fingerprint of the scenes' words: the plan is made again only when they change.
+export function planKey(narrations: string[]): string {
+  let h = 2166136261;
+  for (const ch of narrations.join("\u0001")) {
+    h ^= ch.codePointAt(0) ?? 0;
+    h = Math.imul(h, 16777619) >>> 0;
+  }
+  return `${narrations.length}:${h.toString(36)}`;
+}
+
+export function visualPrompt(opts: { title: string; pillar: string; technical: boolean; scenes: string[]; language?: string; rules?: string; note?: string }): string {
+  const hindi = /hindi/i.test(opts.language ?? "") || /[\u0900-\u097F]/.test(opts.scenes.join(" "));
+  return [
+    `Plan the visuals of a short vertical video, scene by scene. Title: "${opts.title}". Topic area: ${opts.pillar || "general"}.`,
+    ...(hindi ? ["The video is in Hindi: write board text in Devanagari Hindi, as the narration says it. Footage search phrases are always in English."] : []),
+    "",
+    "For each scene choose ONE:",
+    '- a "board": a clean explainer drawn on screen, like a good teacher or a finance explainer channel. Types:',
+    '  {"type":"stat","value":"90%","label":"of first drafts need editing"}  (a number the narration states)',
+    '  {"type":"term","term":"Vector database","meaning":"stores meaning as numbers"}',
+    '  {"type":"steps","title":"How RAG answers","items":["Search your notes","Pick the best parts","Answer from them"]}  (2-4 items)',
+    '  {"type":"flow","items":["Question","Search","Answer"]}  (2-4 short items, shown with arrows)',
+    '  {"type":"compare","left":{"title":"Chatbot","points":["Answers"]},"right":{"title":"AI agent","points":["Acts"]}}  (1-3 points each)',
+    '  {"type":"math","expression":"1,000 tokens ≈ 750 words","note":"roughly"}',
+    '- "footage": real stock video of something concrete and filmable, with a 2-5 word search phrase, e.g. "woman typing laptop night", "singapore mrt train", "family video call phone". Never abstract words ("success", "AI", "technology concept").',
+    "",
+    "Rules:",
+    `- ${opts.technical ? "This is a technical explainer: use boards for most scenes (about 2 in 3), footage for the human moments." : "This is about everyday life: use footage for most scenes (about 2 in 3), boards for numbers, steps and comparisons."}`,
+    "- Boards use ONLY facts, numbers and names said in that scene's narration. Never add a number, a statistic or a claim.",
+    "- Keep board text short: values up to 12 characters, labels up to 40 characters, list items up to 30 characters (2 to 5 words), terms up to 28.",
+    '- A "steps" or "flow" board goes on the scene that introduces the list (for example "check these three things"). It stays on screen while the narration goes through its points, and each point is written as it is said, so list the items in the order the narration says them, one item per point.',
+    "- The first scene is the hook: prefer footage, or a stat when it opens with a number.",
+    "- No two scenes in a row with the same board type, and no repeated footage phrase.",
+    '- Write "AI agent", never "chatbot".',
+    ...(opts.rules ? ["", opts.rules] : []),
+    ...(opts.note ? ["", `The owner watched the last version and asks for this change in the visuals (follow it within the rules above): ${opts.note.replace(/\s+/g, " ").slice(0, 500)}`] : []),
+    "",
+    "Scenes (narration):",
+    ...opts.scenes.map((s, i) => `${i + 1}. ${s}`),
+    "",
+    `Answer with JSON only: {"scenes":[...]} with exactly ${opts.scenes.length} items, each {"kind":"board","board":{...}} or {"kind":"footage","query":"..."}.`,
+  ].join("\n");
+}
+
+function parseBoard(raw: unknown): Board | null {
+  const b = (raw ?? {}) as Record<string, unknown>;
+  switch (b.type) {
+    case "stat": {
+      const value = clip(b.value, 14);
+      const label = clip(b.label, 60);
+      return value && label ? { type: "stat", value, label } : null;
+    }
+    case "term": {
+      const term = clip(b.term, 32);
+      const meaning = clip(b.meaning, 80);
+      return term && meaning ? { type: "term", term, meaning } : null;
+    }
+    case "steps": {
+      const items = list(b.items, 4, 48);
+      const title = clip(b.title, 40);
+      return items.length >= 2 ? { type: "steps", ...(title ? { title } : {}), items } : null;
+    }
+    case "flow": {
+      const items = list(b.items, 4, 28);
+      return items.length >= 2 ? { type: "flow", items } : null;
+    }
+    case "compare": {
+      const side = (v: unknown) => {
+        const s = (v ?? {}) as Record<string, unknown>;
+        return { title: clip(s.title, 24), points: list(s.points, 3, 40) };
+      };
+      const left = side(b.left);
+      const right = side(b.right);
+      return left.title && right.title ? { type: "compare", left, right } : null;
+    }
+    case "math": {
+      const expression = clip(b.expression, 40);
+      const note = clip(b.note, 50);
+      return expression ? { type: "math", expression, ...(note ? { note } : {}) } : null;
+    }
+    default:
+      return null;
+  }
+}
+
+// Numbers on a board must come from the narration: a board showing a number
+// the scene does not say is dropped (the scene gets footage instead).
+const numbersIn = (text: string) => (text.match(/\d[\d,.]*/g) ?? []).map((n) => n.replace(/[,.]$/, "").replace(/,/g, ""));
+export function boardIsFaithful(board: Board, narration: string): boolean {
+  const said = new Set(numbersIn(narration));
+  const shown = JSON.stringify(board);
+  return numbersIn(shown).every((n) => said.has(n));
+}
+
+// Footage phrases are kept concrete: abstract words alone find nothing useful.
+const ABSTRACT = /^(ai|artificial intelligence|technology|tech|success|innovation|future|concept|data|digital|abstract|idea|ideas|business)$/i;
+
+export function parseVisualPlan(text: string, narrations: string[], fallbackQuery: (i: number) => string): SceneVisual[] {
+  const json = text.match(/\{[\s\S]*\}/)?.[0] ?? "";
+  let raw: unknown[] = [];
+  try {
+    raw = ((JSON.parse(json) as { scenes?: unknown[] }).scenes ?? []) as unknown[];
+  } catch {
+    raw = [];
+  }
+  const used = new Set<string>();
+  return narrations.map((narration, i) => {
+    const r = (raw[i] ?? {}) as { kind?: unknown; board?: unknown; query?: unknown };
+    if (r.kind === "board") {
+      const board = parseBoard(r.board);
+      if (board && boardIsFaithful(board, narration)) return { kind: "board" as const, board };
+    }
+    let query = clip(r.query, 60).toLowerCase();
+    if (!query || ABSTRACT.test(query) || used.has(query)) query = fallbackQuery(i);
+    used.add(query);
+    return { kind: "footage" as const, query };
+  });
+}
+
+// Pillars whose posts explain technology get mostly boards.
+export const isTechnical = (pillar: string, title: string): boolean => /\b(ai|agent|agents|llm|rag|embedding|vector|token|automation|tech|prompt|model|langgraph|langchain|data)\b/i.test(`${pillar} ${title}`);
+
+// The owner's media go to scenes that show footage, in order, each at most
+// once; boards keep their drawing. Returns the media index for each scene.
+export function placeMedia(plan: (SceneVisual | null)[], mediaCount: number): (number | null)[] {
+  const out: (number | null)[] = plan.map(() => null);
+  let next = 0;
+  plan.forEach((v, i) => {
+    if (next < mediaCount && (!v || v.kind === "footage")) out[i] = next++;
+  });
+  // Media left over (more media than footage scenes) take board scenes too.
+  plan.forEach((v, i) => {
+    if (next < mediaCount && out[i] === null) out[i] = next++;
+  });
+  return out;
+}
+
+// Boards without AI, for when no model answers the visual plan: a list the
+// voice goes through ("check these three things" … "One: …", "Two: …")
+// becomes a steps board on the scene that introduces it, and a scene that
+// states a figure ("90%", "S$1,500", "5 minutes") a number board. Every
+// other scene is footage searched by its own words. Only words and numbers
+// the narration says are drawn. Pure.
+const ORDINAL_START = /^(?:and\s+)?(?:(one|two|three|four|five|first|second|third|fourth|fifth|1|2|3|4|5)\b[\s:.,)-]+|step\s+(\d)\b[\s:.,)-]*)/i;
+const LIST_INTRO = /\b(two|three|four|five|2|3|4|5)\s+(things|steps|questions|ways|tips|checks|mistakes|reasons|habits|rules|signs|points|tools|ideas)\b/i;
+const FIGURE = /((?:S\$|\$|₹|Rs\.?\s?)\s?\d[\d,.]*\s?(?:k|lakh|crore|million)?|\d[\d,.]*\s?(?:%|percent|per cent|minutes?|hours?|days?|weeks?|months?|years?|lakh|crore))/i;
+
+const shortPoint = (sentence: string): string => {
+  const rest = sentence.replace(ORDINAL_START, "").replace(/^[\s:,-]+/, "");
+  const clause = rest.split(/[,.;:!?]|\s(?:so|because|and then|which|that)\s/i)[0] ?? rest;
+  const kept = clause.split(/\s+/).filter(Boolean).slice(0, 5);
+  // Never end on a small word ("Treat any promise of a").
+  while (kept.length > 2 && /^(a|an|the|of|to|for|on|in|at|by|with|and|or|as|your|my|any|is|are)$/i.test(kept[kept.length - 1])) kept.pop();
+  const words = kept.join(" ");
+  return words.charAt(0).toUpperCase() + words.slice(1, 30);
+};
+
+export function rulePlan(narrations: string[], fallback: (i: number) => string): SceneVisual[] {
+  const plan: SceneVisual[] = narrations.map((_, i) => ({ kind: "footage" as const, query: fallback(i) }));
+  const used = new Set<number>();
+  for (let i = 0; i < narrations.length; i++) {
+    if (i === 0 || used.has(i)) continue;
+    const intro = LIST_INTRO.exec(narrations[i]);
+    if (!intro) continue;
+    // The points: the sentences after the intro that start "One", "Two", …
+    const points: string[] = [];
+    for (let j = i + 1; j < narrations.length && points.length < 4; j++) {
+      if (!ORDINAL_START.test(narrations[j].trim())) {
+        if (points.length > 0) continue;
+        break;
+      }
+      const p = shortPoint(narrations[j].trim());
+      if (p) points.push(p);
+    }
+    if (points.length >= 2) {
+      const title = intro[0].charAt(0).toUpperCase() + intro[0].slice(1);
+      plan[i] = { kind: "board", board: { type: "steps", title: title.slice(0, 40), items: points } };
+      used.add(i);
+    }
+  }
+  // A figure the voice states, on a scene that is not already a board (not the opening).
+  let lastStat = -3;
+  for (let i = 1; i < narrations.length; i++) {
+    if (plan[i].kind === "board" || i - lastStat < 3) continue;
+    const m = FIGURE.exec(narrations[i]);
+    if (!m) continue;
+    const value = m[1].replace(/\s+/g, " ").trim().slice(0, 14);
+    const after = narrations[i].slice((m.index ?? 0) + m[0].length).replace(/^[\s,:-]+/, "");
+    const label = after.split(/[,.;:!?]/)[0].split(/\s+/).slice(0, 7).join(" ").slice(0, 60);
+    if (value && label.length >= 6) {
+      plan[i] = { kind: "board", board: { type: "stat", value, label } };
+      lastStat = i;
+    }
+  }
+  return plan;
+}
+
+// A plan from search phrases written with the script (ChatGPT gives 6 to 8
+// with each post): every scene without a board gets the phrase that shares
+// most words with what it says, each phrase used as few times as it can be;
+// a scene that shares no word takes the next phrase in order (they follow
+// the script). Boards come from the same rules as rulePlan. No AI. Pure.
+const phraseWords = (text: string) => new Set(text.toLowerCase().split(/[^a-z0-9ऀ-ॿ]+/).filter((w) => w.length >= 3).map((w) => w.replace(/(ies)$/, "y").replace(/(es|s)$/, "")));
+
+export function phrasePlan(narrations: string[], phrases: string[], fallback: (i: number) => string): SceneVisual[] {
+  const pool = [...new Set(phrases.map((p) => p.replace(/\s+/g, " ").trim()).filter((p) => p.length >= 3))].slice(0, 12);
+  if (pool.length === 0) return rulePlan(narrations, fallback);
+  const used = new Map<string, number>();
+  let cursor = 0;
+  const pick = (i: number): string => {
+    const said = phraseWords(narrations[i] ?? "");
+    let best: string | null = null;
+    let bestScore = 0;
+    for (const p of pool) {
+      let shared = 0;
+      for (const w of phraseWords(p)) if (said.has(w)) shared += 1;
+      const score = shared - (used.get(p) ?? 0) * 0.75;
+      if (shared > 0 && score > bestScore) {
+        best = p;
+        bestScore = score;
+      }
+    }
+    if (!best) {
+      // The least used phrase from the current place in the list.
+      const fewest = Math.min(...pool.map((p) => used.get(p) ?? 0));
+      for (let k = 0; k < pool.length; k++) {
+        const p = pool[(cursor + k) % pool.length];
+        if ((used.get(p) ?? 0) === fewest) {
+          best = p;
+          cursor = (cursor + k + 1) % pool.length;
+          break;
+        }
+      }
+    }
+    const chosen = best ?? fallback(i);
+    used.set(chosen, (used.get(chosen) ?? 0) + 1);
+    return chosen;
+  };
+  return rulePlan(narrations, pick);
+}

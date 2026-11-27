@@ -1,0 +1,73 @@
+import { NextResponse, type NextRequest } from "next/server";
+import { cronAuthorized } from "@/lib/cron-auth";
+import { adminConfigured, createAdminClient } from "@/lib/supabase/admin";
+import { boxAccessToken, credentialsFor, secretFor, type TargetRow, TARGET_COLUMNS } from "@/lib/storage";
+import { accessTokenFor, downloadFile } from "@/lib/storage/drive";
+import { presignRead } from "@/lib/storage/s3";
+import { isSafeDriveId } from "@/lib/storage/drive-core";
+import { downloadBoxFile } from "@/lib/storage/box";
+import { isSafeBoxId } from "@/lib/storage/box-core";
+
+export const maxDuration = 120;
+
+
+// Gives the render worker one media asset, authorized by the cron secret (the
+// worker has no user session). Files in S3-compatible storage (Backblaze B2)
+// and Supabase Storage: a redirect to a short-lived signed link, so the
+// worker downloads straight from the storage and nothing passes through or
+// stays in the app. Google Drive and Box need the app's own sign-in, so
+// those bytes are streamed through (never stored).
+export async function GET(request: NextRequest, { params }: { params: Promise<{ id: string }> }) {
+  if (!cronAuthorized(request)) return new NextResponse("Unauthorized", { status: 401 });
+  if (!adminConfigured()) return new NextResponse("SUPABASE_SECRET_KEY is not set", { status: 503 });
+  const { id } = await params;
+  const admin = createAdminClient();
+  const { data: asset } = await admin
+    .from("media_assets")
+    .select("storage_path, storage_target_id, external_id, mime_type")
+    .eq("id", id)
+    .maybeSingle();
+  if (!asset || !asset.storage_path) return new NextResponse("Not found", { status: 404 });
+  const contentType = asset.mime_type ?? "application/octet-stream";
+
+  // Supabase-hosted: sign a short-lived URL and stream it back.
+  if (!asset.storage_target_id) {
+    const { data } = await admin.storage.from("media").createSignedUrl(asset.storage_path, 3600);
+    if (!data) return new NextResponse("Not found", { status: 404 });
+    return NextResponse.redirect(data.signedUrl, { status: 302, headers: { "Cache-Control": "no-store" } });
+  }
+
+  const { data: target } = await admin.from("storage_targets").select(TARGET_COLUMNS).eq("id", asset.storage_target_id).maybeSingle();
+  if (!target) return new NextResponse("Not found", { status: 404 });
+  const row = target as unknown as TargetRow;
+
+  if (row.provider === "google_drive") {
+    if (!asset.external_id || !isSafeDriveId(asset.external_id)) return new NextResponse("Not found", { status: 404 });
+    const secret = await secretFor(row);
+    const upstream = await downloadFile(await accessTokenFor(secret.refreshToken), asset.external_id);
+    return new Response(upstream.body, { headers: { "Content-Type": contentType } });
+  }
+  if (row.provider === "box") {
+    if (!asset.external_id || !isSafeBoxId(asset.external_id)) return new NextResponse("Not found", { status: 404 });
+    const upstream = await downloadBoxFile(await boxAccessToken(row), asset.external_id);
+    return new Response(upstream.body, { headers: { "Content-Type": contentType } });
+  }
+
+  if (row.provider === "terabox") {
+    const { teraboxFor } = await import("@/lib/storage/archive");
+    try {
+      const link = await (await teraboxFor(row)).playLink(asset.external_id ?? null, asset.storage_path);
+      const upstream = await fetch(link.url, { headers: link.headers });
+      if (!upstream.ok) return new NextResponse("Not available", { status: 503 });
+      return new Response(upstream.body, { headers: { "Content-Type": contentType } });
+    } catch {
+      return new NextResponse("Not available", { status: 503 });
+    }
+  }
+
+  // S3-compatible storage (Backblaze B2): the worker is sent straight to the
+  // file with a short-lived signed link, so the bytes never pass through
+  // the app (no app bandwidth, nothing kept anywhere but the storage).
+  const url = await presignRead(await credentialsFor(row), asset.storage_path);
+  return NextResponse.redirect(url, { status: 302, headers: { "Cache-Control": "no-store" } });
+}

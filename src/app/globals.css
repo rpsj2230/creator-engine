@@ -1,0 +1,144 @@
+@import "tailwindcss";
+
+:root {
+  --bg: #f7f8fa;
+  --surface: #ffffff;
+  --surface-2: #f1f4f9;
+  --text: #0f172a;
+  --muted: #64748b;
+  --border: #e4e8ef;
+  --accent: #3b82f6;
+  --accent-text: #ffffff;
+  --ring: #3b82f6;
+  --warn: #b45309;
+  --danger: #dc2626;
+  --ok: #15803d;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #0a0e16;
+    --surface: #111722;
+    --surface-2: #1a212e;
+    --text: #e6eaf2;
+    --muted: #93a1b5;
+    --border: #232c3a;
+    --accent: #3b82f6;
+    --accent-text: #ffffff;
+    --ring: #60a5fa;
+    --warn: #fbbf24;
+    --danger: #f87171;
+    --ok: #4ade80;
+  }
+}
+
+@theme inline {
+  --color-bg: var(--bg);
+  --color-surface: var(--surface);
+  --color-surface-2: var(--surface-2);
+  --color-text: var(--text);
+  --color-muted: var(--muted);
+  --color-border: var(--border);
+  --color-accent: var(--accent);
+  --color-accent-text: var(--accent-text);
+  --color-ring: var(--ring);
+  --color-warn: var(--warn);
+  --color-danger: var(--danger);
+  --color-ok: var(--ok);
+}
+
+body {
+  background: var(--bg);
+  color: var(--text);
+  font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Noto Sans", sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
+
+@layer components {
+  .card {
+    @apply rounded-xl border border-border bg-surface p-5 shadow-sm;
+  }
+  .btn {
+    @apply inline-flex min-h-10 cursor-pointer items-center justify-center gap-2 rounded-lg bg-accent px-4 text-sm font-semibold text-accent-text shadow-sm transition hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-bg disabled:pointer-events-none disabled:opacity-50;
+  }
+  .btn-secondary {
+    @apply inline-flex min-h-10 cursor-pointer items-center justify-center gap-2 rounded-lg border border-border bg-surface px-4 text-sm font-semibold text-text shadow-sm transition hover:bg-surface-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-bg disabled:pointer-events-none disabled:opacity-50;
+  }
+  .input {
+    @apply w-full rounded-lg border border-border bg-surface px-3 py-2 text-sm text-text shadow-sm outline-none transition placeholder:text-muted focus-visible:border-accent focus-visible:ring-2 focus-visible:ring-ring/40;
+  }
+  .label {
+    @apply mb-1.5 block text-sm font-medium text-text;
+  }
+  .hint {
+    @apply text-sm text-muted;
+  }
+  .badge {
+    @apply inline-flex items-center gap-1 rounded-full border border-border bg-surface-2 px-2 py-0.5 text-xs font-medium text-muted;
+  }
+  .logo {
+    display: inline-block;
+    aspect-ratio: 192 / 133;
+    background-color: var(--accent);
+    -webkit-mask: url("/logo-mask.png") center / contain no-repeat;
+    mask: url("/logo-mask.png") center / contain no-repeat;
+  }
+  .nav-link {
+    @apply flex items-center gap-3 rounded-lg px-3 py-2 text-sm font-medium text-muted transition hover:bg-surface-2 hover:text-text;
+  }
+  .nav-link-active {
+    @apply bg-accent/10 text-accent hover:bg-accent/10 hover:text-accent;
+  }
+}
+
+/* A button whose work is under way: a turning circle beside its words, and
+   not pressable a second time. */
+[data-busy] {
+  opacity: 0.7;
+  cursor: progress;
+  pointer-events: none;
+}
+[data-busy]::after {
+  content: "";
+  display: inline-block;
+  width: 0.9em;
+  height: 0.9em;
+  margin-left: 0.25em;
+  border: 2px solid currentColor;
+  border-right-color: transparent;
+  border-radius: 9999px;
+  animation: ai-spin 0.8s linear infinite;
+}
+@media (prefers-reduced-motion: reduce) {
+  [data-busy]::after { animation: none; }
+}
+/* The moving bar shown at the top of the page while work is under way. */
+.busy-bar {
+  transform-origin: left;
+  animation: busy-slide 1.4s ease-in-out infinite;
+}
+@keyframes busy-slide {
+  0% { transform: translateX(-100%) scaleX(0.4); }
+  50% { transform: translateX(20%) scaleX(0.6); }
+  100% { transform: translateX(100%) scaleX(0.4); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .busy-bar { animation: none; }
+}
+
+/* A small turning circle beside work the AI is doing in the background. */
+.ai-spinner {
+  display: inline-block;
+  width: 1rem;
+  height: 1rem;
+  border: 2px solid var(--accent);
+  border-right-color: transparent;
+  border-radius: 9999px;
+  animation: ai-spin 0.8s linear infinite;
+}
+@keyframes ai-spin {
+  to { transform: rotate(360deg); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .ai-spinner { animation: none; }
+}

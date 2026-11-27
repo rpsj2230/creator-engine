@@ -1,0 +1,134 @@
+import type { WatermarkPosition } from "@/lib/brand-kit/overlay";
+import type { SceneVisual } from "./visual-plan";
+
+// The job the render worker claims and executes. It carries asset *ids* (the
+// worker downloads them straight from storage through the authenticated /api/render/asset route)
+// and a direct upload destination for the finished MP4 — no secrets, no
+// provider details. Pure types, shared by the claim route and the worker.
+
+export type RenderJobScene = {
+  caption: string;
+  // Everything said in this scene, for captions that follow the voice. The
+  // caption above is a shortened form. Optional so a worker and server on
+  // different versions agree.
+  narration?: string;
+  seconds: number;
+  mediaAssetId: string | null;
+  mediaKind: "image" | "video" | null;
+  // "contain" shows the whole picture (a slide with words on it), on the
+  // brand's background; the default fills the frame.
+  fit?: "cover" | "contain";
+  // What the scene shows when it has no media of the owner's: an explainer
+  // board, or stock footage found with a search phrase.
+  visual?: SceneVisual;
+};
+
+// How explainer boards are drawn for this post's topic, and whether running
+// captions show over whiteboard scenes (see lib/media/video-style).
+export type RenderBoardStyle = "whiteboard" | "dark" | "footage";
+
+export type RenderOutputTarget = {
+  method: "PUT";
+  url: string;
+  headers: Record<string, string>;
+  storage_path: string;
+  storage_target_id: string | null;
+};
+
+// A job to synthesize a post's voiceover offline with Piper, used only when the
+// online engines (Azure, Edge) have already failed. The worker produces an mp3
+// and uploads it to `output`; the server then registers it and marks the post
+// voiced so it can be rendered.
+export type VoiceJob = {
+  contentId: string;
+  brandId: string;
+  language: string;
+  script: string;
+  // The voice the owner chose in Settings for this post's language. Optional
+  // so a worker and server on different versions agree.
+  // `cloneAssetId` is the owner's recording, when their own voice was chosen.
+  voice?: { spec: string; lang: string; speed: number; cloneAssetId?: string | null };
+  // The parts read one by one, so each scene's length is known (a carousel
+  // is read slide by slide). Without it the worker splits the script itself.
+  parts?: string[];
+  output: RenderOutputTarget;
+};
+
+export type RenderJob = {
+  contentId: string;
+  brandId: string;
+  frame: { width: number; height: number };
+  fps: number;
+  colors: { background: string; accent: string; text: string };
+  headingFont: string;
+  audioAssetId: string;
+  // Optional background-music asset, mixed low under the narration.
+  musicAssetId: string | null;
+  // Or the key of a built-in track (public/music/<key>.mp3), used when no
+  // asset is set. Optional so a worker and server on different versions agree.
+  musicTrack?: string | null;
+  // How the brand's visuals should look, added to every AI image request.
+  imageStyle?: string | null;
+  // The Brand Kit's blocked visual words (see media/visual-rules).
+  blockedVisuals?: string[];
+  watermark: { assetId: string; position: WatermarkPosition; opacity: number; scale: number; margin: number } | null;
+  scenes: RenderJobScene[];
+  // Board scenes: handwritten whiteboard (default), dark boards, or none.
+  boardStyle?: RenderBoardStyle;
+  // Running captions over whiteboard scenes (off by default).
+  captionsOnBoards?: boolean;
+  // What to do when the free allowance for AI pictures is used up: wait for
+  // it to renew, build anyway, or not ask for pictures at all. Optional so a
+  // worker and server on different versions agree (absent: build anyway).
+  pictures?: "wait" | "optional" | "skip";
+  // How many renewals this video has already waited for.
+  picturesWaited?: number;
+  // The cover: the words drawn on it (none for a carousel, whose first slide
+  // is its cover), a small label above them, and where to upload the JPEG.
+  // Optional so a worker and server on different versions agree.
+  // keys: the names the title is about (Singapore, CPF), coloured on it.
+  cover?: { line: string; label: string; keys?: string[]; output: RenderOutputTarget } | null;
+  output: RenderOutputTarget;
+};
+
+// A job to draw the slide images of a carousel or image post. The worker draws
+// one JPEG per slide and uploads each to the matching entry in `outputs`.
+export type SlidesJob = {
+  contentId: string;
+  brandId: string;
+  theme: import("./slides").SlideTheme;
+  slides: import("./slides").Slide[];
+  watermark: { assetId: string; scale: number; opacity: number } | null;
+  outputs: RenderOutputTarget[];
+};
+
+// A job to edit the owner's own footage. The worker listens to it, asks the
+// app which sentences to keep, and builds the short; footage without speech is
+// cut into clips instead, joined into a short montage, and the clips are saved
+// to the library.
+export type FootageJob = {
+  contentId: string;
+  brandId: string;
+  sourceAssetId: string;
+  sourceTitle: string;
+  // The brand's main language, as a hint for speech recognition.
+  language: string;
+  frame: { width: number; height: number };
+  fps: number;
+  colors: { background: string; accent: string; text: string };
+  musicAssetId: string | null;
+  musicTrack?: string | null;
+  watermark: { assetId: string; position: WatermarkPosition; opacity: number; scale: number; margin: number } | null;
+  targetSeconds: number;
+  maxSeconds: number;
+  // How the owner asked for it to be edited ("auto" lets the worker decide
+  // from whether anyone speaks). Optional so a worker and server on different
+  // versions agree.
+  mode?: "auto" | "narrate" | "talk" | "montage";
+  // The voice that reads a narration, as chosen in Settings.
+  voice?: VoiceJob["voice"];
+  // Where the finished short goes.
+  output: RenderOutputTarget;
+  // Where clips go when the footage has no speech.
+  clipOutputs: RenderOutputTarget[];
+};

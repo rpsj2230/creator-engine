@@ -1,0 +1,3 @@
+# The safety-net voice (Piper) used by the render worker when the built-in
+# voice cannot record.
+piper-tts==1.8.0

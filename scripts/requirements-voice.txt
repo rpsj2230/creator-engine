@@ -1,0 +1,6 @@
+# The built-in voice (Kokoro, Apache-2.0) used by the render worker.
+kokoro-onnx==0.6.1
+soundfile==0.14.0
+# Microsoft "Read Aloud" voices (free online service, no account), with the
+# built-in voice as the fallback when it fails.
+edge-tts>=6.1,<8

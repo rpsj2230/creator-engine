@@ -1,0 +1,262 @@
+name: video-renderer
+
+# Assembles pending posts into vertical MP4s with FFmpeg, and draws the slide
+# images of carousel and image posts. Posts reach this stage
+# once their voiceover is ready. Uses the same two repository secrets as the
+# content worker: APP_URL and CRON_SECRET.
+on:
+  schedule:
+    - cron: "7,27,47 * * * *" # three times an hour, offset from the content worker
+  workflow_dispatch:
+    inputs:
+      check_voices:
+        description: "Install every voice engine and check that each one can record"
+        type: boolean
+        default: false
+
+concurrency:
+  group: video-renderer
+  cancel-in-progress: false
+
+jobs:
+  render:
+    # Pinned on purpose. "ubuntu-latest" moved to a newer release with a
+    # different FFmpeg and, on some runners, a package mirror slow enough to
+    # hold a run for 25 minutes. 24.04 ships FFmpeg 6.1, the version every
+    # render in this project was verified against.
+    runs-on: ubuntu-24.04
+    # Long YouTube videos (6 to 9 minutes, many scenes) take longer to build.
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+      - name: Install dependencies
+        run: npm ci
+      # FFmpeg is about a hundred packages. They are downloaded once and kept
+      # in the workflow cache; later runs install from the cache with no
+      # download, so a slow package mirror cannot hold a run up.
+      - name: Restore cached FFmpeg packages
+        uses: actions/cache/restore@v4
+        with:
+          path: ~/apt-cache
+          key: ffmpeg-debs-ubuntu-24.04-v1-${{ github.run_id }}
+          restore-keys: ffmpeg-debs-ubuntu-24.04-v1-
+      - name: Install FFmpeg
+        id: ffmpeg
+        timeout-minutes: 30
+        run: |
+          mkdir -p "$HOME/apt-cache"
+          if ls "$HOME"/apt-cache/*.deb >/dev/null 2>&1; then
+            echo "Installing FFmpeg from the cached packages (no download)."
+            sudo dpkg -i -E -G "$HOME"/apt-cache/*.deb >/dev/null 2>&1 || true
+          fi
+          if ! ffmpeg -version >/dev/null 2>&1; then
+            echo "Downloading FFmpeg (the first run, or the cached packages no longer fit this runner)."
+            sudo apt-get update
+            sudo apt-get install -y -o Acquire::Retries=2 --download-only ffmpeg fonts-dejavu-core
+            rm -f "$HOME"/apt-cache/*.deb
+            cp /var/cache/apt/archives/*.deb "$HOME/apt-cache/"
+            sudo apt-get install -y ffmpeg fonts-dejavu-core
+            echo "fresh=true" >> "$GITHUB_OUTPUT"
+          fi
+          ffmpeg -version | head -1
+      - name: Save FFmpeg packages for next time
+        if: steps.ffmpeg.outputs.fresh == 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ~/apt-cache
+          key: ffmpeg-debs-ubuntu-24.04-v1-${{ github.run_id }}
+      # The fonts every slide and Hindi caption needs ship in the repository
+      # (assets/fonts), so nothing is downloaded while a job runs.
+      - name: Install bundled fonts
+        run: |
+          mkdir -p "$HOME/.fonts"
+          cp assets/fonts/*.otf assets/fonts/*.ttf "$HOME/.fonts/"
+          fc-cache -f >/dev/null 2>&1 || true
+          fc-list | grep -c -i -E "Inter|Devanagari"
+      # The built-in voice (Kokoro, open-source). It records a voiceover when no
+      # online voice answered. It is installed only when a voiceover is waiting,
+      # and its files are cached, so most runs skip these steps entirely.
+      # Switch it off with the repository variable ENABLE_KOKORO=false.
+      - name: Is a voiceover waiting?
+        id: voice
+        env:
+          APP_URL: ${{ secrets.APP_URL }}
+          CRON_SECRET: ${{ secrets.CRON_SECRET }}
+        run: |
+          reply=$(curl -fsS -m 30 -A "creator-engine-github" -H "Authorization: Bearer $CRON_SECRET" "$APP_URL/api/render/voice-waiting" || echo '{}')
+          n=$(echo "$reply" | python3 -c "import sys, json; print(int(json.load(sys.stdin).get('waiting', 0)))" 2>/dev/null || echo 0)
+          f=$(echo "$reply" | python3 -c "import sys, json; print(int(json.load(sys.stdin).get('footage', 0)))" 2>/dev/null || echo 0)
+          k=$(echo "$reply" | python3 -c "import sys, json; print(int(json.load(sys.stdin).get('pocket', 0)))" 2>/dev/null || echo 0)
+          i=$(echo "$reply" | python3 -c "import sys, json; print(int(json.load(sys.stdin).get('indus', 0)))" 2>/dev/null || echo 0)
+          # A manual check installs every voice engine, whatever is waiting.
+          if [ "${{ inputs.check_voices }}" = "true" ]; then n=1; k=1; i=1; fi
+          # Footage may be narrated, so it needs a voice as well.
+          e=$(( ${n:-0} + ${f:-0} ))
+          echo "waiting=${n:-0}" >> "$GITHUB_OUTPUT"
+          echo "footage=${f:-0}" >> "$GITHUB_OUTPUT"
+          echo "pocket=${k:-0}" >> "$GITHUB_OUTPUT"
+          echo "indus=${i:-0}" >> "$GITHUB_OUTPUT"
+          echo "engines=${e:-0}" >> "$GITHUB_OUTPUT"
+          echo "Voiceovers waiting for the built-in voice: ${n:-0}"
+          echo "Posts waiting to be edited from footage: ${f:-0}"
+          echo "Work that needs the second engine (Pocket TTS): ${k:-0}"
+          echo "Of that, for the Hindi and Hinglish voice (Indus): ${i:-0}"
+      - name: Set up Python (for the built-in voice and footage editing)
+        if: ${{ steps.voice.outputs.waiting != '0' || steps.voice.outputs.footage != '0' || steps.voice.outputs.pocket != '0' }}
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: |
+            scripts/requirements-voice.txt
+            scripts/requirements-footage.txt
+            scripts/requirements-pocket.txt
+            scripts/requirements-piper.txt
+      # Speech recognition (Whisper, open-source), for editing the owner's own
+      # footage. Installed only when footage is waiting; its model is cached.
+      - name: Restore the speech recognition model
+        if: ${{ steps.voice.outputs.footage != '0' }}
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/huggingface
+          key: whisper-base-v1
+      - name: Set up speech recognition
+        if: ${{ steps.voice.outputs.footage != '0' }}
+        run: |
+          set -e
+          python3 -m pip install --quiet -r scripts/requirements-footage.txt
+          python3 -c "from faster_whisper import WhisperModel; WhisperModel('${{ vars.WHISPER_MODEL || 'base' }}', device='cpu', compute_type='int8'); print('speech recognition ready')"
+      - name: Restore the voice model
+        if: ${{ vars.ENABLE_KOKORO != 'false' && steps.voice.outputs.engines != '0' }}
+        id: voice-model
+        uses: actions/cache@v4
+        with:
+          path: kokoro
+          key: kokoro-model-v1.0
+      - name: Set up the built-in voice
+        if: ${{ vars.ENABLE_KOKORO != 'false' && steps.voice.outputs.engines != '0' }}
+        run: |
+          set -e
+          python3 -m pip install --quiet -r scripts/requirements-voice.txt
+          mkdir -p kokoro
+          MODEL_URL="${{ vars.KOKORO_MODEL_URL }}"
+          MODEL_URL="${MODEL_URL:-https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.0/kokoro-v1.0.onnx}"
+          VOICES_URL="${{ vars.KOKORO_VOICES_URL }}"
+          VOICES_URL="${VOICES_URL:-https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.0/voices-v1.0.bin}"
+          [ -s kokoro/kokoro-v1.0.onnx ] || curl -fsSL --retry 3 -m 600 -o kokoro/kokoro-v1.0.onnx "$MODEL_URL"
+          [ -s kokoro/voices-v1.0.bin ] || curl -fsSL --retry 3 -m 300 -o kokoro/voices-v1.0.bin "$VOICES_URL"
+          ls -la kokoro
+      # The second voice engine (Pocket TTS, open-source, English). Installed only
+      # when waiting work asks for one of its voices, for the owner's own voice,
+      # or for the Hindi and Hinglish voice built on it. Its preset voices need no account; copying a voice needs the
+      # repository secret HF_TOKEN (see the setup checklist).
+      - name: Restore the second voice engine's model
+        if: ${{ steps.voice.outputs.pocket != '0' }}
+        uses: actions/cache@v4
+        with:
+          path: .hf-pocket
+          key: pocket-tts-model-v1
+      - name: Set up the second voice engine
+        if: ${{ steps.voice.outputs.pocket != '0' }}
+        continue-on-error: true
+        env:
+          HF_HOME: ${{ github.workspace }}/.hf-pocket
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+        run: |
+          set -e
+          python3 -m pip install --quiet -r scripts/requirements-pocket.txt
+          python3 -c "from pocket_tts import TTSModel; TTSModel.load_model(); print('second voice engine ready')"
+      # The Hindi and Hinglish voice (Indus Pocket TTS, open weights, CC-BY-4.0).
+      # It runs on the second engine's package, so only its model files are
+      # fetched: one fixed revision, every file checked against a checksum.
+      # No account is needed. Installed only when work is waiting for it.
+      - name: Restore the Hindi and Hinglish voice
+        if: ${{ steps.voice.outputs.indus != '0' }}
+        uses: actions/cache@v4
+        with:
+          path: .indus
+          key: indus-pocket-tts-39899d3c
+      - name: Set up the Hindi and Hinglish voice
+        if: ${{ steps.voice.outputs.indus != '0' }}
+        continue-on-error: true
+        run: python3 scripts/indus_voice.py --fetch --model-dir .indus
+      # A third engine (Piper, open-source), kept only as a safety net: it
+      # records when the built-in voice cannot. Installed with the built-in
+      # voice and cached. Switch it off with the repository variable ENABLE_PIPER=false.
+      - name: Restore the safety-net voice
+        if: ${{ vars.ENABLE_PIPER != 'false' && steps.voice.outputs.engines != '0' }}
+        uses: actions/cache@v4
+        with:
+          path: piper-voices
+          key: piper-voices-ryan-pratham-v1
+      - name: Set up the safety-net voice
+        if: ${{ vars.ENABLE_PIPER != 'false' && steps.voice.outputs.engines != '0' }}
+        continue-on-error: true
+        run: |
+          set -e
+          python3 -m pip install --quiet -r scripts/requirements-piper.txt
+          mkdir -p piper-voices
+          EN_URL="${{ vars.PIPER_EN_MODEL_URL }}"
+          EN_URL="${EN_URL:-https://huggingface.co/rhasspy/piper-voices/resolve/main/en/en_US/ryan/medium/en_US-ryan-medium.onnx}"
+          HI_URL="${{ vars.PIPER_HI_MODEL_URL }}"
+          HI_URL="${HI_URL:-https://huggingface.co/rhasspy/piper-voices/resolve/main/hi/hi_IN/pratham/medium/hi_IN-pratham-medium.onnx}"
+          [ -s piper-voices/en.onnx ] || { curl -fsSL --retry 3 -m 300 -o piper-voices/en.onnx "$EN_URL"; curl -fsSL --retry 3 -m 60 -o piper-voices/en.onnx.json "${EN_URL}.json"; }
+          [ -s piper-voices/hi.onnx ] || { curl -fsSL --retry 3 -m 300 -o piper-voices/hi.onnx "$HI_URL"; curl -fsSL --retry 3 -m 60 -o piper-voices/hi.onnx.json "${HI_URL}.json"; }
+          echo "This is a check of the safety-net voice." | python3 -m piper -m piper-voices/en.onnx -f /tmp/piper-check.wav
+          echo "safety-net voice ready: $(ffprobe -v error -show_entries format=duration -of default=nw=1:nk=1 /tmp/piper-check.wav) s recorded"
+      # Started from the System check page ("Check the voice engines"), or by
+      # hand (Actions → video-renderer → Run workflow → tick the box). Records a
+      # sentence with every voice engine and tells the app the result.
+      - name: Check the voice engines
+        if: ${{ inputs.check_voices }}
+        env:
+          APP_URL: ${{ secrets.APP_URL }}
+          CRON_SECRET: ${{ secrets.CRON_SECRET }}
+          HF_HOME: ${{ github.workspace }}/.hf-pocket
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+          INDUS_DIR: ${{ github.workspace }}/.indus
+        run: python3 scripts/check_voices.py
+      - name: Render pending videos
+        env:
+          APP_URL: ${{ secrets.APP_URL }}
+          CRON_SECRET: ${{ secrets.CRON_SECRET }}
+          RENDER_FONT: /usr/share/fonts/truetype/dejavu/DejaVuSans.ttf
+          RENDER_FONT_BOLD: /usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf
+          RENDER_FONT_HINDI: ${{ github.workspace }}/assets/fonts/NotoSansDevanagari-Bold.ttf
+          RENDER_MAX_JOBS: "4"
+          PIPER_ENABLED: ${{ vars.ENABLE_PIPER != 'false' && '1' || '' }}
+          POCKET_ENABLED: ${{ steps.voice.outputs.pocket != '0' && '1' || '' }}
+          POCKET_HF_HOME: ${{ github.workspace }}/.hf-pocket
+          INDUS_DIR: ${{ github.workspace }}/.indus
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+          PIPER_VOICE_EN: ${{ github.workspace }}/piper-voices/en.onnx
+          PIPER_VOICE_HI: ${{ github.workspace }}/piper-voices/hi.onnx
+          FOOTAGE_ENABLED: ${{ steps.voice.outputs.footage != '0' && '1' || '' }}
+          WHISPER_MODEL: ${{ vars.WHISPER_MODEL || 'base' }}
+          KOKORO_ENABLED: ${{ vars.ENABLE_KOKORO != 'false' && '1' || '' }}
+          KOKORO_MODEL: ${{ github.workspace }}/kokoro/kokoro-v1.0.onnx
+          KOKORO_VOICES: ${{ github.workspace }}/kokoro/voices-v1.0.bin
+          KOKORO_VOICE_EN: ${{ vars.KOKORO_VOICE_EN || 'af_heart' }}
+          KOKORO_VOICE_HI: ${{ vars.KOKORO_VOICE_HI || 'hf_alpha' }}
+          # AI image generation for media-less scenes (optional): set both secrets.
+          CF_ACCOUNT_ID: ${{ secrets.CF_ACCOUNT_ID }}
+          CF_API_TOKEN: ${{ secrets.CF_API_TOKEN }}
+          CF_IMAGE_MODEL: ${{ vars.CF_IMAGE_MODEL }}
+          # Free stock photographs stand in when an AI picture cannot be had.
+          # The app searches the libraries (its Pexels and Pixabay keys are in
+          # Vercel); these are used only when the app cannot be reached. The
+          # keyless sources are on unless the repository variable
+          # STOCK_PHOTOS is "off".
+          PEXELS_API_KEY: ${{ secrets.PEXELS_API_KEY }}
+          # Stock video and photos (Pixabay: free, no credit; Coverr optional).
+          # The app searches with its own copy of these keys and keeps each
+          # answer for a day; the worker uses these only when the app cannot
+          # be reached.
+          PIXABAY_API_KEY: ${{ secrets.PIXABAY_API_KEY }}
+          COVERR_API_KEY: ${{ secrets.COVERR_API_KEY }}
+          STOCK_PHOTOS: ${{ vars.STOCK_PHOTOS }}
+        run: npx tsx scripts/render-worker.ts
