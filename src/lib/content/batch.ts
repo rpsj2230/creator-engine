@@ -39,6 +39,24 @@ export async function claimedIds(db: SupabaseClient, brandId: string): Promise<S
   return ids;
 }
 
+// Whether this post's writing (or rewrite) waits for the owner's ChatGPT
+// instead of the app's AI: its campaign is written in a chat app, the brand
+// writes in batches, or it was copied into a chat. The prompt link, if so.
+export async function chatGptRewrite(db: SupabaseClient, brandId: string, postId: string): Promise<string | null> {
+  const { holdForBatch } = await import("./batch-core");
+  const { readCampaignWriting } = await import("@/lib/campaigns/writing");
+  const [{ data: post }, mode, claimed, chat] = await Promise.all([
+    db.from("content_items").select("campaign_id, proposed_date").eq("id", postId).maybeSingle(),
+    readWritingMode(db, brandId),
+    claimedIds(db, brandId),
+    readCampaignWriting(db, brandId),
+  ]);
+  if (!post) return null;
+  const chatCampaign = Boolean(post.campaign_id && chat.get(post.campaign_id as string) === "chat");
+  const today = new Date().toISOString().slice(0, 10);
+  return holdForBatch(chatCampaign ? { ...mode, mode: "batch" } : mode, (post.proposed_date as string | null) ?? null, today, claimed.has(postId)) ? `/content/batch?post=${postId}&again=1` : null;
+}
+
 export async function claimPosts(db: SupabaseClient, brandId: string, actorId: string | null, ids: string[]): Promise<void> {
   if (ids.length === 0) return;
   await db.from("audit_logs").insert({ brand_id: brandId, actor_id: actorId, actor_type: actorId ? "user" : "system", action: BATCH_CLAIM_ACTION, entity_type: "brand", entity_id: brandId, details: { ids } });
@@ -106,6 +124,8 @@ export async function postsToWrite(
       campaign: c ? { name: String(c.name ?? "Campaign"), objective: c.objective, audience: c.audience, brief: c.brief, keyPoints: c.key_points, examples: c.examples, avoid: c.avoid_notes, callToAction: c.call_to_action } : null,
       narrator: narratorGender(identity, r.language),
       note: r.revision_note,
+      // Sent back with a note: ChatGPT revises the words it has now.
+      current: r.revision_note && (r.script ?? "").trim() ? r.script : null,
     };
   });
 }

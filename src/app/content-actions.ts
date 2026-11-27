@@ -1067,6 +1067,9 @@ export async function rewriteOne(id: string, formData: FormData) {
   await supabase.from("content_items").update({ revision_note: note.slice(0, 2000), render_status: "none" }).eq("id", id).eq("brand_id", brand.id);
   await enqueue(supabase, brand.id, [id]);
   revalidatePath("/", "layout");
+  const { chatGptRewrite } = await import("@/lib/content/batch");
+  const prompt = await chatGptRewrite(supabase, brand.id, id);
+  if (prompt) go(prompt, "notice", "This post is written with ChatGPT, so no AI rewrites it. Your note is in its prompt below: copy the prompt into ChatGPT and paste the reply back.");
   go(back, "notice", `“${String(data.title ?? "").slice(0, 80)}” is being rewritten${own.length >= 3 ? " with your note" : ""}. It comes back for approval, with a new video, when ready.`);
 }
 

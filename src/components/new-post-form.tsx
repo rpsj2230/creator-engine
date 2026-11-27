@@ -78,6 +78,13 @@ export function NewPostForm({ campaigns, media, today, defaults, isOwner }: { ca
               </label>
             ))}
           </div>
+          <label className="mt-2 flex items-start gap-2 text-sm">
+            <input type="checkbox" name="extra_slides" className="mt-1" />
+            <span>
+              Also make carousel slides <span className="hint">(video posts)</span>
+              <span className="hint block text-xs">Slides drawn from the script&apos;s main points, posted as a carousel on Instagram and Facebook next to the video.</span>
+            </span>
+          </label>
         </fieldset>
       </section>
 

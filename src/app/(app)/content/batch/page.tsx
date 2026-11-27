@@ -32,9 +32,9 @@ export default async function BatchPage({ searchParams }: { searchParams: Promis
   const campaignId = params.campaign && /^[0-9a-f-]{36}$/i.test(params.campaign) ? params.campaign : null;
   // ?again=1 (with a campaign): also its posts that have a script but are
   // not approved yet, to get their scripts once more.
-  const again = params.again === "1" && Boolean(campaignId);
-  // ?post=<id>: only that post (a single post made with "New post").
+  // ?post=<id>: only that post (a single post, or one to rewrite with ChatGPT).
   const onlyPost = params.post && /^[0-9a-f-]{36}$/i.test(params.post) ? params.post : null;
+  const again = params.again === "1" && (Boolean(campaignId) || Boolean(onlyPost));
   const { data: campaignRow } = campaignId ? await supabase.from("campaigns").select("id, name").eq("id", campaignId).eq("brand_id", brand.id).maybeSingle() : { data: null };
   const campaign = campaignRow as { id: string; name: string } | null;
   const { batchParts, claimedIds, postsToWrite, readWritingMode } = await import("@/lib/content/batch");

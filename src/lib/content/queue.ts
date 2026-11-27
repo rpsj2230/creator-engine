@@ -126,7 +126,7 @@ export async function processQueue(limit = 2, hardStop?: number, opts: { atOnce?
     if (batch && holdForBatch(chatCampaign ? { ...batch.mode, mode: "batch" } : batch.mode, date, today, batch.claimed.has(job.content_id))) {
       await admin
         .from("generation_jobs")
-        .update({ status: "waiting", next_attempt_at: new Date(now.getTime() + 6 * ONE_HOUR).toISOString(), last_error: "Waiting for you to write it with ChatGPT (Needs me → Scripts to get from ChatGPT)." })
+        .update({ status: "waiting", next_attempt_at: new Date(now.getTime() + 6 * ONE_HOUR).toISOString(), last_error: "Waiting for you to write it with ChatGPT (Needs me → Scripts, or Rewrites, to get from ChatGPT)." })
         .eq("id", job.id);
       results.push({ content: job.content_id, outcome: "left for a writing batch" });
       return;

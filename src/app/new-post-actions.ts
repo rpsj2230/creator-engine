@@ -165,6 +165,12 @@ export async function createSinglePost(formData: FormData): Promise<Result> {
   ];
   if (links_.length > 0) await supabase.from("content_assets").insert(links_);
 
+  // "Also make carousel slides" (video posts).
+  if (formData.get("extra_slides") === "on" && format !== "carousel") {
+    const { EXTRA_SLIDES_ACTION } = await import("@/lib/media/extra-slides-core");
+    await supabase.from("audit_logs").insert({ brand_id: brand.id, actor_id: user.id, actor_type: "user", action: EXTRA_SLIDES_ACTION, entity_type: "content_item", entity_id: id, details: { on: true, text: null } });
+  }
+
   // A day (or time) the owner chose stays where it is.
   if (date && (when === "today" || when === "date")) {
     const { OWNER_DATE_ACTION } = await import("@/lib/campaigns/calendar-core");
@@ -217,4 +223,39 @@ export async function groupIntoCampaign(formData: FormData): Promise<Result> {
   if (error) return { ok: false, message: error.message };
   revalidatePath("/", "layout");
   return { ok: true, message: campaignId ? `${postIds.length} post${postIds.length === 1 ? "" : "s"} added to “${name}”.` : `${postIds.length} post${postIds.length === 1 ? "" : "s"} taken out of their campaign.` };
+}
+
+// "Also make carousel slides" on a video post: on or off, and the slides'
+// words (left as drawn from the script unless the owner changed them).
+export async function setExtraSlides(postId: string, formData: FormData): Promise<Result> {
+  const brand = await getActiveBrand();
+  if (!canEdit(brand.role)) return { ok: false, message: "You do not have permission to change posts." };
+  if (!UUID.test(postId)) return { ok: false, message: "Post not found." };
+  const supabase = await createClient();
+  const { data: post } = await supabase.from("content_items").select("id, title, hook, script, format, status").eq("id", postId).eq("brand_id", brand.id).maybeSingle();
+  if (!post) return { ok: false, message: "Post not found." };
+  const { EXTRA_SLIDES_ACTION, isVideoFormat, slidesFromScript } = await import("@/lib/media/extra-slides-core");
+  if (!isVideoFormat(post.format)) return { ok: false, message: "Only video posts take extra carousel slides (a carousel post has its own)." };
+  if (post.status === "published") return { ok: false, message: "This post is already published." };
+  const on = formData.get("on") === "on";
+  const typed = String(formData.get("text") ?? "").replace(/\r/g, "").trim().slice(0, 4000);
+  const drawn = slidesFromScript({ title: String(post.title ?? ""), hook: String(post.hook ?? ""), script: String(post.script ?? "") });
+  // Unchanged words are not kept, so the slides follow the script when it is rewritten.
+  const text = typed && typed.replace(/\s+/g, " ") !== drawn.replace(/\s+/g, " ") ? typed : null;
+  const user = await getUser();
+  const { error } = await supabase.from("audit_logs").insert({ brand_id: brand.id, actor_id: user.id, actor_type: "user", action: EXTRA_SLIDES_ACTION, entity_type: "content_item", entity_id: postId, details: { on, text } });
+  if (error) return { ok: false, message: error.message };
+  let message: string;
+  if (!on) {
+    await supabase.from("content_items").update({ slides_status: "none", slides_error: null, slide_asset_ids: [] }).eq("id", postId).eq("brand_id", brand.id);
+    message = "No carousel slides: only the video goes out.";
+  } else if (post.status === "approved") {
+    const { queueExtraSlides } = await import("@/lib/media/extra-slides");
+    await queueExtraSlides(supabase, postId);
+    message = "The carousel slides are being drawn now (a few minutes). They go out on Instagram and Facebook as a carousel next to the video.";
+  } else {
+    message = "Saved. The carousel slides are drawn when you approve the script, and go out on Instagram and Facebook next to the video.";
+  }
+  revalidatePath(`/content/${postId}`);
+  return { ok: true, message };
 }

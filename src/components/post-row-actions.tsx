@@ -82,7 +82,11 @@ export function PostRowActions({
       }
       showActionToast(result.ok, result.message);
       setBusy(null);
-      if (result.ok) {
+      if (result.ok && result.href) {
+        // Written with ChatGPT: its prompt (with the note) opens, as no AI rewrites it.
+        setDone("Get it from ChatGPT →");
+        router.push(result.href);
+      } else if (result.ok) {
         setDone({ schedule: "Scheduled ✓", approve: "Approved ✓", reject: "Rejected", rewrite: "Being rewritten ✓", general: "Being rewritten as a general post ✓", amend: "Being changed ✓", remake: "New video being made ✓", reserve: "In reserve ✓" }[kind]);
         // Fresh data without leaving or scrolling the page.
         router.refresh();

@@ -56,6 +56,9 @@ export type NeedsMe = {
   // paste): in a campaign set to "You, with ChatGPT", copied into a chat, or
   // all planned posts when that is the writing choice in Settings.
   scripts: number;
+  // Posts sent back with a note whose rewrite waits for the owner's ChatGPT
+  // (written in a chat app, so no AI rewrites them).
+  rewrites: (NeedPost & { note: string | null })[];
   constitution: { version: number } | null;
   total: number;
 };
@@ -108,6 +111,17 @@ export const readNeedsMe = cache(async (db: SupabaseClient, brand: { id: string;
       return 0;
     }
   })();
+  // Rewrites waiting for ChatGPT: posts with words already, held for the owner's chat app.
+  const rewritesP = (async (): Promise<NeedsMe["rewrites"]> => {
+    if (!owner) return [];
+    const { data: jobs } = await db.from("generation_jobs").select("content_id").eq("brand_id", brand.id).eq("status", "waiting").ilike("last_error", "Waiting for you to write it with ChatGPT%").limit(500);
+    const ids = ((jobs ?? []) as { content_id: string }[]).map((j) => j.content_id);
+    if (ids.length === 0) return [];
+    const { data: rows } = await db.from("content_items").select("id, title, proposed_date, format, quality_score, status, script, revision_note").in("id", ids).in("status", ["ready_for_approval", "needs_revision", "draft"]).limit(200);
+    return ((rows ?? []) as (PostRow & { script: string | null; revision_note: string | null })[])
+      .filter((r) => (r.script ?? "").trim().length > 0)
+      .map((r) => ({ ...post(r), note: r.revision_note }));
+  })().catch(() => []);
   // The TeraBox archive, when it has stopped (an expired login, or TeraBox changed).
   const archiveP = (async (): Promise<NeedsMe["channels"][number] | null> => {
     if (!owner || !adminConfigured()) return null;
@@ -217,9 +231,10 @@ export const readNeedsMe = cache(async (db: SupabaseClient, brand: { id: string;
   // The coming days and the reserve shelf (slot keeper), the scripts waiting
   // for ChatGPT, collaborator steps, campaigns off their dates (the owner
   // chooses), and setup only the owner can do: started at the top.
-  const [{ coming, shelf }, scripts, collabs, offDates, setup] = await Promise.all([comingP, scriptsP, collabsP, offDatesP, setupP]);
+  const [{ coming, shelf }, scripts, collabs, offDates, setup, rewrites] = await Promise.all([comingP, scriptsP, collabsP, offDatesP, setupP, rewritesP]);
   const result: NeedsMe = {
-    approve: owner ? ((approveR.data ?? []) as PostRow[]).map(post) : [],
+    // A post sent back for a ChatGPT rewrite waits under Rewrites, not here.
+    approve: owner ? ((approveR.data ?? []) as PostRow[]).filter((r) => !rewrites.some((w) => w.id === r.id)).map(post) : [],
     schedule: owner ? schedule : [],
     reserve: owner ? reserve : [],
     building: owner ? building : [],
@@ -237,10 +252,11 @@ export const readNeedsMe = cache(async (db: SupabaseClient, brand: { id: string;
     coming,
     shelf,
     scripts,
+    rewrites,
     constitution: owner && (docsR.data ?? [])[0] ? { version: Number((docsR.data ?? [])[0].version) } : null,
     total: 0,
   };
-  result.total = result.approve.length + result.schedule.length + result.buildFailed.length + result.collabs.length + result.offDates.length + result.setup.length + result.answer.length + result.edit.length + result.suggestions.length + result.channels.length + (result.scripts > 0 ? 1 : 0) + (result.knowledgeToConfirm > 0 ? 1 : 0) + (result.knowledgeToRefresh > 0 ? 1 : 0) + (result.constitution ? 1 : 0);
+  result.total = result.approve.length + result.schedule.length + result.buildFailed.length + result.collabs.length + result.offDates.length + result.setup.length + result.answer.length + result.edit.length + result.suggestions.length + result.channels.length + result.rewrites.length + (result.scripts > 0 ? 1 : 0) + (result.knowledgeToConfirm > 0 ? 1 : 0) + (result.knowledgeToRefresh > 0 ? 1 : 0) + (result.constitution ? 1 : 0);
   return result;
 });
 

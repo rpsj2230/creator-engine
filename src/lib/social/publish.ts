@@ -74,7 +74,22 @@ async function publishWith(admin: Admin, job: JobRow, noteConnection: (id: strin
     slideIds = Array.isArray(slideRow?.slide_asset_ids) ? (slideRow.slide_asset_ids as string[]) : [];
   }
   const isCarousel = String(item.format ?? "").trim().toLowerCase() === "carousel";
-  const alsoVideo = isCarousel && (await readCarouselVideo(admin, job.brand_id));
+  let alsoVideo = isCarousel && (await readCarouselVideo(admin, job.brand_id));
+  // A video post with "Also make carousel slides": its carousel goes out
+  // beside the video on the channels that take images (not YouTube).
+  if (!hasSlides(item.format) && job.platform !== "youtube") {
+    const { isVideoFormat } = await import("@/lib/media/extra-slides-core");
+    if (isVideoFormat(item.format)) {
+      const { readExtraSlides } = await import("@/lib/media/extra-slides");
+      if ((await readExtraSlides(admin, [job.content_id])).get(job.content_id)?.on) {
+        const { data: slideRow } = await admin.from("content_items").select("slide_asset_ids, slides_status").eq("id", job.content_id).maybeSingle();
+        if (slideRow?.slides_status === "ready" && Array.isArray(slideRow.slide_asset_ids)) {
+          slideIds = slideRow.slide_asset_ids as string[];
+          alsoVideo = true;
+        }
+      }
+    }
+  }
   const videoReady = Boolean(item.video_asset_id);
   const videoComing = !videoReady && VIDEO_BEING_MADE.includes(String(item.render_status ?? ""));
   const parts = partsFor(job.platform, { hasVideo: videoReady || videoComing, slideCount: slideIds.length, asSlides: slideIds.length > 0, alsoVideo, wide: item.format === "long_video" });

@@ -13,7 +13,7 @@ import { readAutoSchedule } from "@/lib/content/default-channels-server";
 // answer with a message instead of reloading the page, so the owner stays
 // where they are in the list and goes on to the next post.
 
-export type RowResult = { ok: boolean; message: string };
+export type RowResult = { ok: boolean; message: string; href?: string };
 
 const ID = /^[0-9a-f-]{36}$/i;
 const short = (title: unknown) => `“${String(title ?? "").slice(0, 70)}”`;
@@ -106,6 +106,9 @@ export async function rewriteRow(id: string, note: string): Promise<RowResult> {
   await supabase.from("content_items").update({ revision_note: revision.slice(0, 2000), render_status: "none" }).eq("id", id).eq("brand_id", brand.id);
   await enqueue(supabase, brand.id, [id]);
   revalidatePath("/", "layout");
+  const { chatGptRewrite } = await import("@/lib/content/batch");
+  const prompt = await chatGptRewrite(supabase, brand.id, id);
+  if (prompt) return { ok: true, href: prompt, message: `${short(data.title)} is written with ChatGPT, so no AI rewrites it. Opening its prompt with your note: copy it into ChatGPT and paste the reply back (also in Needs me → Rewrites to get from ChatGPT).` };
   return { ok: true, message: `${short(data.title)} is being rewritten${own.length >= 3 ? " with your note" : ""}. It comes back for approval, with a new video, when ready.` };
 }
 
@@ -238,6 +241,9 @@ export async function amendRow(id: string, note: string): Promise<RowResult> {
   await supabase.from("content_items").update({ status: "ready_for_approval", revision_note: own.slice(0, 2000), render_status: "none" }).eq("id", id).eq("brand_id", brand.id).eq("status", "approved");
   await enqueue(supabase, brand.id, [id]);
   revalidatePath("/", "layout");
+  const { chatGptRewrite } = await import("@/lib/content/batch");
+  const prompt = await chatGptRewrite(supabase, brand.id, id);
+  if (prompt) return { ok: true, href: prompt, message: `${short(data.title)} is written with ChatGPT, so no AI changes it. Opening its prompt with your note: copy it into ChatGPT and paste the reply back; it then waits for your approval.` };
   return { ok: true, message: `${short(data.title)} is being changed with your note. You do not approve the script again: its new video is made and it comes back to Ready to schedule (usually within the hour).` };
 }
 

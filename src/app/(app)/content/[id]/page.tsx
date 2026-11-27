@@ -31,7 +31,7 @@ import { coverLineKey, savedCoverLine } from "@/lib/media/cover-line";
 import { coverLine } from "@/lib/media/cover";
 import { InPlaceForm } from "@/components/in-place-form";
 import { bringBackVideo } from "@/app/archive-actions";
-import { setPostCampaign } from "@/app/new-post-actions";
+import { setExtraSlides, setPostCampaign } from "@/app/new-post-actions";
 
 export const metadata: Metadata = { title: "Content" };
 // AI production runs several model calls in one request.
@@ -149,6 +149,11 @@ export default async function ContentItemPage({ params, searchParams }: { params
   const musicLabel = music.assetId ? "your uploaded track" : music.track ? (MUSIC_TRACKS.find((t) => t.key === music.track)?.title ?? music.track) : "no music";
   const slidesReady = "slides_status" in item; // the columns arrive with migration 0025
   const slideIds = Array.isArray(item.slide_asset_ids) ? (item.slide_asset_ids as string[]) : [];
+  // A video post's "Also make carousel slides": the choice, and the words drawn from the script.
+  const { isVideoFormat, slidesFromScript } = await import("@/lib/media/extra-slides-core");
+  const videoPost = isVideoFormat(item.format);
+  const extraSlides = videoPost ? (await (await import("@/lib/media/extra-slides")).readExtraSlides(supabase, [id])).get(id) ?? { on: false, text: null } : null;
+  const drawnSlides = videoPost && item.script ? slidesFromScript({ title: String(item.title ?? ""), hook: String(item.hook ?? ""), script: String(item.script ?? "") }) : "";
   // A post whose video is edited from the owner's own footage. Its video is
   // made by editing that footage, not from a separate voiceover.
   const fromFootage = (footageRows ?? []).length > 0;
@@ -588,6 +593,50 @@ export default async function ContentItemPage({ params, searchParams }: { params
                 you change the words, and are included in the kit download. Click an image to open it full size.
               </p>
             </>
+          )}
+        </section>
+      )}
+
+      {videoPost && extraSlides && item.script && item.script.trim().length > 0 && (canEdit(brand.role) || extraSlides.on) && (
+        <section className="card mb-6">
+          <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+            <h2 className="font-semibold">Carousel slides as well</h2>
+            {extraSlides.on && (
+              <span className={`badge ${item.slides_status === "failed" ? "border-danger text-danger" : item.slides_status === "ready" ? "border-accent text-accent" : ""}`}>
+                {item.slides_status === "ready" ? `${slideIds.length} slides ready` : item.slides_status === "pending" || item.slides_status === "rendering" ? "Being drawn…" : item.slides_status === "failed" ? "Last attempt failed" : "Drawn after approval"}
+              </span>
+            )}
+          </div>
+          <p className="hint mb-3 text-sm">
+            Besides the video, slide images drawn from the script&apos;s main points (no AI), posted as a carousel on Instagram and Facebook next to the
+            video. YouTube gets the video only.
+          </p>
+          {extraSlides.on && item.slides_status === "failed" && item.slides_error && <p role="alert" className="mb-2 text-sm text-danger">{item.slides_error}</p>}
+          {extraSlides.on && slideIds.length > 0 && (
+            <ul className="mb-3 grid grid-cols-3 gap-2 sm:grid-cols-6">
+              {slideIds.map((assetId, index) => (
+                <li key={assetId}>
+                  <a href={`/api/media/${assetId}`} target="_blank" rel="noreferrer" className="block overflow-hidden rounded-lg border border-border">
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                    <img src={`/api/media/${assetId}`} alt={`Slide ${index + 1} of ${slideIds.length}`} className="aspect-[4/5] w-full object-cover" loading="lazy" />
+                  </a>
+                </li>
+              ))}
+            </ul>
+          )}
+          {canEdit(brand.role) && item.status !== "published" && (
+            <InPlaceForm action={setExtraSlides.bind(null, id)} submitLabel="Save" className="space-y-2">
+              <label className="flex items-center gap-2 text-sm">
+                <input type="checkbox" name="on" defaultChecked={extraSlides.on} /> Also make carousel slides
+              </label>
+              <label className="block text-sm">
+                The slides&apos; words <span className="hint">(one slide per block, with a line of --- between slides; the first is the cover, the last closes)</span>
+                <textarea name="text" rows={10} defaultValue={extraSlides.text ?? drawnSlides} className="input mt-1 font-mono text-xs" />
+              </label>
+              <p className="hint text-xs">
+                {extraSlides.text ? "You changed these words; they stay as you wrote them." : "Drawn from the script; they follow it when the script is rewritten, unless you change them here."}
+              </p>
+            </InPlaceForm>
           )}
         </section>
       )}

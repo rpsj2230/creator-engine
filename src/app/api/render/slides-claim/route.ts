@@ -45,7 +45,18 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ error: message }, { status: 200 });
   };
 
-  const slides = parseSlides(candidate.format, candidate.hook ?? "", candidate.script ?? "").slice(0, MAX_SLIDES);
+  // A video post with "Also make carousel slides": its slides are a carousel
+  // made from the owner's slide text, or from the script's main points.
+  const { isVideoFormat, slidesFromScript } = await import("@/lib/media/extra-slides-core");
+  let slides = parseSlides(candidate.format, candidate.hook ?? "", candidate.script ?? "").slice(0, MAX_SLIDES);
+  if (slides.length === 0 && isVideoFormat(candidate.format)) {
+    const { readExtraSlides } = await import("@/lib/media/extra-slides");
+    const extra = (await readExtraSlides(admin, [candidate.id])).get(candidate.id);
+    if (extra?.on) {
+      const text = extra.text ?? slidesFromScript({ title: candidate.title ?? "", hook: candidate.hook ?? "", script: candidate.script ?? "" });
+      slides = parseSlides("carousel", candidate.hook ?? "", text).slice(0, MAX_SLIDES);
+    }
+  }
   if (slides.length === 0) return fail("There are no words to put on a slide yet. Write the post first.");
 
   const [{ data: kit }, { data: brand }, { data: pillar }] = await Promise.all([

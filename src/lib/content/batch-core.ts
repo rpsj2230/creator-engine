@@ -62,6 +62,8 @@ export type BatchPost = {
   campaign: { name: string; objective?: string | null; audience?: string | null; brief?: string | null; keyPoints?: string | null; examples?: string | null; avoid?: string | null; callToAction?: string | null } | null;
   narrator?: "male" | "female" | null;
   note?: string | null;
+  // A rewrite: the words it has now, revised as the owner's note asks.
+  current?: string | null;
 };
 
 // One post's brief, short: the facts the writer needs and nothing repeated.
@@ -89,6 +91,7 @@ export function postBrief(p: BatchPost, today: string): string {
     p.sources.length
       ? `Sources:\n${p.sources.map((s) => `- ${s.title} | ${s.url}${s.date ? ` | ${s.date}` : ""}`).join("\n")}`
       : "Sources: none. Make no factual claim that would need a source (no specific number, price, date, rule or statistic).",
+    p.current ? `Current script (revise it as the owner's note asks; keep what works):\n${p.current.slice(0, 2500)}` : "",
     p.note ? `The owner's note for this post: ${p.note}` : "",
   ];
   return lines.filter(Boolean).join("\n");

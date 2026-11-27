@@ -112,6 +112,7 @@ export default async function NeedsMePage({ searchParams }: { searchParams: Prom
         <nav className="card mb-6 flex flex-wrap gap-x-4 gap-y-2 text-sm" aria-label="What is waiting">
           <span className="font-semibold">{needs.total} waiting:</span>
           {needs.scripts > 0 && <a href="#scripts" className="text-accent hover:underline">{needs.scripts} script{needs.scripts === 1 ? "" : "s"} to get from ChatGPT</a>}
+          {needs.rewrites.length > 0 && <a href="#rewrites" className="text-accent hover:underline">{needs.rewrites.length} rewrite{needs.rewrites.length === 1 ? "" : "s"} to get from ChatGPT</a>}
           {needs.approve.length > 0 && <a href="#approve" className="text-accent hover:underline">{needs.approve.length} to approve</a>}
           {needs.schedule.length > 0 && <a href="#schedule" className="text-accent hover:underline">{needs.schedule.length} to schedule</a>}
           {needs.setup.length > 0 && <a href="#setup" className="text-accent hover:underline">{needs.setup.length} setup to-do{needs.setup.length === 1 ? "" : "s"}</a>}
@@ -339,6 +340,25 @@ export default async function NeedsMePage({ searchParams }: { searchParams: Prom
           </p>
           <Link href="/content/batch" className="btn min-h-9 px-3">Get the scripts</Link>
         </div>
+      </Group>
+
+      <Group
+        title="Rewrites to get from ChatGPT"
+        id="rewrites"
+        count={needs.rewrites.length}
+        hint="Posts you sent back with a note. They are written with ChatGPT, so no AI rewrites them: open each one's prompt (your note is in it), copy it into ChatGPT and paste the reply back. The post then waits for your approval again."
+      >
+        <ul className="space-y-2">
+          {needs.rewrites.map((p) => (
+            <li key={p.id} className="card flex flex-wrap items-center gap-3">
+              <div className="min-w-0 flex-1">
+                <Link href={`/content/${p.id}`} className="font-medium hover:underline">{p.title}</Link>
+                {p.note && <p className="hint mt-0.5 text-sm">Your note: {p.note.slice(0, 200)}</p>}
+              </div>
+              <Link href={`/content/batch?post=${p.id}&again=1`} className="btn min-h-9 px-3">Open its prompt</Link>
+            </li>
+          ))}
+        </ul>
       </Group>
 
       <Group title="Approve posts" id="approve" count={needs.approve.length} hint="Step 1 of 2. Written and reviewed: read the script and approve it. The video (or slides) is then made from it, usually within 30 minutes, and the post moves to Ready to schedule (step 2), where you watch it before it is scheduled. Posts approved under the old order may already show a video.">

@@ -54,6 +54,14 @@ export async function startBuildOnApproval(ids: string[]): Promise<number> {
     if (plan.slides) await queueSlides(admin, r.id, r.format);
     if (plan.video || plan.slides) started += 1;
   }
+  // Video posts with "Also make carousel slides": their slides are drawn now too.
+  const { isVideoFormat } = await import("./extra-slides-core");
+  const videoIds = rows.filter((r) => isVideoFormat(r.format) && (r.script ?? "").trim().length >= 20 && r.slides_status !== "pending" && r.slides_status !== "rendering").map((r) => r.id);
+  if (videoIds.length > 0) {
+    const { readExtraSlides, queueExtraSlides } = await import("./extra-slides");
+    const extra = await readExtraSlides(admin, videoIds);
+    for (const id of videoIds) if (extra.get(id)?.on) await queueExtraSlides(admin, id);
+  }
 
   after(async () => {
     try {
