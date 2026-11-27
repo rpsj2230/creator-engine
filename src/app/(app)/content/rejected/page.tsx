@@ -97,8 +97,9 @@ export default async function RejectedPage({ searchParams }: { searchParams: Pro
       <p className="hint mb-4 max-w-3xl">
         Every post that was rejected. Read each one and its reason, then <span className="font-medium text-text">Close</span> it when you are
         done with it: a closed post leaves the calendar and the lists, and is kept under Closed (nothing is deleted).{" "}
-        <span className="font-medium text-text">Bring back</span> sends a post to your approval again. Until you close them, rejected posts stay
-        on the calendar, marked Rejected.
+        <span className="font-medium text-text">Bring back</span> sends a post to your approval again; <span className="font-medium text-text">Fix with ChatGPT</span>{" "}
+        gives you one prompt with its script, why it was rejected and the reviewers&apos; points, to paste ChatGPT&apos;s improved version back. Until you
+        close them, rejected posts stay on the calendar, marked Rejected.
       </p>
 
       <div className="mb-4 flex max-w-full items-center overflow-x-auto whitespace-nowrap rounded-lg border border-border text-sm font-semibold" style={{ width: "fit-content" }}>
@@ -133,7 +134,7 @@ export default async function RejectedPage({ searchParams }: { searchParams: Pro
       ) : (
         <ListNavScope name={tab === "closed" ? "Rejected · Closed" : "Rejected · To review"} items={list.map((r) => ({ href: `/content/${r.id}`, title: r.title }))}>
           <form>
-            {isOwner && <InPlaceBulkBar actions={tab === "closed" ? ["review_again", "bring_back"] : ["close", "bring_back"]} primary={tab === "closed" ? undefined : "close"} />}
+            {isOwner && <InPlaceBulkBar actions={tab === "closed" ? ["review_again", "bring_back"] : ["close", "fix_chat", "bring_back"]} primary={tab === "closed" ? undefined : "close"} />}
             <ul className="space-y-2">
               {shown.rows.map((r) => {
                 const mark = marks.get(r.id);
@@ -154,7 +155,16 @@ export default async function RejectedPage({ searchParams }: { searchParams: Pro
                         <span className="font-medium text-danger">Reason:</span> {r.rejection_reason?.trim() || <span className="hint">none given</span>}
                       </p>
                     </div>
-                    {isOwner && <PostRowActions id={r.id} from={from} close={tab === "review"} reviewAgain={tab === "closed"} bringBack />}
+                    {isOwner && (
+                      <div className="flex flex-wrap items-center gap-2">
+                        {tab === "review" && (
+                          <Link href={`/content/batch?fix=${r.id}`} className="btn-secondary min-h-9 px-3" title="Copy one prompt with this post's script, why it was rejected and the reviewers' points; paste ChatGPT's improved version back">
+                            Fix with ChatGPT
+                          </Link>
+                        )}
+                        <PostRowActions id={r.id} from={from} close={tab === "review"} reviewAgain={tab === "closed"} bringBack />
+                      </div>
+                    )}
                     <PostPreview id={r.id} label="Read the script and watch the video" />
                   </li>
                 );

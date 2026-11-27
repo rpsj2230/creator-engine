@@ -23,6 +23,7 @@ import {
   WRITING_MODE_ACTION,
   type BatchPost,
   type WritingMode,
+  rejectedNote,
 } from "./batch-core";
 
 export async function readWritingMode(db: SupabaseClient, brandId: string): Promise<WritingMode> {
@@ -71,6 +72,8 @@ type Row = {
   script: string | null;
   proposed_date: string | null;
   revision_note: string | null;
+  rejection_reason?: string | null;
+  quality_summary?: string | null;
   sources: { title: string; url: string; date: string | null }[] | null;
   campaign_id: string | null;
   content_pillars: { name: string } | { name: string }[] | null;
@@ -83,18 +86,20 @@ export async function postsToWrite(
   db: SupabaseClient,
   brand: { id: string },
   range: { from: string; to: string; undated: boolean },
-  opts: { limit?: number; formats?: string[]; languages?: string[]; except?: Set<string>; again?: boolean } = {},
+  opts: { limit?: number; formats?: string[]; languages?: string[]; except?: Set<string>; again?: boolean; fix?: string[] } = {},
 ): Promise<BatchPost[]> {
   // "again": also posts that have a script but are not approved yet, to get
   // their script once more (the new one replaces it; the old one stays as a version).
-  const statuses = opts.again ? ["draft", "ready_for_approval", "needs_revision"] : ["draft"];
-  const select = "id, title, format, language, status, script, proposed_date, revision_note, sources, campaign_id, content_pillars(name), ideas(angle, research_items(title, url, published_at))";
+  // "fix": these rejected posts, to be improved with their rejection reason
+  // and the reviewers' points (Rejected posts → Fix with ChatGPT).
+  const statuses = opts.fix ? ["rejected"] : opts.again ? ["draft", "ready_for_approval", "needs_revision"] : ["draft"];
+  const select = "id, title, format, language, status, script, proposed_date, revision_note, rejection_reason, quality_summary, sources, campaign_id, content_pillars(name), ideas(angle, research_items(title, url, published_at))";
   const [datedR, undatedR] = await Promise.all([
     db.from("content_items").select(select).eq("brand_id", brand.id).in("status", statuses).gte("proposed_date", range.from).lte("proposed_date", range.to).order("proposed_date").limit(500),
     range.undated ? db.from("content_items").select(select).eq("brand_id", brand.id).in("status", statuses).is("proposed_date", null).order("created_at").limit(200) : Promise.resolve({ data: [] }),
   ]);
   const rows = [...((datedR.data ?? []) as unknown as Row[]), ...((undatedR.data ?? []) as unknown as Row[])]
-    .filter((r) => opts.again || !(r.script ?? "").trim())
+    .filter((r) => (opts.fix ? opts.fix.includes(r.id) : opts.again || !(r.script ?? "").trim()))
     .filter((r) => !opts.except?.has(r.id))
     .filter((r) => !opts.formats || opts.formats.includes(r.format))
     .filter((r) => !opts.languages || opts.languages.includes(r.language))
@@ -123,9 +128,9 @@ export async function postsToWrite(
       sources: [...(r.sources ?? []), ...(research ? [{ title: research.title, url: research.url, date: research.published_at?.slice(0, 10) ?? null }] : [])],
       campaign: c ? { name: String(c.name ?? "Campaign"), objective: c.objective, audience: c.audience, brief: c.brief, keyPoints: c.key_points, examples: c.examples, avoid: c.avoid_notes, callToAction: c.call_to_action } : null,
       narrator: narratorGender(identity, r.language),
-      note: r.revision_note,
-      // Sent back with a note: ChatGPT revises the words it has now.
-      current: r.revision_note && (r.script ?? "").trim() ? r.script : null,
+      note: opts.fix ? rejectedNote(r.rejection_reason, r.quality_summary) : r.revision_note,
+      // Sent back with a note (or rejected, to fix): ChatGPT revises the words it has now.
+      current: (opts.fix || r.revision_note) && (r.script ?? "").trim() ? r.script : null,
     };
   });
 }
@@ -187,11 +192,11 @@ const WRITER_NOTE = { chat: "Written with ChatGPT (copy and paste)", worker: "Wr
 // Reads pasted answers and saves each post it recognises: words checked and
 // tidied by the rules, a version kept, ready for the owner's approval (or
 // under Fix and approve when the rules found problems).
-export async function importAnswers(db: SupabaseClient, brandId: string, text: string, by: "chat" | "worker", opts: { again?: boolean } = {}): Promise<ImportResult> {
+export async function importAnswers(db: SupabaseClient, brandId: string, text: string, by: "chat" | "worker", opts: { again?: boolean; fix?: boolean } = {}): Promise<ImportResult> {
   const answers = parseAnswers(text);
   const result: ImportResult = { written: [], skipped: [] };
   if (answers.length === 0) return result;
-  const { data: rows } = await db.from("content_items").select("id, title, format, language, status, script, sources, idea_id, campaign_id, content_pillars(name)").eq("brand_id", brandId).in("status", ["draft", "needs_revision", "ready_for_approval"]).limit(2000);
+  const { data: rows } = await db.from("content_items").select("id, title, format, language, status, script, sources, idea_id, campaign_id, proposed_date, content_pillars(name)").eq("brand_id", brandId).in("status", opts.fix ? ["draft", "needs_revision", "ready_for_approval", "rejected"] : ["draft", "needs_revision", "ready_for_approval"]).limit(2000);
   // The owner's own photos and clips that fit each post are attached, as
   // the app's own writer does (matched by topic and tags, no AI); each is
   // used once in the video, stock footage and boards fill the other scenes.
@@ -203,7 +208,7 @@ export async function importAnswers(db: SupabaseClient, brandId: string, text: s
   const marks = (kitAssets ?? {}) as Record<string, string | null>;
   const { pickCampaignMedia } = await import("./media-match");
   const { categoryFor } = await import("./templates");
-  type ImportRow = { id: string; title: string; format: string; language: string; status: string; script: string | null; sources: unknown[] | null; idea_id: string | null; campaign_id: string | null; content_pillars: { name: string } | { name: string }[] | null };
+  type ImportRow = { id: string; title: string; format: string; language: string; status: string; script: string | null; sources: unknown[] | null; idea_id: string | null; campaign_id: string | null; proposed_date: string | null; content_pillars: { name: string } | { name: string }[] | null };
   // Media the owner attached to a campaign goes first in that campaign's posts.
   const answeredCodes = new Set(answers.map((a) => a.code));
   const campaignIds = [...new Set(((rows ?? []) as ImportRow[]).filter((r) => answeredCodes.has(postCode(r.id)) && r.campaign_id).map((r) => r.campaign_id as string))];
@@ -237,7 +242,7 @@ export async function importAnswers(db: SupabaseClient, brandId: string, text: s
     const post = matches[0];
     // Only a post still without a script is written, unless the owner asked
     // to get the scripts again (then any post not yet approved).
-    const rewritable = opts.again && (post.status === "ready_for_approval" || post.status === "needs_revision" || post.status === "draft");
+    const rewritable = (opts.again && (post.status === "ready_for_approval" || post.status === "needs_revision" || post.status === "draft")) || (opts.fix && post.status === "rejected");
     if (!rewritable && (post.status !== "draft" || (post.script ?? "").trim())) {
       result.skipped.push(`${code}: “${post.title.slice(0, 50)}” already has words`);
       continue;
@@ -253,7 +258,22 @@ export async function importAnswers(db: SupabaseClient, brandId: string, text: s
     // Only a post still without words is written (another writer may have been quicker).
     const { data: saved, error } = await db
       .from("content_items")
-      .update({ status, title, hook: words.hook, script: words.script, caption: words.caption, hashtags: words.hashtags, quality_score: lint.score, quality_blocked: lint.blocking, quality_summary: summary, written_by: "ai", revision_note: null, review_attempts: 1 })
+      .update({
+        status,
+        title,
+        hook: words.hook,
+        script: words.script,
+        caption: words.caption,
+        hashtags: words.hashtags,
+        quality_score: lint.score,
+        quality_blocked: lint.blocking,
+        quality_summary: summary,
+        written_by: "ai",
+        revision_note: null,
+        review_attempts: 1,
+        // A rejected post fixed: not rejected any more; a date already past is cleared (it then waits on the reserve shelf, or gets a new date).
+        ...(post.status === "rejected" ? { rejection_reason: null, ...(post.proposed_date && post.proposed_date < new Date().toISOString().slice(0, 10) ? { proposed_date: null } : {}) } : {}),
+      })
       .eq("id", post.id)
       .eq("status", post.status)
       .select("id")

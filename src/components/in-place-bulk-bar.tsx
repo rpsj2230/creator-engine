@@ -10,7 +10,7 @@ import { showActionToast } from "./action-toast";
 // list updates (done posts leave it). It sits inside the list's <form>, whose
 // rows have checkboxes named "ids".
 
-export type BulkKind = "schedule" | "approve" | "approve_as_is" | "rewrite" | "reject" | "delete" | "general" | "close" | "review_again" | "bring_back";
+export type BulkKind = "schedule" | "approve" | "approve_as_is" | "rewrite" | "reject" | "delete" | "general" | "close" | "review_again" | "bring_back" | "fix_chat";
 
 const LABEL: Record<BulkKind, string> = {
   schedule: "Schedule selected",
@@ -23,6 +23,7 @@ const LABEL: Record<BulkKind, string> = {
   close: "Close selected",
   review_again: "Review selected again",
   bring_back: "Bring selected back",
+  fix_chat: "Fix selected with ChatGPT",
 };
 
 export function InPlaceBulkBar({ actions, primary }: { actions: BulkKind[]; primary?: BulkKind }) {
@@ -61,6 +62,11 @@ export function InPlaceBulkBar({ actions, primary }: { actions: BulkKind[]; prim
   const run = (kind: BulkKind) => {
     const ticked = boxes().filter((b) => b.checked).map((b) => b.value);
     if (ticked.length === 0) return;
+    // A page, not an action: the prompt for the ticked rejected posts (at most 30).
+    if (kind === "fix_chat") {
+      router.push(`/content/batch?fix=${ticked.slice(0, 30).join(",")}`);
+      return;
+    }
     if (kind === "delete" && !window.confirm(`Delete ${ticked.length} post${ticked.length === 1 ? "" : "s"}? This cannot be undone. Published posts are kept.`)) return;
     setBusy(kind);
     setLast(null);

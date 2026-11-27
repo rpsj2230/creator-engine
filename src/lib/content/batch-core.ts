@@ -305,3 +305,21 @@ export function parseChecks(raw: unknown): ClaimCheck[] {
 export function phrasesFromText(text: string): string[] {
   return parseVisuals(String(text ?? "").split(/\n|,|;/));
 }
+
+// What ChatGPT is told about a rejected post: why it was rejected and the
+// reviewers' open points, to fix them all.
+export function rejectedNote(reason: string | null | undefined, summary: string | null | undefined): string {
+  const why = String(reason ?? "").trim();
+  const points = String(summary ?? "")
+    .replace(/^Score \d+\/100 after \d+ attempts?\.\s*(Open points:\s*)?/i, "")
+    .trim();
+  return [
+    "This post was rejected; rewrite it so it can be approved.",
+    why ? `Why it was rejected: ${why}` : "",
+    points ? `The reviewers' points to fix: ${points}` : "",
+    /repeats another post/i.test(why) ? "Give it a clearly different angle from that post, not the same points in other words." : "",
+  ]
+    .filter(Boolean)
+    .join(" ")
+    .slice(0, 1800);
+}
