@@ -379,7 +379,8 @@ export default async function SettingsPage({ searchParams }: { searchParams: Fla
         <p className="hint mt-1">
           Regular, landscape YouTube videos of 6 to 9 minutes in chapters (chapter cards in the video, chapter timestamps in the description, a
           landscape thumbnail). Each is a deep dive on your strongest recent Short, dated on a Saturday, and goes through the same two steps: approve the
-          script, then watch the video and schedule it. They go to YouTube, Facebook and LinkedIn (Instagram takes vertical videos).
+          script, then watch the video and schedule it. They go whole to YouTube, Facebook and LinkedIn; Instagram gets a vertical teaser of the opening (up to 55 seconds, ending with “Full
+          video on YouTube · link in bio”), as a Reel and in your Story.
         </p>
         <form action={saveLongVideos} className="mt-3 flex flex-wrap items-end gap-3">
           <div>

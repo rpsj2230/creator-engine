@@ -7,6 +7,7 @@ export const VIDEO_TAG = "generated-video";
 export const COVER_TAG = "video-cover";
 export const coverOf = (contentId: string): string => `cover-of:${contentId}`;
 // An Instagram Story part of a longer video (story-cuts.ts).
-export const SYSTEM_TAGS = ["generated-slide", VIDEO_TAG, COVER_TAG, "brand-kit", "story-part"];
+// A long video's vertical Instagram teaser (teaser.ts).
+export const SYSTEM_TAGS = ["generated-slide", VIDEO_TAG, COVER_TAG, "brand-kit", "story-part", "instagram-teaser"];
 
 export const isSystemMade = (tags: readonly string[] | null | undefined): boolean => (tags ?? []).some((t) => SYSTEM_TAGS.includes(t));

@@ -92,6 +92,9 @@ export type RenderJob = {
   // a Story takes (see story-cuts.ts); unused slots cost nothing. Optional so
   // a worker and server on different versions agree.
   story?: { outputs: RenderOutputTarget[] } | null;
+  // A long (landscape) video's vertical teaser for Instagram (teaser.ts):
+  // its title and where to upload it. Optional for the same reason.
+  teaser?: { title: string; output: RenderOutputTarget } | null;
   output: RenderOutputTarget;
 };
 
@@ -145,5 +148,7 @@ export type StoryJob = {
   videoAssetId: string;
   boundaries: number[];
   outputs: RenderOutputTarget[];
+  // A long video's Instagram teaser instead of Story parts.
+  teaser?: { title: string; accent: string; output: RenderOutputTarget } | null;
 };
 

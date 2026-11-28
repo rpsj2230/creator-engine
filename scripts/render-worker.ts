@@ -31,6 +31,7 @@ import { boardEvents } from "../src/lib/media/boards";
 import { WHITEBOARD_PAPER, whiteboardEvents, whiteboardTheme } from "../src/lib/media/whiteboard";
 import { spanListBoards } from "../src/lib/media/board-timing";
 import { storyCuts, storyPartArgs } from "../src/lib/media/story-cuts";
+import { teaserArgs, teaserAss, teaserLength } from "../src/lib/media/teaser";
 import { dropCaptionsDuring, sceneWindows } from "../src/lib/media/video-style";
 import type { Board } from "../src/lib/media/visual-plan";
 import { clipArgs, clipsFor, cutsFor, editedWords, flagSentences, footageCutArgs, isTalk, keptScript, parseSceneTimes, settlePlan, toSentences, type Flag, type HeardWord } from "../src/lib/media/footage";
@@ -829,6 +830,18 @@ async function renderJob(job: RenderJob): Promise<void> {
       }
     }
 
+    // A long (landscape) video's vertical teaser for Instagram: its opening,
+    // up to where a scene ends before 55 seconds.
+    let teaser: { storage_path: string; storage_target_id: string | null; size: number; seconds: number } | null = null;
+    if (job.teaser && job.frame.width > job.frame.height) {
+      try {
+        const sceneEnds = sceneStarts.map((start, i) => start + scenes[i].seconds);
+        teaser = await makeTeaser(outPath, sceneEnds, job.teaser.title, job.colors.accent, job.teaser.output, dir);
+      } catch (error) {
+        console.error(`teaser for ${job.contentId}: ${error instanceof Error ? error.message : "failed"}`);
+      }
+    }
+
     const without = scenePictures.filter((p) => p === "none").length;
     await complete({
       contentId: job.contentId,
@@ -838,6 +851,7 @@ async function renderJob(job: RenderJob): Promise<void> {
       size: statSync(outPath).size,
       cover,
       story,
+      teaser,
       scenePictures,
       sceneCredits,
       picturesProblem: without > 0 ? picturesProblem.slice(0, 300) : "",
@@ -1203,13 +1217,33 @@ async function runFootageJob(job: FootageJob): Promise<void> {
 }
 
 // ------------------------------------------------------------------ slides
+// Makes a long video's vertical Instagram teaser (teaser.ts) and uploads it.
+async function makeTeaser(videoPath: string, sceneEnds: number[], title: string, accent: string, target: { url: string; method: string; headers: Record<string, string>; storage_path: string; storage_target_id: string | null }, dir: string): Promise<{ storage_path: string; storage_target_id: string | null; size: number; seconds: number }> {
+  const seconds = teaserLength(probeSeconds(videoPath), sceneEnds);
+  if (!(seconds > 0)) throw new Error("the video has no length");
+  const assPath = join(dir, "teaser.ass");
+  writeFileSync(assPath, teaserAss({ title, seconds, accent }));
+  const teaserPath = join(dir, "teaser.mp4");
+  ffmpegOrThrow(teaserArgs({ input: videoPath, assPath, fontsDir: existsSync(FONTS_DIR) ? FONTS_DIR : null, seconds, output: teaserPath }), "making the Instagram teaser");
+  const put = await putWithRetry(target.url, { method: target.method, headers: target.headers, body: readFileSync(teaserPath) });
+  if (!put.ok) throw new Error(`teaser upload failed: HTTP ${put.status}`);
+  return { storage_path: target.storage_path, storage_target_id: target.storage_target_id, size: statSync(teaserPath).size, seconds };
+}
+
 // Cuts an already-made video into its Instagram Story parts (see story-cuts.ts)
-// and uploads them. Returns whether parts were made.
+// and uploads them, or makes a long video's Instagram teaser. Returns whether
+// anything was made.
 async function runStoryJob(job: StoryJob): Promise<boolean> {
   const dir = mkdtempSync(join(tmpdir(), "story-"));
   try {
     const video = join(dir, "video.mp4");
     await fetchAsset(job.videoAssetId, video);
+    if (job.teaser) {
+      const made = await makeTeaser(video, job.boundaries, job.teaser.title, job.teaser.accent, job.teaser.output, dir);
+      const res = await post("/api/render/story-complete", { contentId: job.contentId, teaser: made });
+      if (!res.ok) throw new Error(`story-complete failed: HTTP ${res.status}`);
+      return true;
+    }
     const cuts = storyCuts(probeSeconds(video), job.boundaries);
     if (cuts.length < 2 || cuts.length > job.outputs.length) return false;
     const story: { storage_path: string; storage_target_id: string | null; size: number; seconds: number }[] = [];

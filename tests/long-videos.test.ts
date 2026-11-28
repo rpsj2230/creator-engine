@@ -59,10 +59,10 @@ describe("long YouTube videos", () => {
     expect(longVideoNote({ title: "RAG explained", hook: null, script: "Short script." })).toContain('our Short "RAG explained"');
   });
 
-  it("goes to YouTube, Facebook and LinkedIn, not Instagram", () => {
+  it("goes whole to YouTube, Facebook and LinkedIn, and to Instagram as its vertical teaser", () => {
     const fit = channelsThatTake(["youtube", "instagram", "facebook", "linkedin"], { hasVideo: true, slideCount: 0, asSlides: false, wide: true });
-    expect(fit.ok).toEqual(["youtube", "facebook", "linkedin"]);
-    expect(fit.skipped[0].reason).toContain("Instagram takes vertical videos");
+    expect(fit.ok).toEqual(["youtube", "instagram", "facebook", "linkedin"]);
+    expect(fit.skipped).toEqual([]);
   });
 
   it("sizes captions and boards for the landscape frame", () => {

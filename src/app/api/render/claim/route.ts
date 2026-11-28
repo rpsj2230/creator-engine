@@ -190,6 +190,17 @@ export async function POST(request: NextRequest) {
     }
   }
 
+  // A long video also gets a vertical teaser for Instagram (the cover words
+  // as its title, or the post's title).
+  let teaser: RenderJob["teaser"] = null;
+  if (candidate.format === "long_video") {
+    try {
+      teaser = { title: (cover?.line || candidate.title || "").slice(0, 90), output: await prepareGeneratedUpload(admin, candidate.brand_id, `teaser-${candidate.id}.mp4`, "video/mp4") };
+    } catch (error) {
+      console.error(`teaser upload for ${candidate.id}: ${error instanceof Error ? error.message : "failed"}`);
+    }
+  }
+
   const job: RenderJob = {
     contentId: candidate.id,
     brandId: candidate.brand_id,
@@ -223,6 +234,7 @@ export async function POST(request: NextRequest) {
     picturesWaited: picturesWaits(candidate.render_error),
     cover,
     story,
+    teaser,
     scenes: scenePlan.map((s, i) => {
       const slide = slides ? slides[i] : null;
       const at = slide ? null : mediaAt[i];

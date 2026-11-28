@@ -33,6 +33,8 @@ type CompleteBody = {
   cover?: { storage_path?: string; storage_target_id?: string | null; size?: number } | null;
   // The Instagram Story parts of a video longer than a Story takes, in order.
   story?: { storage_path?: string; storage_target_id?: string | null; size?: number; seconds?: number }[] | null;
+  // A long video's vertical teaser for Instagram.
+  teaser?: { storage_path?: string; storage_target_id?: string | null; size?: number; seconds?: number } | null;
 };
 
 // The worker reports the outcome of a render here. On success it registers the
@@ -143,8 +145,9 @@ export async function POST(request: NextRequest) {
   // The Story parts (when the video is longer than a Story takes), tagged
   // with their order; the parts of an earlier build of this video go.
   try {
-    const { recordStoryParts } = await import("@/lib/media/story-parts-server");
+    const { recordStoryParts, recordTeaser } = await import("@/lib/media/story-parts-server");
     await recordStoryParts(admin, item.brand_id, body.contentId, String(item.title ?? ""), body.story);
+    if (body.teaser) await recordTeaser(admin, item.brand_id, body.contentId, String(item.title ?? ""), body.teaser);
   } catch (error) {
     console.error(`story parts for ${body.contentId}: ${error instanceof Error ? error.message : "could not be recorded"}`);
   }

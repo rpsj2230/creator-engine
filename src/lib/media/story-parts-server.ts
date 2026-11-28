@@ -39,3 +39,30 @@ export async function recordStoryParts(admin: SupabaseClient, brandId: string, c
   if ((older ?? []).length > 0) await admin.from("media_assets").delete().in("id", (older ?? []).map((a) => a.id));
   return kept.length;
 }
+
+// Records a long video's Instagram teaser and removes an earlier one.
+export async function recordTeaser(admin: SupabaseClient, brandId: string, contentId: string, title: string, uploaded: UploadedPart | null | undefined): Promise<boolean> {
+  if (!uploaded || typeof uploaded.storage_path !== "string" || !uploaded.storage_path) return false;
+  const { TEASER_TAG, teaserOf } = await import("./teaser");
+  const id = await registerGeneratedAsset(admin, brandId, {
+    storage_path: uploaded.storage_path,
+    storage_target_id: uploaded.storage_target_id ?? null,
+    external_id: null,
+    name: `teaser-${contentId}.mp4`,
+    mime: "video/mp4",
+    size: Number(uploaded.size) > 0 ? Number(uploaded.size) : 0,
+    uploadedBy: null,
+  });
+  await admin.from("media_assets").update({ tags: [TEASER_TAG, teaserOf(contentId)], description: `The Instagram teaser of the long video “${title.slice(0, 150)}”.` }).eq("id", id);
+  const { data: older } = await admin.from("media_assets").select("id, storage_path, storage_target_id, external_id").eq("brand_id", brandId).contains("tags", [teaserOf(contentId)]).neq("id", id);
+  for (const asset of older ?? []) {
+    try {
+      await removeStored(admin, brandId, asset);
+    } catch {
+      // A file that cannot be removed is left; the record still goes.
+    }
+  }
+  if ((older ?? []).length > 0) await admin.from("media_assets").delete().in("id", (older ?? []).map((a) => a.id));
+  return true;
+}
+

@@ -40,6 +40,8 @@ class WaitForVideo extends Error {}
 // A post whose approval was lifted (its words were changed) is not sent; its
 // waiting channels are cancelled quietly, not reported as failures.
 class NotApproved extends Error {}
+// A channel that cannot take this post after all: left out, not failed.
+class SkipChannel extends Error {}
 
 // Publishes one post to one platform. Throws on failure with a readable
 // message. A sign-in the service no longer accepts is recorded, so the owner
@@ -95,6 +97,19 @@ async function publishWith(admin: Admin, job: JobRow, noteConnection: (id: strin
   const videoReady = Boolean(item.video_asset_id);
   const videoComing = !videoReady && VIDEO_BEING_MADE.includes(String(item.render_status ?? ""));
   const parts = partsFor(job.platform, { hasVideo: videoReady || videoComing, slideCount: slideIds.length, asSlides: slideIds.length > 0, alsoVideo, wide: item.format === "long_video" });
+  // A long video goes to Instagram as its vertical teaser (teaser.ts), made
+  // with the video. Without one yet, Instagram waits a while (the video worker
+  // makes missing teasers), then is left out.
+  let teaserId: string | null = null;
+  if (job.platform === "instagram" && item.format === "long_video" && videoReady) {
+    const { teaserOf } = await import("@/lib/media/teaser");
+    const { data: t } = await admin.from("media_assets").select("id").eq("brand_id", job.brand_id).contains("tags", [teaserOf(job.content_id)]).order("created_at", { ascending: false }).limit(1);
+    teaserId = (t?.[0] as { id?: string } | undefined)?.id ?? null;
+    if (!teaserId) {
+      if (job.attempts < VIDEO_WAIT_TRIES) throw new WaitForVideo("Waiting for the Instagram teaser of this long video; it goes out as soon as it is made.");
+      throw new SkipChannel("This long video has no Instagram teaser, so Instagram was left out; the video went to the other channels.");
+    }
+  }
   if (parts.video && !videoReady) {
     if (videoComing && job.attempts < VIDEO_WAIT_TRIES) throw new WaitForVideo(WAITING_FOR_VIDEO);
     parts.video = false; // waited long enough: what is ready goes out
@@ -287,8 +302,9 @@ async function publishWith(admin: Admin, job: JobRow, noteConnection: (id: strin
       const image = await coverBytes();
       return done(await publishLinkedInVideo({ token: accessToken, memberId: externalId, bytes: video.bytes, thumbnail: image?.bytes ?? null, title: item.title ?? "", commentary }));
     }
-    // Facebook / Instagram pull the file from a public URL.
-    const url = await signedAssetUrl(admin, item.video_asset_id);
+    // Facebook / Instagram pull the file from a public URL (Instagram takes a
+    // long video's vertical teaser).
+    const url = await signedAssetUrl(admin, teaserId ?? item.video_asset_id);
     if (!url) throw new Error("This platform needs the video on Supabase or S3-compatible storage (a public URL); Drive/Box are not supported here.");
     if (job.platform === "facebook") {
       const videoId = await publishFacebookVideo({ pageId: externalId, pageToken: accessToken, videoUrl: url, caption });
@@ -311,6 +327,17 @@ async function publishWith(admin: Admin, job: JobRow, noteConnection: (id: strin
         }
       }
       return { ...(await done(videoId)), note };
+    }
+    // A long video's teaser: its caption points to the full video, it keeps
+    // its own first frame as the cover (the video's cover is landscape), and
+    // it goes whole to the Story (it is under a minute).
+    if (teaserId) {
+      const { data: yt } = await admin.from("publish_jobs").select("post_url").eq("content_id", job.content_id).eq("platform", "youtube").eq("status", "published").limit(1);
+      const ytUrl = (yt?.[0] as { post_url?: string | null } | undefined)?.post_url ?? "";
+      const teaserCaption = withLine(caption, `▶ Full video on YouTube: link in bio${ytUrl ? ` (${ytUrl.split(/\s+/)[0]})` : ""}.`);
+      const teaserReel = await toInstagram((usernames, mention) => publishInstagramReel({ igUserId: externalId, token: accessToken, videoUrl: url, caption: mention ? withLine(teaserCaption, collaborators.instagramMention) : teaserCaption, graph: igHost, coverUrl: null, collaborators: usernames }));
+      await shareToStory({ videoUrl: url }, null);
+      return done(teaserReel);
     }
     // Instagram fetches the cover from its address, like the video.
     const coverUrl = coverId ? await signedAssetUrl(admin, coverId) : null;
@@ -533,7 +560,7 @@ export async function processPublishQueue(limit = 3, opts: { contentId?: string 
       await markPostPublished(admin, job.content_id, job.brand_id);
       published++;
     } catch (error) {
-      if (error instanceof NotApproved) {
+      if (error instanceof NotApproved || error instanceof SkipChannel) {
         await admin.from("publish_jobs").update({ status: "canceled", error: error.message }).eq("id", job.id);
         continue;
       }
