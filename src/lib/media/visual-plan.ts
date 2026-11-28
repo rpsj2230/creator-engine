@@ -135,8 +135,11 @@ export function parseBoard(raw: unknown): Board | null {
 // Numbers on a board must come from the narration: a board showing a number
 // the scene does not say is dropped (the scene gets footage instead).
 const numbersIn = (text: string) => (text.match(/\d[\d,.]*/g) ?? []).map((n) => n.replace(/[,.]$/, "").replace(/,/g, ""));
+// Numbers the voice says in words count too ("six steps" may show 6).
+const NUMBER_WORDS: Record<string, string> = { zero: "0", one: "1", two: "2", three: "3", four: "4", five: "5", six: "6", seven: "7", eight: "8", nine: "9", ten: "10", eleven: "11", twelve: "12", thirteen: "13", fourteen: "14", fifteen: "15", sixteen: "16", seventeen: "17", eighteen: "18", nineteen: "19", twenty: "20", thirty: "30", forty: "40", fifty: "50", sixty: "60", seventy: "70", eighty: "80", ninety: "90", hundred: "100", thousand: "1000", first: "1", second: "2", third: "3", fourth: "4", fifth: "5" };
+const spokenNumbers = (text: string) => (text.toLowerCase().match(/[a-z]+/g) ?? []).map((w) => NUMBER_WORDS[w]).filter((n): n is string => Boolean(n));
 export function boardIsFaithful(board: Board, narration: string): boolean {
-  const said = new Set(numbersIn(narration));
+  const said = new Set([...numbersIn(narration), ...spokenNumbers(narration)]);
   const shown = JSON.stringify(board);
   return numbersIn(shown).every((n) => said.has(n));
 }

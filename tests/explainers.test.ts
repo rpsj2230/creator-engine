@@ -267,3 +267,13 @@ describe("ChatGPT videos get the same visual plan as the app's AI", () => {
   });
 });
 
+
+describe("numbers said in words may be drawn as digits", () => {
+  it("accepts a board's digits when the voice says them in words, and still refuses invented ones", async () => {
+    const { boardIsFaithful } = await import("@/lib/media/visual-plan");
+    expect(boardIsFaithful({ type: "stat", value: "6", label: "words each" }, "Six words each.")).toBe(true);
+    expect(boardIsFaithful({ type: "math", expression: "1 word ≠ 1 token" }, "Thinking one word equals one token.")).toBe(true);
+    expect(boardIsFaithful({ type: "stat", value: "7", label: "words each" }, "Six words each.")).toBe(false);
+    expect(boardIsFaithful({ type: "stat", value: "90%", label: "of drafts" }, "Most drafts need editing.")).toBe(false);
+  });
+});
