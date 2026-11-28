@@ -90,6 +90,36 @@ export async function POST(request: NextRequest) {
   if (!adminConfigured()) return NextResponse.json({ error: "SUPABASE_SECRET_KEY is not set" }, { status: 503 });
   const { admin, brand } = await context();
   if (!brand) return NextResponse.json({ error: "No brand" }, { status: 404 });
+  // POST ?reopen=1: ["<post id>", …] — scheduled posts the owner asked to
+  // rewrite: back to approval (queued channel posts cancelled; approving
+  // again schedules them again), the rewrite note set, kept for ChatGPT.
+  if (request.nextUrl.searchParams.get("reopen") === "1") {
+    let ids: unknown;
+    try {
+      ids = JSON.parse(await request.text());
+    } catch {
+      return NextResponse.json({ error: "Not JSON" }, { status: 400 });
+    }
+    const wanted = (Array.isArray(ids) ? ids : []).filter((x): x is string => typeof x === "string" && /^[0-9a-f-]{36}$/i.test(x)).slice(0, 10);
+    const { data: posts } = await admin.from("content_items").select("id, title, status").eq("brand_id", brand.id).in("id", wanted);
+    const { data: out } = await admin.from("publish_jobs").select("content_id, status").in("content_id", wanted).in("status", ["publishing", "published"]);
+    const live = new Set(((out ?? []) as { content_id: string }[]).map((j) => j.content_id));
+    const done: string[] = [];
+    const skipped: string[] = [];
+    for (const p of (posts ?? []) as { id: string; title: string; status: string }[]) {
+      if (live.has(p.id) || p.status === "published") {
+        skipped.push(`${p.title}: already out`);
+        continue;
+      }
+      await admin.from("publish_jobs").update({ status: "canceled", error: "Sent back to be rewritten with ChatGPT." }).eq("content_id", p.id).eq("status", "queued");
+      await admin.from("content_items").update({ status: "ready_for_approval", revision_note: NOTE, render_status: "none" }).eq("id", p.id).eq("brand_id", brand.id).in("status", ["approved", "ready_for_approval", "needs_revision"]);
+      done.push(p.id);
+    }
+    const { claimPosts } = await import("@/lib/content/batch");
+    await claimPosts(admin, brand.id, null, done);
+    return NextResponse.json({ reopened: done.length, skipped });
+  }
+
   // POST ?scenes=1: [{"id": "P-…", "visuals": [...], "scenes": [...]}] — the
   // scene plan for posts already rewritten (awaiting approval): saved as their
   // newest picture plan, so their videos get boards and footage scene by scene.
