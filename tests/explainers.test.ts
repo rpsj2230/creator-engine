@@ -277,3 +277,25 @@ describe("numbers said in words may be drawn as digits", () => {
     expect(boardIsFaithful({ type: "stat", value: "90%", label: "of drafts" }, "Most drafts need editing.")).toBe(false);
   });
 });
+
+describe("two sentences in one scene", () => {
+  it("lets a board replace footage, and a list or table a simpler board, in the same scene", () => {
+    const narrations = ["Skip the atta in your suitcase.", "Atta is heavy here. Here are four places to know.", "One: Tekka Centre for vegetables.", "Insider tip: buy big packs. So: compare, then bulk-buy."];
+    const base: SceneVisual[] = narrations.map(() => ({ kind: "footage", query: "base" }));
+    const table = parseBoard({ type: "table", columns: ["Place", "Best for"], rows: [["Tekka Centre", "Vegetables"], ["Mustafa", "Bulk"]] })!;
+    const term = parseBoard({ type: "term", term: "Insider tip", meaning: "buy big packs" })!;
+    const flow = parseBoard({ type: "flow", items: ["Compare", "Bulk-buy"] })!;
+    const plan = placeScenes(base, narrations, [
+      { at: "Skip the atta in your", footage: "suitcase packing" },
+      { at: "Atta is heavy here.", footage: "flour sack" },
+      { at: "Here are four places to know.", board: table },
+      { at: "One: Tekka Centre for vegetables.", footage: "vegetable market" },
+      { at: "Insider tip: buy big packs.", board: term },
+      { at: "So: compare, then bulk-buy.", board: flow },
+      { at: "So: compare, then bulk-buy.", footage: "shopping basket" },
+    ]);
+    expect(plan[1]).toEqual({ kind: "board", board: table });
+    expect(plan[2]).toEqual({ kind: "footage", query: "vegetable market" });
+    expect(plan[3]).toEqual({ kind: "board", board: flow });
+  });
+});

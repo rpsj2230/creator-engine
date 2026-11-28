@@ -342,13 +342,17 @@ export type SceneSpec = { at: string; board?: Board; footage?: string };
 export function placeScenes(plan: SceneVisual[], narrations: string[], specs: SceneSpec[]): SceneVisual[] {
   const out = plan.slice();
   const said = narrations.map(norm);
-  const taken = new Set<number>();
+  // A scene shows one thing. When two of its sentences ask for something, a
+  // board wins over footage, and a list, flow or table over a simpler board.
+  const rank = (s: SceneSpec) => (s.board ? (s.board.type === "steps" || s.board.type === "flow" || s.board.type === "table" ? 2 : 1) : 0);
+  const owner = new Map<number, number>();
   let cursor = 0;
   const find = (at: string): number => {
     const words = new Set(at.split(" "));
     const match = (i: number) => said[i].includes(at) || said[i].split(" ").filter((w) => words.has(w)).length / Math.max(1, words.size) >= 0.8;
-    for (let i = cursor; i < said.length; i++) if (!taken.has(i) && match(i)) return i;
-    for (let i = 0; i < cursor; i++) if (!taken.has(i) && match(i)) return i;
+    // From where the last entry landed (a scene's next sentence is in the same scene, just behind).
+    for (let i = Math.max(0, cursor - 1); i < said.length; i++) if (match(i)) return i;
+    for (let i = 0; i < Math.max(0, cursor - 1); i++) if (match(i)) return i;
     return -1;
   };
   for (const spec of specs.slice(0, 160)) {
@@ -356,6 +360,11 @@ export function placeScenes(plan: SceneVisual[], narrations: string[], specs: Sc
     if (at.length < 4) continue;
     const i = find(at);
     if (i < 0) continue;
+    const held = owner.get(i);
+    if (held !== undefined && held >= rank(spec)) {
+      cursor = Math.max(cursor, i + 1);
+      continue;
+    }
     if (spec.board) {
       if (i === 0 && spec.board.type !== "stat") continue;
       const spans = spec.board.type === "steps" || spec.board.type === "flow" || spec.board.type === "table";
@@ -366,8 +375,8 @@ export function placeScenes(plan: SceneVisual[], narrations: string[], specs: Sc
       if (!query || ABSTRACT.test(query)) continue;
       out[i] = { kind: "footage", query };
     } else continue;
-    taken.add(i);
-    cursor = i + 1;
+    owner.set(i, rank(spec));
+    cursor = Math.max(cursor, i + 1);
   }
   return out;
 }
