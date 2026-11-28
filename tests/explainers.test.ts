@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { EXPLAINERS, EXPLAINER_METHOD, explainerFormatNote, explainerRule, explainersFor } from "@/lib/campaigns/explainers";
+import { CAROUSEL_MAX_SLIDES, EXPLAINERS, EXPLAINER_METHOD, explainerFormatNote, explainerNotes, explainerRule, explainersFor } from "@/lib/campaigns/explainers";
+import { lintDraft } from "@/lib/content/lint";
 import { chatStrategyPrompt, parseProposals, pillarMix, type StrategyContext } from "@/lib/campaigns/strategy";
 import { OUTPUT_RULES, parseAnswers, parseDiagrams } from "@/lib/content/batch-core";
 import { TEACHING } from "@/lib/content/produce";
@@ -38,6 +39,7 @@ describe("concept explainers: the catalog and the plan", () => {
       expect(e.flow.length).toBeLessThanOrEqual(6);
       for (const step of e.flow) expect(step.length).toBeLessThanOrEqual(36);
       expect(e.analogy.length).toBeGreaterThan(10);
+      expect(e.depth.length).toBeGreaterThanOrEqual(2);
     }
   });
 
@@ -71,19 +73,47 @@ describe("concept explainers: the catalog and the plan", () => {
     expect(explainerFormatNote("long_video")).toContain("chapter");
     expect(explainerFormatNote("image")).toBe("");
   });
+
+  it("goes expert-level, worth sharing, and gives the writer each concept's notes", () => {
+    expect(EXPLAINER_METHOD).toContain("expert-level substance");
+    expect(EXPLAINER_METHOD).toContain("why that step exists");
+    expect(EXPLAINER_METHOD).toContain("one insider tip");
+    expect(EXPLAINER_METHOD).toContain("send it to a friend");
+    const notes = explainerNotes("Chunking: why AI cuts documents into pieces");
+    expect(notes).toContain("flow: Long document → Splitter");
+    expect(notes).toContain("256 to 1,024 tokens");
+    expect(explainerNotes("Rent in Singapore")).toBe("");
+    expect(explainerRule(explainersFor("2026-12", [], 1))).toContain("depth:");
+  });
+
+  it("finishes a carousel within 8 slides; videos take the length the concept needs", () => {
+    expect(CAROUSEL_MAX_SLIDES).toBe(8);
+    expect(explainerFormatNote("carousel")).toContain("at most 8 slides, never more");
+    expect(explainerFormatNote("short_video")).toContain("length follows what the concept needs");
+    expect(explainerFormatNote("long_video")).toContain("length follows the concept");
+    const slides = (n: number) => Array.from({ length: n }, (_, i) => `Slide ${i + 1}: a short point about chunking documents well.`).join("\n---\n");
+    const draft = (n: number) => ({ hook: "Why does your AI miss the answer?", script: slides(n), caption: "Save this for later.", hashtags: ["ai", "rag", "chunking"], mediaIds: [] });
+    const opts = { format: "carousel", language: "English", hasSources: true };
+    expect(lintDraft(draft(8), opts).issues.some((i) => i.rule === "carousel_too_many")).toBe(false);
+    const ten = lintDraft(draft(10), opts);
+    expect(ten.issues.find((i) => i.rule === "carousel_too_many")?.severity).toBe("block");
+    expect(ten.score).toBeLessThan(85);
+  });
 });
 
 describe("campaign suggestions: formats and ChatGPT", () => {
   it("reads each idea's format, and older plain titles", () => {
     const reply = JSON.stringify({
       campaigns: [
-        { name: "RAG from zero", pillar: "AI agents", start_date: "2026-12-01", end_date: "2026-12-20", target_count: 6, ideas: [{ title: "RAG in plain words, step by step", format: "carousel" }, { title: "Chunking in 50 seconds", format: "short" }, { title: "RAG deep dive for beginners", format: "long_video" }, "A plain title idea"] },
+        { name: "RAG from zero", pillar: "AI agents", start_date: "2026-12-01", end_date: "2026-12-20", target_count: 6, ideas: [{ title: "RAG in plain words, step by step", format: "carousel", angle: "The open-book exam picture; why most wrong answers are search problems." }, { title: "Chunking in 50 seconds", format: "short" }, { title: "RAG deep dive for beginners", format: "long_video" }, "A plain title idea"] },
         { name: "Old style", pillar: "NRI life", idea_titles: ["First week in Singapore checklist"] },
       ],
     });
     const [a, b] = parseProposals(reply, ctx(), extractJson);
     expect(a.ideaTitles).toEqual(["RAG in plain words, step by step", "Chunking in 50 seconds", "RAG deep dive for beginners", "A plain title idea"]);
     expect(a.ideaFormats).toEqual(["carousel", "short_video", "long_video", null]);
+    expect(a.ideaAngles?.[0]).toContain("open-book exam");
+    expect(a.ideaAngles?.[1]).toBeNull();
     expect(b.ideaTitles).toEqual(["First week in Singapore checklist"]);
     expect(b.ideaFormats).toEqual([null]);
   });
@@ -105,6 +135,7 @@ describe("campaign suggestions: formats and ChatGPT", () => {
     expect(prompt).toContain("made 67%");
     expect(prompt).toContain("last 14 days");
     expect(prompt).toContain('"ideas": [{"title": string, "format"');
+    expect(prompt).toContain('"angle": string');
     expect(prompt.indexOf("last 14 days")).toBeLessThan(prompt.indexOf("Reply with ONLY the JSON object"));
   });
 });

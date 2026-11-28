@@ -43,6 +43,8 @@ export type Proposal = {
   researchTopics: string[];
   // Each idea's format, in the order of ideaTitles (when the plan gave one).
   ideaFormats?: (IdeaFormat | null)[];
+  // Each idea's angle (what it teaches, its depth points), in the same order.
+  ideaAngles?: (string | null)[];
   // Suggested in ChatGPT: the campaign is written there too.
   writing?: "app" | "chat";
 };
@@ -96,8 +98,8 @@ export const PERSONAL_TOPICS_RULE =
   "Personal topics: the creator rarely has time to answer questions, and the writer never invents their experience. Write idea titles as guides, explainers, checklists, myths, comparisons and \"what newcomers usually find\" posts that can be written honestly from sources and general knowledge, not in the first person (no \"I\", \"my\", \"what I learned\", \"I tested\"). At most one idea per campaign may be the creator's own story or test, and only when the campaign is clearly about their life.";
 
 // The reply format for campaign suggestions (the app's AI and ChatGPT).
-export const PROPOSAL_FORMAT = `{"campaigns": [{"name": string, "objective": string, "brief": string, "audience": string, "key_points": string, "examples": string, "avoid": string, "call_to_action": string, "pillar": string, "start_date": "YYYY-MM-DD", "end_date": "YYYY-MM-DD", "target_count": number, "rationale": string, "ideas": [{"title": string, "format": "short_video" | "carousel" | "long_video"}], "media_ids": string[], "research_topics": string[]}]}
-"pillar" must be an exact approved pillar name. "media_ids" only from the library list. "research_topics" are short news search topics to follow for this campaign. "ideas" are the campaign's post ideas, 8 to 15, each with its format (mostly short videos, carousels for step-by-step and list topics, at most one long video).`;
+export const PROPOSAL_FORMAT = `{"campaigns": [{"name": string, "objective": string, "brief": string, "audience": string, "key_points": string, "examples": string, "avoid": string, "call_to_action": string, "pillar": string, "start_date": "YYYY-MM-DD", "end_date": "YYYY-MM-DD", "target_count": number, "rationale": string, "ideas": [{"title": string, "format": "short_video" | "carousel" | "long_video", "angle": string}], "media_ids": string[], "research_topics": string[]}]}
+"pillar" must be an exact approved pillar name. "media_ids" only from the library list. "research_topics" are short news search topics to follow for this campaign. "ideas" are the campaign's post ideas, 8 to 15, each with its format (chosen by what the topic needs: short videos for one idea, carousels of at most 8 slides for step-by-step topics people will save, at most one long video for a deep dive) and its angle (one or two sentences: what the viewer will understand, and the expert points to cover).`;
 
 export function buildStrategyPrompt(ctx: StrategyContext, task: "propose" | "ideas"): string {
   const pillars = ctx.pillars
@@ -163,25 +165,28 @@ ${PROPOSAL_FORMAT}`;
 }
 
 // A suggestion's ideas: [{title, format}] (or plain titles, as older replies give them).
-function ideasOf(c: Record<string, unknown>): { ideaTitles: string[]; ideaFormats: (IdeaFormat | null)[] } {
+function ideasOf(c: Record<string, unknown>): { ideaTitles: string[]; ideaFormats: (IdeaFormat | null)[]; ideaAngles: (string | null)[] } {
   const titles: string[] = [];
   const formats: (IdeaFormat | null)[] = [];
+  const angles: (string | null)[] = [];
   const seen = new Set<string>();
-  const add = (title: unknown, format: unknown) => {
+  const add = (title: unknown, format: unknown, angle?: unknown) => {
     const t = typeof title === "string" ? title.replace(/\s+/g, " ").trim() : "";
     if (t.length < 5 || t.length > 200 || seen.has(t.toLowerCase()) || titles.length >= 40) return;
     seen.add(t.toLowerCase());
     titles.push(t);
     formats.push(ideaFormat(format));
+    const a = typeof angle === "string" ? angle.replace(/\s+/g, " ").trim().slice(0, 600) : "";
+    angles.push(a.length >= 5 ? a : null);
   };
   if (Array.isArray(c.ideas)) {
     for (const i of c.ideas) {
       if (typeof i === "string") add(i, null);
-      else add((i as Record<string, unknown> | null)?.title, (i as Record<string, unknown> | null)?.format);
+      else add((i as Record<string, unknown> | null)?.title, (i as Record<string, unknown> | null)?.format, (i as Record<string, unknown> | null)?.angle);
     }
   }
   if (Array.isArray(c.idea_titles)) for (const t of c.idea_titles) add(t, null);
-  return { ideaTitles: titles, ideaFormats: formats };
+  return { ideaTitles: titles, ideaFormats: formats, ideaAngles: angles };
 }
 
 export function parseProposals(text: string, ctx: StrategyContext, extractJson: (t: string) => Record<string, unknown> | null): Proposal[] {

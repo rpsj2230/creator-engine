@@ -8,7 +8,7 @@
 import { formatTarget, parseDraft, TEACHING, type Draft } from "./produce";
 import { normalizeFormat } from "./templates";
 import { isTechnical, parseBoard, type Board } from "@/lib/media/visual-plan";
-import { explainerFormatNote } from "@/lib/campaigns/explainers";
+import { explainerFormatNote, explainerNotes } from "@/lib/campaigns/explainers";
 import { narratorNote } from "@/lib/media/hindi-gender";
 
 export const WRITING_MODE_ACTION = "brand.writing_mode";
@@ -79,7 +79,7 @@ export function postBrief(p: BatchPost, today: string): string {
     `Language: ${p.language}`,
     `To be published: ${p.date ?? "no date yet"} (today is ${today})`,
     narratorNote(p.narrator ?? null, p.language) || "",
-    isTechnical(p.pillar, p.title) && fmt !== "image" ? [TEACHING, explainerFormatNote(fmt)].filter(Boolean).join("\n") : "",
+    isTechnical(p.pillar, p.title) && fmt !== "image" ? [TEACHING, explainerFormatNote(fmt), explainerNotes(p.title, p.angle)].filter(Boolean).join("\n") : "",
     p.angle ? `Angle: ${p.angle}` : "",
     c ? `Campaign: ${c.name}` : "",
     c?.objective ? `Objective: ${c.objective}` : "",

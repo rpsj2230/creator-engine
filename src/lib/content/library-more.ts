@@ -124,7 +124,7 @@ export const MORE: Exemplar[] = [
     language: "English",
     hook: "Seven documents every person living abroad should keep ready.",
     script:
-      "Seven documents every person living abroad should keep ready\n---\n1. Passport and visa pages, scanned and stored securely online.\n---\n2. Your employment contract and latest offer letter.\n---\n3. Rental agreement and move-in photos.\n---\n4. Insurance policies, with the claims phone number saved in your contacts.\n---\n5. Bank and tax records, organised by year.\n---\n6. Education and experience certificates, with attested copies if your country asks for them.\n---\n7. An emergency sheet: family contacts, blood group and who to call first.\n---\nKeep one secure folder and share access with someone you trust. Save this checklist.",
+      "Seven documents every person living abroad should keep ready\n---\n1. Passport and visa pages, scanned and stored securely online.\n---\n2. Your employment contract and latest offer letter.\n---\n3. Rental agreement and move-in photos.\n---\n4. Insurance policies, with the claims phone number saved in your contacts.\n---\n5. Bank and tax records, organised by year.\n---\n6. Education and experience certificates, with attested copies if your country asks for them.\n7. An emergency sheet: family contacts, blood group and who to call first.\n---\nKeep one secure folder and share access with someone you trust. Save this checklist.",
     caption: "A calm hour now saves a frantic day later. Which document do you still need to organise?",
     hashtags: ["nri", "expatlife", "documents", "movingabroad", "indiansabroad"],
   },

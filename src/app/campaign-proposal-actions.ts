@@ -82,11 +82,13 @@ export async function acceptProposal(formData: FormData) {
   const { data: ideas } = await supabase
     .from("ideas")
     .insert(
-      p.ideaTitles.map((title) => ({
+      p.ideaTitles.map((title, i) => ({
         brand_id: brand.id,
         campaign_id: campaign.id,
         pillar_id: p.pillarId,
         title,
+        // What the idea teaches (and, for a concept explainer, its depth points).
+        ...(p.ideaAngles?.[i] ? { angle: p.ideaAngles[i] } : {}),
         origin: "agent",
         status: "new",
         created_by: user.id,
