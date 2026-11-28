@@ -4,7 +4,9 @@ import { lintDraft } from "@/lib/content/lint";
 import { chatStrategyPrompt, parseProposals, pillarMix, type StrategyContext } from "@/lib/campaigns/strategy";
 import { OUTPUT_RULES, parseAnswers, parseDiagrams } from "@/lib/content/batch-core";
 import { TEACHING } from "@/lib/content/produce";
-import { parseBoard, placeDiagrams, type SceneVisual } from "@/lib/media/visual-plan";
+import { BOARD_RULES, BOARD_TYPES, parseBoard, phrasePlan, placeDiagrams, placeScenes, visualPrompt, type SceneVisual } from "@/lib/media/visual-plan";
+import { parseScenes } from "@/lib/content/batch-core";
+import { listItems, spanListBoards } from "@/lib/media/board-timing";
 import { boardEvents, flowPulses } from "@/lib/media/boards";
 import { whiteboardEvents, whiteboardTheme } from "@/lib/media/whiteboard";
 import { extractJson } from "@/lib/content/quality";
@@ -142,7 +144,7 @@ describe("campaign suggestions: formats and ChatGPT", () => {
 
 describe("diagrams written with the script (ChatGPT)", () => {
   it("asks for diagrams tied to a sentence, and reads them", () => {
-    expect(OUTPUT_RULES).toContain('"diagrams"');
+    expect(OUTPUT_RULES).toContain('"scenes"');
     const d = parseDiagrams([
       { at: "Here is how it works, in", type: "flow", items: ["Load", "Clean", "Chunk", "Embed", "Store", "Search", "Extra"] },
       { at: "x", type: "flow", items: ["A", "B"] },
@@ -195,3 +197,73 @@ describe("animated flowcharts", () => {
     expect(board.filter((e) => e.includes("\\move(") && e.startsWith("Dialogue: 3,")).length).toBeGreaterThan(10);
   });
 });
+
+describe("ChatGPT videos get the same visual plan as the app's AI", () => {
+  it("asks ChatGPT for the same boards and rules the app's AI uses, sentence by sentence", () => {
+    for (const t of BOARD_TYPES) expect(OUTPUT_RULES).toContain(t);
+    for (const r of BOARD_RULES) expect(OUTPUT_RULES).toContain(r);
+    const ai = visualPrompt({ title: "T", pillar: "AI agents", technical: true, scenes: ["One.", "Two."] });
+    for (const t of BOARD_TYPES) expect(ai).toContain(t);
+    expect(OUTPUT_RULES).toContain("2 in 3 sentences");
+  });
+
+  it("reads a scene plan: boards, footage, and older diagrams", () => {
+    const scenes = parseScenes(
+      [
+        { at: "Why does your AI miss", footage: "woman frowning at laptop" },
+        { at: "Here is how it works", board: { type: "flow", items: ["Load", "Clean", "Chunk"] } },
+        { at: "RAG and CAG differ in", board: { type: "table", columns: ["", "RAG", "CAG"], rows: [["Best for", "Changing data", "Stable data"], ["Speed", "Search each time", "Instant"]] } },
+        { at: "bad", footage: "x" },
+        { at: "A term to know here", board: { type: "nope" } },
+      ],
+      [{ at: "An old diagram sentence", board: { type: "term", term: "RAG", meaning: "look it up first" } }],
+    );
+    expect(scenes.map((x) => ("board" in x && x.board ? x.board.type : "footage"))).toEqual(["footage", "flow", "table", "term"]);
+  });
+
+  it("places each entry on the scene that says it, in order, keeping the hook to footage or a number", () => {
+    const narrations = ["Why does your AI miss the answer?", "Think of a library with no catalogue.", "Here is how it works, in three steps.", "Step one, load.", "Step two, clean.", "Step three, chunk.", "RAG and CAG differ in two ways."];
+    const base: SceneVisual[] = narrations.map(() => ({ kind: "footage", query: "office" }));
+    const flow = parseBoard({ type: "flow", items: ["Load", "Clean", "Chunk"] })!;
+    const table = parseBoard({ type: "table", columns: ["", "RAG", "CAG"], rows: [["Best for", "Changing data", "Stable data"], ["Speed", "Search each time", "Instant"]] })!;
+    const plan = placeScenes(base, narrations, [
+      { at: "Why does your AI miss the", board: { type: "term", term: "AI", meaning: "x" } },
+      { at: "Think of a library with no", footage: "old library shelves" },
+      { at: "Here is how it works, in", board: flow },
+      { at: "RAG and CAG differ in two", board: table },
+    ]);
+    expect(plan[0]).toEqual({ kind: "footage", query: "office" });
+    expect(plan[1]).toEqual({ kind: "footage", query: "old library shelves" });
+    expect(plan[2]).toEqual({ kind: "board", board: flow });
+    expect(plan[6]).toEqual({ kind: "board", board: table });
+    // Without rule boards when the writer planned them.
+    const plain = phrasePlan(["Check these three things.", "One: rent.", "Two: food."], ["rent flat"], () => "city", { ruleBoards: false });
+    expect(plain.every((v) => v.kind === "footage")).toBe(true);
+    expect(phrasePlan(["Hello there.", "Check these three things.", "One: rent.", "Two: food."], ["rent flat"], () => "city").some((v) => v.kind === "board")).toBe(true);
+  });
+
+  it("draws a table: header, then rows as the voice reaches them", () => {
+    const table = parseBoard({ type: "table", columns: ["", "RAG", "CAG", "KAG"], rows: [["Best for", "Changing data", "Stable data", "x"], ["Speed", "Search each time", "Instant"], [], ["Size", "Very large", "Fits in context"], ["Extra", "a", "b"], ["More", "c", "d"]] })!;
+    expect(table.type).toBe("table");
+    if (table.type !== "table") return;
+    expect(table.columns).toEqual(["", "RAG", "CAG"]);
+    expect(table.rows).toHaveLength(4);
+    expect(table.rows[0]).toEqual(["Best for", "Changing data", "Stable data"]);
+    expect(parseBoard({ type: "table", columns: ["", ""], rows: [["a", "b"], ["c", "d"]] })).toBeNull();
+    expect(listItems(table)).toEqual(["Best for", "Speed", "Size", "Extra"]);
+    const scenes = [
+      { seconds: 3, narration: "Here is how they compare.", visual: { kind: "board", board: table } },
+      { seconds: 3, narration: "Best for: RAG suits changing data." },
+      { seconds: 3, narration: "Speed: CAG answers instantly." },
+      { seconds: 3, narration: "Size: RAG handles very large sets." },
+    ];
+    const spanned = spanListBoards(scenes);
+    expect(spanned.scenes).toHaveLength(1);
+    const dark = boardEvents(table, { start: 0, end: 9, frame: { width: 1080, height: 1920 }, theme: { accent: "#38bdf8", text: "#ffffff", font: "Inter" }, cues: spanned.cues.get(0) });
+    const text = dark.join("\n");
+    for (const cell of ["RAG", "CAG", "Best for", "Changing data", "Fits in context"]) expect(text).toContain(cell);
+    const white = whiteboardEvents(table, { start: 0, end: 9, theme: whiteboardTheme({ accent: "#1E88E5" }), cues: spanned.cues.get(0) }).join("\n");
+    for (const cell of ["RAG", "Best for", "Search each time"]) expect(white).toContain(cell);
+  });
+});
+

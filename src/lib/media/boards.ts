@@ -55,9 +55,20 @@ function box(cx: number, cy: number, w: number, h: number, r: number): string {
   return `m ${x0 + k} ${y0} l ${x1 - k} ${y0} b ${x1} ${y0} ${x1} ${y0} ${x1} ${y0 + k} l ${x1} ${y1 - k} b ${x1} ${y1} ${x1} ${y1} ${x1 - k} ${y1} l ${x0 + k} ${y1} b ${x0} ${y1} ${x0} ${y1} ${x0} ${y1 - k} l ${x0} ${y0 + k} b ${x0} ${y0} ${x0} ${y0} ${x0 + k} ${y0}`;
 }
 
+// The same rounded box drawn the other way round: inside another box it
+// cuts a hole (shapes are filled where the windings do not cancel out).
+function boxReversed(cx: number, cy: number, w: number, h: number, r: number): string {
+  const x0 = Math.round(cx - w / 2);
+  const y0 = Math.round(cy - h / 2);
+  const x1 = x0 + Math.round(w);
+  const y1 = y0 + Math.round(h);
+  const k = Math.round(r);
+  return `m ${x0 + k} ${y0} b ${x0} ${y0} ${x0} ${y0} ${x0} ${y0 + k} l ${x0} ${y1 - k} b ${x0} ${y1} ${x0} ${y1} ${x0 + k} ${y1} l ${x1 - k} ${y1} b ${x1} ${y1} ${x1} ${y1} ${x1} ${y1 - k} l ${x1} ${y0 + k} b ${x1} ${y0} ${x1} ${y0} ${x1 - k} ${y0} l ${x0 + k} ${y0}`;
+}
+
 // A thin outline of a rounded box: the outer shape with the inner cut out.
 function outline(cx: number, cy: number, w: number, h: number, r: number, t: number): string {
-  return `${box(cx, cy, w, h, r)} ${box(cx, cy, w - 2 * t, h - 2 * t, Math.max(0, r - t))}`;
+  return `${box(cx, cy, w, h, r)} ${boxReversed(cx, cy, w - 2 * t, h - 2 * t, Math.max(0, r - t))}`;
 }
 
 function arrowDown(cx: number, y0: number, y1: number): string {
@@ -220,6 +231,40 @@ export function boardEvents(board: Board, opts: { start: number; end: number; fr
       // Small enough to sit in the gap between the two title boxes.
       ev(2, at(1, 3), `{\\an5\\q2\\pos(${cx},${ty})${fade}${pop}${big(Math.min(px(56), Math.round(px(80) * 0.7)), accent)}}VS`);
       side(rx, board.right.title, board.right.points, accent, onAccent, at(1, 3) + 0.2, [W - left - colW - px(10), left - px(10)]);
+      break;
+    }
+    case "table": {
+      // A header row in the accent colour, then each row sliding in as the
+      // voice reaches it; the first column (the row names) a little bolder.
+      const cols = board.columns.length;
+      const n = board.rows.length;
+      const colW = Math.floor(avail / cols);
+      const headH = px(104);
+      const rowH = px(n >= 4 ? 118 : 136);
+      const total = headH + px(14) + n * (rowH + px(12));
+      let y = Math.round(mid - total / 2);
+      const t0 = at(0, n + 1);
+      const colX = (j: number) => left + j * colW + Math.round(colW / 2);
+      ev(1, t0, `{${draw(accent)}${fade}${pop}}${box(cx, y + Math.round(headH / 2), avail, headH, px(18))}{\\p0}`);
+      board.columns.forEach((c, j) => {
+        if (!c) return;
+        const label = c.toUpperCase();
+        const size = Math.min(px(54), fit(label, px(54), colW - px(36)));
+        ev(2, t0, `{\\an5\\q2\\pos(${colX(j)},${y + Math.round(headH / 2) - px(3)})${fade}${pop}\\fn${DISPLAY_FONT}\\fs${size}\\fsp2\\b0\\c${onAccent}\\bord0\\shad0}${assText(label)}`);
+      });
+      y += headH + px(14);
+      board.rows.forEach((row, i) => {
+        const t = Math.max(t0 + 0.35, cueOr(i, n));
+        const cy = y + Math.round(rowH / 2);
+        ev(1, t, `{${draw("&H241A10&", "&H30&")}${fade}}${box(cx, cy, avail, rowH, px(16))}{\\p0}`);
+        ev(1, t, `{${draw(accent)}${fade}}${outline(cx, cy, avail, rowH, px(16), px(3))}{\\p0}`);
+        row.forEach((cell, j) => {
+          if (!cell) return;
+          const size = Math.min(px(j === 0 ? 50 : 46), fit(cell, px(j === 0 ? 50 : 46), colW - px(36)));
+          ev(2, t + 0.08 * j, `{\\an5\\q2\\pos(${colX(j)},${cy - px(2)})${fade}${pop}\\fn${DISPLAY_FONT}\\fs${size}\\fsp1\\b0\\c${j === 0 ? accent : white}\\bord0\\shad0}${assText(cell)}`);
+        });
+        y += rowH + px(12);
+      });
       break;
     }
     case "math": {

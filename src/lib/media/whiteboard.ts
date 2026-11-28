@@ -221,6 +221,44 @@ export function whiteboardEvents(board: Board, opts: { start: number; end: numbe
       });
       break;
     }
+    case "table": {
+      // The grid is sketched, the headers written in the accent, then each
+      // row written as the voice reaches it.
+      const cols = board.columns.length;
+      const n = board.rows.length;
+      const x0 = 100;
+      const colW = Math.floor(room / cols);
+      const step = n >= 4 ? 170 : 200;
+      const top = 420;
+      const bottom = top + 70 + n * step;
+      const header = board.columns.filter(Boolean).join(" ");
+      const times = writeTimes([6, header.length, ...board.rows.map((r) => r.join(" ").length)], opts.start, opts.end, {
+        cues: [0, 0, ...board.rows.map((_, i) => cues[i])],
+        extra: [0, 0, ...board.rows.map(() => 0.3)],
+      });
+      const [g0, g1] = times[0];
+      const grid = [line(x0, top + 60, x0 + room, top + 60, 7), ...Array.from({ length: cols - 1 }, (_, j) => line(x0 + (j + 1) * colW, top - 60, x0 + (j + 1) * colW, bottom - 40, 5))].join(" ");
+      sketch(grid, x0 - 4, top - 64, x0 + room + 4, bottom - 36, g0, g1, ink);
+      const [h0, h1] = times[1];
+      board.columns.forEach((c, j) => {
+        if (!c) return;
+        const s = fit(c, 84, colW - 30);
+        write(c, x0 + j * colW + (colW - width(c, s)) / 2, top, s, accent, h0 + ((h1 - h0) * j) / cols, h0 + ((h1 - h0) * (j + 1)) / cols);
+      });
+      board.rows.forEach((row, i) => {
+        const [r0, r1] = times[i + 2];
+        const y = top + 60 + (i + 1) * step - step / 2 + 20;
+        const filled = row.filter(Boolean).length || 1;
+        let k = 0;
+        row.forEach((cell, j) => {
+          if (!cell) return;
+          const s = fit(cell, j === 0 ? 76 : 70, colW - 30);
+          write(cell, x0 + j * colW + (colW - width(cell, s)) / 2, y, s, j === 0 ? accent : ink, r0 + ((r1 - r0) * k) / filled, r0 + ((r1 - r0) * (k + 1)) / filled, j === 0);
+          k += 1;
+        });
+      });
+      break;
+    }
     case "math": {
       const size = fit(board.expression, 170, room);
       const ew = width(board.expression, size);

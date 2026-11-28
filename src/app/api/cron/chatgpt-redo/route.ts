@@ -90,6 +90,48 @@ export async function POST(request: NextRequest) {
   if (!adminConfigured()) return NextResponse.json({ error: "SUPABASE_SECRET_KEY is not set" }, { status: 503 });
   const { admin, brand } = await context();
   if (!brand) return NextResponse.json({ error: "No brand" }, { status: 404 });
+  // POST ?scenes=1: [{"id": "P-…", "visuals": [...], "scenes": [...]}] — the
+  // scene plan for posts already rewritten (awaiting approval): saved as their
+  // newest picture plan, so their videos get boards and footage scene by scene.
+  if (request.nextUrl.searchParams.get("scenes") === "1") {
+    let list: unknown;
+    try {
+      list = JSON.parse(await request.text());
+    } catch {
+      return NextResponse.json({ error: "Not JSON" }, { status: 400 });
+    }
+    if (!Array.isArray(list)) return NextResponse.json({ error: "Expected a list" }, { status: 400 });
+    const { postCode, parseScenes, VISUAL_PHRASES_ACTION } = await import("@/lib/content/batch-core");
+    const { data: rows } = await admin.from("content_items").select("id, title, status, scene_plan").eq("brand_id", brand.id).in("status", ["draft", "ready_for_approval", "needs_revision"]).limit(2000);
+    const byCode = new Map(((rows ?? []) as { id: string; title: string; status: string; scene_plan: unknown }[]).map((r) => [postCode(r.id), r]));
+    const saved: { code: string; title: string; scenes: number; boards: number }[] = [];
+    const skipped: string[] = [];
+    for (const item of list.slice(0, 40) as { id?: unknown; visuals?: unknown; scenes?: unknown }[]) {
+      const code = String(item.id ?? "");
+      const post = byCode.get(code);
+      if (!post) {
+        skipped.push(`${code}: not awaiting approval`);
+        continue;
+      }
+      const scenes = parseScenes(item.scenes);
+      const phrases = (Array.isArray(item.visuals) ? item.visuals : []).filter((v): v is string => typeof v === "string").slice(0, 12);
+      if (scenes.length === 0) {
+        skipped.push(`${code}: no scenes`);
+        continue;
+      }
+      await admin.from("audit_logs").insert({ brand_id: brand.id, actor_type: "system", action: VISUAL_PHRASES_ACTION, entity_type: "content_item", entity_id: post.id, details: { phrases, scenes, by: "chat" } });
+      // A picture plan kept from before is made again from the new one.
+      if (Array.isArray(post.scene_plan) && post.scene_plan.length > 0) {
+        const cleared = (post.scene_plan as Record<string, unknown>[]).map((r) => {
+          const { visual: _v, visualKey: _k, ...rest } = r;
+          return rest;
+        });
+        await admin.from("content_items").update({ scene_plan: cleared }).eq("id", post.id);
+      }
+      saved.push({ code, title: post.title, scenes: scenes.length, boards: scenes.filter((x) => x.board).length });
+    }
+    return NextResponse.json({ saved, skipped });
+  }
   if (request.nextUrl.searchParams.get("import") !== "1") return NextResponse.json({ error: "Nothing to do" }, { status: 400 });
   const text = (await request.text()).slice(0, 400_000);
   const { importAnswers } = await import("@/lib/content/batch");

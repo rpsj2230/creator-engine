@@ -237,7 +237,7 @@ export async function importAnswers(db: SupabaseClient, brandId: string, text: s
   let others: { id: string; title: string; status: string; proposed_date: string | null; campaign_id: string | null }[] | undefined;
   const { VISUAL_PHRASES_ACTION, CLAIMS_ACTION } = await import("./batch-core");
   const { acceptCoverLine, coverLineKey, COVER_LINE_ACTION } = await import("@/lib/media/cover-line");
-  for (const { code, draft: raw, visuals, checks, cover, diagrams } of answers) {
+  for (const { code, draft: raw, visuals, checks, cover, scenes } of answers) {
     const matches = byCode.get(code) ?? [];
     if (matches.length !== 1) {
       result.skipped.push(`${code}: ${matches.length === 0 ? "no post waiting for words has this code (already written, or not in this brand)" : "two posts share this code"}`);
@@ -306,9 +306,9 @@ export async function importAnswers(db: SupabaseClient, brandId: string, text: s
     await db.from("generation_jobs").update({ status: "done", last_error: WRITER_NOTE[by], updated_at: new Date().toISOString() }).eq("content_id", post.id).in("status", ["queued", "waiting", "failed"]);
     result.written.push({ id: post.id, title, status, score: lint.score });
     // The search phrases for its video's scenes (used instead of an AI plan).
-    // The picture phrases and the diagrams written with the script: the video's
+    // The picture phrases and the scene plan written with the script: the video's
     // scenes are planned from them, with no AI request.
-    if (visuals.length > 0 || diagrams.length > 0) await db.from("audit_logs").insert({ brand_id: brandId, ...actor, action: VISUAL_PHRASES_ACTION, entity_type: "content_item", entity_id: post.id, details: { phrases: visuals, ...(diagrams.length ? { diagrams } : {}), by } });
+    if (visuals.length > 0 || scenes.length > 0) await db.from("audit_logs").insert({ brand_id: brandId, ...actor, action: VISUAL_PHRASES_ACTION, entity_type: "content_item", entity_id: post.id, details: { phrases: visuals, ...(scenes.length ? { scenes } : {}), by } });
     // What to check before approving (always saved, so an old list never stays with a new script).
     await db.from("audit_logs").insert({ brand_id: brandId, ...actor, action: CLAIMS_ACTION, entity_type: "content_item", entity_id: post.id, details: { checks, by } });
     // The words for its cover, when they pass the same checks as the app's own

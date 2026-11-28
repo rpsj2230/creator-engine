@@ -91,7 +91,10 @@ export function startsPoint(narration: string, k: number, item: string): boolean
 type ListScene = { seconds: number; narration?: string; caption?: string; mediaAssetId?: string | null; visual?: { kind: string; board?: Board } | null };
 
 export function listItems(board: Board): string[] {
-  return board.type === "steps" || board.type === "flow" ? board.items : [];
+  if (board.type === "steps" || board.type === "flow") return board.items;
+  // A table's rows appear as the voice reaches each one (named by its first cell).
+  if (board.type === "table") return board.rows.map((r) => r.find(Boolean) ?? "");
+  return [];
 }
 
 // A list board stays on screen through the sentences that go through its
