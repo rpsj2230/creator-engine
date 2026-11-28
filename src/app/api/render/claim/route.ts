@@ -176,6 +176,20 @@ export async function POST(request: NextRequest) {
     console.error(`cover upload for ${candidate.id}: ${error instanceof Error ? error.message : "failed"}`);
   }
 
+  // A vertical video longer than an Instagram Story takes goes to the Story
+  // in parts: the worker cuts them and uploads them here.
+  let story: RenderJob["story"] = null;
+  if (candidate.format !== "long_video") {
+    try {
+      const { STORY_MAX_PARTS } = await import("@/lib/media/story-cuts");
+      const outputs = [];
+      for (let n = 1; n <= STORY_MAX_PARTS; n++) outputs.push(await prepareGeneratedUpload(admin, candidate.brand_id, `story-${candidate.id}-${n}.mp4`, "video/mp4"));
+      story = { outputs };
+    } catch (error) {
+      console.error(`story upload for ${candidate.id}: ${error instanceof Error ? error.message : "failed"}`);
+    }
+  }
+
   const job: RenderJob = {
     contentId: candidate.id,
     brandId: candidate.brand_id,
@@ -208,6 +222,7 @@ export async function POST(request: NextRequest) {
     pictures: pictureMode(candidate.render_error),
     picturesWaited: picturesWaits(candidate.render_error),
     cover,
+    story,
     scenes: scenePlan.map((s, i) => {
       const slide = slides ? slides[i] : null;
       const at = slide ? null : mediaAt[i];

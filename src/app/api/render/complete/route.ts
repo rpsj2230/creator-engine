@@ -31,6 +31,8 @@ type CompleteBody = {
   // What the worker can use (a stock-video key, AI pictures, today's allowance).
   capabilities?: { stockVideoKey?: boolean; aiPictures?: boolean; aiPicturesUsedUp?: boolean };
   cover?: { storage_path?: string; storage_target_id?: string | null; size?: number } | null;
+  // The Instagram Story parts of a video longer than a Story takes, in order.
+  story?: { storage_path?: string; storage_target_id?: string | null; size?: number; seconds?: number }[] | null;
 };
 
 // The worker reports the outcome of a render here. On success it registers the
@@ -136,6 +138,15 @@ export async function POST(request: NextRequest) {
     } catch (error) {
       console.error(`cover for ${body.contentId}: ${error instanceof Error ? error.message : "could not be recorded"}`);
     }
+  }
+
+  // The Story parts (when the video is longer than a Story takes), tagged
+  // with their order; the parts of an earlier build of this video go.
+  try {
+    const { recordStoryParts } = await import("@/lib/media/story-parts-server");
+    await recordStoryParts(admin, item.brand_id, body.contentId, String(item.title ?? ""), body.story);
+  } catch (error) {
+    console.error(`story parts for ${body.contentId}: ${error instanceof Error ? error.message : "could not be recorded"}`);
   }
 
   // What each scene shows is kept with the scene plan, so the post can say

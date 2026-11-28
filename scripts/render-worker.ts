@@ -21,7 +21,7 @@ import { generateImage, imagePrompt } from "../src/lib/media/image-gen";
 import { isPictureLimit, type ScenePicture } from "../src/lib/media/pictures";
 import { coverrVideoSearchUrl, downloadStock, isStockUrl, isStockVideoUrl, parseCoverrVideos, parsePexelsVideos, parsePixabayVideos, pexelsVideoSearchUrl, pixabayVideoSearchUrl, pickStock, pickStockVideo, searchStockDetailed, stockAvailable, stockQueries, stockReportLine, stockWasBusy, type StockOptions, type StockPhoto, type StockSearch, type StockVideo } from "../src/lib/media/stock";
 import { withImageStyle } from "../src/lib/brand-kit/identity";
-import type { FootageJob, RenderJob, SlidesJob, VoiceJob } from "../src/lib/media/render-job";
+import type { FootageJob, RenderJob, SlidesJob, StoryJob, VoiceJob } from "../src/lib/media/render-job";
 import { canGhost, parseBbox, placeBlock, SLIDE_FRAME, SLIDE_SCALES, slideAlphaArgs, slideAss, slideMeasureArgs, slideRenderArgs } from "../src/lib/media/slides";
 import type { RenderSpec } from "../src/lib/media/render-spec";
 import { buildCaptions, captionsAss, chunkWords, parseSilences, type Silence } from "../src/lib/media/captions";
@@ -30,6 +30,7 @@ import { COVER_FRAME, COVER_MAX_BYTES, coverArgs, coverAss, THUMBNAIL_FRAME, TIT
 import { boardEvents } from "../src/lib/media/boards";
 import { WHITEBOARD_PAPER, whiteboardEvents, whiteboardTheme } from "../src/lib/media/whiteboard";
 import { spanListBoards } from "../src/lib/media/board-timing";
+import { storyCuts, storyPartArgs } from "../src/lib/media/story-cuts";
 import { dropCaptionsDuring, sceneWindows } from "../src/lib/media/video-style";
 import type { Board } from "../src/lib/media/visual-plan";
 import { clipArgs, clipsFor, cutsFor, editedWords, flagSentences, footageCutArgs, isTalk, keptScript, parseSceneTimes, settlePlan, toSentences, type Flag, type HeardWord } from "../src/lib/media/footage";
@@ -805,6 +806,29 @@ async function renderJob(job: RenderJob): Promise<void> {
       }
     }
 
+    // Instagram Stories take at most 60 seconds: a longer vertical video is
+    // also cut into parts, where one scene ends and the next begins, for the
+    // Story. Parts that fail are only logged (the Story then shows the cover).
+    let story: { storage_path: string; storage_target_id: string | null; size: number; seconds: number }[] = [];
+    if (job.story?.outputs?.length && job.frame.height > job.frame.width) {
+      try {
+        const cuts = storyCuts(probeSeconds(outPath), sceneStarts);
+        if (cuts.length >= 2 && cuts.length <= job.story.outputs.length) {
+          for (const [i, [a, b]] of cuts.entries()) {
+            const partPath = join(dir, `story-${i + 1}.mp4`);
+            ffmpegOrThrow(storyPartArgs(outPath, a, b, partPath), `cutting Story part ${i + 1}`);
+            const target = job.story.outputs[i];
+            const put = await putWithRetry(target.url, { method: target.method, headers: target.headers, body: readFileSync(partPath) });
+            if (!put.ok) throw new Error(`Story part upload failed: HTTP ${put.status}`);
+            story.push({ storage_path: target.storage_path, storage_target_id: target.storage_target_id, size: statSync(partPath).size, seconds: Math.round((b - a) * 10) / 10 });
+          }
+        }
+      } catch (error) {
+        console.error(`story parts for ${job.contentId}: ${error instanceof Error ? error.message : "failed"}`);
+        story = [];
+      }
+    }
+
     const without = scenePictures.filter((p) => p === "none").length;
     await complete({
       contentId: job.contentId,
@@ -813,6 +837,7 @@ async function renderJob(job: RenderJob): Promise<void> {
       storage_target_id: job.output.storage_target_id,
       size: statSync(outPath).size,
       cover,
+      story,
       scenePictures,
       sceneCredits,
       picturesProblem: without > 0 ? picturesProblem.slice(0, 300) : "",
@@ -1178,6 +1203,35 @@ async function runFootageJob(job: FootageJob): Promise<void> {
 }
 
 // ------------------------------------------------------------------ slides
+// Cuts an already-made video into its Instagram Story parts (see story-cuts.ts)
+// and uploads them. Returns whether parts were made.
+async function runStoryJob(job: StoryJob): Promise<boolean> {
+  const dir = mkdtempSync(join(tmpdir(), "story-"));
+  try {
+    const video = join(dir, "video.mp4");
+    await fetchAsset(job.videoAssetId, video);
+    const cuts = storyCuts(probeSeconds(video), job.boundaries);
+    if (cuts.length < 2 || cuts.length > job.outputs.length) return false;
+    const story: { storage_path: string; storage_target_id: string | null; size: number; seconds: number }[] = [];
+    for (const [i, [a, b]] of cuts.entries()) {
+      const partPath = join(dir, `story-${i + 1}.mp4`);
+      ffmpegOrThrow(storyPartArgs(video, a, b, partPath), `cutting Story part ${i + 1}`);
+      const target = job.outputs[i];
+      const put = await putWithRetry(target.url, { method: target.method, headers: target.headers, body: readFileSync(partPath) });
+      if (!put.ok) throw new Error(`Story part upload failed: HTTP ${put.status}`);
+      story.push({ storage_path: target.storage_path, storage_target_id: target.storage_target_id, size: statSync(partPath).size, seconds: Math.round((b - a) * 10) / 10 });
+    }
+    const res = await post("/api/render/story-complete", { contentId: job.contentId, story });
+    if (!res.ok) throw new Error(`story-complete failed: HTTP ${res.status}`);
+    return true;
+  } catch (error) {
+    console.error(`story parts for ${job.contentId}: ${error instanceof Error ? error.message : "failed"}`);
+    return false;
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
 async function slidesClaim(): Promise<{ slidesJob?: SlidesJob; empty?: boolean; error?: string }> {
   const res = await fetch(`${APP_URL}/api/render/slides-claim`, { method: "POST", headers: auth });
   if (!res.ok) throw new Error(`slides-claim failed: HTTP ${res.status} ${(await res.text()).slice(0, 200)}`);
@@ -1339,6 +1393,23 @@ async function main(): Promise<void> {
     await runSlidesJob(result.slidesJob);
     slideSets++;
   }
+  // Instagram Story parts for videos made before videos carried them (only
+  // those going out within two days, a few per run).
+  let storyCutsMade = 0;
+  for (let i = 0; i < 3 && timeLeft(); i++) {
+    let result: { storyJob?: StoryJob; empty?: boolean; error?: string };
+    try {
+      const res = await fetch(`${APP_URL}/api/render/story-claim`, { method: "POST", headers: auth });
+      if (!res.ok) throw new Error(`story-claim failed: HTTP ${res.status} ${(await res.text()).slice(0, 200)}`);
+      result = (await res.json()) as { storyJob?: StoryJob; empty?: boolean; error?: string };
+    } catch (error) {
+      console.error(error instanceof Error ? error.message : "story-claim error");
+      break;
+    }
+    if (result.empty || !result.storyJob) break;
+    if (await runStoryJob(result.storyJob)) storyCutsMade++;
+  }
+  if (storyCutsMade > 0) console.log(`${storyCutsMade} video(s) cut into Instagram Story parts.`);
   console.log(`worker finished: ${voiced} voiced, ${rendered - videosWaitingForPictures} rendered, ${edited} footage edit(s), ${slideSets} slide set(s) drawn.${videosWaitingForPictures > 0 ? ` ${videosWaitingForPictures} video(s) waiting for the picture allowance to renew.` : ""}`);
   console.log(`storage reads: ${assetReads} file(s) downloaded, ${assetReuses} reused from this run's earlier downloads.`);
   rmSync(ASSET_CACHE_DIR, { recursive: true, force: true });

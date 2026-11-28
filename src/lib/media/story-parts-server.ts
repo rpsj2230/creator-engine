@@ -1,0 +1,41 @@
+import "server-only";
+import type { SupabaseClient } from "@supabase/supabase-js";
+import { registerGeneratedAsset, removeStored } from "@/lib/storage";
+import { STORY_TAG, storyOf, storyPartTag } from "./story-cuts";
+
+export type UploadedPart = { storage_path?: string; storage_target_id?: string | null; size?: number; seconds?: number };
+
+// Records a video's Instagram Story parts (in order, tagged with their place)
+// and removes the parts of an earlier build of the same video. With fewer
+// than two parts, only the old ones go.
+export async function recordStoryParts(admin: SupabaseClient, brandId: string, contentId: string, title: string, uploaded: UploadedPart[] | null | undefined): Promise<number> {
+  const parts = (Array.isArray(uploaded) ? uploaded : []).filter((p) => typeof p?.storage_path === "string" && p.storage_path);
+  const kept: string[] = [];
+  if (parts.length >= 2) {
+    for (const [i, part] of parts.entries()) {
+      const id = await registerGeneratedAsset(admin, brandId, {
+        storage_path: part.storage_path as string,
+        storage_target_id: part.storage_target_id ?? null,
+        external_id: null,
+        name: `story-${contentId}-${i + 1}.mp4`,
+        mime: "video/mp4",
+        size: Number(part.size) > 0 ? Number(part.size) : 0,
+        uploadedBy: null,
+      });
+      await admin.from("media_assets").update({ tags: [STORY_TAG, storyOf(contentId), storyPartTag(i + 1, parts.length)], description: `Instagram Story part ${i + 1} of ${parts.length} of the video for “${title.slice(0, 150)}”.` }).eq("id", id);
+      kept.push(id);
+    }
+  }
+  let olderQuery = admin.from("media_assets").select("id, storage_path, storage_target_id, external_id").eq("brand_id", brandId).contains("tags", [storyOf(contentId)]);
+  if (kept.length > 0) olderQuery = olderQuery.not("id", "in", `(${kept.join(",")})`);
+  const { data: older } = await olderQuery;
+  for (const asset of older ?? []) {
+    try {
+      await removeStored(admin, brandId, asset);
+    } catch {
+      // A file that cannot be removed is left; the record still goes.
+    }
+  }
+  if ((older ?? []).length > 0) await admin.from("media_assets").delete().in("id", (older ?? []).map((a) => a.id));
+  return kept.length;
+}

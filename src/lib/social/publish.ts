@@ -17,6 +17,8 @@ import { readInstagramStory } from "@/lib/content/default-channels-server";
 import { collaboratorPlan, collaboratorsFor, withLine } from "./collaborators";
 import { readCollaborators } from "./collaborators-server";
 import { coverOf } from "@/lib/media/system-media";
+import { completeStoryParts, storyOf, STORY_WHOLE_SECONDS } from "@/lib/media/story-cuts";
+import { removeStored } from "@/lib/storage";
 import { hasSlides } from "@/lib/media/slides-queue";
 import { partsFor } from "@/lib/content/default-channels";
 import { dateInZone, parseSchedule } from "@/lib/content/posting-schedule";
@@ -314,9 +316,18 @@ async function publishWith(admin: Admin, job: JobRow, noteConnection: (id: strin
     const coverUrl = coverId ? await signedAssetUrl(admin, coverId) : null;
     const reelId = await toInstagram((usernames, mention) => publishInstagramReel({ igUserId: externalId, token: accessToken, videoUrl: url, caption: mention ? withLine(caption, collaborators.instagramMention) : caption, graph: igHost, coverUrl, collaborators: usernames }));
     // The Story: the video itself when Instagram takes it as a Story (60
-    // seconds or less), otherwise the cover.
+    // seconds or less). A longer video goes in parts (cut by the video
+    // worker at scene boundaries), posted in order by the next publishing
+    // run; without its parts, the cover.
     const seconds = Number((item as { voice_seconds?: number | null }).voice_seconds ?? 0);
-    await shareToStory(seconds > 0 && seconds <= 59 ? { videoUrl: url } : { imageUrl: coverUrl }, coverUrl);
+    if (seconds > 0 && seconds <= STORY_WHOLE_SECONDS) {
+      await shareToStory({ videoUrl: url }, coverUrl);
+    } else if (storyOn && (await storyPartsOf(admin, job.brand_id, job.content_id)).length >= 2) {
+      await admin.from("audit_logs").insert({ brand_id: job.brand_id, actor_type: "system", action: STORY_PENDING_ACTION, entity_type: "content_item", entity_id: job.content_id, details: { reel: reelId } });
+      notes.push("Your Instagram Story gets the whole video in parts (a Story takes at most 60 seconds), within the next 10 minutes.");
+    } else {
+      await shareToStory({ imageUrl: coverUrl }, coverUrl);
+    }
     return done(reelId);
   };
 
@@ -544,5 +555,105 @@ export async function processPublishQueue(limit = 3, opts: { contentId?: string 
       failed++;
     }
   }
+  // Story parts waiting since an earlier run (a Reel longer than a Story).
+  try {
+    await processPendingStories(admin);
+  } catch (error) {
+    console.error(`instagram story parts: ${error instanceof Error ? error.message : "failed"}`);
+  }
   return { attempted: jobs.length, published, failed };
+}
+
+// ------------------------------------------------------------------ Story parts
+// A Reel longer than a Story takes (60 seconds) is shared to the Story in
+// parts, one after another, as Instagram's own app does. The parts are cut by
+// the video worker; the publishing run after the Reel posts them, all in
+// order, when it has the time (or the next one does), then removes their files.
+export const STORY_PENDING_ACTION = "social.instagram_story_pending";
+export const STORY_DONE_ACTION = "social.instagram_story_done";
+const STORY_PART_MS = 75_000;
+
+type StoredPart = { id: string; tags: string[] | null; storage_path: string | null; storage_target_id: string | null; external_id: string | null };
+async function storyPartsOf(admin: SupabaseClient, brandId: string, contentId: string): Promise<StoredPart[]> {
+  const { data } = await admin.from("media_assets").select("id, tags, storage_path, storage_target_id, external_id").eq("brand_id", brandId).contains("tags", [storyOf(contentId)]);
+  return completeStoryParts((data ?? []) as StoredPart[]);
+}
+
+async function instagramAccount(admin: SupabaseClient, brandId: string): Promise<{ igUserId: string; token: string; host: string } | null> {
+  const { data: conn } = await admin.from("social_connections").select("id, external_id, enabled").eq("brand_id", brandId).eq("platform", "instagram").maybeSingle();
+  if (!conn || !conn.enabled || !conn.external_id) return null;
+  const { data: secret } = await admin.rpc("get_social_secret", { p_conn: conn.id });
+  let tokens = parseTokens((secret as string) ?? null);
+  if (!tokens) return null;
+  const refreshed = await refreshIfNeeded("instagram", tokens);
+  if (refreshed.accessToken !== tokens.accessToken) {
+    await admin.rpc("set_social_secret", { p_conn: conn.id, p_secret: JSON.stringify(refreshed) });
+    tokens = refreshed;
+  }
+  return { igUserId: conn.external_id as string, token: tokens.accessToken, host: instagramHost(tokens.login) };
+}
+
+async function processPendingStories(admin: SupabaseClient): Promise<void> {
+  const since = new Date(Date.now() - 24 * 3_600_000).toISOString();
+  const { data: pending } = await admin.from("audit_logs").select("brand_id, entity_id, created_at").eq("action", STORY_PENDING_ACTION).gte("created_at", since).order("created_at", { ascending: true }).limit(10);
+  for (const p of (pending ?? []) as { brand_id: string; entity_id: string; created_at: string }[]) {
+    // Taken by this run or an earlier one already.
+    const { data: taken } = await admin.from("audit_logs").select("id").eq("action", STORY_DONE_ACTION).eq("entity_id", p.entity_id).gte("created_at", p.created_at).limit(1);
+    if ((taken ?? []).length > 0) continue;
+    const parts = await storyPartsOf(admin, p.brand_id, p.entity_id);
+    const record = (details: Record<string, unknown>) => admin.from("audit_logs").insert({ brand_id: p.brand_id, actor_type: "system", action: STORY_DONE_ACTION, entity_type: "content_item", entity_id: p.entity_id, details });
+    if (parts.length < 2) {
+      await record({ ok: false, error: "the Story parts were not found" });
+      continue;
+    }
+    // All parts in one run, or none yet: the next run (in 10 minutes) tries.
+    if (runDeadline - Date.now() < parts.length * STORY_PART_MS + 20_000) return;
+    const storyOn = await readInstagramStory(admin, p.brand_id).catch(() => true);
+    const account = storyOn ? await instagramAccount(admin, p.brand_id) : null;
+    if (!account) {
+      await record({ ok: false, error: storyOn ? "Instagram is not connected" : "Stories are turned off" });
+      continue;
+    }
+    // Claimed before posting, so no other run posts the same parts.
+    await record({ state: "posting", of: parts.length });
+    let posted = 0;
+    let error = "";
+    for (const part of parts) {
+      const left = runDeadline - Date.now();
+      if (left < 40_000) {
+        error = "the publishing run ran out of time";
+        break;
+      }
+      const url = await signedAssetUrl(admin, part.id);
+      if (!url) {
+        error = "a part's file could not be read";
+        break;
+      }
+      try {
+        await publishInstagramStory({ igUserId: account.igUserId, token: account.token, videoUrl: url, graph: account.host, timeoutMs: Math.min(90_000, left - 20_000) });
+        posted++;
+      } catch (e) {
+        error = e instanceof Error ? e.message : "refused";
+        break;
+      }
+    }
+    await record({ ok: posted === parts.length, posted, of: parts.length, ...(error ? { error: error.slice(0, 300) } : {}) });
+    await admin.from("notifications").insert({
+      brand_id: p.brand_id,
+      type: "publish",
+      ...(posted === parts.length ? {} : { severity: "warning" }),
+      title: posted === parts.length ? "Shared to your Instagram Story" : "Instagram Story not complete",
+      body: posted === parts.length ? `The whole video went to your Story in ${parts.length} parts.` : `${posted} of ${parts.length} parts of the video went to your Story: ${error}.`,
+      link: `/content/${p.entity_id}`,
+    });
+    // The parts have done their job: their files go.
+    for (const part of parts) {
+      try {
+        await removeStored(admin, p.brand_id, part);
+      } catch {
+        // A file that cannot be removed is left; the record still goes.
+      }
+    }
+    await admin.from("media_assets").delete().in("id", parts.map((x) => x.id));
+  }
 }

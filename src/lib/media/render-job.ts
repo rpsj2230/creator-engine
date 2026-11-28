@@ -88,6 +88,10 @@ export type RenderJob = {
   // Optional so a worker and server on different versions agree.
   // keys: the names the title is about (Singapore, CPF), coloured on it.
   cover?: { line: string; label: string; keys?: string[]; output: RenderOutputTarget } | null;
+  // Where to upload the Instagram Story parts of a vertical video longer than
+  // a Story takes (see story-cuts.ts); unused slots cost nothing. Optional so
+  // a worker and server on different versions agree.
+  story?: { outputs: RenderOutputTarget[] } | null;
   output: RenderOutputTarget;
 };
 
@@ -132,3 +136,14 @@ export type FootageJob = {
   // Where clips go when the footage has no speech.
   clipOutputs: RenderOutputTarget[];
 };
+
+// A job to cut the Instagram Story parts out of a video already made (made
+// before videos carried their parts): the worker downloads it, cuts it where
+// its scenes end (`boundaries`, seconds) and uploads the parts to `outputs`.
+export type StoryJob = {
+  contentId: string;
+  videoAssetId: string;
+  boundaries: number[];
+  outputs: RenderOutputTarget[];
+};
+
