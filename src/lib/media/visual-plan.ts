@@ -43,7 +43,7 @@ export function visualPrompt(opts: { title: string; pillar: string; technical: b
     '  {"type":"stat","value":"90%","label":"of first drafts need editing"}  (a number the narration states)',
     '  {"type":"term","term":"Vector database","meaning":"stores meaning as numbers"}',
     '  {"type":"steps","title":"How RAG answers","items":["Search your notes","Pick the best parts","Answer from them"]}  (2-4 items)',
-    '  {"type":"flow","items":["Question","Search","Answer"]}  (2-4 short items, shown with arrows)',
+    '  {"type":"flow","items":["Load","Clean","Chunk","Embed","Store"]}  (2-6 short items, drawn as boxes joined by arrows, with dots moving along them: use it whenever the narration walks through a process or pipeline, one box per step, in the order said)',
     '  {"type":"compare","left":{"title":"Chatbot","points":["Answers"]},"right":{"title":"AI agent","points":["Acts"]}}  (1-3 points each)',
     '  {"type":"math","expression":"1,000 tokens ≈ 750 words","note":"roughly"}',
     '- "footage": real stock video of something concrete and filmable, with a 2-5 word search phrase, e.g. "woman typing laptop night", "singapore mrt train", "family video call phone". Never abstract words ("success", "AI", "technology concept").',
@@ -66,7 +66,7 @@ export function visualPrompt(opts: { title: string; pillar: string; technical: b
   ].join("\n");
 }
 
-function parseBoard(raw: unknown): Board | null {
+export function parseBoard(raw: unknown): Board | null {
   const b = (raw ?? {}) as Record<string, unknown>;
   switch (b.type) {
     case "stat": {
@@ -85,7 +85,7 @@ function parseBoard(raw: unknown): Board | null {
       return items.length >= 2 ? { type: "steps", ...(title ? { title } : {}), items } : null;
     }
     case "flow": {
-      const items = list(b.items, 4, 28);
+      const items = list(b.items, 6, 28);
       return items.length >= 2 ? { type: "flow", items } : null;
     }
     case "compare": {
@@ -262,3 +262,43 @@ export function phrasePlan(narrations: string[], phrases: string[], fallback: (i
   };
   return rulePlan(narrations, pick);
 }
+
+// Diagrams written with the script (ChatGPT): each names the sentence where
+// it appears ("at", its first words). It goes on the first scene that says
+// it (not the opening hook), replacing what was planned there; numbers on it
+// must be said in that scene or the few after it (a flow stays on screen
+// while the voice goes through its steps). Pure.
+const norm = (s: string) => s.toLowerCase().replace(/[^\p{L}\p{N}\s]/gu, " ").replace(/\s+/g, " ").trim();
+export function placeDiagrams(plan: SceneVisual[], narrations: string[], diagrams: { at: string; board: Board }[]): SceneVisual[] {
+  const out = plan.slice();
+  const taken = new Set<number>();
+  for (const d of diagrams.slice(0, 6)) {
+    const at = norm(d.at).split(" ").slice(0, 8).join(" ");
+    if (at.length < 6) continue;
+    const atWords = new Set(at.split(" "));
+    let best = -1;
+    let bestScore = 0;
+    for (let i = narrations.length > 1 ? 1 : 0; i < narrations.length; i++) {
+      if (taken.has(i)) continue;
+      const said = norm(narrations[i]);
+      if (said.includes(at)) {
+        best = i;
+        bestScore = 1;
+        break;
+      }
+      const words = said.split(" ");
+      const shared = words.filter((w) => atWords.has(w)).length / Math.max(1, atWords.size);
+      if (shared >= 0.7 && shared > bestScore) {
+        best = i;
+        bestScore = shared;
+      }
+    }
+    if (best < 0) continue;
+    const window = narrations.slice(best, best + 4).join(" ");
+    if (!boardIsFaithful(d.board, window)) continue;
+    out[best] = { kind: "board", board: d.board };
+    taken.add(best);
+  }
+  return out;
+}
+

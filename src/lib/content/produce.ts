@@ -1,3 +1,4 @@
+import { EXPLAINER_METHOD, explainerFormatNote } from "@/lib/campaigns/explainers";
 import type { GatewayResult } from "@/lib/ai/gateway";
 import { agreeWithNarrator, narratorNote } from "@/lib/media/hindi-gender";
 import {
@@ -66,8 +67,7 @@ export type CampaignBrief = {
 // Technical posts are taught, not described: the structure good teachers and
 // the best explainer channels use. The video draws its numbers, steps and
 // comparisons on screen, so they are said plainly.
-export const TEACHING =
-  "Teach it like a good teacher, in this order: (1) the hook: the problem or a surprising fact; (2) why it matters to the viewer, in one line; (3) an everyday analogy (a kitchen, a library, a phone's contact list); (4) two or three short steps, with one concrete worked example; (5) the most common mistake people make; (6) a one-line recap they could repeat to a friend; then the call to action. Say numbers, steps and comparisons plainly (\"three steps\", \"A versus B\"), because they are drawn on screen as you say them. Use simple words; explain any technical term the first time.";
+export const TEACHING = EXPLAINER_METHOD;
 
 // How long and how structured each format should be, so even small models aim right.
 export function formatTarget(format: string): string {
@@ -196,7 +196,7 @@ Pillar: ${brief.pillar}
 Format: ${brief.format}
 Language: ${brief.language}
 Today: ${brief.today ?? new Date().toISOString().slice(0, 10)}
-${narratorNote(brief.narrator, brief.language) ? `${narratorNote(brief.narrator, brief.language)}\n` : ""}Format target: ${formatTarget(fmt)}${isTechnical(brief.pillar, brief.title) && fmt !== "image" ? `\n${TEACHING}` : ""}
+${narratorNote(brief.narrator, brief.language) ? `${narratorNote(brief.narrator, brief.language)}\n` : ""}Format target: ${formatTarget(fmt)}${isTechnical(brief.pillar, brief.title) && fmt !== "image" ? `\n${TEACHING}${explainerFormatNote(fmt) ? `\n${explainerFormatNote(fmt)}` : ""}` : ""}
 ${brief.angle ? `Angle: ${brief.angle}\n` : ""}${campaign}Sources:
 ${sources}
 

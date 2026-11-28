@@ -55,6 +55,12 @@ export async function acceptProposal(formData: FormData) {
     .select("id")
     .single();
   if (error || !campaign) go("/campaigns", "error", error?.message ?? "Could not create the campaign.");
+  // Suggested in ChatGPT: written there too (its posts wait for their scripts).
+  const chat = p.writing === "chat";
+  if (chat) {
+    const { saveCampaignWriting } = await import("@/lib/campaigns/writing");
+    await saveCampaignWriting(supabase, brand.id, user.id, campaign.id, "chat");
+  }
 
   if (p.mediaIds.length > 0) {
     const { data: assets } = await supabase.from("media_assets").select("id").eq("brand_id", brand.id).in("id", p.mediaIds);
@@ -96,6 +102,8 @@ export async function acceptProposal(formData: FormData) {
   const dates = await datesForPosts(supabase, brand, p.startDate, p.endDate, Math.min(p.targetCount, available.length));
   const pick = available.slice(0, dates.length);
   if (pick.length > 0) {
+    // Each idea's format, when the suggestion gave one.
+    const formatOf = new Map(p.ideaTitles.map((t, i) => [t.toLowerCase(), p.ideaFormats?.[i] ?? null] as const));
     const { withPillars } = await import("@/lib/content/pillar-fill");
     const { data: posts } = await supabase.from("content_items").insert(
       await withPillars(
@@ -106,6 +114,7 @@ export async function acceptProposal(formData: FormData) {
           idea_id: idea.id,
           pillar_id: p.pillarId,
           title: idea.title,
+          ...(formatOf.get(idea.title.toLowerCase()) ? { format: formatOf.get(idea.title.toLowerCase()) } : {}),
           language: brand.primary_language,
           proposed_date: dates[i],
           created_by: user.id,
@@ -122,6 +131,7 @@ export async function acceptProposal(formData: FormData) {
     .update({ status: "accepted", campaign_id: campaign.id, decided_by: user.id, decided_at: new Date().toISOString() })
     .eq("id", id);
   revalidatePath("/", "layout");
+  if (chat) go(`/campaigns/${campaign.id}`, "notice", `Campaign created with ${pick.length} planned post${pick.length === 1 ? "" : "s"}, written with ChatGPT: press Get the scripts on this page, copy each prompt into ChatGPT and paste the reply back.`);
   go(`/campaigns/${campaign.id}`, "notice", `Campaign created with ${pick.length} planned post${pick.length === 1 ? "" : "s"}. They are being written in the background, and you will be notified as each is ready for review.`);
 }
 

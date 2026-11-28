@@ -1,6 +1,6 @@
 import "server-only";
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { isTechnical, parseVisualPlan, phrasePlan, planKey, rulePlan, visualPrompt, type SceneVisual } from "./visual-plan";
+import { isTechnical, parseBoard, parseVisualPlan, phrasePlan, placeDiagrams, planKey, rulePlan, visualPrompt, type Board, type SceneVisual } from "./visual-plan";
 import { footageQueries } from "./stock";
 import { safeQuery } from "./visual-rules";
 
@@ -30,9 +30,15 @@ export async function ensureVisualPlan(admin: SupabaseClient, post: { id: string
   // them, with no AI request.
   const { VISUAL_PHRASES_ACTION } = await import("@/lib/content/batch-core");
   const { data: phraseRows } = await admin.from("audit_logs").select("details").eq("action", VISUAL_PHRASES_ACTION).eq("entity_id", post.id).order("id", { ascending: false }).limit(1);
-  const phrases = ((phraseRows?.[0] as { details?: { phrases?: unknown } } | undefined)?.details?.phrases ?? []) as unknown[];
-  if (Array.isArray(phrases) && phrases.length > 0 && !(typeof rows[0]?.visualNote === "string" && rows[0].visualNote)) {
-    const plan = withinRules(phrasePlan(narrations, phrases.filter((p): p is string => typeof p === "string"), fallback));
+  const details = (phraseRows?.[0] as { details?: { phrases?: unknown; diagrams?: unknown } } | undefined)?.details;
+  const phrases = (Array.isArray(details?.phrases) ? details.phrases : []) as unknown[];
+  // Diagrams ChatGPT drew up with the script (flows, steps, comparisons), each
+  // on the sentence it names.
+  const diagrams = (Array.isArray(details?.diagrams) ? details.diagrams : [])
+    .map((d) => ({ at: typeof (d as { at?: unknown })?.at === "string" ? ((d as { at: string }).at) : "", board: parseBoard((d as { board?: unknown })?.board) }))
+    .filter((d): d is { at: string; board: Board } => Boolean(d.at && d.board));
+  if ((phrases.length > 0 || diagrams.length > 0) && !(typeof rows[0]?.visualNote === "string" && rows[0].visualNote)) {
+    const plan = withinRules(placeDiagrams(phrasePlan(narrations, phrases.filter((p): p is string => typeof p === "string"), fallback), narrations, diagrams));
     await admin.from("content_items").update({ scene_plan: rows.map((r, i) => ({ ...r, visual: plan[i], ...(i === 0 ? { visualKey: key } : {}) })) }).eq("id", post.id);
     return plan;
   }

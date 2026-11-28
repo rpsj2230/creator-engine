@@ -65,6 +65,14 @@ function arrowDown(cx: number, y0: number, y1: number): string {
   return `m ${cx - 6} ${y0} l ${cx + 6} ${y0} l ${cx + 6} ${y1 - head} l ${cx + 24} ${y1 - head} l ${cx} ${y1} l ${cx - 24} ${y1 - head} l ${cx - 6} ${y1 - head}`;
 }
 
+// The moments a dot travels along a drawn arrow: one pass every 0.9 seconds
+// from when the arrow is drawn until the scene ends (at most 40 passes).
+export function flowPulses(from: number, end: number, every = 0.9, pass = 0.7): [number, number][] {
+  const out: [number, number][] = [];
+  for (let t = from; t + 0.2 < end && out.length < 40; t += every) out.push([Number(t.toFixed(2)), Number(Math.min(end, t + pass).toFixed(2))]);
+  return out;
+}
+
 export function boardEvents(board: Board, opts: { start: number; end: number; frame: Frame; theme: BoardTheme; style?: string; cues?: (number | undefined)[] }): string[] {
   const { width: W, height: H } = opts.frame;
   // Laid out for the vertical frame; on a landscape frame (a long YouTube
@@ -164,21 +172,34 @@ export function boardEvents(board: Board, opts: { start: number; end: number; fr
       break;
     }
     case "flow": {
+      // Up to six boxes, one under another. Each arrow is drawn as the voice
+      // reaches the next box, then small dots keep travelling down it until
+      // the scene ends, like data flowing through the pipeline.
       const n = board.items.length;
-      const boxH = px(n >= 4 ? 130 : 150);
-      const gap = px(n >= 4 ? 70 : 90);
+      const boxH = px(n >= 5 ? 88 : n >= 4 ? 130 : 150);
+      const gap = px(n >= 5 ? 58 : n >= 4 ? 70 : 90);
+      const maxLabel = px(n >= 5 ? 58 : 78);
       const total = n * boxH + (n - 1) * gap;
       let y = Math.round(mid - total / 2);
       board.items.forEach((item, i) => {
         const t = cueOr(i, n);
         const label = item.toUpperCase();
-        const size = Math.min(px(78), fit(label, px(78), avail - px(120)));
+        const size = Math.min(maxLabel, fit(label, maxLabel, avail - px(120)));
         const w = Math.min(avail, displayWidth(label, size) + px(120));
         const cy = y + Math.round(boxH / 2);
         ev(1, t, `{${draw(i === n - 1 ? accent : "&H241A10&", i === n - 1 ? "&H00&" : "&H30&")}${fade}${pop}}${box(cx, cy, w, boxH, px(22))}{\\p0}`);
         if (i < n - 1) ev(1, t, `{${draw(accent)}${fade}${pop}}${outline(cx, cy, w, boxH, px(22), px(5))}{\\p0}`);
         ev(2, t, `{\\an5\\q2\\pos(${cx},${cy - px(4)})${fade}${pop}\\fn${DISPLAY_FONT}\\fs${size}\\fsp2\\b0\\c${i === n - 1 ? onAccent : white}\\bord0\\shad0}${assText(label)}`);
-        if (i < n - 1) ev(1, cueOr(i + 1, n) - 0.1, `{${draw(accent)}${fade}}${arrowDown(cx, y + boxH + px(10), y + boxH + gap - px(10))}{\\p0}`);
+        if (i < n - 1) {
+          const drawnAt = cueOr(i + 1, n) - 0.1;
+          const y0 = y + boxH + px(10);
+          const y1 = y + boxH + gap - px(10);
+          ev(1, drawnAt, `{${draw(accent)}${fade}}${arrowDown(cx, y0, y1)}{\\p0}`);
+          // Each arrow's dots start a little after the one above, so they read as one stream.
+          for (const [from, to] of flowPulses(drawnAt + 0.35 + (i % 3) * 0.3, opts.end)) {
+            out.push(`Dialogue: 3,${assTime(from)},${assTime(to)},${style},,0,0,0,,{\\an7\\move(0,${y0 - px(9)},0,${y1 - px(20)})\\p1\\bord0\\shad0\\c${white}\\fad(80,80)}${circle(cx, px(9), px(9))}{\\p0}`);
+          }
+        }
         y += boxH + gap;
       });
       break;

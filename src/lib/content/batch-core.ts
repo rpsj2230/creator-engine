@@ -7,7 +7,8 @@
 
 import { formatTarget, parseDraft, TEACHING, type Draft } from "./produce";
 import { normalizeFormat } from "./templates";
-import { isTechnical } from "@/lib/media/visual-plan";
+import { isTechnical, parseBoard, type Board } from "@/lib/media/visual-plan";
+import { explainerFormatNote } from "@/lib/campaigns/explainers";
 import { narratorNote } from "@/lib/media/hindi-gender";
 
 export const WRITING_MODE_ACTION = "brand.writing_mode";
@@ -78,7 +79,7 @@ export function postBrief(p: BatchPost, today: string): string {
     `Language: ${p.language}`,
     `To be published: ${p.date ?? "no date yet"} (today is ${today})`,
     narratorNote(p.narrator ?? null, p.language) || "",
-    isTechnical(p.pillar, p.title) && fmt !== "image" ? TEACHING : "",
+    isTechnical(p.pillar, p.title) && fmt !== "image" ? [TEACHING, explainerFormatNote(fmt)].filter(Boolean).join("\n") : "",
     p.angle ? `Angle: ${p.angle}` : "",
     c ? `Campaign: ${c.name}` : "",
     c?.objective ? `Objective: ${c.objective}` : "",
@@ -118,9 +119,10 @@ export const CRAFT_RULES = [
 
 export const OUTPUT_RULES = [
   "Reply with ONLY a JSON array, no other words and no code fences. One object per post, in the same order:",
-  '[{"id": "P-XXXXXX", "hook": "the first sentence (the strongest of your five)", "cover": "3 to 6 words for the thumbnail", "script": "the full spoken script (it starts with the hook)", "caption": "the post caption", "hashtags": ["5 to 8 tags without #"], "visuals": ["6 to 8 stock-video search phrases"], "checks": [{"claim": "a factual statement in the script", "verify": "where to check it"}], "title": "only if you give the post a better title"}]',
+  '[{"id": "P-XXXXXX", "hook": "the first sentence (the strongest of your five)", "cover": "3 to 6 words for the thumbnail", "script": "the full spoken script (it starts with the hook)", "caption": "the post caption", "hashtags": ["5 to 8 tags without #"], "visuals": ["6 to 8 stock-video search phrases"], "diagrams": [{"at": "first 6 words of a script sentence", "type": "flow", "items": ["Step", "Step", "Step"]}], "checks": [{"claim": "a factual statement in the script", "verify": "where to check it"}], "title": "only if you give the post a better title"}]',
   '"visuals": 6 to 8 search phrases for stock video clips that show what the script says, in the order the script needs them, 2 to 5 words each, concrete and filmable (people, places, objects, actions), for example "singapore mrt train crowd", "indian family video call", "hawker centre lunch". Never abstract words ("success", "technology", "AI concept"), and nothing the brand\'s visual rules exclude.',
   '"checks": every statement in the script that a viewer could check (a number, price, salary, date, rule, law, visa or tax fact, company or product fact), each with where to verify it, naming an official source (for example "MOM website, Employment Pass page" or "the product\'s pricing page"). Include anything you are not sure is current. An empty list [] only if the script states no such fact.',
+  '"diagrams" (videos about technology, AI or any process; [] otherwise, and [] for a carousel): 1 to 3 diagrams the video draws on screen, each tied to the script sentence where it appears. A flow: {"at": "the first 6 words of that sentence, exactly as in the script", "type": "flow", "items": ["2 to 6 boxes, 1 to 3 words each, in the order the script says them"]}. Also possible: {"at": "…", "type": "compare", "left": {"title": "…", "points": ["…"]}, "right": {"title": "…", "points": ["…"]}} and {"at": "…", "type": "term", "term": "…", "meaning": "a few plain words"}. Put a flow on the sentence that introduces the steps (\"Here is how it works, in five steps\"); use only words and numbers the script says.',
   "For a carousel, put each slide in \"script\" on its own line, with a line containing only --- between slides.",
   "Keep each post's id exactly as given.",
 ].join("\n");
@@ -222,7 +224,24 @@ function jsonValues(text: string): unknown[] {
 }
 
 // The posts in a pasted answer: each with its code and a usable draft.
-export function parseAnswers(text: string): { code: string; draft: Draft; visuals: string[]; checks: ClaimCheck[]; cover: string | null }[] {
+export type Diagram = { at: string; board: Board };
+
+// Diagrams in a reply: each needs the words of the sentence it goes with and
+// a board the video can draw (at most three per post).
+export function parseDiagrams(raw: unknown): Diagram[] {
+  if (!Array.isArray(raw)) return [];
+  const out: Diagram[] = [];
+  for (const d of raw) {
+    const o = (d ?? {}) as Record<string, unknown>;
+    const at = typeof o.at === "string" ? o.at.replace(/\s+/g, " ").trim().slice(0, 120) : "";
+    const board = parseBoard(o.board && typeof o.board === "object" ? o.board : o);
+    if (at.length >= 6 && board) out.push({ at, board });
+    if (out.length >= 3) break;
+  }
+  return out;
+}
+
+export function parseAnswers(text: string): { code: string; draft: Draft; visuals: string[]; checks: ClaimCheck[]; cover: string | null; diagrams: Diagram[] }[] {
   const objects: Record<string, unknown>[] = [];
   const collect = (v: unknown) => {
     if (Array.isArray(v)) v.forEach(collect);
@@ -234,7 +253,7 @@ export function parseAnswers(text: string): { code: string; draft: Draft; visual
   };
   jsonValues(text).forEach(collect);
   const seen = new Set<string>();
-  const out: { code: string; draft: Draft; visuals: string[]; checks: ClaimCheck[]; cover: string | null }[] = [];
+  const out: { code: string; draft: Draft; visuals: string[]; checks: ClaimCheck[]; cover: string | null; diagrams: Diagram[] }[] = [];
   for (const o of objects) {
     const code = normalizeCode(String(o.id ?? o.code ?? ""));
     if (!code || seen.has(code)) continue;
@@ -243,7 +262,7 @@ export function parseAnswers(text: string): { code: string; draft: Draft; visual
     if (!draft.hook) draft.hook = draft.script.split(/(?<=[.!?])\s/)[0]?.slice(0, 200) ?? "";
     seen.add(code);
     const coverText = [o.cover, o.cover_words, o.thumbnail, o.thumbnail_text].find((v) => typeof v === "string" && v.trim());
-    out.push({ code, draft, visuals: parseVisuals(o.visuals ?? o.visual ?? o.footage), checks: parseChecks(o.checks ?? o.claims ?? o.fact_checks), cover: typeof coverText === "string" ? coverText.trim().slice(0, 120) : null });
+    out.push({ code, draft, visuals: parseVisuals(o.visuals ?? o.visual ?? o.footage), checks: parseChecks(o.checks ?? o.claims ?? o.fact_checks), cover: typeof coverText === "string" ? coverText.trim().slice(0, 120) : null, diagrams: parseDiagrams(o.diagrams ?? o.diagram) });
   }
   return out;
 }

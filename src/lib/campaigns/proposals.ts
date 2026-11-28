@@ -7,13 +7,14 @@ import { buildStrategyPrompt, nextMonthWindow, parseIdeas, parseProposals, type 
 import { parseTechTopics, TECH_NEWS_TOPICS, TECH_SOURCE_PREFIX, TECH_TOPICS_ACTION, techTopicsFor } from "./tech-track";
 import { parseSeasonalSetting, SEASONAL_ACTION, seasonalRule } from "./seasonal";
 import { googleNewsFeedUrl } from "@/lib/research/feed";
+import { isTechnical } from "@/lib/media/visual-plan";
 
 const SIX_MONTHS_MS = 183 * 86_400_000;
 
 // Gathers everything the strategist should weigh: the approved constitution,
 // pillars, recent research, what has already been posted or planned, existing
 // campaigns, and the owner's media library.
-export async function gatherContext(admin: SupabaseClient, brandId: string, campaignId?: string): Promise<StrategyContext> {
+export async function gatherContext(admin: SupabaseClient, brandId: string, campaignId?: string, opts: { historyLimit?: number } = {}): Promise<StrategyContext> {
   const today = new Date().toISOString().slice(0, 10);
   const sixMonthsAgo = new Date(Date.now() - SIX_MONTHS_MS).toISOString();
 
@@ -34,7 +35,7 @@ export async function gatherContext(admin: SupabaseClient, brandId: string, camp
       .eq("brand_id", brandId)
       .gte("created_at", sixMonthsAgo)
       .order("created_at", { ascending: false })
-      .limit(80),
+      .limit(opts.historyLimit ?? 80),
     admin.from("campaigns").select("id, name, status, starts_on, ends_on").eq("brand_id", brandId).order("created_at", { ascending: false }).limit(30),
     admin.from("media_assets").select("id, kind, title, description, tags").eq("brand_id", brandId).order("created_at", { ascending: false }).limit(120),
   ]);
@@ -73,7 +74,17 @@ export async function gatherContext(admin: SupabaseClient, brandId: string, camp
     seasonal = seasonalRule(today, 75, events);
   }
 
+  // Concept explainers for a brand that teaches technology: the next few
+  // concepts no post has covered yet.
+  let explainers = "";
+  if (pillars.some((p) => isTechnical(p.name, ""))) {
+    const { data: allTitles } = await admin.from("content_items").select("title").eq("brand_id", brandId).neq("status", "rejected").limit(3000);
+    const { explainerRule, explainersFor } = await import("./explainers");
+    explainers = explainerRule(explainersFor(nextMonthWindow(today).start.slice(0, 7), ((allTitles ?? []) as { title: string }[]).map((r) => r.title)));
+  }
+
   const ctx: StrategyContext = {
+    explainers,
     brandName: brandR.data?.name ?? "Brand",
     today,
     seasonal,
