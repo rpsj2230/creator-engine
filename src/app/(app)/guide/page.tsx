@@ -457,7 +457,7 @@ export default async function GuidePage() {
               <li>Slide images for carousels and image posts.</li>
               <li>Voiceovers with the built-in voices, including your own recorded voice.</li>
               <li>
-                Videos: stock photographs, music, captions, your watermark, the cover image and the carousel video from its slides. (AI
+                Videos: stock photographs, music, captions, your watermark and the cover image; carousels and image posts go out as images. (AI
                 pictures for scenes come from a separate free allowance; when it is used up, stock photographs are used.)
               </li>
               <li>Scheduling, “Publish now”, publishing to YouTube, Instagram, Facebook and LinkedIn, and the Published list.</li>

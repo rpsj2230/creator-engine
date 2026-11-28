@@ -50,7 +50,9 @@ export function planBuild(s: BuildState, tries: number, maxTries = MAX_AUTO_BUIL
   // A video kept from before the words changed (its status went back to
   // "none", or its rebuild failed) is not current: it is made again.
   const videoCurrent = s.hasVideo && !STALE.has(String(s.renderStatus ?? ""));
-  const videoMissing = !videoCurrent && !s.footage && !IN_PROGRESS.has(String(s.renderStatus ?? ""));
+  // Carousels and image posts go out as their images only: no video is made
+  // from their slides.
+  const videoMissing = !takesSlides(s.format) && !videoCurrent && !s.footage && !IN_PROGRESS.has(String(s.renderStatus ?? ""));
   if (videoMissing) {
     if (!s.hasScript) plan.stuck = "It has no script to read aloud.";
     else if (canTry) plan.video = s.hasVoice ? "video" : "voice";

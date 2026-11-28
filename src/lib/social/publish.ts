@@ -22,7 +22,6 @@ import { removeStored } from "@/lib/storage";
 import { hasSlides } from "@/lib/media/slides-queue";
 import { partsFor } from "@/lib/content/default-channels";
 import { dateInZone, parseSchedule } from "@/lib/content/posting-schedule";
-import { readCarouselVideo } from "@/lib/content/default-channels-server";
 import { parseIdentity, withBrandHashtags, withSignOff } from "@/lib/brand-kit/identity";
 
 type Admin = ReturnType<typeof createAdminClient>;
@@ -77,8 +76,11 @@ async function publishWith(admin: Admin, job: JobRow, noteConnection: (id: strin
     const { data: slideRow } = await admin.from("content_items").select("slide_asset_ids").eq("id", job.content_id).maybeSingle();
     slideIds = Array.isArray(slideRow?.slide_asset_ids) ? (slideRow.slide_asset_ids as string[]) : [];
   }
-  const isCarousel = String(item.format ?? "").trim().toLowerCase() === "carousel";
-  let alsoVideo = isCarousel && (await readCarouselVideo(admin, job.brand_id));
+  // A carousel or image post goes out as its images only (never a video made
+  // from its slides); YouTube, which takes videos only, is left out for it.
+  const slidePost = hasSlides(item.format);
+  if (slidePost && job.platform === "youtube") throw new SkipChannel("YouTube takes videos only; a carousel or image post goes out as images on the other channels.");
+  let alsoVideo = false;
   // A video post with "Also make carousel slides": its carousel goes out
   // beside the video on the channels that take images (not YouTube).
   if (!hasSlides(item.format) && job.platform !== "youtube") {
@@ -94,8 +96,8 @@ async function publishWith(admin: Admin, job: JobRow, noteConnection: (id: strin
       }
     }
   }
-  const videoReady = Boolean(item.video_asset_id);
-  const videoComing = !videoReady && VIDEO_BEING_MADE.includes(String(item.render_status ?? ""));
+  const videoReady = !slidePost && Boolean(item.video_asset_id);
+  const videoComing = !slidePost && !videoReady && VIDEO_BEING_MADE.includes(String(item.render_status ?? ""));
   const parts = partsFor(job.platform, { hasVideo: videoReady || videoComing, slideCount: slideIds.length, asSlides: slideIds.length > 0, alsoVideo, wide: item.format === "long_video" });
   // A long video goes to Instagram as its vertical teaser (teaser.ts), made
   // with the video. Without one yet, Instagram waits a while (the video worker

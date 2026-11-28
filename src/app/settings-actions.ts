@@ -65,15 +65,14 @@ export async function saveDefaultChannels(formData: FormData) {
   if (brand.role !== "owner") go("error", "Only the brand owner can change the default channels.");
   const { PUBLISHABLE_LABELS, DEFAULT_CHANNELS_ACTION } = await import("@/lib/content/default-channels");
   const channels = formData.getAll("channels").map(String).filter((c) => PUBLISHABLE_LABELS.includes(c));
-  const carouselVideo = formData.get("carousel_video") === "on";
   const scheduleOnApprove = formData.get("auto_schedule") === "on";
   const instagramStory = formData.get("instagram_story") === "on";
   const supabase = await createClient();
-  const { error } = await supabase.from("audit_logs").insert({ brand_id: brand.id, actor_id: user.id, actor_type: "user", action: DEFAULT_CHANNELS_ACTION, entity_type: "brand", entity_id: brand.id, details: { channels, carouselVideo, scheduleOnApprove, instagramStory } });
+  const { error } = await supabase.from("audit_logs").insert({ brand_id: brand.id, actor_id: user.id, actor_type: "user", action: DEFAULT_CHANNELS_ACTION, entity_type: "brand", entity_id: brand.id, details: { channels, scheduleOnApprove, instagramStory } });
   if (error) go("error", error.message);
   revalidatePath("/settings");
   const where = channels.length ? `Saved. Every post now goes to ${channels.join(", ")} unless you tick other channels on the post.` : "Saved. Posts now go only to the channels ticked on each post.";
-  go("notice", `${where} ${carouselVideo ? "A carousel's video is also posted beside its slides." : "A carousel's video goes to YouTube only."} ${scheduleOnApprove ? "Approving a post also schedules it." : "Approved posts wait under Needs me → Ready to schedule until you schedule them."} ${instagramStory ? "Instagram posts are also shared to your Story." : "Instagram posts are not shared to your Story."}`);
+  go("notice", `${where} ${scheduleOnApprove ? "Approving a post also schedules it." : "Approved posts wait under Needs me → Ready to schedule until you schedule them."} ${instagramStory ? "Instagram posts are also shared to your Story." : "Instagram posts are not shared to your Story."}`);
 }
 
 const LANGUAGES = ["English", "Hindi", "Hinglish"] as const;

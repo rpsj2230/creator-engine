@@ -108,7 +108,9 @@ export default async function ContentItemPage({ params, searchParams }: { params
   const editable = canEdit(brand.role) && item.status !== "published" && item.status !== "in_review";
   const isOwner = brand.role === "owner";
   // Something a channel can take: a finished video, one being made, or slide images.
-  const hasOutput = Boolean(item.video_asset_id) || ["voicing", "voiced", "rendering"].includes(String(item.render_status ?? "")) || (Array.isArray(item.slide_asset_ids) && item.slide_asset_ids.length > 0);
+  // A carousel or image post publishes its slide images only; any other post its video.
+  const slideImages = Array.isArray(item.slide_asset_ids) && item.slide_asset_ids.length > 0;
+  const hasOutput = ["carousel", "image"].includes(String(item.format)) ? slideImages : Boolean(item.video_asset_id) || ["voicing", "voiced", "rendering"].includes(String(item.render_status ?? "")) || slideImages;
   const approvable = ["draft", "ready_for_approval", "needs_revision"].includes(item.status) && !item.quality_blocked && (item.quality_score === null || item.quality_score >= 85);
   const publishedWhere = publishSummary(publishJobs);
   // A post with no channels of its own shows the brand's defaults ticked.
@@ -244,7 +246,9 @@ export default async function ContentItemPage({ params, searchParams }: { params
                 {!hasOutput && (
                   <span className="w-full rounded-lg border border-warn px-3 py-2 text-sm">
                     Nothing to publish yet:{" "}
-                    {item.render_status === "failed"
+                    {["carousel", "image"].includes(String(item.format))
+                      ? "the slide images are not ready yet: create them under Slide images below."
+                      : item.render_status === "failed"
                       ? `the video could not be made (${String(item.render_error ?? "no reason given").slice(0, 160)}). Press “Generate voiceover” below under Voice and video to try again.`
                       : ["voicing", "voiced", "rendering"].includes(String(item.render_status ?? ""))
                         ? "the voiceover and video are being made. This page shows them when ready."
@@ -663,7 +667,15 @@ export default async function ContentItemPage({ params, searchParams }: { params
         </section>
       )}
 
-      {item.script && item.script.trim().length > 0 && (
+      {item.script && item.script.trim().length > 0 && ["carousel", "image"].includes(String(item.format)) && (
+        <p className="mb-6 rounded-lg border border-border px-3 py-2 text-sm">
+          {item.format === "carousel"
+            ? "This is a carousel: Instagram, Facebook and LinkedIn get its slide images as one post (up to 8 slides). No video is made from the slides, so YouTube, which takes videos only, is left out."
+            : "This is an image post: Instagram, Facebook and LinkedIn get the image. No video is made from it, so YouTube is left out."}
+        </p>
+      )}
+
+      {item.script && item.script.trim().length > 0 && !["carousel", "image"].includes(String(item.format)) && (
         <section className="card mb-6">
           <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
             <h2 className="font-semibold">Voice and video</h2>
@@ -765,19 +777,6 @@ export default async function ContentItemPage({ params, searchParams }: { params
             </div>
           )}
 
-          {item.format === "carousel" && (
-            <p className="mb-3 rounded-lg border border-border px-3 py-2 text-sm">
-              This is a carousel. It also gets a video made from its own slides: the voiceover is read slide by slide, and each slide is
-              shown whole while it is read. YouTube gets the video; Instagram, Facebook and LinkedIn get the carousel and the video as two
-              posts (change this in <Link href="/settings#channels" className="font-medium text-accent">Settings → Channels for every post</Link>).
-              If the slides were drawn before this was set up, press Generate voiceover again so the voice follows the slides.
-            </p>
-          )}
-          {item.format === "image" && (
-            <p className="mb-3 rounded-lg border border-border px-3 py-2 text-sm">
-              This is an image post: Instagram, Facebook and LinkedIn get the image. A video is optional; if you make one, it goes to YouTube.
-            </p>
-          )}
           {item.voiceover_asset_id ? (
             <div className="mb-3">
               <audio controls preload="none" className="w-full" src={`/api/media/${item.voiceover_asset_id}`} />

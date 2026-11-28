@@ -27,13 +27,6 @@ export const CHANNEL_FORMATS: Record<SocialPlatform, { video: boolean; maxImages
   linkedin: { video: true, maxImages: 20, says: "videos; one image, or one post of 2 to 20 images" },
 };
 
-// Whether a carousel's own video also goes out beside its slides on the
-// channels that take both (Instagram, Facebook, LinkedIn). On unless the
-// owner turned it off in Settings; it is saved with the default channels.
-export function parseCarouselVideo(raw: unknown): boolean {
-  return (raw as { carouselVideo?: unknown } | null)?.carouselVideo !== false;
-}
-
 // Whether approving a post also schedules it. Off unless the owner turns it
 // on in Settings: approving locks the words, and the owner schedules the post
 // after seeing its finished video and slides. (An earlier setting,
@@ -83,7 +76,9 @@ export function channelsThatTake(platforms: SocialPlatform[], post: PostShape): 
     const max = CHANNEL_FORMATS[platform].maxImages;
     const reason =
       platform === "youtube"
-        ? "YouTube takes videos only, and this post has no video"
+        ? post.asSlides
+          ? "YouTube takes videos only; a carousel or image post goes out as images"
+          : "YouTube takes videos only, and this post has no video"
         : post.asSlides && post.slideCount > max
           ? `it takes at most ${max} images and this post has ${post.slideCount}`
           : "this post has no video yet";

@@ -1,6 +1,6 @@
 import "server-only";
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { DEFAULT_CHANNELS, DEFAULT_CHANNELS_ACTION, parseAutoSchedule, parseInstagramStory, parseCarouselVideo, parseDefaultChannels } from "./default-channels";
+import { DEFAULT_CHANNELS, DEFAULT_CHANNELS_ACTION, parseAutoSchedule, parseInstagramStory, parseDefaultChannels } from "./default-channels";
 
 // The brand's default channels: the latest saved choice, or YouTube,
 // Instagram and Facebook.
@@ -11,11 +11,6 @@ async function latest(db: SupabaseClient, brandId: string): Promise<unknown> {
 
 export async function readDefaultChannels(db: SupabaseClient, brandId: string): Promise<string[]> {
   return parseDefaultChannels(await latest(db, brandId)) ?? DEFAULT_CHANNELS;
-}
-
-// Whether a carousel's video also goes out beside its slides (on by default).
-export async function readCarouselVideo(db: SupabaseClient, brandId: string): Promise<boolean> {
-  return parseCarouselVideo(await latest(db, brandId));
 }
 
 // Whether each Instagram post is also shared to the Story.

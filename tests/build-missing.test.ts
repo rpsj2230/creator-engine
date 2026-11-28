@@ -32,6 +32,10 @@ describe("starting what a post is missing", () => {
     expect(takesSlides("Carousel")).toBe(true);
     expect(takesSlides("short_video")).toBe(false);
     expect(planBuild({ ...video, format: "carousel", hasVideo: true }, 0).slides).toBe(true);
+    // Carousels and image posts go out as images: no video is made from them.
+    expect(planBuild({ ...video, format: "carousel", hasVideo: false, hasVoice: false }, 0).video).toBeNull();
+    expect(planBuild({ ...video, format: "image", hasVideo: false, hasVoice: true }, 0).video).toBeNull();
+    expect(planBuild({ ...video, format: "short_video", hasVideo: false, hasVoice: false }, 0).video).toBe("voice");
     expect(planBuild({ ...video, format: "carousel", hasVideo: true, slidesStatus: "pending" }, 0).slides).toBe(false);
   });
 });

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { channelsThatTake, DEFAULT_CHANNELS, effectiveChannels, parseCarouselVideo, parseDefaultChannels, partsFor } from "@/lib/content/default-channels";
+import { channelsThatTake, DEFAULT_CHANNELS, effectiveChannels, parseDefaultChannels, partsFor } from "@/lib/content/default-channels";
 import { postLinks, slidesSentId, SLIDES_SENT } from "@/lib/social/core";
 
 describe("the channels a post goes to", () => {
@@ -16,10 +16,11 @@ describe("the channels a post goes to", () => {
   it("send a carousel's slides to Instagram and Facebook, and skip YouTube without a video", () => {
     const carousel = channelsThatTake(["youtube", "instagram", "facebook"], { hasVideo: false, slideCount: 7, asSlides: true });
     expect(carousel.ok).toEqual(["instagram", "facebook"]);
-    expect(carousel.skipped).toEqual([{ platform: "youtube", reason: "YouTube takes videos only, and this post has no video" }]);
+    expect(carousel.skipped).toEqual([{ platform: "youtube", reason: "YouTube takes videos only; a carousel or image post goes out as images" }]);
+    expect(channelsThatTake(["youtube"], { hasVideo: false, slideCount: 0, asSlides: false }).skipped[0].reason).toBe("YouTube takes videos only, and this post has no video");
   });
 
-  it("send a carousel's video to YouTube when it has one too", () => {
+  it("send a video post with extra carousel slides: the video to YouTube, both elsewhere", () => {
     expect(channelsThatTake(["youtube", "instagram"], { hasVideo: true, slideCount: 7, asSlides: true }).ok).toEqual(["youtube", "instagram"]);
   });
 
@@ -35,7 +36,7 @@ describe("the channels a post goes to", () => {
   });
 });
 
-describe("a carousel and its video", () => {
+describe("a video post and its extra carousel", () => {
   const carousel = { hasVideo: true, slideCount: 7, asSlides: true, alsoVideo: true };
 
   it("go to YouTube as the video, and to the other channels as two posts", () => {
@@ -53,11 +54,6 @@ describe("a carousel and its video", () => {
     expect(channelsThatTake(["instagram"], { ...carousel, slideCount: 12, alsoVideo: false }).ok).toEqual(["instagram"]);
   });
 
-  it("is switched on unless the owner saved it off", () => {
-    expect(parseCarouselVideo(null)).toBe(true);
-    expect(parseCarouselVideo({ channels: ["YouTube"] })).toBe(true);
-    expect(parseCarouselVideo({ channels: [], carouselVideo: false })).toBe(false);
-  });
 });
 
 describe("the links of a published channel", () => {

@@ -11,7 +11,7 @@ import { parsePersonalQuestionsMode, PERSONAL_QUESTIONS_ACTION } from "@/lib/con
 import { RETRIEVAL_THRESHOLD } from "@/lib/knowledge/topics";
 import { VECTOR_AUTO_AT } from "@/lib/knowledge/vectors-core";
 import { CHANNEL_FORMATS, PUBLISHABLE_LABELS } from "@/lib/content/default-channels";
-import { readAutoSchedule, readInstagramStory, readCarouselVideo, readDefaultChannels } from "@/lib/content/default-channels-server";
+import { readAutoSchedule, readInstagramStory, readDefaultChannels } from "@/lib/content/default-channels-server";
 import { parseTechTopics, TECH_TOPICS_ACTION, techTopicsFor } from "@/lib/campaigns/tech-track";
 import { nextMonthWindow } from "@/lib/campaigns/strategy";
 import { normalizePlatform } from "@/lib/social/core";
@@ -46,9 +46,8 @@ export default async function SettingsPage({ searchParams }: { searchParams: Fla
   const host = h.get("x-forwarded-host") ?? h.get("host") ?? "";
   const here = host ? `https://${host}` : "";
   const saved = data?.app_url ?? null;
-  const [defaultChannels, carouselVideo, autoSchedule, techRows, collaborators, pillarRows, questionModeRows, instagramStory] = await Promise.all([
+  const [defaultChannels, autoSchedule, techRows, collaborators, pillarRows, questionModeRows, instagramStory] = await Promise.all([
     readDefaultChannels(supabase, active.id),
-    readCarouselVideo(supabase, active.id),
     readAutoSchedule(supabase, active.id),
     supabase.from("audit_logs").select("details").eq("brand_id", active.id).eq("action", TECH_TOPICS_ACTION).order("id", { ascending: false }).limit(1),
     readCollaborators(supabase, active.id),
@@ -214,17 +213,7 @@ export default async function SettingsPage({ searchParams }: { searchParams: Fla
               </label>
             ))}
           </div>
-          <label className="flex items-start gap-2 text-sm">
-            <input type="checkbox" name="carousel_video" className="mt-1" defaultChecked={carouselVideo} disabled={active.role !== "owner"} />
-            <span>
-              <span className="font-medium">For a carousel, also post its video on Instagram, Facebook and LinkedIn.</span>{" "}
-              <span className="text-muted">
-                Every carousel gets a video made from its slides, read aloud. YouTube always takes that video (it does not take
-                images). With this ticked, the other channels get the carousel and the video as two separate posts; unticked,
-                they get the carousel only.
-              </span>
-            </span>
-          </label>
+          <p className="hint">Carousels and image posts go out as their images (Instagram, Facebook, LinkedIn); YouTube, which takes videos only, is left out for them.</p>
           <label className="flex items-start gap-2 text-sm">
             <input type="checkbox" name="instagram_story" className="mt-1" defaultChecked={instagramStory} disabled={active.role !== "owner"} />
             <span>
