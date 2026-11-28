@@ -5,7 +5,7 @@ import { extractJson } from "@/lib/content/quality";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { buildStrategyPrompt, nextMonthWindow, parseIdeas, parseProposals, type GeneratedIdea, type Proposal, type StrategyContext } from "./strategy";
 import { parseTechTopics, TECH_NEWS_TOPICS, TECH_SOURCE_PREFIX, TECH_TOPICS_ACTION, techTopicsFor } from "./tech-track";
-import { parseSeasonalSetting, SEASONAL_ACTION, seasonalRule } from "./seasonal";
+import { festivalWindow, parseSeasonalSetting, SEASONAL_ACTION, seasonalRule } from "./seasonal";
 import { googleNewsFeedUrl } from "@/lib/research/feed";
 import { isTechnical } from "@/lib/media/visual-plan";
 
@@ -70,8 +70,12 @@ export async function gatherContext(admin: SupabaseClient, brandId: string, camp
   let seasonal = "";
   if (parseSeasonalSetting((seasonalRow?.[0] as { details?: unknown } | undefined)?.details ?? null).enabled) {
     const { liveEvents } = await import("./seasonal-server");
-    const { events } = await liveEvents(admin, brandId, today, 75).catch(() => ({ events: undefined }));
-    seasonal = seasonalRule(today, 75, events);
+    // The festivals of the month being planned (next month), and the first
+    // days after it, whose lead-up posts fall in the plan.
+    const plan = nextMonthWindow(today);
+    const window = festivalWindow(plan.start, plan.end);
+    const { events } = await liveEvents(admin, brandId, window.from, window.days).catch(() => ({ events: undefined }));
+    seasonal = seasonalRule(window.from, window.days, events, { from: plan.start, to: plan.end });
   }
 
   // Concept explainers for a brand that teaches technology: the next few

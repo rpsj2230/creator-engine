@@ -95,11 +95,42 @@ export function planEvents(today: string, days: number, dated: { date: string; n
   return [...fromCalendars, ...builtIn].sort((a, b) => sortKey(a).localeCompare(sortKey(b)));
 }
 
-// The standing rule, as given to the campaign planner.
-export function seasonalRule(today: string, days = 75, events: PlanEvent[] = planEvents(today, days, null)): string {
+// The days a plan's festivals are taken from: the plan's own dates, and the
+// first days after it (their lead-up posts fall inside the plan).
+export const LEAD_DAYS = 10;
+export function festivalWindow(from: string, to: string): { from: string; days: number } {
+  const start = Date.parse(`${from}T00:00:00Z`);
+  const end = Date.parse(`${to}T00:00:00Z`);
+  const days = Number.isFinite(start) && Number.isFinite(end) && end >= start ? Math.round((end - start) / 86_400_000) + LEAD_DAYS : 30 + LEAD_DAYS;
+  return { from, days: Math.min(120, days) };
+}
+
+const MONTHS = ["january", "february", "march", "april", "may", "june", "july", "august", "september", "october", "november", "december"];
+
+// The events that fall between two dates (and the lead-up days after them):
+// an exact date inside, or a moving festival whose possible months touch them.
+export function eventsBetween(events: PlanEvent[], from: string, to: string): PlanEvent[] {
+  const { days } = festivalWindow(from, to);
+  const last = new Date(Date.parse(`${from}T00:00:00Z`) + days * 86_400_000).toISOString().slice(0, 10);
+  const months = new Set<string>();
+  for (let t = Date.parse(`${from}T00:00:00Z`); t <= Date.parse(`${last}T00:00:00Z`); t += 86_400_000) months.add(new Date(t).toISOString().slice(0, 7));
+  return events.filter((e) => {
+    if (/^\d{4}-\d{2}-\d{2}$/.test(e.when)) return e.when >= from && e.when <= last;
+    const named = [...e.when.toLowerCase().matchAll(/([a-z]+) (\d{4})/g)].map((m) => (MONTHS.indexOf(m[1]) >= 0 ? `${m[2]}-${String(MONTHS.indexOf(m[1]) + 1).padStart(2, "0")}` : "")).filter(Boolean);
+    return named.some((ym) => months.has(ym));
+  });
+}
+
+// The month a plan is for, in words ("December 2026"), for the rule.
+const monthWords = (iso: string) => new Date(`${iso.slice(0, 7)}-01T00:00:00Z`).toLocaleString("en-GB", { month: "long", year: "numeric", timeZone: "UTC" });
+
+// The standing rule, as given to the campaign planner. `period` names the
+// dates being planned (the festivals listed are those that fall in them).
+export function seasonalRule(today: string, days = 75, events: PlanEvent[] = planEvents(today, days, null), period?: { from: string; to: string }): string {
   if (events.length === 0) return "";
+  const span = period ? (period.from.slice(0, 7) === period.to.slice(0, 7) ? monthWords(period.from) : `${period.from} to ${period.to}`) : "";
   return [
-    "FESTIVALS AND EVENTS (a standing rule of the owner's): plan timely posts for the festivals, holidays and seasons below that fall in the plan's dates, told from the brand's own angle (an Indian living in Singapore, or an NRI).",
+    `FESTIVALS AND EVENTS (a standing rule of the owner's): plan timely posts for the festivals, holidays and seasons below${span ? `, the ones that fall in the period being planned (${span}) or just after it` : " that fall in the plan's dates"}, told from the brand's own angle (an Indian living in Singapore, or an NRI). Cover each one that suits the brand; do not plan festivals outside these dates.`,
     "- Publish 3 to 10 days before each event (how to prepare, where to go in Singapore, traditions abroad, costs, family calls home); for the biggest days (marked big) also one on the day.",
     "- State this year's exact date for moving festivals, and check it: a post never guesses a date. Keep within the brand's visual rules.",
     "- Each event post is different from the brand's earlier posts about the same event (a new angle every year).",

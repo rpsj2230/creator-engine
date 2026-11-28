@@ -77,7 +77,7 @@ export function formatTarget(format: string): string {
     case "long_video":
       return "A spoken script of 1,000 to 1,400 words (about 6 to 9 minutes) for a regular, landscape YouTube video (not a Short). Structure: the hook in the first 15 seconds (a question, a surprising fact or a result, no greeting), then one line on what the viewer will get; then 3 to 5 chapters, each starting on its own line as \"Chapter: <a short title>\" (these become the video's chapters on YouTube and its chapter cards), each with one concrete worked example, a real place or number with its date, or a common mistake; then a three-point recap; then the call to action (subscribe, and watch the related Short). Short spoken sentences, no lists read out as symbols, no filler, and a new point every few sentences so viewers stay to the end.";
     case "carousel":
-      return "6 to 8 slides, never more than 8: the whole point or concept finishes within them. Each slide is one short point, written on its own line and separated by a line containing only ---. Slide one is the hook; the last slide is the call to action.";
+      return "6 to 8 slides, never more than 8: the whole point or concept finishes within them. Each slide is one short point, written on its own line and separated by a line containing only ---. Slide one is the hook; the last slide is the call to action. To show a process, write its 3 to 6 steps on one line joined by arrows (\"Load → Clean → Chunk → Embed → Store\"): that slide is drawn as a diagram.";
     case "image":
       return "One striking headline line, then a caption of two to three sentences.";
     case "text":

@@ -343,18 +343,29 @@ export async function importAnswers(db: SupabaseClient, brandId: string, text: s
 
 // What a chat app needs to plan a campaign: the brand (short form), its
 // pillars, and the posts it already has (so none is repeated).
-export async function planningContext(db: SupabaseClient, brand: { id: string; name: string }): Promise<{ context: string; pillars: { id: string; name: string }[]; recent: string[] }> {
-  const [context, { data: pillarRows }, { data: recentRows }] = await Promise.all([
+export async function planningContext(db: SupabaseClient, brand: { id: string; name: string }): Promise<{ context: string; pillars: { id: string; name: string }[]; recent: string[]; events: import("@/lib/campaigns/seasonal").PlanEvent[] }> {
+  // The coming festivals and events (the owner's standing rule), for the
+  // prompt to keep those that fall in the campaign's dates.
+  const eventsP = (async () => {
+    const { SEASONAL_ACTION, parseSeasonalSetting } = await import("@/lib/campaigns/seasonal");
+    const { data: row } = await db.from("audit_logs").select("details").eq("brand_id", brand.id).eq("action", SEASONAL_ACTION).order("id", { ascending: false }).limit(1);
+    if (!parseSeasonalSetting((row?.[0] as { details?: unknown } | undefined)?.details ?? null).enabled) return [];
+    const { liveEvents } = await import("@/lib/campaigns/seasonal-server");
+    return (await liveEvents(db, brand.id, new Date().toISOString().slice(0, 10), 120)).events;
+  })().catch(() => []);
+  const [context, { data: pillarRows }, { data: recentRows }, events] = await Promise.all([
     loadBrandContext(db, brand.id, false),
     db.from("content_pillars").select("id, name, status").eq("brand_id", brand.id).eq("status", "approved").order("sort_order"),
     // Only topics that go out (approved, scheduled or published): a draft or a
     // post not approved yet may never be published, so it does not block its topic.
     db.from("content_items").select("title").eq("brand_id", brand.id).in("status", ["approved", "published"]).order("created_at", { ascending: false }).limit(300),
+    eventsP,
   ]);
   return {
     context: `You plan social media posts for ${brand.name}.\n\n${compactContext(context.text, 9_000)}`,
     pillars: ((pillarRows ?? []) as { id: string; name: string }[]).map((p) => ({ id: p.id, name: p.name })),
     recent: ((recentRows ?? []) as { title: string }[]).map((r) => r.title),
+    events,
   };
 }
 

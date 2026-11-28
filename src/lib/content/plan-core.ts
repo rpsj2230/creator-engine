@@ -1,3 +1,5 @@
+import { eventsBetween, seasonalRule, type PlanEvent } from "@/lib/campaigns/seasonal";
+
 // Planning a campaign in a free chat app: the app writes the request (the
 // brand, its pillars, what it has already posted, the campaign brief), the
 // chat app answers with post ideas, the answer is pasted back and the posts
@@ -8,7 +10,9 @@ export const PLAN_FORMATS = ["short_video", "carousel", "text", "long_video"] as
 export type PlanFormat = (typeof PLAN_FORMATS)[number];
 export type PlannedIdea = { title: string; angle: string; format: PlanFormat; pillar: string };
 
-export function planPrompt(input: { context: string; pillars: string[]; recent: string[]; name: string; brief: string; from: string; to: string; count: number }): string {
+export function planPrompt(input: { context: string; pillars: string[]; recent: string[]; name: string; brief: string; from: string; to: string; count: number; events?: PlanEvent[] }): string {
+  // The festivals and events that fall in the campaign's own dates.
+  const events = input.events && /^\d{4}-\d{2}-\d{2}$/.test(input.from) && /^\d{4}-\d{2}-\d{2}$/.test(input.to) ? eventsBetween(input.events, input.from, input.to) : [];
   return [
     input.context,
     "## Plan a campaign",
@@ -18,6 +22,7 @@ export function planPrompt(input: { context: string; pillars: string[]; recent: 
     `What it is about: ${input.brief || "(choose a strong theme for this brand and audience)"}`,
     `Pillars (use these names exactly): ${input.pillars.join("; ")}`,
     input.recent.length ? `Posts the brand has published or approved to go out (${input.recent.length}). Do not repeat any of them, not even in other words or from another angle that makes the same point:\n${input.recent.map((t) => `- ${t}`).join("\n")}` : "",
+    events.length ? seasonalRule(input.from, 0, events, { from: input.from, to: input.to }) : "",
     "Plan exactly that many posts: each one a specific, useful topic for this audience, different from every other and from the posts above. Before answering, check each topic against the list above and replace any that makes the same point. Mix the formats: mostly short videos (45-55 seconds), some carousels, and at most one long video.",
     'Reply with ONLY a JSON array, no other words and no code fences: [{"title": "the post title, under 70 characters", "angle": "one sentence: the point of the post and what the viewer learns", "format": "short_video" | "carousel" | "text" | "long_video", "pillar": "one of the pillar names"}]',
   ]
