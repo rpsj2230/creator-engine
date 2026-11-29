@@ -10,7 +10,8 @@ export const MIRROR_TAG = "video-mirror";
 export const mirrorOf = (assetId: string): string => `mirror-of:${assetId}`;
 export const mirrorPost = (contentId: string): string => `mirror-post:${contentId}`;
 
-export type Fingerprint = { size: number; md5: string; sha256?: string };
+// etag: the fingerprint the storage returned when the file was uploaded.
+export type Fingerprint = { size: number; md5: string; sha256?: string; etag?: string };
 export type StoredCheck = { size: number; etag: string } | null;
 
 const hex32 = /^[0-9a-f]{32}$/;
@@ -39,8 +40,10 @@ export function copiesIdentical(main: StoredCheck, mirror: StoredCheck, file: Fi
 }
 
 // Whether the storage gives the MD5 as the fingerprint of a file uploaded in
-// one piece (checked against the real Backblaze account: system check ?etagtest=1).
-export const STORAGE_ETAG_IS_MD5 = false;
+// one piece: confirmed on the real Backblaze account (system check
+// ?etagtest=1 on 29 Nov 2026: the ETag returned on upload equals the MD5).
+// So both copies must carry exactly the MD5 of the file the video maker made.
+export const STORAGE_ETAG_IS_MD5 = true;
 
 // Whether the stored fingerprint proves the copy is the very file (MD5).
 export const provenByMd5 = (stored: StoredCheck, file: Fingerprint): boolean => Boolean(stored && hex32.test(stored.etag) && stored.etag === file.md5.toLowerCase() && stored.size === file.size);

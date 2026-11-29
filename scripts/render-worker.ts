@@ -853,7 +853,9 @@ async function renderJob(job: RenderJob): Promise<void> {
     // The very same bytes go to the other storage account too (an upload
     // costs no downloads), with the file's fingerprints, so the app can prove
     // both stored copies are identical before it ever uses the second one.
-    const fingerprint = fingerprintOf(bytes);
+    // The storage answers each upload with its own fingerprint of the bytes
+    // it received (ETag): equal fingerprints prove the two copies identical.
+    const fingerprint = { ...fingerprintOf(bytes), etag: etagOf(put) };
     const mirrored = job.mirror ? await uploadCopy(job.mirror, bytes, "video") : null;
 
     // The cover: drawn from the first picture, uploaded beside the video. A
@@ -1326,20 +1328,23 @@ function fingerprintOf(bytes: Buffer): { size: number; md5: string; sha256: stri
   return { size: bytes.length, md5: createHash("md5").update(bytes).digest("hex"), sha256: createHash("sha256").update(bytes).digest("hex") };
 }
 
+// The fingerprint a storage gives the bytes it received in an upload.
+const etagOf = (res: Response): string => (res.headers.get("etag") ?? "").replace(/"/g, "").toLowerCase();
+
 // Uploads the identical second copy; null (and the post simply keeps one
 // copy) when the upload fails.
-async function uploadCopy(target: { url: string; method: string; headers: Record<string, string>; storage_path: string; storage_target_id: string | null }, bytes: Buffer, what: string): Promise<{ storage_path: string; storage_target_id: string | null; size: number } | null> {
+async function uploadCopy(target: { url: string; method: string; headers: Record<string, string>; storage_path: string; storage_target_id: string | null }, bytes: Buffer, what: string): Promise<{ storage_path: string; storage_target_id: string | null; size: number; etag: string } | null> {
   try {
     const put = await putWithRetry(target.url, { method: target.method, headers: target.headers, body: bytes });
     if (!put.ok) throw new Error(`HTTP ${put.status}`);
-    return { storage_path: target.storage_path, storage_target_id: target.storage_target_id, size: bytes.length };
+    return { storage_path: target.storage_path, storage_target_id: target.storage_target_id, size: bytes.length, etag: etagOf(put) };
   } catch (error) {
     console.error(`second copy of the ${what}: ${error instanceof Error ? error.message : "upload failed"}`);
     return null;
   }
 }
 
-async function makeTeaser(videoPath: string, sceneEnds: number[], title: string, accent: string, target: { url: string; method: string; headers: Record<string, string>; storage_path: string; storage_target_id: string | null }, dir: string, mirror: { url: string; method: string; headers: Record<string, string>; storage_path: string; storage_target_id: string | null } | null = null): Promise<{ storage_path: string; storage_target_id: string | null; size: number; seconds: number; fingerprint?: { size: number; md5: string; sha256: string }; mirror?: { storage_path: string; storage_target_id: string | null; size: number } | null }> {
+async function makeTeaser(videoPath: string, sceneEnds: number[], title: string, accent: string, target: { url: string; method: string; headers: Record<string, string>; storage_path: string; storage_target_id: string | null }, dir: string, mirror: { url: string; method: string; headers: Record<string, string>; storage_path: string; storage_target_id: string | null } | null = null): Promise<{ storage_path: string; storage_target_id: string | null; size: number; seconds: number; fingerprint?: { size: number; md5: string; sha256: string; etag: string }; mirror?: { storage_path: string; storage_target_id: string | null; size: number; etag: string } | null }> {
   const seconds = teaserLength(probeSeconds(videoPath), sceneEnds);
   if (!(seconds > 0)) throw new Error("the video has no length");
   const assPath = join(dir, "teaser.ass");
@@ -1350,7 +1355,7 @@ async function makeTeaser(videoPath: string, sceneEnds: number[], title: string,
   const put = await putWithRetry(target.url, { method: target.method, headers: target.headers, body: teaserBytes });
   if (!put.ok) throw new Error(`teaser upload failed: HTTP ${put.status}`);
   const copy = mirror ? await uploadCopy(mirror, teaserBytes, "teaser") : null;
-  return { storage_path: target.storage_path, storage_target_id: target.storage_target_id, size: teaserBytes.length, seconds, fingerprint: fingerprintOf(teaserBytes), mirror: copy };
+  return { storage_path: target.storage_path, storage_target_id: target.storage_target_id, size: teaserBytes.length, seconds, fingerprint: { ...fingerprintOf(teaserBytes), etag: etagOf(put) }, mirror: copy };
 }
 
 // Cuts an already-made video into its Instagram Story parts (see story-cuts.ts)

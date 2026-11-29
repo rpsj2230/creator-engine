@@ -9,7 +9,7 @@ import { budgetForProvider } from "./read-budget-core";
 // mirror-core.ts): checked against the original when it arrives, read when
 // its account has more free downloads left, deleted once the post is out.
 
-export type StoredRef = { storage_path?: string; storage_target_id?: string | null; size?: number };
+export type StoredRef = { storage_path?: string; storage_target_id?: string | null; size?: number; etag?: string };
 
 async function check(targets: TargetRow[], ref: { storage_path: string; storage_target_id: string | null }) {
   const target = targets.find((t) => t.id === ref.storage_target_id);
@@ -31,7 +31,14 @@ export async function recordMirror(
 ): Promise<{ ok: boolean; reason?: string }> {
   if (!mirror?.storage_path || !mirror.storage_target_id || !file || !(file.size > 0) || !/^[0-9a-f]{32}$/i.test(file.md5)) return { ok: false, reason: "no second copy was made" };
   const targets = await loadTargets(admin, brandId);
-  const [a, b] = await Promise.all([check(targets, main), check(targets, { storage_path: mirror.storage_path, storage_target_id: mirror.storage_target_id })]);
+  // The fingerprints the storage gave both uploads (no extra request, so it
+  // works even on a day the account's downloads are used up); else they are
+  // read from the storage.
+  const clean = (e: string | undefined) => (e ?? "").replace(/"/g, "").toLowerCase();
+  const reported = clean(file.etag) && clean(mirror.etag);
+  const [a, b] = reported
+    ? [{ size: file.size, etag: clean(file.etag) }, { size: Number(mirror.size ?? 0), etag: clean(mirror.etag) }]
+    : await Promise.all([check(targets, main), check(targets, { storage_path: mirror.storage_path, storage_target_id: mirror.storage_target_id })]);
   if (!copiesIdentical(a, b, file)) {
     const target = targets.find((t) => t.id === mirror.storage_target_id);
     if (target) await deleteObject(await credentialsFor(target), mirror.storage_path).catch(() => undefined);

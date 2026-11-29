@@ -17,6 +17,11 @@ describe("two identical copies", () => {
     expect(copiesIdentical(same, same, file)).toBe(true);
     expect(copiesIdentical(same, { size: file.size, etag: "00000000000000000000000000000000" }, file)).toBe(false);
     expect(copiesIdentical(same, null, file)).toBe(false);
+    // Backblaze gives the MD5 on upload: equal fingerprints that are not this file's MD5 are refused.
+    const wrong = { size: file.size, etag: "ffffffffffffffffffffffffffffffff" };
+    expect(copiesIdentical(wrong, wrong, file)).toBe(false);
+    // A copy of a different size is refused even with the same fingerprint.
+    expect(copiesIdentical(same, { size: file.size + 1, etag: file.md5 }, file)).toBe(false);
     // Another kind of fingerprint: the two copies must at least agree with each other.
     const other = { size: file.size, etag: "abc-2" };
     expect(copiesIdentical(other, other, file)).toBe(true);
