@@ -19,13 +19,14 @@ import { kokoroArgs, kokoroLangCode, kokoroVoiceFor, parseSceneSeconds } from ".
 import { isVoiceSpec, OWN_VOICE_SPEC, STANDARD_VOICE, voiceEngine, voiceLanguage } from "../src/lib/media/builtin-voices";
 import { generateImage, imagePrompt } from "../src/lib/media/image-gen";
 import { isPictureLimit, type ScenePicture } from "../src/lib/media/pictures";
-import { coverrDownloadUrl, coverrVideoSearchUrl, downloadStock, isStockUrl, isStockVideoUrl, parseCoverrVideos, parsePexelsVideos, parsePixabayVideos, pexelsVideoSearchUrl, pixabayVideoSearchUrl, pickStock, pickStockVideo, searchStockDetailed, stockAvailable, stockQueries, stockReportLine, stockWasBusy, type StockOptions, type StockPhoto, type StockSearch, type StockVideo } from "../src/lib/media/stock";
+import { coverrDownloadUrl, coverrVideoSearchUrl, coverrVideoUrl, downloadStock, isStockUrl, isStockVideoUrl, parseCoverrVideos, parsePexelsVideos, parsePixabayVideos, pexelsVideoSearchUrl, pixabayVideoSearchUrl, pickStock, pickStockVideo, searchStockDetailed, stockAvailable, stockQueries, stockReportLine, stockWasBusy, type StockOptions, type StockPhoto, type StockSearch, type StockVideo } from "../src/lib/media/stock";
 import { withImageStyle } from "../src/lib/brand-kit/identity";
 import type { FootageJob, RenderJob, SlidesJob, StoryJob, VoiceJob } from "../src/lib/media/render-job";
 import { canGhost, parseBbox, placeBlock, SLIDE_FRAME, SLIDE_SCALES, slideAlphaArgs, slideAss, slideMeasureArgs, slideRenderArgs } from "../src/lib/media/slides";
 import type { RenderSpec } from "../src/lib/media/render-spec";
 import { buildCaptions, captionsAss, chunkWords, parseSilences, timeWords, type Silence } from "../src/lib/media/captions";
 import { PACE, punchIns, topicWords } from "../src/lib/media/pace";
+import { matchLibrary, type LibraryClip } from "../src/lib/media/clip-library-core";
 import { allowedVisuals, safePicturePrompt, safeQuery, visualTerms } from "../src/lib/media/visual-rules";
 import { COVER_FRAME, COVER_MAX_BYTES, coverArgs, coverAss, THUMBNAIL_FRAME, TITLE_CARD, titleCardEvent, withTitleCard, type CoverTheme } from "../src/lib/media/cover";
 import { boardEvents } from "../src/lib/media/boards";
@@ -270,6 +271,30 @@ async function makeStockImage(dir: string, index: number, caption: string, used:
   return null;
 }
 
+// The stock clip library of the brand whose video is being made: clips from
+// its kept videos, offered first when they suit a scene's search.
+let LIBRARY: LibraryClip[] = [];
+
+// A library clip from Coverr has no lasting address (its link changes daily):
+// today's is asked for, through the app (which holds the key) or directly.
+async function freshClipUrl(clip: StockVideo): Promise<string> {
+  if (clip.url) return clip.url;
+  if (clip.source !== "coverr") return "";
+  try {
+    const res = await fetch(`${APP_URL}/api/render/stock?type=clip&id=${encodeURIComponent(clip.id)}`, { headers: { Authorization: `Bearer ${SECRET}` }, signal: AbortSignal.timeout(20_000) });
+    const url = res.ok ? (((await res.json().catch(() => null)) as { url?: string } | null)?.url ?? "") : "";
+    if (url) return url;
+    const direct = coverrVideoUrl(clip.id);
+    if (COVERR_KEY && direct) {
+      const own = await fetch(direct, { headers: { "x-api-key": COVERR_KEY }, signal: AbortSignal.timeout(20_000) });
+      if (own.ok) return parseCoverrVideos({ hits: [await own.json()] })[0]?.url ?? "";
+    }
+  } catch {
+    // The next clip is tried instead.
+  }
+  return "";
+}
+
 // Real stock footage for a scene (Pexels): the app searches with its key when
 // it has one, else the worker with its own. Never a clip already used in this
 // video; the smallest sharp vertical file is downloaded (at most 80 MB).
@@ -305,7 +330,11 @@ async function findStockVideos(query: string): Promise<StockVideo[]> {
   }
   const allowed = allowedVisuals(videos.filter((v) => isStockVideoUrl(v.url)), BLOCKED);
   console.log(`stock video search "${query}": ${videos.length} clip(s)${allowed.length < videos.length ? `, ${videos.length - allowed.length} left out by the visual rules` : ""}`);
-  return allowed;
+  // Clips from the library that suit this search come first (proven in a kept video).
+  const saved = allowedVisuals(matchLibrary(LIBRARY, query, new Set(), WIDE), BLOCKED);
+  if (saved.length > 0) console.log(`clip library: ${saved.length} saved clip(s) suit "${query}"`);
+  const savedIds = new Set(saved.map((v) => v.id));
+  return [...saved, ...allowed.filter((v) => !savedIds.has(v.id))];
 }
 
 // Coverr asks to be told when one of its clips is used (through the app,
@@ -321,21 +350,23 @@ async function tellCoverr(clipId: string): Promise<void> {
   }
 }
 
-async function makeStockVideo(dir: string, index: number, query: string, seconds: number, used: Set<string>): Promise<{ path: string; credit: string } | null> {
+async function makeStockVideo(dir: string, index: number, query: string, seconds: number, used: Set<string>): Promise<{ path: string; credit: string; clip: StockVideo } | null> {
   if (!videoFound.has(shapeKey(query))) videoFound.set(shapeKey(query), await findStockVideos(query));
   for (let attempt = 0; attempt < 2; attempt++) {
     const clip = pickStockVideo(videoFound.get(shapeKey(query)) ?? [], used, seconds);
     if (!clip) return null;
     used.add(clip.id);
     try {
-      const res = await fetch(clip.url, { signal: AbortSignal.timeout(90_000) });
+      const url = await freshClipUrl(clip);
+      if (!url || !isStockVideoUrl(url)) throw new Error("no address for this clip today");
+      const res = await fetch(url, { signal: AbortSignal.timeout(90_000) });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const size = Number(res.headers.get("content-length") ?? 0);
       if (size > 80 * 1024 * 1024) throw new Error("clip too large");
       const path = join(dir, `scene${index}.mp4`);
       writeFileSync(path, Buffer.from(await res.arrayBuffer()));
       if (clip.source === "coverr") await tellCoverr(clip.id);
-      return { path, credit: clip.credit };
+      return { path, credit: clip.credit, clip: { ...clip, url } };
     } catch (error) {
       console.error(`stock video scene ${index}: ${error instanceof Error ? error.message : "failed"}`);
     }
@@ -554,7 +585,11 @@ async function renderJob(job: RenderJob): Promise<void> {
     const scenePictures: ScenePicture[] = [];
     // Who made each stock photograph, for the post's page.
     const sceneCredits: string[] = [];
-    const usedStock = new Set<string>();
+    // Clips blocked by the owner or used in the latest videos are never picked.
+    const usedStock = new Set<string>(job.clips?.avoid ?? []);
+    LIBRARY = job.clips?.library ?? [];
+    // Which stock clip each scene used, for the clip library.
+    const sceneClips: (Record<string, unknown> | null)[] = scenes.map(() => null);
     // Explainer boards, drawn into the caption file at their scenes' times.
     const boards: { index: number; board: Board; style: "whiteboard" | "dark" }[] = [];
     stockBusy = false;
@@ -622,6 +657,7 @@ async function renderJob(job: RenderJob): Promise<void> {
               kind = "footage";
               credit = clip.credit;
               isVideo = true;
+              sceneClips[i] = { ...clip.clip, query };
             }
           } catch (error) {
             console.error(`stock video scene ${i}: ${error instanceof Error ? error.message : "failed"}`);
@@ -890,6 +926,7 @@ async function renderJob(job: RenderJob): Promise<void> {
       teaser,
       scenePictures,
       sceneCredits,
+      sceneClips,
       picturesProblem: without > 0 ? picturesProblem.slice(0, 300) : "",
       // What this worker can use, for the owner's to-do list in the app.
       capabilities: { stockVideoKey: Boolean(STOCK.pexelsKey || STOCK.pixabayKey || COVERR_KEY), aiPictures: imageGenReady(), aiPicturesUsedUp: Boolean(picturesUsedUp) },

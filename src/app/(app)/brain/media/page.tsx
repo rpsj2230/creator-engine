@@ -1,3 +1,4 @@
+import { ClipLibrary } from "@/components/clip-library";
 import type { Metadata } from "next";
 import { addTextAsset } from "@/app/library-actions";
 import { BrainNav } from "@/components/brain-nav";
@@ -65,6 +66,8 @@ export default async function LibraryPage({ searchParams }: { searchParams: Flas
   const storages = storageKeys.map((key) => ({ key, label: storageLabel(key, targets) })).sort((a, b) => (a.key === BUILT_IN_STORAGE ? -1 : b.key === BUILT_IN_STORAGE ? 1 : a.label.localeCompare(b.label)));
 
   const byKind = (k: string) => assets.filter((a) => a.kind === k).length;
+  // The stock clip library (clips your kept videos used).
+  const clipLibrary = await import("@/lib/media/clip-library").then((m) => m.readClipLibrary(supabase, brand.id)).catch(() => null);
 
   return (
     <div>
@@ -125,6 +128,14 @@ export default async function LibraryPage({ searchParams }: { searchParams: Flas
         )}
         <MediaLibrary items={items} storages={storages} editable={editable} isOwner={isOwner} footageModes={FOOTAGE_MODES} footageContextMax={FOOTAGE_CONTEXT_MAX} />
         </>
+      )}
+      {clipLibrary && (
+        <ClipLibrary
+          clips={clipLibrary.clips}
+          blocked={[...clipLibrary.blocked].map(([id, b]) => ({ id, title: b.title, at: b.at }))}
+          pending={clipLibrary.pending}
+          editable={editable}
+        />
       )}
     </div>
   );

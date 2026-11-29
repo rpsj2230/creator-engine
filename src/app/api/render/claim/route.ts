@@ -203,6 +203,15 @@ export async function POST(request: NextRequest) {
     }
   }
 
+  // The stock clip library: approved clips to reuse, and clips to leave out.
+  let clips: RenderJob["clips"] = null;
+  try {
+    const { clipsForRender } = await import("@/lib/media/clip-library");
+    clips = await clipsForRender(admin, candidate.brand_id, candidate.id);
+  } catch (error) {
+    console.error(`clip library for ${candidate.id}: ${error instanceof Error ? error.message : "failed"}`);
+  }
+
   const job: RenderJob = {
     contentId: candidate.id,
     brandId: candidate.brand_id,
@@ -237,6 +246,7 @@ export async function POST(request: NextRequest) {
     cover,
     story,
     teaser,
+    clips,
     scenes: scenePlan.map((s, i) => {
       const slide = slides ? slides[i] : null;
       const at = slide ? null : mediaAt[i];

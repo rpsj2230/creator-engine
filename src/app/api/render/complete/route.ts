@@ -27,6 +27,8 @@ type CompleteBody = {
   scenePictures?: unknown[];
   // Who made each stock photograph ("" for scenes without one).
   sceneCredits?: unknown[];
+  // The stock clip each scene used (null for none), for the clip library.
+  sceneClips?: unknown[];
   picturesProblem?: string;
   // What the worker can use (a stock-video key, AI pictures, today's allowance).
   capabilities?: { stockVideoKey?: boolean; aiPictures?: boolean; aiPicturesUsedUp?: boolean };
@@ -53,7 +55,7 @@ export async function POST(request: NextRequest) {
   if (!body.contentId) return NextResponse.json({ error: "Missing contentId" }, { status: 400 });
 
   const admin = createAdminClient();
-  const { data: item } = await admin.from("content_items").select("id, brand_id, title, scene_plan, render_error").eq("id", body.contentId).maybeSingle();
+  const { data: item } = await admin.from("content_items").select("id, brand_id, title, scene_plan, render_error, pillar_id").eq("id", body.contentId).maybeSingle();
   if (!item) return NextResponse.json({ error: "Content not found" }, { status: 404 });
 
   if (!body.ok && body.waitForPictures) {
@@ -169,6 +171,26 @@ export async function POST(request: NextRequest) {
     });
   }
   await admin.from("content_items").update(values).eq("id", body.contentId);
+  // The clip library: the clips this video used replace the ones its earlier
+  // version used. They count once the post is scheduled or published.
+  if (Array.isArray(body.sceneClips)) {
+    try {
+      const { clipUseFrom } = await import("@/lib/media/clip-library-core");
+      const { recordClipUses } = await import("@/lib/media/clip-library");
+      const pillarId = (item as { pillar_id?: string | null }).pillar_id;
+      const { data: pillar } = pillarId ? await admin.from("content_pillars").select("name").eq("id", pillarId).maybeSingle() : { data: null };
+      const uses = body.sceneClips.flatMap((raw, index) => {
+        if (!raw) return [];
+        const scene = (plan[index] ?? {}) as { narration?: unknown; caption?: unknown };
+        const sentence = typeof scene.narration === "string" ? scene.narration : typeof scene.caption === "string" ? scene.caption : "";
+        const use = clipUseFrom(raw, { sentence, topic: (pillar as { name?: string } | null)?.name ?? "" });
+        return use ? [use] : [];
+      });
+      await recordClipUses(admin, item.brand_id as string, body.contentId, uses);
+    } catch (error) {
+      console.error(`clip library for ${body.contentId}: ${error instanceof Error ? error.message : "failed"}`);
+    }
+  }
   if (body.capabilities && typeof body.capabilities === "object") {
     const c = body.capabilities;
     await admin.from("audit_logs").insert({ brand_id: item.brand_id, actor_type: "system", action: WORKER_CAPABILITIES_ACTION, entity_type: "brand", entity_id: item.brand_id, details: { stockVideoKey: c.stockVideoKey === true, aiPictures: c.aiPictures === true, aiPicturesUsedUp: c.aiPicturesUsedUp === true, at: new Date().toISOString() } }).then(() => undefined, () => undefined);

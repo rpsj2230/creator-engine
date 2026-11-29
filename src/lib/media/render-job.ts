@@ -95,6 +95,10 @@ export type RenderJob = {
   // A long (landscape) video's vertical teaser for Instagram (teaser.ts):
   // its title and where to upload it. Optional for the same reason.
   teaser?: { title: string; output: RenderOutputTarget } | null;
+  // The stock clip library (clip-library-core.ts): clips from kept videos to
+  // use again, and clips this video must not use (blocked, or in the latest
+  // videos).
+  clips?: { library: import("./clip-library-core").LibraryClip[]; avoid: string[] } | null;
   output: RenderOutputTarget;
 };
 

@@ -1,6 +1,6 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { cronAuthorized } from "@/lib/cron-auth";
-import { COVERR_CACHE_DAY, coverrCacheDay, coverrDownloadUrl, coverrVideoSearchUrl, parseCoverrVideos, parsePexelsVideos, parsePixabayVideos, byShape, pexelsVideoSearchUrl, pixabayVideoSearchUrl, searchStockDetailed, stockReportLine, type StockVideo } from "@/lib/media/stock";
+import { COVERR_CACHE_DAY, coverrCacheDay, coverrDownloadUrl, coverrVideoSearchUrl, coverrVideoUrl, parseCoverrVideos, parsePexelsVideos, parsePixabayVideos, byShape, pexelsVideoSearchUrl, pixabayVideoSearchUrl, searchStockDetailed, stockReportLine, type StockVideo } from "@/lib/media/stock";
 
 export const maxDuration = 60;
 
@@ -17,6 +17,15 @@ export async function GET(request: NextRequest) {
     if (!url || !process.env.COVERR_API_KEY) return NextResponse.json({ ok: false });
     const res = await fetch(url, { method: "PATCH", headers: { "x-api-key": process.env.COVERR_API_KEY }, cache: "no-store" }).catch(() => null);
     return NextResponse.json({ ok: Boolean(res?.ok) });
+  }
+  // type=clip: today's address of a Coverr clip from the clip library (its
+  // links change daily), kept for the day.
+  if (request.nextUrl.searchParams.get("type") === "clip") {
+    const url = coverrVideoUrl(request.nextUrl.searchParams.get("id") ?? "");
+    if (!url || !process.env.COVERR_API_KEY) return NextResponse.json({ url: "" });
+    const res = await fetch(url, { headers: { "x-api-key": process.env.COVERR_API_KEY, [COVERR_CACHE_DAY]: coverrCacheDay() }, next: { revalidate: 86_400 } }).catch(() => null);
+    const clip = res?.ok ? parseCoverrVideos({ hits: [await res.json().catch(() => null)] })[0] : undefined;
+    return NextResponse.json({ url: clip?.url ?? "" }, { headers: { "Cache-Control": "no-store" } });
   }
   const query = (request.nextUrl.searchParams.get("q") ?? "").replace(/\s+/g, " ").trim().slice(0, 80);
   if (query.length < 2) return NextResponse.json({ error: "Missing q" }, { status: 400 });

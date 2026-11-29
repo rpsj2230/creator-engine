@@ -166,7 +166,10 @@ export function parsePexels(json: unknown, wide = false): StockPhoto[] {
 // ------------------------------------------------------------- Pexels video
 // Real stock footage: free to use, no credit required (Pexels licence). A
 // vertical file of 720 to 1080 pixels wide is chosen, so downloads stay small.
-export type StockVideo = { id: string; url: string; width: number; height: number; seconds: number; credit: string; source?: "pexels" | "pixabay" | "coverr"; about?: string };
+export type StockVideo = { id: string; url: string; width: number; height: number; seconds: number; credit: string; source?: "pexels" | "pixabay" | "coverr"; about?: string; thumb?: string };
+
+// A still of the clip, for the owner's clip library (the library's own image).
+const thumbOf = (v: unknown): { thumb?: string } => (typeof v === "string" && /^https:\/\//.test(v) ? { thumb: v.slice(0, 600) } : {});
 
 // Only a non-empty description is kept on a result.
 const about = (text: string): { about?: string } => (text ? { about: text } : {});
@@ -192,7 +195,7 @@ export function parsePexelsVideos(json: unknown, wide = false): StockVideo[] {
   if (!Array.isArray(videos)) return [];
   const out: StockVideo[] = [];
   for (const raw of videos) {
-    const v = (raw ?? {}) as { id?: unknown; duration?: unknown; user?: { name?: unknown }; video_files?: unknown[]; url?: unknown; tags?: unknown };
+    const v = (raw ?? {}) as { id?: unknown; duration?: unknown; user?: { name?: unknown }; video_files?: unknown[]; url?: unknown; tags?: unknown; image?: unknown };
     const files = (Array.isArray(v.video_files) ? v.video_files : [])
       .map((f) => (f ?? {}) as { link?: unknown; width?: unknown; height?: unknown; file_type?: unknown })
       .filter((f) => typeof f.link === "string" && isStockVideoUrl(f.link) && f.file_type === "video/mp4" && (wide ? Number(f.width) > Number(f.height) : Number(f.height) > Number(f.width)))
@@ -202,7 +205,7 @@ export function parsePexelsVideos(json: unknown, wide = false): StockVideo[] {
     const sharp = files.filter((f) => side(f) >= 720 && side(f) <= 1440).sort((a, b) => side(a) - side(b))[0] ?? files.sort((a, b) => side(b) - side(a))[0];
     if (!sharp) continue;
     const by = String(v.user?.name ?? "").trim();
-    out.push({ id: `pexels-video:${String(v.id)}`, url: sharp.url, width: sharp.width, height: sharp.height, seconds: Number(v.duration) || 0, credit: `${by ? `Video by ${by.slice(0, 60)}` : "Video"} on Pexels`, source: "pexels", ...about(describe(v.url, v.tags)) });
+    out.push({ id: `pexels-video:${String(v.id)}`, url: sharp.url, width: sharp.width, height: sharp.height, seconds: Number(v.duration) || 0, credit: `${by ? `Video by ${by.slice(0, 60)}` : "Video"} on Pexels`, source: "pexels", ...about(describe(v.url, v.tags)), ...thumbOf(v.image) });
   }
   return out;
 }
@@ -222,13 +225,13 @@ export function parsePixabayVideos(json: unknown, wide = false): StockVideo[] {
   if (!Array.isArray(hits)) return [];
   const out: StockVideo[] = [];
   for (const raw of hits) {
-    const h = (raw ?? {}) as { id?: unknown; duration?: unknown; user?: unknown; tags?: unknown; pageURL?: unknown; videos?: Record<string, { url?: unknown; width?: unknown; height?: unknown; size?: unknown } | undefined> };
+    const h = (raw ?? {}) as { id?: unknown; duration?: unknown; user?: unknown; tags?: unknown; pageURL?: unknown; videos?: Record<string, { url?: unknown; width?: unknown; height?: unknown; size?: unknown; thumbnail?: unknown } | undefined> };
     const sizes = ["large", "medium", "small"].map((k) => h.videos?.[k]).filter((f): f is { url: string; width: number; height: number; size: number } => Boolean(f && typeof f.url === "string" && f.url && isStockVideoUrl(f.url))).map((f) => ({ url: String(f.url), width: Number(f.width), height: Number(f.height), size: Number(f.size) || 0 }));
     // 4K only when it is not too heavy to download; else full HD; else 720p.
     const pick = sizes.find((f) => f.size > 0 && f.size <= 60 * 1024 * 1024 && f.width >= 1920) ?? sizes.find((f) => f.width >= 1280 && (f.size === 0 || f.size <= 80 * 1024 * 1024)) ?? sizes[sizes.length - 1];
     if (!pick) continue;
     const by = String(h.user ?? "").trim();
-    out.push({ id: `pixabay-video:${String(h.id)}`, url: pick.url, width: pick.width, height: pick.height, seconds: Number(h.duration) || 0, credit: `${by ? `Video by ${by.slice(0, 60)}` : "Video"} on Pixabay`, source: "pixabay", ...about(describe(h.tags, h.pageURL)) });
+    out.push({ id: `pixabay-video:${String(h.id)}`, url: pick.url, width: pick.width, height: pick.height, seconds: Number(h.duration) || 0, credit: `${by ? `Video by ${by.slice(0, 60)}` : "Video"} on Pixabay`, source: "pixabay", ...about(describe(h.tags, h.pageURL)), ...thumbOf(h.videos?.medium?.thumbnail ?? h.videos?.small?.thumbnail ?? h.videos?.large?.thumbnail) });
   }
   // Clips of the frame's shape first: they need no cropping.
   return byShape(out, wide);
@@ -257,6 +260,12 @@ export function coverrVideoSearchUrl(query: string, opts: { filter?: boolean } =
   if (opts.filter !== false) q.set("filter", COVERR_FILTER);
   return `https://api.coverr.co/videos?${q.toString()}`;
 }
+// One Coverr clip by its id, with today's file address (for a clip from the library).
+export const coverrVideoUrl = (clipId: string): string | null => {
+  const m = /^coverr-video:([A-Za-z0-9_-]{4,64})$/.exec(clipId);
+  return m ? `https://api.coverr.co/videos/${m[1]}?urls=true` : null;
+};
+
 // The day (UTC) a Coverr answer belongs to, sent as a header so the app's
 // data cache keeps one answer per day and never serves yesterday's tokens.
 export const coverrCacheDay = (now = new Date()): string => now.toISOString().slice(0, 10);
@@ -289,7 +298,7 @@ export function parseCoverrVideos(json: unknown, wide = false): StockVideo[] {
     if (!url || !isStockVideoUrl(url)) continue;
     const vertical = v.is_vertical === true;
     const by = coverrCreator(v);
-    out.push({ id: `coverr-video:${String(v.id)}`, url, width: Number(v.max_width) || (vertical ? 1080 : 1920), height: Number(v.max_height) || (vertical ? 1920 : 1080), seconds: Number(v.duration) || 0, credit: `${by ? `Video by ${by}` : "Video"} on Coverr (coverr.co)`, source: "coverr", ...about(describe(v.title, v.description, v.tags)) });
+    out.push({ id: `coverr-video:${String(v.id)}`, url, width: Number(v.max_width) || (vertical ? 1080 : 1920), height: Number(v.max_height) || (vertical ? 1920 : 1080), seconds: Number(v.duration) || 0, credit: `${by ? `Video by ${by}` : "Video"} on Coverr (coverr.co)`, source: "coverr", ...about(describe(v.title, v.description, v.tags)), ...thumbOf(v.thumbnail ?? v.poster) });
   }
   return byShape(out, wide);
 }
