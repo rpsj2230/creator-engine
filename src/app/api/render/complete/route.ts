@@ -163,7 +163,9 @@ export async function POST(request: NextRequest) {
       const credit = typeof credits[index] === "string" ? (credits[index] as string).replace(/\s+/g, " ").trim().slice(0, 160) : "";
       const rest = { ...scene };
       delete (rest as { credit?: unknown }).credit;
-      return { ...rest, picture: pictures[index], ...(pictures[index] === "stock" && credit ? { credit } : {}) };
+      // Stock photos and stock clips keep their credit (Coverr's free tier
+      // requires one in the caption of a post that uses its clip).
+      return { ...rest, picture: pictures[index], ...((pictures[index] === "stock" || pictures[index] === "footage") && credit ? { credit } : {}) };
     });
   }
   await admin.from("content_items").update(values).eq("id", body.contentId);

@@ -763,8 +763,8 @@ export default async function ContentItemPage({ params, searchParams }: { params
               </p>
               {photoCredits.length > 0 && (
                 <p className="hint mt-2">
-                  Some scenes use free stock photographs: {photoCredits.slice(0, 8).join("; ")}
-                  {photoCredits.length > 8 ? "; and others" : ""}. They are free to use; crediting the photographers in your description is a courtesy, not a requirement.
+                  Some scenes use free stock photos and clips: {photoCredits.slice(0, 8).join("; ")}
+                  {photoCredits.length > 8 ? "; and others" : ""}. They are free to use; crediting them is a courtesy, except Coverr clips, whose credit the app adds to the caption itself.
                 </p>
               )}
               {missingPictures && (
