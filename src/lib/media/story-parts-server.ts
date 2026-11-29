@@ -41,8 +41,8 @@ export async function recordStoryParts(admin: SupabaseClient, brandId: string, c
 }
 
 // Records a long video's Instagram teaser and removes an earlier one.
-export async function recordTeaser(admin: SupabaseClient, brandId: string, contentId: string, title: string, uploaded: UploadedPart | null | undefined): Promise<boolean> {
-  if (!uploaded || typeof uploaded.storage_path !== "string" || !uploaded.storage_path) return false;
+export async function recordTeaser(admin: SupabaseClient, brandId: string, contentId: string, title: string, uploaded: UploadedPart | null | undefined): Promise<string | null> {
+  if (!uploaded || typeof uploaded.storage_path !== "string" || !uploaded.storage_path) return null;
   const { TEASER_TAG, teaserOf } = await import("./teaser");
   const id = await registerGeneratedAsset(admin, brandId, {
     storage_path: uploaded.storage_path,
@@ -63,7 +63,7 @@ export async function recordTeaser(admin: SupabaseClient, brandId: string, conte
     }
   }
   if ((older ?? []).length > 0) await admin.from("media_assets").delete().in("id", (older ?? []).map((a) => a.id));
-  return true;
+  return id;
 }
 
 

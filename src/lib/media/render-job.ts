@@ -101,6 +101,10 @@ export type RenderJob = {
   clips?: { library: import("./clip-library-core").LibraryClip[]; avoid: string[] } | null;
   // Where to upload the light preview for watching in the app (about 3 MB).
   preview?: RenderOutputTarget | null;
+  // Where to upload the identical second copy of the finished video (and of
+  // a long video's teaser) in another storage account (mirror-core.ts).
+  mirror?: RenderOutputTarget | null;
+  teaserMirror?: RenderOutputTarget | null;
   output: RenderOutputTarget;
 };
 

@@ -8,6 +8,7 @@
  * Run with:  npx tsx scripts/render-worker.ts
  * Env:       APP_URL, CRON_SECRET, [RENDER_FONT], [RENDER_MAX_JOBS]
  */
+import { createHash } from "node:crypto";
 import { spawnSync } from "node:child_process";
 import { copyFileSync, existsSync, mkdtempSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -849,6 +850,11 @@ async function renderJob(job: RenderJob): Promise<void> {
     const bytes = readFileSync(outPath);
     const put = await putWithRetry(job.output.url, { method: job.output.method, headers: job.output.headers, body: bytes });
     if (!put.ok) throw new Error(`upload failed: HTTP ${put.status} ${(await put.text()).slice(0, 200)}`);
+    // The very same bytes go to the other storage account too (an upload
+    // costs no downloads), with the file's fingerprints, so the app can prove
+    // both stored copies are identical before it ever uses the second one.
+    const fingerprint = fingerprintOf(bytes);
+    const mirrored = job.mirror ? await uploadCopy(job.mirror, bytes, "video") : null;
 
     // The cover: drawn from the first picture, uploaded beside the video. A
     // cover that fails is only logged; the video is done either way.
@@ -908,7 +914,7 @@ async function renderJob(job: RenderJob): Promise<void> {
     if (job.teaser && job.frame.width > job.frame.height) {
       try {
         const sceneEnds = sceneStarts.map((start, i) => start + scenes[i].seconds);
-        teaser = await makeTeaser(outPath, sceneEnds, job.teaser.title, job.colors.accent, job.teaser.output, dir);
+        teaser = await makeTeaser(outPath, sceneEnds, job.teaser.title, job.colors.accent, job.teaser.output, dir, job.teaserMirror ?? null);
       } catch (error) {
         console.error(`teaser for ${job.contentId}: ${error instanceof Error ? error.message : "failed"}`);
       }
@@ -939,6 +945,8 @@ async function renderJob(job: RenderJob): Promise<void> {
       sceneCredits,
       sceneClips,
       preview,
+      fingerprint,
+      mirror: mirrored,
       picturesProblem: without > 0 ? picturesProblem.slice(0, 300) : "",
       // What this worker can use, for the owner's to-do list in the app.
       capabilities: { stockVideoKey: Boolean(STOCK.pexelsKey || STOCK.pixabayKey || COVERR_KEY), aiPictures: imageGenReady(), aiPicturesUsedUp: Boolean(picturesUsedUp) },
@@ -1313,16 +1321,36 @@ async function makePreview(videoPath: string, target: { url: string; method: str
   return { storage_path: target.storage_path, storage_target_id: target.storage_target_id, size: statSync(previewPath).size };
 }
 
-async function makeTeaser(videoPath: string, sceneEnds: number[], title: string, accent: string, target: { url: string; method: string; headers: Record<string, string>; storage_path: string; storage_target_id: string | null }, dir: string): Promise<{ storage_path: string; storage_target_id: string | null; size: number; seconds: number }> {
+// A file's size and fingerprints (MD5, as the storage reports it, and SHA-256).
+function fingerprintOf(bytes: Buffer): { size: number; md5: string; sha256: string } {
+  return { size: bytes.length, md5: createHash("md5").update(bytes).digest("hex"), sha256: createHash("sha256").update(bytes).digest("hex") };
+}
+
+// Uploads the identical second copy; null (and the post simply keeps one
+// copy) when the upload fails.
+async function uploadCopy(target: { url: string; method: string; headers: Record<string, string>; storage_path: string; storage_target_id: string | null }, bytes: Buffer, what: string): Promise<{ storage_path: string; storage_target_id: string | null; size: number } | null> {
+  try {
+    const put = await putWithRetry(target.url, { method: target.method, headers: target.headers, body: bytes });
+    if (!put.ok) throw new Error(`HTTP ${put.status}`);
+    return { storage_path: target.storage_path, storage_target_id: target.storage_target_id, size: bytes.length };
+  } catch (error) {
+    console.error(`second copy of the ${what}: ${error instanceof Error ? error.message : "upload failed"}`);
+    return null;
+  }
+}
+
+async function makeTeaser(videoPath: string, sceneEnds: number[], title: string, accent: string, target: { url: string; method: string; headers: Record<string, string>; storage_path: string; storage_target_id: string | null }, dir: string, mirror: { url: string; method: string; headers: Record<string, string>; storage_path: string; storage_target_id: string | null } | null = null): Promise<{ storage_path: string; storage_target_id: string | null; size: number; seconds: number; fingerprint?: { size: number; md5: string; sha256: string }; mirror?: { storage_path: string; storage_target_id: string | null; size: number } | null }> {
   const seconds = teaserLength(probeSeconds(videoPath), sceneEnds);
   if (!(seconds > 0)) throw new Error("the video has no length");
   const assPath = join(dir, "teaser.ass");
   writeFileSync(assPath, teaserAss({ title, seconds, accent }));
   const teaserPath = join(dir, "teaser.mp4");
   ffmpegOrThrow(teaserArgs({ input: videoPath, assPath, fontsDir: existsSync(FONTS_DIR) ? FONTS_DIR : null, seconds, output: teaserPath }), "making the Instagram teaser");
-  const put = await putWithRetry(target.url, { method: target.method, headers: target.headers, body: readFileSync(teaserPath) });
+  const teaserBytes = readFileSync(teaserPath);
+  const put = await putWithRetry(target.url, { method: target.method, headers: target.headers, body: teaserBytes });
   if (!put.ok) throw new Error(`teaser upload failed: HTTP ${put.status}`);
-  return { storage_path: target.storage_path, storage_target_id: target.storage_target_id, size: statSync(teaserPath).size, seconds };
+  const copy = mirror ? await uploadCopy(mirror, teaserBytes, "teaser") : null;
+  return { storage_path: target.storage_path, storage_target_id: target.storage_target_id, size: teaserBytes.length, seconds, fingerprint: fingerprintOf(teaserBytes), mirror: copy };
 }
 
 // Cuts an already-made video into its Instagram Story parts (see story-cuts.ts)

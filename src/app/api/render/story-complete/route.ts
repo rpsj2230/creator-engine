@@ -13,7 +13,7 @@ export async function POST(request: NextRequest) {
   if (!item) return NextResponse.json({ error: "Post not found" }, { status: 404 });
   const { recordStoryParts, recordTeaser } = await import("@/lib/media/story-parts-server");
   // A long video's teaser, or a video's Story parts.
-  if (body.teaser) return NextResponse.json({ ok: await recordTeaser(admin, item.brand_id as string, body.contentId, String(item.title ?? ""), body.teaser) });
+  if (body.teaser) return NextResponse.json({ ok: Boolean(await recordTeaser(admin, item.brand_id as string, body.contentId, String(item.title ?? ""), body.teaser)) });
   const count = await recordStoryParts(admin, item.brand_id as string, body.contentId, String(item.title ?? ""), body.story);
   return NextResponse.json({ ok: true, parts: count });
 }

@@ -377,6 +377,22 @@ export async function prepareGeneratedUpload(
   return { method: "PUT", url: signed, headers: { "Content-Type": mime, "x-upsert": "true" }, storage_path: key, storage_target_id: null };
 }
 
+// Where the identical second copy of a finished file goes: another enabled
+// S3-compatible storage (another Backblaze account) with room for it. Null
+// when there is no other one; then a single copy is kept, as before.
+export async function prepareMirrorUpload(supabase: SupabaseClient, brandId: string, name: string, mime: string, mainTargetId: string | null): Promise<GeneratedUploadTarget | null> {
+  if (!mainTargetId) return null;
+  const targets = await loadTargets(supabase, brandId);
+  const used = await usageByTarget(supabase, brandId);
+  const other = targets
+    .filter((t) => t.id !== mainTargetId && t.enabled && isS3Provider(t.provider) && Number(t.capacity_bytes) - (used.get(t.id) ?? 0) > 200 * 1024 * 1024)
+    .sort((a, b) => a.priority - b.priority || (used.get(a.id) ?? 0) / Number(a.capacity_bytes) - (used.get(b.id) ?? 0) / Number(b.capacity_bytes))[0];
+  if (!other) return null;
+  const key = objectKey(brandId, name, mime, crypto.randomUUID());
+  const url = await presignUpload(await credentialsFor(other), key, mime);
+  return { method: "PUT", url, headers: { "Content-Type": mime }, storage_path: key, storage_target_id: other.id };
+}
+
 // Records a media asset for a file a worker uploaded with prepareGeneratedUpload.
 export async function registerGeneratedAsset(
   supabase: SupabaseClient,

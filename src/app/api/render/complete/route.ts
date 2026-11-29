@@ -36,9 +36,13 @@ type CompleteBody = {
   // The Instagram Story parts of a video longer than a Story takes, in order.
   story?: { storage_path?: string; storage_target_id?: string | null; size?: number; seconds?: number }[] | null;
   // A long video's vertical teaser for Instagram.
-  teaser?: { storage_path?: string; storage_target_id?: string | null; size?: number; seconds?: number } | null;
+  teaser?: { storage_path?: string; storage_target_id?: string | null; size?: number; seconds?: number; fingerprint?: { size?: number; md5?: string; sha256?: string } | null; mirror?: { storage_path?: string; storage_target_id?: string | null; size?: number } | null } | null;
   // The light preview for watching the video in the app.
   preview?: { storage_path?: string; storage_target_id?: string | null; size?: number } | null;
+  // The finished file's size and fingerprints, and its identical second copy
+  // in another storage account (mirror-core.ts).
+  fingerprint?: { size?: number; md5?: string; sha256?: string } | null;
+  mirror?: { storage_path?: string; storage_target_id?: string | null; size?: number } | null;
 };
 
 // The worker reports the outcome of a render here. On success it registers the
@@ -118,6 +122,19 @@ export async function POST(request: NextRequest) {
   // another post or asked for a description.
   await admin.from("media_assets").update({ tags: [VIDEO_TAG], description: `The finished video for “${String(item.title).slice(0, 150)}”.` }).eq("id", assetId);
 
+  // The identical second copy in the other storage account: kept only once
+  // both stored copies are proven identical to the file the worker made.
+  if (body.mirror) {
+    try {
+      const { recordMirror } = await import("@/lib/storage/mirror");
+      const fp = body.fingerprint;
+      const kept = await recordMirror(admin, item.brand_id, body.contentId, { assetId, storage_path: body.storage_path, storage_target_id: body.storage_target_id ?? null }, body.mirror, fp ? { size: Number(fp.size), md5: String(fp.md5 ?? ""), sha256: fp.sha256 } : null, "video");
+      if (!kept.ok) console.error(`second copy for ${body.contentId}: ${kept.reason}`);
+    } catch (error) {
+      console.error(`second copy for ${body.contentId}: ${error instanceof Error ? error.message : "failed"}`);
+    }
+  }
+
   // The video's cover, sent to each channel as its thumbnail. The cover of an
   // earlier build of this video is no longer used, so its file is removed.
   if (body.cover?.storage_path) {
@@ -151,7 +168,13 @@ export async function POST(request: NextRequest) {
   try {
     const { recordPreview, recordStoryParts, recordTeaser } = await import("@/lib/media/story-parts-server");
     await recordStoryParts(admin, item.brand_id, body.contentId, String(item.title ?? ""), body.story);
-    if (body.teaser) await recordTeaser(admin, item.brand_id, body.contentId, String(item.title ?? ""), body.teaser);
+    const teaserId = body.teaser ? await recordTeaser(admin, item.brand_id, body.contentId, String(item.title ?? ""), body.teaser) : null;
+    // The teaser's identical second copy, proven identical before it is kept.
+    if (teaserId && body.teaser?.storage_path) {
+      const { recordMirror } = await import("@/lib/storage/mirror");
+      const fp = body.teaser.fingerprint;
+      await recordMirror(admin, item.brand_id, body.contentId, { assetId: teaserId, storage_path: body.teaser.storage_path, storage_target_id: body.teaser.storage_target_id ?? null }, body.teaser.mirror, fp ? { size: Number(fp.size), md5: String(fp.md5 ?? ""), sha256: fp.sha256 } : null, "teaser").catch((error) => console.error(`teaser second copy for ${body.contentId}: ${error instanceof Error ? error.message : "failed"}`));
+    }
     if (body.preview) await recordPreview(admin, item.brand_id, body.contentId, body.preview);
   } catch (error) {
     console.error(`story parts for ${body.contentId}: ${error instanceof Error ? error.message : "could not be recorded"}`);

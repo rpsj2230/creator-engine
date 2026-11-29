@@ -37,15 +37,43 @@ type JobRow = { id: string; brand_id: string; content_id: string; platform: Soci
 const VIDEO_WAIT_MS = 15 * 60_000;
 // Every file publishing reads from storage is counted (read-budget.ts), so
 // previews and background work leave room for the posts that go out today.
+// A finished video kept in two storage accounts (mirror.ts) is read from the
+// account with more free downloads left; if that one turns out to be at its
+// daily cap, the identical copy in the other account is used instead.
 async function readUrl(admin: SupabaseClient, assetId: string, times = 1): Promise<string | null> {
-  const url = await signedAssetUrl(admin, assetId);
-  if (url) await noteRead(assetId, "publish", { times });
+  const { copiesByAllowance } = await import("@/lib/storage/mirror");
+  const copies = await copiesByAllowance(admin, assetId).catch(() => [assetId]);
+  let url: string | null = null;
+  for (const [i, copy] of copies.entries()) {
+    url = await signedAssetUrl(admin, copy);
+    if (!url) continue;
+    if (i < copies.length - 1 && (await urlCapped(url))) continue;
+    await noteRead(copy, "publish", { times });
+    return url;
+  }
   return url;
 }
 async function readBytes(admin: SupabaseClient, assetId: string): Promise<Awaited<ReturnType<typeof fetchAssetBytes>>> {
-  const got = await fetchAssetBytes(admin, assetId);
-  if (got) await noteRead(assetId, "publish", { bytes: got.bytes.byteLength });
-  return got;
+  const { copiesByAllowance } = await import("@/lib/storage/mirror");
+  const copies = await copiesByAllowance(admin, assetId).catch(() => [assetId]);
+  for (const copy of copies) {
+    const got = await fetchAssetBytes(admin, copy);
+    if (got) {
+      await noteRead(copy, "publish", { bytes: got.bytes.byteLength });
+      return got;
+    }
+  }
+  return null;
+}
+// Whether a storage link is refused because the account's daily download cap
+// is reached (one byte is asked for).
+async function urlCapped(url: string): Promise<boolean> {
+  try {
+    const res = await fetch(url, { headers: { Range: "bytes=0-0" }, signal: AbortSignal.timeout(15_000) });
+    return res.status === 403 && isStorageCapError(await res.text());
+  } catch {
+    return false;
+  }
 }
 
 const VIDEO_WAIT_TRIES = 24;
@@ -459,6 +487,14 @@ async function markPostPublished(admin: Admin, contentId: string, brandId: strin
   const live = ((rows ?? []) as { status: string }[]).filter((row) => row.status !== "canceled");
   if (live.length === 0 || live.some((row) => row.status !== "published")) return;
   await admin.from("content_items").update({ status: "published", proposed_date: dateInZone(new Date(), await brandZone(admin, brandId)) }).eq("id", contentId).eq("status", "approved");
+  // Out on every channel: the second copies in the other storage account
+  // (mirror.ts) are no longer needed; the main copy stays until the archive.
+  try {
+    const { dropMirrorsOfPost } = await import("@/lib/storage/mirror");
+    await dropMirrorsOfPost(admin as unknown as SupabaseClient, brandId, contentId);
+  } catch (error) {
+    console.error(`second copies of ${contentId}: ${error instanceof Error ? error.message : "could not be removed"}`);
+  }
 }
 
 // The audience's time zone for a brand (its posting schedule's, else its own).
@@ -527,15 +563,14 @@ async function storageCapped(admin: SupabaseClient, contentId: string): Promise<
   const { data: item } = await admin.from("content_items").select("video_asset_id, slide_asset_ids").eq("id", contentId).maybeSingle();
   const id = (item?.video_asset_id as string | null) ?? ((item?.slide_asset_ids as string[] | null) ?? [])[0] ?? null;
   if (!id) return false;
-  const url = await signedAssetUrl(admin, id).catch(() => null);
-  if (!url) return false;
-  try {
-    const res = await fetch(url, { headers: { Range: "bytes=0-0" }, signal: AbortSignal.timeout(15_000) });
-    if (res.status === 403) return isStorageCapError(await res.text());
-  } catch {
-    // Unreachable for another reason: the publish attempt says what is wrong.
+  // Waiting for the storage only when every copy of the file is capped.
+  const { copiesOf } = await import("@/lib/storage/mirror");
+  const copies = await copiesOf(admin, id).catch(() => [id]);
+  for (const copy of copies) {
+    const url = await signedAssetUrl(admin, copy).catch(() => null);
+    if (!url || !(await urlCapped(url))) return false;
   }
-  return false;
+  return true;
 }
 // Looked at again within the hour (so raising the cap releases it soon), and
 // at the latest just after the allowance renews.

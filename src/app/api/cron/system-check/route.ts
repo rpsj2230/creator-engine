@@ -105,6 +105,28 @@ export async function GET(request: NextRequest) {
     });
   }
 
+  // ?etagtest=1: uploads a small test file to each S3-compatible storage,
+  // reads its size and fingerprint back (no download), compares the
+  // fingerprint with the file's MD5, then deletes it. Uploads and this check
+  // cost none of the daily free downloads.
+  if (params.get("etagtest") === "1") {
+    const { loadTargets, credentialsFor } = await import("@/lib/storage");
+    const { presignUpload, headObject, deleteObject } = await import("@/lib/storage/s3");
+    const { createHash, randomBytes } = await import("node:crypto");
+    const out: Record<string, unknown>[] = [];
+    for (const t of (await loadTargets(admin, brand.id)).filter((x) => ["backblaze_b2", "cloudflare_r2", "s3_compatible"].includes(x.provider) && x.enabled)) {
+      const creds = await credentialsFor(t);
+      const key = `system-check/etag-test-${Date.now()}.bin`;
+      const body = randomBytes(4096);
+      const md5 = createHash("md5").update(body).digest("hex");
+      const put = await fetch(await presignUpload(creds, key, "application/octet-stream"), { method: "PUT", headers: { "Content-Type": "application/octet-stream" }, body });
+      const head = put.ok ? await headObject(creds, key) : null;
+      await deleteObject(creds, key).catch(() => undefined);
+      out.push({ target: t.name, provider: t.provider, uploaded: put.ok, size: head?.size ?? null, etag: head?.etag ?? null, md5, etagIsMd5: head?.etag === md5 });
+    }
+    return NextResponse.json({ targets: out });
+  }
+
   // ?footage=1: where the pictures of recent videos came from (scene credits
   // by library), to see whether the stock video keys are being used.
   if (params.get("footage") === "1") {

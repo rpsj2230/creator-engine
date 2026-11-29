@@ -203,6 +203,18 @@ export async function POST(request: NextRequest) {
     }
   }
 
+  // The identical second copies in the other storage account (when there is
+  // one), so the post can go out from whichever account has downloads left.
+  let mirror: RenderJob["mirror"] = null;
+  let teaserMirror: RenderJob["teaserMirror"] = null;
+  try {
+    const { prepareMirrorUpload } = await import("@/lib/storage");
+    mirror = await prepareMirrorUpload(admin, candidate.brand_id, `video-${candidate.id}.mp4`, "video/mp4", output.storage_target_id);
+    if (teaser) teaserMirror = await prepareMirrorUpload(admin, candidate.brand_id, `teaser-${candidate.id}.mp4`, "video/mp4", teaser.output.storage_target_id);
+  } catch (error) {
+    console.error(`second copy upload for ${candidate.id}: ${error instanceof Error ? error.message : "failed"}`);
+  }
+
   // The light preview for watching in the app (saves the storage's downloads).
   let preview: RenderJob["preview"] = null;
   try {
@@ -256,6 +268,8 @@ export async function POST(request: NextRequest) {
     teaser,
     clips,
     preview,
+    mirror,
+    teaserMirror,
     scenes: scenePlan.map((s, i) => {
       const slide = slides ? slides[i] : null;
       const at = slide ? null : mediaAt[i];

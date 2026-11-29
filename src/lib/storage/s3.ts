@@ -1,5 +1,5 @@
 import "server-only";
-import { DeleteObjectCommand, GetObjectCommand, ListBucketsCommand, ListObjectVersionsCommand, PutBucketCorsCommand, PutObjectCommand, S3Client } from "@aws-sdk/client-s3";
+import { DeleteObjectCommand, GetObjectCommand, HeadObjectCommand, ListBucketsCommand, ListObjectVersionsCommand, PutBucketCorsCommand, PutObjectCommand, S3Client } from "@aws-sdk/client-s3";
 import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
 
 export type S3Credentials = {
@@ -43,6 +43,17 @@ export function presignRead(c: S3Credentials, key: string, now = Date.now()): Pr
     expiresIn: READ_WINDOW_SECONDS + READ_TTL_SECONDS,
     signingDate: new Date(windowStart),
   });
+}
+
+// A stored file's size and fingerprint (ETag), without downloading it.
+// Null when the file is not there.
+export async function headObject(c: S3Credentials, key: string): Promise<{ size: number; etag: string } | null> {
+  try {
+    const res = await clientFor(c).send(new HeadObjectCommand({ Bucket: c.bucket, Key: key }));
+    return { size: Number(res.ContentLength ?? -1), etag: String(res.ETag ?? "").replace(/"/g, "").toLowerCase() };
+  } catch {
+    return null;
+  }
 }
 
 // Removes a file for good. Storage that keeps every version of a file (such
