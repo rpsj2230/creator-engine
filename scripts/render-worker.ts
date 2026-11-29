@@ -25,7 +25,7 @@ import type { FootageJob, RenderJob, SlidesJob, StoryJob, VoiceJob } from "../sr
 import { canGhost, parseBbox, placeBlock, SLIDE_FRAME, SLIDE_SCALES, slideAlphaArgs, slideAss, slideMeasureArgs, slideRenderArgs } from "../src/lib/media/slides";
 import type { RenderSpec } from "../src/lib/media/render-spec";
 import { buildCaptions, captionsAss, chunkWords, parseSilences, timeWords, type Silence } from "../src/lib/media/captions";
-import { PACE, punchIns, topicWords } from "../src/lib/media/pace";
+import { PACE, previewArgs, punchIns, topicWords } from "../src/lib/media/pace";
 import { matchLibrary, type LibraryClip } from "../src/lib/media/clip-library-core";
 import { allowedVisuals, safePicturePrompt, safeQuery, visualTerms } from "../src/lib/media/visual-rules";
 import { COVER_FRAME, COVER_MAX_BYTES, coverArgs, coverAss, THUMBNAIL_FRAME, TITLE_CARD, titleCardEvent, withTitleCard, type CoverTheme } from "../src/lib/media/cover";
@@ -444,8 +444,8 @@ async function downloadAsset(id: string, dest: string): Promise<void> {
   }
 }
 
-async function fetchAsset(id: string, dest: string): Promise<void> {
-  let res = await fetch(`${APP_URL}/api/render/asset/${id}`, { headers: auth, redirect: "manual" });
+async function fetchAsset(id: string, dest: string, purpose: "render" | "background" = "render"): Promise<void> {
+  let res = await fetch(`${APP_URL}/api/render/asset/${id}${purpose === "background" ? "?for=background" : ""}`, { headers: auth, redirect: "manual" });
   const location = res.headers.get("location");
   if (res.status >= 300 && res.status < 400 && location) res = await fetch(location);
   if (!res.ok) {
@@ -914,6 +914,17 @@ async function renderJob(job: RenderJob): Promise<void> {
       }
     }
 
+    // A light copy for watching in the app (360p, about 3 MB for a Short),
+    // so reviewing videos costs little of the storage's free downloads.
+    let preview: { storage_path: string; storage_target_id: string | null; size: number } | null = null;
+    if (job.preview) {
+      try {
+        preview = await makePreview(outPath, job.preview, dir, job.frame.width > job.frame.height);
+      } catch (error) {
+        console.error(`preview for ${job.contentId}: ${error instanceof Error ? error.message : "failed"}`);
+      }
+    }
+
     const without = scenePictures.filter((p) => p === "none").length;
     await complete({
       contentId: job.contentId,
@@ -927,6 +938,7 @@ async function renderJob(job: RenderJob): Promise<void> {
       scenePictures,
       sceneCredits,
       sceneClips,
+      preview,
       picturesProblem: without > 0 ? picturesProblem.slice(0, 300) : "",
       // What this worker can use, for the owner's to-do list in the app.
       capabilities: { stockVideoKey: Boolean(STOCK.pexelsKey || STOCK.pixabayKey || COVERR_KEY), aiPictures: imageGenReady(), aiPicturesUsedUp: Boolean(picturesUsedUp) },
@@ -1291,6 +1303,16 @@ async function runFootageJob(job: FootageJob): Promise<void> {
 
 // ------------------------------------------------------------------ slides
 // Makes a long video's vertical Instagram teaser (teaser.ts) and uploads it.
+// The light preview: the finished video at 360 pixels on its short side,
+// about 0.45 Mbit/s, sound at 64 kbit/s.
+async function makePreview(videoPath: string, target: { url: string; method: string; headers: Record<string, string>; storage_path: string; storage_target_id: string | null }, dir: string, wide: boolean): Promise<{ storage_path: string; storage_target_id: string | null; size: number }> {
+  const previewPath = join(dir, "preview.mp4");
+  ffmpegOrThrow(previewArgs(videoPath, previewPath, wide), "making the light preview");
+  const put = await putWithRetry(target.url, { method: target.method, headers: target.headers, body: readFileSync(previewPath) });
+  if (!put.ok) throw new Error(`preview upload failed: HTTP ${put.status}`);
+  return { storage_path: target.storage_path, storage_target_id: target.storage_target_id, size: statSync(previewPath).size };
+}
+
 async function makeTeaser(videoPath: string, sceneEnds: number[], title: string, accent: string, target: { url: string; method: string; headers: Record<string, string>; storage_path: string; storage_target_id: string | null }, dir: string): Promise<{ storage_path: string; storage_target_id: string | null; size: number; seconds: number }> {
   const seconds = teaserLength(probeSeconds(videoPath), sceneEnds);
   if (!(seconds > 0)) throw new Error("the video has no length");
@@ -1310,7 +1332,8 @@ async function makeTeaser(videoPath: string, sceneEnds: number[], title: string,
 // needs (the storage counts only the bytes actually read). Null when the
 // storage cannot give one.
 async function assetLink(id: string): Promise<string | null> {
-  const res = await fetch(`${APP_URL}/api/render/asset/${id}`, { headers: auth, redirect: "manual" });
+  // A teaser reads about the first fifth of a long video.
+  const res = await fetch(`${APP_URL}/api/render/asset/${id}?for=background&portion=0.2`, { headers: auth, redirect: "manual" });
   const location = res.headers.get("location");
   return res.status >= 300 && res.status < 400 && location && /^https:\/\//.test(location) ? location : null;
 }
@@ -1324,13 +1347,13 @@ async function runStoryJob(job: StoryJob): Promise<boolean> {
       // through a link (videos are saved with their index first), instead of
       // the whole long video (hundreds of MB of the daily download allowance).
       const link = await assetLink(job.videoAssetId);
-      if (!link) await fetchAsset(job.videoAssetId, video);
+      if (!link) await fetchAsset(job.videoAssetId, video, "background");
       const made = await makeTeaser(link ?? video, job.boundaries, job.teaser.title, job.teaser.accent, job.teaser.output, dir);
       const res = await post("/api/render/story-complete", { contentId: job.contentId, teaser: made });
       if (!res.ok) throw new Error(`story-complete failed: HTTP ${res.status}`);
       return true;
     }
-    await fetchAsset(job.videoAssetId, video);
+    await fetchAsset(job.videoAssetId, video, "background");
     const cuts = storyCuts(probeSeconds(video), job.boundaries);
     if (cuts.length < 2 || cuts.length > job.outputs.length) return false;
     const story: { storage_path: string; storage_target_id: string | null; size: number; seconds: number }[] = [];

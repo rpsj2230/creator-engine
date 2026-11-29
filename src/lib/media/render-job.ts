@@ -99,6 +99,8 @@ export type RenderJob = {
   // use again, and clips this video must not use (blocked, or in the latest
   // videos).
   clips?: { library: import("./clip-library-core").LibraryClip[]; avoid: string[] } | null;
+  // Where to upload the light preview for watching in the app (about 3 MB).
+  preview?: RenderOutputTarget | null;
   output: RenderOutputTarget;
 };
 

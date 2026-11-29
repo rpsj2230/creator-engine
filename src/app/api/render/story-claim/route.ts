@@ -38,6 +38,12 @@ export async function POST(request: NextRequest) {
     if ((made ?? 0) > 0) continue;
     const { count: tried } = await admin.from("audit_logs").select("id", { count: "exact", head: true }).eq("action", TRIED_ACTION).eq("entity_id", post.id).gte("created_at", since);
     if ((tried ?? 0) > 0) continue;
+    // Catch-up work waits when today's free downloads are needed by today's
+    // scheduled posts (a teaser reads about a fifth of the long video).
+    const { checkRead } = await import("@/lib/storage/read-budget");
+    const { data: sized } = await admin.from("media_assets").select("size_bytes").eq("id", post.video_asset_id).maybeSingle();
+    const size = Number((sized as { size_bytes?: number | null } | null)?.size_bytes ?? 0);
+    if (!(await checkRead(post.video_asset_id, "background", long && size > 0 ? size * 0.2 : undefined)).ok) continue;
     await admin.from("audit_logs").insert({ brand_id: post.brand_id, actor_type: "system", action: TRIED_ACTION, entity_type: "content_item", entity_id: post.id, details: { video: post.video_asset_id } });
     // Where each scene ends in the video: the scene lengths added up.
     const plan = (Array.isArray(post.scene_plan) ? post.scene_plan : []) as { seconds?: unknown }[];

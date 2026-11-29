@@ -120,6 +120,13 @@ export default async function ContentItemPage({ params, searchParams }: { params
   const goingOut = publishingNow(publishJobs, new Date());
   // The cover drawn with the video (sent to each channel as its thumbnail).
   const coverId = (coverRows?.[0]?.id as string | undefined) ?? null;
+  // The light preview (about 3 MB) is what plays here; the full file only on
+  // request. Both count against the storage's free daily downloads, and are
+  // paused when what is left is needed by today's scheduled posts.
+  const { previewOf } = await import("@/lib/media/system-media");
+  const { data: previewRows } = item.video_asset_id ? await supabase.from("media_assets").select("id").eq("brand_id", brand.id).contains("tags", [previewOf(id)]).order("created_at", { ascending: false }).limit(1) : { data: [] };
+  const previewId = ((previewRows ?? [])[0] as { id?: string } | undefined)?.id ?? null;
+  const playCheck = item.video_asset_id ? await (await import("@/lib/storage/read-budget")).checkRead(previewId ?? (item.video_asset_id as string), "preview") : { ok: true };
   // A published video moved to the TeraBox archive: it still plays (streamed
   // from TeraBox); posting it again needs it back in the main storage.
   let archivedVideo: { broken: boolean } | null = null;
@@ -732,14 +739,30 @@ export default async function ContentItemPage({ params, searchParams }: { params
           {/* The current video is always shown, also while a newer version is being made. */}
           {item.video_asset_id && (
             <div className="mb-3">
-              <video
-                controls
-                preload="none"
-                playsInline
-                className="mx-auto max-h-[70vh] w-auto rounded-lg border border-border bg-black"
-                src={`/api/media/${item.video_asset_id}`}
-                poster={coverId ? `/api/media/${coverId}` : undefined}
-              />
+              {playCheck.ok ? (
+                <video
+                  controls
+                  preload="none"
+                  playsInline
+                  className="mx-auto max-h-[70vh] w-auto rounded-lg border border-border bg-black"
+                  src={`/api/media/${previewId ?? item.video_asset_id}`}
+                  poster={coverId ? `/api/media/${coverId}` : undefined}
+                />
+              ) : (
+                <div className="rounded-lg border border-border p-3 text-sm">
+                  {coverId && (
+                    // eslint-disable-next-line @next/next/no-img-element
+                    <img src={`/api/media/${coverId}`} alt="The video's cover" className="mx-auto mb-2 max-h-[50vh] w-auto rounded-md" />
+                  )}
+                  <p className="hint">Playing is paused to keep today&apos;s free storage downloads for your scheduled posts ({playCheck.reason}). It works again at 5:30 am India time; the post still goes out as planned.</p>
+                </div>
+              )}
+              {playCheck.ok && previewId && (
+                <p className="hint mt-1 text-center text-xs">
+                  A light copy plays here to spare your storage&apos;s free downloads.{" "}
+                  <a href={`/api/media/${item.video_asset_id}`} target="_blank" rel="noreferrer" className="text-accent hover:underline">Full quality ↗</a>
+                </p>
+              )}
               {coverId && (
                 <div className="mt-3 flex flex-wrap items-start gap-3 rounded-lg border border-border p-3">
                   <a href={`/api/media/${coverId}`} target="_blank" rel="noreferrer" className="block w-24 shrink-0 overflow-hidden rounded-md border border-border">

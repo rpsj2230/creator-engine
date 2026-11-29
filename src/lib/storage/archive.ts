@@ -153,8 +153,12 @@ export async function moveDueVideos(admin: SupabaseClient, brandId: string, opts
     const from = byId.get(item.asset.storage_target_id);
     if (!from) continue;
     try {
+      // Archiving can wait: it yields to today's scheduled posts.
+      const { checkRead, noteRead } = await import("./read-budget");
+      if (!(await checkRead(item.asset.id, "background")).ok) break;
       const creds = await credentialsFor(from);
       const read = await fetch(await presignRead(creds, item.asset.storage_path), { signal: AbortSignal.timeout(120_000) });
+      await noteRead(item.asset.id, "background");
       if (!read.ok) throw new Error(`The video could not be read from ${from.name} (HTTP ${read.status}).`);
       const bytes = new Uint8Array(await read.arrayBuffer());
       const saved = await client.upload(archivePath(item.post, dateInZone(new Date(item.firstOut), zone)), bytes, opts.deadline - 10_000);

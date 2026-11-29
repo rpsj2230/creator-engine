@@ -6,6 +6,7 @@ import { youtubeChapters, type ChapterScene } from "./chapters";
 import { COLLAB_TODO_ACTION } from "./collab-todo";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { fetchAssetBytes, signedAssetUrl } from "@/lib/storage/fetch";
+import { noteRead } from "@/lib/storage/read-budget";
 import { isStorageCapError } from "@/lib/media/pictures";
 import { srtFromScenes } from "@/lib/media/srt";
 import { linkedinCommentary, parseTokens, PLATFORM_LABEL, postLink, slidesSentId, SLIDES_SENT, socialCaption, tokenExpired, youtubeSnippet, type SocialPlatform } from "./core";
@@ -34,6 +35,19 @@ type JobRow = { id: string; brand_id: string; content_id: string; platform: Soci
 // with the post rather than being left behind. It is looked at again every
 // quarter of an hour; after a few hours what is ready is published anyway.
 const VIDEO_WAIT_MS = 15 * 60_000;
+// Every file publishing reads from storage is counted (read-budget.ts), so
+// previews and background work leave room for the posts that go out today.
+async function readUrl(admin: SupabaseClient, assetId: string, times = 1): Promise<string | null> {
+  const url = await signedAssetUrl(admin, assetId);
+  if (url) await noteRead(assetId, "publish", { times });
+  return url;
+}
+async function readBytes(admin: SupabaseClient, assetId: string): Promise<Awaited<ReturnType<typeof fetchAssetBytes>>> {
+  const got = await fetchAssetBytes(admin, assetId);
+  if (got) await noteRead(assetId, "publish", { bytes: got.bytes.byteLength });
+  return got;
+}
+
 const VIDEO_WAIT_TRIES = 24;
 const VIDEO_BEING_MADE = ["voicing", "voiced", "rendering"];
 export const WAITING_FOR_VIDEO = "Waiting for the video to finish; it goes out as soon as it is ready.";
@@ -199,7 +213,7 @@ async function publishWith(admin: Admin, job: JobRow, noteConnection: (id: strin
   // The video's cover (drawn with the video), sent as its thumbnail. A cover
   // a channel refuses never stops the post; the owner is told why.
   const coverId = parts.video ? await coverAssetOf(admin, job.brand_id, job.content_id) : null;
-  const coverBytes = async () => (coverId ? await fetchAssetBytes(admin, coverId) : null);
+  const coverBytes = async () => (coverId ? await readBytes(admin, coverId) : null);
 
   // Instagram: each post is also shared to the Story (Settings → Channels).
   // A Story never stops the post: if Instagram refuses it, the owner is told.
@@ -226,7 +240,7 @@ async function publishWith(admin: Admin, job: JobRow, noteConnection: (id: strin
   };
 
   if (job.platform === "youtube") {
-    const video = await fetchAssetBytes(admin, item.video_asset_id);
+    const video = await readBytes(admin, item.video_asset_id);
     if (!video) throw new Error("Could not read the video file.");
     // YouTube Collabs are added in YouTube Studio only, so the collaborator's
     // channel is named in the description, where its @handle links to it.
@@ -278,7 +292,7 @@ async function publishWith(admin: Admin, job: JobRow, noteConnection: (id: strin
     if (job.platform === "linkedin") {
       const images: { bytes: ArrayBuffer; mime: string; altText: string }[] = [];
       for (const [index, assetId] of slideIds.entries()) {
-        const image = await fetchAssetBytes(admin, assetId);
+        const image = await readBytes(admin, assetId);
         if (!image) throw new Error(`Could not read slide image ${index + 1}.`);
         images.push({ bytes: image.bytes, mime: image.mime, altText: `${item.title} (${index + 1} of ${slideIds.length})` });
       }
@@ -287,7 +301,7 @@ async function publishWith(admin: Admin, job: JobRow, noteConnection: (id: strin
     // Facebook and Instagram pull the files from public URLs.
     const urls: string[] = [];
     for (const assetId of slideIds) {
-      const link = await signedAssetUrl(admin, assetId);
+      const link = await readUrl(admin, assetId);
       if (!link) throw new Error("This platform needs the images on Supabase or S3-compatible storage (a public URL); Drive/Box are not supported here.");
       urls.push(link);
     }
@@ -306,14 +320,15 @@ async function publishWith(admin: Admin, job: JobRow, noteConnection: (id: strin
   // The video as one post.
   const sendVideo = async (): Promise<Published> => {
     if (job.platform === "linkedin") {
-      const video = await fetchAssetBytes(admin, item.video_asset_id);
+      const video = await readBytes(admin, item.video_asset_id);
       if (!video) throw new Error("Could not read the video file.");
       const image = await coverBytes();
       return done(await publishLinkedInVideo({ token: accessToken, memberId: externalId, bytes: video.bytes, thumbnail: image?.bytes ?? null, title: item.title ?? "", commentary }));
     }
     // Facebook / Instagram pull the file from a public URL (Instagram takes a
     // long video's vertical teaser).
-    const url = await signedAssetUrl(admin, teaserId ?? item.video_asset_id);
+    // Instagram reads the file twice (the Reel, then the Story).
+    const url = await readUrl(admin, teaserId ?? item.video_asset_id, job.platform === "instagram" ? 2 : 1);
     if (!url) throw new Error("This platform needs the video on Supabase or S3-compatible storage (a public URL); Drive/Box are not supported here.");
     if (job.platform === "facebook") {
       // A long video's teaser links to the full video on YouTube (a link in a
@@ -363,7 +378,7 @@ async function publishWith(admin: Admin, job: JobRow, noteConnection: (id: strin
       return done(teaserReel);
     }
     // Instagram fetches the cover from its address, like the video.
-    const coverUrl = coverId ? await signedAssetUrl(admin, coverId) : null;
+    const coverUrl = coverId ? await readUrl(admin, coverId) : null;
     const reelId = await toInstagram((usernames, mention) => publishInstagramReel({ igUserId: externalId, token: accessToken, videoUrl: url, caption: mention ? withLine(caption, collaborators.instagramMention) : caption, graph: igHost, coverUrl, collaborators: usernames }));
     // The Story: the video itself when Instagram takes it as a Story (60
     // seconds or less). A longer video goes in parts (cut by the video
@@ -674,7 +689,7 @@ async function processPendingStories(admin: SupabaseClient): Promise<void> {
         error = "the publishing run ran out of time";
         break;
       }
-      const url = await signedAssetUrl(admin, part.id);
+      const url = await readUrl(admin, part.id);
       if (!url) {
         error = "a part's file could not be read";
         break;

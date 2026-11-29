@@ -19,6 +19,8 @@ export type PostPreviewData = {
   summary: string | null;
   videoId: string | null;
   coverId: string | null;
+  // The light copy to play in the app (about 3 MB), when the video has one.
+  previewId?: string | null;
   voiceId: string | null;
   slideIds: string[];
   renderStatus: string | null;
@@ -44,9 +46,15 @@ export async function GET(_request: NextRequest, { params }: { params: Promise<{
   if (!item) return NextResponse.json({ error: "Not found" }, { status: 404 });
   const row = item as Record<string, unknown>;
   let coverId: string | null = null;
+  let previewId: string | null = null;
   if (row.video_asset_id) {
-    const { data: cover } = await supabase.from("media_assets").select("id").eq("brand_id", row.brand_id as string).contains("tags", [coverOf(id)]).order("created_at", { ascending: false }).limit(1);
+    const { previewOf } = await import("@/lib/media/system-media");
+    const [{ data: cover }, { data: light }] = await Promise.all([
+      supabase.from("media_assets").select("id").eq("brand_id", row.brand_id as string).contains("tags", [coverOf(id)]).order("created_at", { ascending: false }).limit(1),
+      supabase.from("media_assets").select("id").eq("brand_id", row.brand_id as string).contains("tags", [previewOf(id)]).order("created_at", { ascending: false }).limit(1),
+    ]);
     coverId = (cover?.[0]?.id as string | undefined) ?? null;
+    previewId = (light?.[0]?.id as string | undefined) ?? null;
   }
   const { VISUAL_PHRASES_ACTION, CLAIMS_ACTION } = await import("@/lib/content/batch-core");
   const [phraseR, checksR, mediaR] = await Promise.all([
@@ -73,6 +81,7 @@ export async function GET(_request: NextRequest, { params }: { params: Promise<{
     summary: (row.quality_summary as string | null) ?? null,
     videoId: (row.video_asset_id as string | null) ?? null,
     coverId,
+    previewId,
     voiceId: (row.voiceover_asset_id as string | null) ?? null,
     slideIds: Array.isArray(row.slide_asset_ids) ? (row.slide_asset_ids as string[]) : [],
     renderStatus: (row.render_status as string | null) ?? null,

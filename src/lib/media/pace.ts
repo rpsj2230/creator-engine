@@ -131,3 +131,11 @@ export function sceneChanges(seconds: readonly number[]): number[] {
   }
   return out;
 }
+
+// FFmpeg arguments for the light preview watched in the app: 360 pixels on
+// the short side, capped at 0.45 Mbit/s (about 3 MB for a 50-second Short),
+// sound at 64 kbit/s, index first so it plays at once.
+export function previewArgs(input: string, output: string, wide: boolean): string[] {
+  const scale = wide ? "scale=-2:360" : "scale=360:-2";
+  return ["-y", "-hide_banner", "-loglevel", "error", "-i", input, "-vf", `${scale},fps=30`, "-c:v", "libx264", "-preset", "veryfast", "-crf", "30", "-maxrate", "450k", "-bufsize", "900k", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "64k", "-ac", "2", "-movflags", "+faststart", output];
+}

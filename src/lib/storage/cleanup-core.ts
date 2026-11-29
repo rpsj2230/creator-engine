@@ -40,15 +40,19 @@ export type GroupPlan = { assets: CleanAsset[]; posts: string[]; bytes: number }
 export type CleanupPlan = Record<CleanupGroup, GroupPlan>;
 
 const VIDEO_TAG = "generated-video";
-const MADE_NAME = /^(video|voiceover)-[0-9a-f-]{36}\.(mp4|mp3)$/i;
+const PREVIEW_TAG = "video-preview";
+const MADE_NAME = /^(video|voiceover|preview)-[0-9a-f-]{36}\.(mp4|mp3)$/i;
 
-// The app's own video or voiceover: tagged as a finished video, or named the
-// way the app names them, and never uploaded by a person.
+// The app's own video, its light preview, or a voiceover: tagged as such, or
+// named the way the app names them, and never uploaded by a person.
 export function isAppVideoOrVoice(a: CleanAsset): boolean {
   if (a.uploaded_by) return false;
   if ((a.tags ?? []).includes("brand-kit")) return false;
-  return (a.tags ?? []).includes(VIDEO_TAG) || MADE_NAME.test(a.title ?? "");
+  return (a.tags ?? []).includes(VIDEO_TAG) || (a.tags ?? []).includes(PREVIEW_TAG) || MADE_NAME.test(a.title ?? "");
 }
+
+// The post a light preview belongs to (its "preview-of:" tag).
+const previewOf = (a: CleanAsset): string | null => (a.tags ?? []).find((t) => t.startsWith("preview-of:"))?.slice("preview-of:".length) ?? null;
 
 export function parseCleanupSettings(details: unknown): CleanupSettings {
   const d = (details ?? {}) as { auto?: unknown; publishedDays?: unknown };
@@ -89,7 +93,9 @@ export function planCleanup(input: { assets: CleanAsset[]; posts: CleanPost[]; j
   };
   for (const a of assets) {
     if (!isAppVideoOrVoice(a) || keep.has(a.id) || !a.storage_path) continue;
-    const by = users.get(a.id) ?? [];
+    // A preview goes with its post's video: kept while the post keeps it.
+    const owner = previewOf(a);
+    const by = owner ? posts.filter((p) => p.id === owner && Boolean(p.video_asset_id)) : (users.get(a.id) ?? []);
     if (by.length === 0) {
       if (now - Date.parse(a.created_at) > NEW_FILE_GRACE_HOURS * 3_600_000) add("earlier", a, []);
       continue;

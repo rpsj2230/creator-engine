@@ -203,6 +203,14 @@ export async function POST(request: NextRequest) {
     }
   }
 
+  // The light preview for watching in the app (saves the storage's downloads).
+  let preview: RenderJob["preview"] = null;
+  try {
+    preview = await prepareGeneratedUpload(admin, candidate.brand_id, `preview-${candidate.id}.mp4`, "video/mp4");
+  } catch (error) {
+    console.error(`preview upload for ${candidate.id}: ${error instanceof Error ? error.message : "failed"}`);
+  }
+
   // The stock clip library: approved clips to reuse, and clips to leave out.
   let clips: RenderJob["clips"] = null;
   try {
@@ -247,6 +255,7 @@ export async function POST(request: NextRequest) {
     story,
     teaser,
     clips,
+    preview,
     scenes: scenePlan.map((s, i) => {
       const slide = slides ? slides[i] : null;
       const at = slide ? null : mediaAt[i];

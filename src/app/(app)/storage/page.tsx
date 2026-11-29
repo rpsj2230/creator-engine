@@ -56,6 +56,10 @@ export default async function StoragePage({ searchParams }: { searchParams: Flas
   const pct = (u: number, c: number) => (c > 0 ? Math.min(100, Math.round((u / c) * 100)) : 0);
   const cleanupSettings = await readCleanupSettings(supabase, brand.id);
   const [plan, lastClean] = targets.length > 0 ? await Promise.all([loadCleanupPlan(supabase, brand.id, cleanupSettings), lastCleanup(supabase, brand.id)]) : [null, null];
+  // Today's downloads per Backblaze storage (read-budget.ts).
+  const budgets = targets.length > 0 ? await import("@/lib/storage/read-budget").then((m) => m.budgetView(supabase, brand.id)).catch(() => []) : [];
+  const budgetOf = new Map(budgets.map((b) => [b.targetId, b]));
+  const mbOf = (bytes: number) => `${Math.round(bytes / 1_000_000).toLocaleString("en-GB")} MB`;
   const when = (iso: string) => new Date(iso).toLocaleString("en-GB", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", timeZone: brand.timezone || "Asia/Kolkata" });
 
   return (
@@ -65,6 +69,22 @@ export default async function StoragePage({ searchParams }: { searchParams: Flas
       <p className="hint mb-4 mt-1">
         Connect one or more storage accounts. The media library shows them as one, and each new file goes to the target with the most room.
       </p>
+      <details className="card mb-4 text-sm">
+        <summary className="cursor-pointer font-semibold">Free downloads and a second Backblaze account</summary>
+        <div className="mt-2 space-y-2">
+          <p>
+            Each Backblaze account can be read for free about 1 GB a day (it renews at 5:30 am India time). The app counts what it reads: posts
+            going out always come first; watching videos here (a light 360p copy plays) and work that can wait pause when the rest of the day is
+            needed by today&apos;s scheduled posts.
+          </p>
+          <p>
+            For twice the free downloads, add a second Backblaze account: sign up with another email at backblaze.com, create a bucket and an
+            application key, then “Add storage” below with the same priority as the first. New finished videos then go to whichever account has
+            less stored and fewer downloads ahead of it, so both fill up and are read evenly. Two buckets in one account share one allowance, so
+            use one bucket per account.
+          </p>
+        </div>
+      </details>
       <Flash {...flash} />
 
       <section className="mb-6 grid gap-4 sm:grid-cols-3">
@@ -110,6 +130,22 @@ export default async function StoragePage({ searchParams }: { searchParams: Flas
                   <div className="h-2 rounded-full bg-accent" style={{ width: `${p}%` }} />
                 </div>
                 <p className="hint mt-2">Bucket: {t.bucket} · priority {t.priority}</p>
+                {budgetOf.has(t.id) && (() => {
+                  const b = budgetOf.get(t.id)!;
+                  const share = Math.min(100, Math.round((b.used / b.budget) * 100));
+                  return (
+                    <div className="mt-2 text-sm">
+                      <p>
+                        Free downloads today: <span className="font-medium">{mbOf(b.used)}</span> of about {mbOf(b.budget)} used
+                        {b.reserve > 0 ? <> · {mbOf(b.reserve)} kept for today&apos;s scheduled posts</> : null}
+                        {b.previewsPaused ? <span className="badge ml-2 border-warn text-warn">Previews and background work paused</span> : null}
+                      </p>
+                      <div className="mt-1 h-1.5 rounded-full bg-surface-2">
+                        <div className={`h-1.5 rounded-full ${share >= 90 ? "bg-warn" : "bg-accent"}`} style={{ width: `${share}%` }} />
+                      </div>
+                    </div>
+                  );
+                })()}
                 {isOwner && (
                   <div className="mt-3 flex flex-wrap gap-2">
                     <form action={testStorageTarget}>

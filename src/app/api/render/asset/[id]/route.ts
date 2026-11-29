@@ -24,7 +24,7 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
   const admin = createAdminClient();
   const { data: asset } = await admin
     .from("media_assets")
-    .select("storage_path, storage_target_id, external_id, mime_type")
+    .select("storage_path, storage_target_id, external_id, mime_type, size_bytes")
     .eq("id", id)
     .maybeSingle();
   if (!asset || !asset.storage_path) return new NextResponse("Not found", { status: 404 });
@@ -68,6 +68,16 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
   // S3-compatible storage (Backblaze B2): the worker is sent straight to the
   // file with a short-lived signed link, so the bytes never pass through
   // the app (no app bandwidth, nothing kept anywhere but the storage).
+  // Counted against the storage's free daily downloads; work that can wait
+  // (?for=background) is refused when today's scheduled posts need the rest.
+  // ?portion=0.2: only part of the file is read (a teaser reads the opening).
+  const purpose = request.nextUrl.searchParams.get("for") === "background" ? "background" : "render";
+  const portion = Math.min(1, Math.max(0.05, Number(request.nextUrl.searchParams.get("portion")) || 1));
+  const { checkRead, noteRead } = await import("@/lib/storage/read-budget");
+  const size = Number((asset as { size_bytes?: number | null }).size_bytes ?? 0);
+  const decision = await checkRead(id, purpose, portion < 1 && size > 0 ? size * portion : undefined);
+  if (!decision.ok) return new NextResponse(`Download budget: ${decision.reason}`, { status: 503, headers: { "Cache-Control": "no-store" } });
+  await noteRead(id, purpose, portion < 1 && size > 0 ? { bytes: size * portion } : {});
   const url = await presignRead(await credentialsFor(row), asset.storage_path);
   return NextResponse.redirect(url, { status: 302, headers: { "Cache-Control": "no-store" } });
 }

@@ -66,3 +66,31 @@ export async function recordTeaser(admin: SupabaseClient, brandId: string, conte
   return true;
 }
 
+
+// A video's light preview (360p, about 3 MB): played in the app instead of
+// the full file, so watching costs little of the storage's free downloads.
+// The previous preview of the same post is removed.
+export async function recordPreview(admin: SupabaseClient, brandId: string, contentId: string, uploaded: UploadedPart | null | undefined): Promise<boolean> {
+  if (!uploaded || typeof uploaded.storage_path !== "string" || !uploaded.storage_path) return false;
+  const { PREVIEW_TAG, previewOf } = await import("./system-media");
+  const id = await registerGeneratedAsset(admin, brandId, {
+    storage_path: uploaded.storage_path,
+    storage_target_id: uploaded.storage_target_id ?? null,
+    external_id: null,
+    name: `preview-${contentId}.mp4`,
+    mime: "video/mp4",
+    size: Number(uploaded.size) > 0 ? Number(uploaded.size) : 0,
+    uploadedBy: null,
+  });
+  await admin.from("media_assets").update({ tags: [PREVIEW_TAG, previewOf(contentId)], description: "A light copy of the post's video for watching in the app." }).eq("id", id);
+  const { data: older } = await admin.from("media_assets").select("id, storage_path, storage_target_id, external_id").eq("brand_id", brandId).contains("tags", [previewOf(contentId)]).neq("id", id);
+  for (const asset of older ?? []) {
+    try {
+      await removeStored(admin, brandId, asset);
+    } catch {
+      // A file that cannot be removed is left; the record still goes.
+    }
+  }
+  if ((older ?? []).length > 0) await admin.from("media_assets").delete().in("id", (older ?? []).map((a) => a.id));
+  return true;
+}

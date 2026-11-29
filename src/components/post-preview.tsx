@@ -70,7 +70,7 @@ function PreviewBody({ data }: { data: PostPreviewData }) {
     <div className="flex flex-col gap-4 sm:flex-row">
       <div className="shrink-0 sm:w-56">
         {data.videoId ? (
-          <video controls preload="none" playsInline className="aspect-[9/16] w-full rounded-lg border border-border bg-black object-contain" src={`/api/media/${data.videoId}`} poster={data.coverId ? `/api/media/${data.coverId}` : undefined} />
+          <video controls preload="none" playsInline className="aspect-[9/16] w-full rounded-lg border border-border bg-black object-contain" src={`/api/media/${data.previewId ?? data.videoId}`} poster={data.coverId ? `/api/media/${data.coverId}` : undefined} />
         ) : data.slideIds.length === 0 ? (
           <div className="flex aspect-[9/16] w-full items-center justify-center rounded-lg border border-dashed border-border p-3 text-center text-xs text-muted">
             {building || data.status === "approved" ? "The video is being made (usually within 30 minutes). It appears here when it is finished." : "The video is made after you approve the script."}

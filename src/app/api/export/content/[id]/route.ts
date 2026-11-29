@@ -45,8 +45,16 @@ export async function GET(_request: NextRequest, { params }: { params: Promise<{
   zip.file("post.json", kitManifest(post));
 
   if (item.video_asset_id) {
+    // The kit's video counts against the storage's free daily downloads, and
+    // waits when what is left is needed by today's scheduled posts.
+    const { checkRead, noteRead } = await import("@/lib/storage/read-budget");
+    const decision = await checkRead(item.video_asset_id, "preview");
+    if (!decision.ok) return new NextResponse(`The kit is paused to keep today's free downloads for your scheduled posts (${decision.reason}). It works again at 5:30 am India time.`, { status: 503 });
     const video = await fetchAssetBytes(supabase, item.video_asset_id);
-    if (video) zip.file(`video-${slug}.mp4`, video.bytes);
+    if (video) {
+      zip.file(`video-${slug}.mp4`, video.bytes);
+      await noteRead(item.video_asset_id, "preview", { bytes: video.bytes.byteLength });
+    }
   } else if (item.voiceover_asset_id) {
     const audio = await fetchAssetBytes(supabase, item.voiceover_asset_id);
     if (audio) zip.file(`voiceover-${slug}.mp3`, audio.bytes);

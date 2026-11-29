@@ -72,8 +72,12 @@ export async function describePendingMedia(admin: SupabaseClient, brandId: strin
     if (opts.deadline && Date.now() > opts.deadline) break;
     done++;
     try {
+      // AI descriptions can wait: they yield to today's scheduled posts.
+      const { checkRead, noteRead } = await import("@/lib/storage/read-budget");
+      if (!(await checkRead(asset.id, "background")).ok) break;
       const file = await fetchAssetBytes(admin, asset.id);
       if (!file) throw new Error("The file could not be read from storage.");
+      await noteRead(asset.id, "background", { bytes: file.bytes.byteLength });
       const seen = await describeImage({ ownerId: (brand?.created_by as string) ?? "", brandId, dataUrl: await thumbDataUrl(file.bytes), kind: "image", filename: asset.title, hint });
       hint = { prefer: seen.ok ? seen.model : (hint.prefer ?? null), skip: [...new Set([...(hint.skip ?? []), ...seen.failed])] };
       const existing = cleanTags(asset.tags ?? [], 20);
