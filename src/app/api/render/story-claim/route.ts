@@ -16,8 +16,11 @@ export async function POST(request: NextRequest) {
   if (!adminConfigured()) return NextResponse.json({ empty: true, error: "SUPABASE_SECRET_KEY is not set" });
   const admin = createAdminClient();
   const soon = new Date(Date.now() + 48 * 3_600_000).toISOString();
-  const { data: jobs } = await admin.from("publish_jobs").select("content_id, scheduled_at").eq("platform", "instagram").eq("status", "queued").lte("scheduled_at", soon).order("scheduled_at", { ascending: true }).limit(40);
-  const ids = [...new Set(((jobs ?? []) as { content_id: string }[]).map((j) => j.content_id))];
+  // Instagram (Story parts and teasers) and Facebook (a long video's teaser).
+  const { data: jobs } = await admin.from("publish_jobs").select("content_id, platform, scheduled_at").in("platform", ["instagram", "facebook"]).eq("status", "queued").lte("scheduled_at", soon).order("scheduled_at", { ascending: true }).limit(60);
+  const jobRows = (jobs ?? []) as { content_id: string; platform: string }[];
+  const ids = [...new Set(jobRows.map((j) => j.content_id))];
+  const toInstagram = new Set(jobRows.filter((j) => j.platform === "instagram").map((j) => j.content_id));
   if (ids.length === 0) return NextResponse.json({ empty: true });
   const { data: posts } = await admin.from("content_items").select("id, brand_id, format, render_status, video_asset_id, voice_seconds, scene_plan").in("id", ids);
   const { STORY_MAX_PARTS, STORY_WHOLE_SECONDS, storyOf } = await import("@/lib/media/story-cuts");
@@ -30,7 +33,7 @@ export async function POST(request: NextRequest) {
     if (!post || post.render_status !== "ready" || !post.video_asset_id) continue;
     const long = post.format === "long_video";
     // A long video needs its teaser; another video longer than a Story, its parts.
-    if (!long && !(Number(post.voice_seconds) > STORY_WHOLE_SECONDS)) continue;
+    if (!long && (!toInstagram.has(post.id) || !(Number(post.voice_seconds) > STORY_WHOLE_SECONDS))) continue;
     const { count: made } = await admin.from("media_assets").select("id", { count: "exact", head: true }).eq("brand_id", post.brand_id).contains("tags", [long ? teaserOf(post.id) : storyOf(post.id)]);
     if ((made ?? 0) > 0) continue;
     const { count: tried } = await admin.from("audit_logs").select("id", { count: "exact", head: true }).eq("action", TRIED_ACTION).eq("entity_id", post.id).gte("created_at", since);

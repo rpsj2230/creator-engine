@@ -101,17 +101,20 @@ async function publishWith(admin: Admin, job: JobRow, noteConnection: (id: strin
   const videoReady = !slidePost && Boolean(item.video_asset_id);
   const videoComing = !slidePost && !videoReady && VIDEO_BEING_MADE.includes(String(item.render_status ?? ""));
   const parts = partsFor(job.platform, { hasVideo: videoReady || videoComing, slideCount: slideIds.length, asSlides: slideIds.length > 0, alsoVideo, wide: item.format === "long_video" });
-  // A long video goes to Instagram as its vertical teaser (teaser.ts), made
-  // with the video. Without one yet, Instagram waits a while (the video worker
-  // makes missing teasers), then is left out.
+  // A long video goes to Instagram and Facebook as its vertical teaser
+  // (teaser.ts), made with the video, pointing to the full video on YouTube:
+  // the long file itself is read from storage only once, by YouTube. Without
+  // a teaser yet, the channel waits a while (the video worker makes missing
+  // teasers), then is left out.
   let teaserId: string | null = null;
-  if (job.platform === "instagram" && item.format === "long_video" && videoReady) {
+  if ((job.platform === "instagram" || job.platform === "facebook") && item.format === "long_video" && videoReady) {
     const { teaserOf } = await import("@/lib/media/teaser");
     const { data: t } = await admin.from("media_assets").select("id").eq("brand_id", job.brand_id).contains("tags", [teaserOf(job.content_id)]).order("created_at", { ascending: false }).limit(1);
     teaserId = (t?.[0] as { id?: string } | undefined)?.id ?? null;
+    const where = PLATFORM_LABEL[job.platform as SocialPlatform] ?? job.platform;
     if (!teaserId) {
-      if (job.attempts < VIDEO_WAIT_TRIES) throw new WaitForVideo("Waiting for the Instagram teaser of this long video; it goes out as soon as it is made.");
-      throw new SkipChannel("This long video has no Instagram teaser, so Instagram was left out; the video went to the other channels.");
+      if (job.attempts < VIDEO_WAIT_TRIES) throw new WaitForVideo(`Waiting for the teaser of this long video; it goes to ${where} as soon as it is made.`);
+      throw new SkipChannel(`This long video has no teaser, so ${where} was left out; the full video went to YouTube.`);
     }
   }
   if (parts.video && !videoReady) {
@@ -313,7 +316,20 @@ async function publishWith(admin: Admin, job: JobRow, noteConnection: (id: strin
     const url = await signedAssetUrl(admin, teaserId ?? item.video_asset_id);
     if (!url) throw new Error("This platform needs the video on Supabase or S3-compatible storage (a public URL); Drive/Box are not supported here.");
     if (job.platform === "facebook") {
-      const videoId = await publishFacebookVideo({ pageId: externalId, pageToken: accessToken, videoUrl: url, caption });
+      // A long video's teaser links to the full video on YouTube (a link in a
+      // Facebook post can be clicked). It waits a little for the YouTube
+      // video to be up, so the link can be given.
+      let fbCaption = caption;
+      if (teaserId) {
+        const { data: yt } = await admin.from("publish_jobs").select("status, post_url").eq("content_id", job.content_id).eq("platform", "youtube").limit(1);
+        const ytJob = (yt?.[0] as { status?: string; post_url?: string | null } | undefined) ?? null;
+        const ytUrl = ytJob?.status === "published" ? (ytJob.post_url ?? "").split(/\s+/)[0] : "";
+        if (!ytUrl && ytJob && (ytJob.status === "queued" || ytJob.status === "publishing") && job.attempts < VIDEO_WAIT_TRIES) {
+          throw new WaitForVideo("Waiting for the full video to be up on YouTube, so this teaser can link to it.");
+        }
+        fbCaption = withLine(caption, ytUrl ? `▶ Watch the full video on YouTube: ${ytUrl}` : "▶ The full video is on our YouTube channel.");
+      }
+      const videoId = await publishFacebookVideo({ pageId: externalId, pageToken: accessToken, videoUrl: url, caption: fbCaption });
       // Each collaborator Page is invited to share the video; it accepts on its own Page.
       for (const pageId of collaborators.facebookPages) {
         try {
@@ -324,7 +340,8 @@ async function publishWith(admin: Admin, job: JobRow, noteConnection: (id: strin
         }
       }
       let note: string | undefined;
-      const image = await coverBytes();
+      // The cover is landscape (the long video's); the teaser keeps its own first frame.
+      const image = teaserId ? null : await coverBytes();
       if (image) {
         try {
           await setFacebookThumbnail({ videoId, pageToken: accessToken, bytes: image.bytes, mime: image.mime });

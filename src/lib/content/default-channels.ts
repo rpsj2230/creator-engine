@@ -46,8 +46,8 @@ export type PostShape = {
   slideCount: number;
   // The post is published as its slide images (a carousel or image post).
   asSlides: boolean;
-  // A long, landscape video: whole on YouTube, Facebook and LinkedIn; on
-  // Instagram its vertical teaser (teaser.ts) goes instead.
+  // A long, landscape video: whole on YouTube and LinkedIn; on Instagram
+  // and Facebook its vertical teaser (teaser.ts) goes instead.
   wide?: boolean;
   // A carousel whose video is also posted beside its slides.
   alsoVideo?: boolean;
