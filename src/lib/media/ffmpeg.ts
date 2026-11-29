@@ -334,8 +334,12 @@ export function buildFfmpegArgs(spec: RenderSpec, files: RenderFiles): string[] 
     // re-encode every upload, so the difference is not visible after posting.
     "-preset",
     "veryfast",
-    "-crf",
-    "20",
+    // Quality with a ceiling on the bit rate, so files stay small: every
+    // channel that publishes a video reads it from storage once, and the
+    // storage's free daily downloads are limited. A long (landscape) video
+    // is capped at 4.5 Mbit/s (about 240 MB for 7 minutes instead of ~400),
+    // still above what YouTube streams at 1080p; a Short at 8 Mbit/s.
+    ...(W > H ? ["-crf", "23", "-maxrate", "4500k", "-bufsize", "9000k"] : ["-crf", "20", "-maxrate", "8000k", "-bufsize", "16000k"]),
     "-pix_fmt",
     "yuv420p",
     "-r",

@@ -1306,17 +1306,31 @@ async function makeTeaser(videoPath: string, sceneEnds: number[], title: string,
 // Cuts an already-made video into its Instagram Story parts (see story-cuts.ts)
 // and uploads them, or makes a long video's Instagram teaser. Returns whether
 // anything was made.
+// A short-lived link to a stored file, for FFmpeg to read only the part it
+// needs (the storage counts only the bytes actually read). Null when the
+// storage cannot give one.
+async function assetLink(id: string): Promise<string | null> {
+  const res = await fetch(`${APP_URL}/api/render/asset/${id}`, { headers: auth, redirect: "manual" });
+  const location = res.headers.get("location");
+  return res.status >= 300 && res.status < 400 && location && /^https:\/\//.test(location) ? location : null;
+}
+
 async function runStoryJob(job: StoryJob): Promise<boolean> {
   const dir = mkdtempSync(join(tmpdir(), "story-"));
   try {
     const video = join(dir, "video.mp4");
-    await fetchAsset(job.videoAssetId, video);
     if (job.teaser) {
-      const made = await makeTeaser(video, job.boundaries, job.teaser.title, job.teaser.accent, job.teaser.output, dir);
+      // The teaser is the video's first minute: FFmpeg reads just that much
+      // through a link (videos are saved with their index first), instead of
+      // the whole long video (hundreds of MB of the daily download allowance).
+      const link = await assetLink(job.videoAssetId);
+      if (!link) await fetchAsset(job.videoAssetId, video);
+      const made = await makeTeaser(link ?? video, job.boundaries, job.teaser.title, job.teaser.accent, job.teaser.output, dir);
       const res = await post("/api/render/story-complete", { contentId: job.contentId, teaser: made });
       if (!res.ok) throw new Error(`story-complete failed: HTTP ${res.status}`);
       return true;
     }
+    await fetchAsset(job.videoAssetId, video);
     const cuts = storyCuts(probeSeconds(video), job.boundaries);
     if (cuts.length < 2 || cuts.length > job.outputs.length) return false;
     const story: { storage_path: string; storage_target_id: string | null; size: number; seconds: number }[] = [];
