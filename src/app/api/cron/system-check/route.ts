@@ -120,9 +120,10 @@ export async function GET(request: NextRequest) {
       const body = randomBytes(4096);
       const md5 = createHash("md5").update(body).digest("hex");
       const put = await fetch(await presignUpload(creds, key, "application/octet-stream"), { method: "PUT", headers: { "Content-Type": "application/octet-stream" }, body });
+      const putEtag = (put.headers.get("etag") ?? "").replace(/"/g, "").toLowerCase();
       const head = put.ok ? await headObject(creds, key) : null;
       await deleteObject(creds, key).catch(() => undefined);
-      out.push({ target: t.name, provider: t.provider, uploaded: put.ok, size: head?.size ?? null, etag: head?.etag ?? null, md5, etagIsMd5: head?.etag === md5 });
+      out.push({ target: t.name, provider: t.provider, uploaded: put.ok, putEtag, putEtagIsMd5: putEtag === md5, headSize: head?.size ?? null, headEtag: head?.etag ?? null, md5 });
     }
     return NextResponse.json({ targets: out });
   }
