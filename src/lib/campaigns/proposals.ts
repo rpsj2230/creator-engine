@@ -87,8 +87,18 @@ export async function gatherContext(admin: SupabaseClient, brandId: string, camp
     explainers = explainerRule(explainersFor(nextMonthWindow(today).start.slice(0, 7), ((allTitles ?? []) as { title: string }[]).map((r) => r.title)));
   }
 
+  // Recurring series: their next episodes for next month (series.ts), and
+  // what the published posts' results say this audience watches.
+  const { SERIES, seriesPlanRule } = await import("@/lib/content/series");
+  const { data: episodeRows } = await admin.from("content_items").select("title").eq("brand_id", brandId).neq("status", "rejected").or(SERIES.map((s) => `title.ilike.${s.name.replace(/[,()]/g, "")} #*`).join(",")).limit(500);
+  const series = seriesPlanRule({ titles: ((episodeRows ?? []) as { title: string }[]).map((r) => r.title), days: 30, pillars: pillars.map((p) => p.name) });
+  const { resultsBriefFor } = await import("@/lib/social/results");
+  const results = await resultsBriefFor(admin, brandId);
+
   const ctx: StrategyContext = {
     explainers,
+    series,
+    results,
     brandName: brandR.data?.name ?? "Brand",
     today,
     seasonal,

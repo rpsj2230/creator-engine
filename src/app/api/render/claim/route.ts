@@ -1,3 +1,4 @@
+import { seriesLabel } from "@/lib/content/series";
 import { NextResponse, type NextRequest } from "next/server";
 import { cronAuthorized } from "@/lib/cron-auth";
 import { adminConfigured, createAdminClient } from "@/lib/supabase/admin";
@@ -161,7 +162,8 @@ export async function POST(request: NextRequest) {
   // cover that cannot be prepared never stops the video.
   let cover: RenderJob["cover"] = null;
   try {
-    let label = pillarName;
+    // A series episode carries its series and number ("AI IN 60 SECONDS · #4").
+    let label = seriesLabel(candidate.title ?? "") ?? pillarName;
     if (!label && candidate.pillar_id) {
       const { data: pillar } = await admin.from("content_pillars").select("name").eq("id", candidate.pillar_id).maybeSingle();
       label = typeof pillar?.name === "string" ? pillar.name : "";

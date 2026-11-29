@@ -16,6 +16,8 @@ export type RenderScene = {
   fit?: "cover" | "contain";
   // A whiteboard scene: no dark caption band behind it (its words are on the board).
   bare?: boolean;
+  // How long the scene's clip is, when known, so shorter cuts take later moments of it.
+  mediaSeconds?: number | null;
 };
 
 export type RenderSpec = {
@@ -40,6 +42,10 @@ export type RenderSpec = {
   musicVolume?: number;
   watermark: { url: string; position: WatermarkPosition; opacity: number; scale: number; margin: number } | null;
   scenes: RenderScene[];
+  // Faster editing (see pace.ts): footage and picture scenes cut into shorter
+  // shots, punch-ins on key words, a soft whoosh at each scene change, and a
+  // quick push between scenes. Left out, none of it.
+  pace?: { cuts?: boolean; punchIns?: { start: number; end: number }[]; whoosh?: boolean } | null;
 };
 
 export type SceneInput = { caption: string; seconds: number; mediaUrl?: string | null; mediaKind?: "image" | "video" | null };

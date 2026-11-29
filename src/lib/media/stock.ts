@@ -239,11 +239,42 @@ export const byShape = (videos: StockVideo[], wide = false): StockVideo[] =>
   [...videos].sort((a, b) => (wide ? Number(b.width > b.height) - Number(a.width > a.height) : Number(b.height > b.width) - Number(a.height > a.width)));
 
 // ---------------------------------------------------------------- Coverr video
-// Optional second source. Its free (Demo) tier asks for a credit, which the
-// publisher adds to the post when a Coverr clip is used.
-export function coverrVideoSearchUrl(query: string): string {
+// Optional source, free on Coverr's Demo tier (50 searches an hour). Its rules
+// (coverr.co/license, api.coverr.co/docs):
+//   - Demo keys get no premium clips: a premium file without a valid token is
+//     a watermarked preview that may not be used, so premium clips are never
+//     taken (asked for in the search, and checked again on each result).
+//   - Clips used under a Demo key are credited ("Video by … on Coverr"): the
+//     publisher adds one line to the caption of a post that uses one.
+//   - File addresses carry a token that changes at midnight UTC, so an answer
+//     is kept only for the day it was given (COVERR_CACHE_DAY).
+//   - When a clip is actually used, Coverr is told (coverrDownloadUrl).
+//   - The library is never downloaded in bulk: only clips a video uses.
+// AI-generated clips are left out too: footage scenes are meant to be real.
+export const COVERR_FILTER = "is_premium:false,-is_ai_generated:true";
+export function coverrVideoSearchUrl(query: string, opts: { filter?: boolean } = {}): string {
   const q = new URLSearchParams({ query: query.slice(0, 100), urls: "true", page_size: "20", sort: "popular" });
+  if (opts.filter !== false) q.set("filter", COVERR_FILTER);
   return `https://api.coverr.co/videos?${q.toString()}`;
+}
+// The day (UTC) a Coverr answer belongs to, sent as a header so the app's
+// data cache keeps one answer per day and never serves yesterday's tokens.
+export const coverrCacheDay = (now = new Date()): string => now.toISOString().slice(0, 10);
+export const COVERR_CACHE_DAY = "x-cache-day";
+// Coverr asks to be told when a clip is used (it counts as one request).
+export const coverrDownloadUrl = (clipId: string): string | null => {
+  const m = /^coverr-video:([A-Za-z0-9_-]{4,64})$/.exec(clipId);
+  return m ? `https://api.coverr.co/videos/${m[1]}/stats/downloads` : null;
+};
+
+// The name of the person who made a clip, when the answer carries one.
+function coverrCreator(v: Record<string, unknown>): string {
+  for (const key of ["user", "author", "creator", "contributor"]) {
+    const value = v[key];
+    const name = typeof value === "string" ? value : value && typeof value === "object" ? (value as { name?: unknown; display_name?: unknown; username?: unknown }).name ?? (value as { display_name?: unknown }).display_name ?? (value as { username?: unknown }).username : "";
+    if (typeof name === "string" && name.trim()) return name.replace(/\s+/g, " ").trim().slice(0, 60);
+  }
+  return "";
 }
 
 export function parseCoverrVideos(json: unknown, wide = false): StockVideo[] {
@@ -251,13 +282,25 @@ export function parseCoverrVideos(json: unknown, wide = false): StockVideo[] {
   const list = Array.isArray(data.hits) ? data.hits : Array.isArray(data.videos) ? data.videos : Array.isArray(data.data) ? data.data : [];
   const out: StockVideo[] = [];
   for (const raw of list) {
-    const v = (raw ?? {}) as { id?: unknown; duration?: unknown; is_vertical?: unknown; max_width?: unknown; max_height?: unknown; urls?: { mp4?: unknown; mp4_download?: unknown }; title?: unknown; description?: unknown; tags?: unknown };
+    const v = (raw ?? {}) as Record<string, unknown> & { id?: unknown; duration?: unknown; is_vertical?: unknown; max_width?: unknown; max_height?: unknown; urls?: { mp4?: unknown; mp4_download?: unknown }; title?: unknown; description?: unknown; tags?: unknown };
+    // Premium and AI-made clips are never used (see above).
+    if (v.is_premium === true || v.premium === true || v.is_ai_generated === true || v.ai === true) continue;
     const url = typeof v.urls?.mp4_download === "string" ? v.urls.mp4_download : typeof v.urls?.mp4 === "string" ? v.urls.mp4 : "";
     if (!url || !isStockVideoUrl(url)) continue;
     const vertical = v.is_vertical === true;
-    out.push({ id: `coverr-video:${String(v.id)}`, url, width: Number(v.max_width) || (vertical ? 1080 : 1920), height: Number(v.max_height) || (vertical ? 1920 : 1080), seconds: Number(v.duration) || 0, credit: "Video from Coverr (coverr.co)", source: "coverr", ...about(describe(v.title, v.description, v.tags)) });
+    const by = coverrCreator(v);
+    out.push({ id: `coverr-video:${String(v.id)}`, url, width: Number(v.max_width) || (vertical ? 1080 : 1920), height: Number(v.max_height) || (vertical ? 1920 : 1080), seconds: Number(v.duration) || 0, credit: `${by ? `Video by ${by}` : "Video"} on Coverr (coverr.co)`, source: "coverr", ...about(describe(v.title, v.description, v.tags)) });
   }
   return byShape(out, wide);
+}
+
+// The caption line for a post whose video uses Coverr clips (their Demo tier
+// asks for it): the makers when known, else the library. Empty otherwise.
+export function coverrCaptionLine(credits: readonly unknown[]): string {
+  const coverr = credits.filter((c): c is string => typeof c === "string" && /coverr/i.test(c));
+  if (coverr.length === 0) return "";
+  const makers = [...new Set(coverr.map((c) => /^Video by (.+?) on Coverr/i.exec(c)?.[1]?.trim()).filter((n): n is string => Boolean(n)))];
+  return makers.length > 0 ? `Stock footage: ${makers.slice(0, 4).join(", ")} on Coverr (coverr.co)` : "Stock footage: Coverr (coverr.co)";
 }
 
 // A clip long enough for the scene (or the longest there is), never one already used.

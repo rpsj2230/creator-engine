@@ -42,7 +42,11 @@ export default async function DashboardPage() {
   const brand = await getActiveBrand();
   const supabase = await createClient();
   const user = await getUser();
-  const [d, agenda] = await Promise.all([readDashboard(supabase, brand, user.id), (await import("@/lib/content/agenda")).readAgenda(supabase, brand)]);
+  const [d, agenda, learned] = await Promise.all([
+    readDashboard(supabase, brand, user.id),
+    (await import("@/lib/content/agenda")).readAgenda(supabase, brand),
+    import("@/lib/social/results").then((m) => m.readLearning(supabase, brand.id)).catch(() => null),
+  ]);
   const diff = d.published.thisMonth - d.published.lastMonth;
   const time = (iso: string) => new Date(iso).toLocaleString("en-SG", { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" });
 
@@ -285,6 +289,35 @@ export default async function DashboardPage() {
           </ul>
         )}
       </section>
+
+      {/* 7b. What the results teach (learning from results) */}
+      {learned && (
+        <section className="card mt-6">
+          <h2 className="font-semibold">What your viewers watch longest</h2>
+          {!learned.learning.ready ? (
+            <p className="hint mt-1">
+              Learning starts once 5 published videos have results from YouTube or Instagram ({learned.learning.posts} so far). From then on, the openings,
+              topics, series and lengths that hold viewers longest shape every new plan and script, written by the app or with ChatGPT.
+            </p>
+          ) : (
+            <div className="mt-2 space-y-2 text-sm">
+              <p className="hint">From the results of {learned.learning.posts} published posts. Every new plan and script follows these patterns.</p>
+              <ol className="list-decimal space-y-1 pl-5">
+                {learned.learning.top.slice(0, 3).map((t) => (
+                  <li key={t.title}>
+                    “{t.hook.slice(0, 110)}”<span className="text-muted"> · {t.title}{t.watched !== null ? ` · ${t.watched}% watched` : ""} · {t.views.toLocaleString("en-SG")} views</span>
+                  </li>
+                ))}
+              </ol>
+              <p>
+                {learned.learning.styles[0] ? <>Best hook style: <strong>{learned.learning.styles[0].name}</strong>. </> : null}
+                {learned.learning.pillars[0] ? <>Topic viewers stay for: <strong>{learned.learning.pillars[0].name}</strong>. </> : null}
+                {learned.learning.bestLength ? <>Best length: <strong>{learned.learning.bestLength}</strong>.</> : null}
+              </p>
+            </div>
+          )}
+        </section>
+      )}
 
       {/* 8. Brand setup, folded */}
       <details className="card mt-6 text-sm">

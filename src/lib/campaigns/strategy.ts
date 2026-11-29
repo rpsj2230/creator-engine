@@ -22,6 +22,10 @@ export type StrategyContext = {
   seasonal?: string;
   // The concept explainers to plan this month (see explainers.ts).
   explainers?: string;
+  // The recurring series and their next episodes (see series.ts).
+  series?: string;
+  // What this audience watches longest, from the published posts' results.
+  results?: string;
 };
 
 export type Proposal = {
@@ -132,7 +136,7 @@ Posts already made or planned (last six months):
 ${history}
 
 Existing campaigns:
-${campaigns}
+${campaigns}${ctx.results ? `\n\n${ctx.results}\nPlan more of what holds these viewers, and less of what loses them.` : ""}
 
 Owner media library:
 ${media}`;
@@ -159,7 +163,7 @@ Reply with only a JSON object:
 
 Plan for next month. Propose up to 3 campaigns whose dates fall within ${nextMonthWindow(ctx.today).start} to ${nextMonthWindow(ctx.today).end}. Each must fit the approved pillar shares overall, build on the research above, avoid repeating recent posts, and use owner media only where it fits. Make the brief detailed: who it is for, what must be covered, concrete examples and local details to use, what to avoid, and the call to action.
 ${PERSONAL_TOPICS_RULE}
-${ctx.direction ? `\nThe owner's direction (follow it closely; it takes priority over the usual mix): ${ctx.direction}\nAt least one campaign must do exactly what the owner asked, with idea titles that match it. If the owner gives dates, use exactly those dates (any date from today, ${ctx.today}, is allowed), and set target_count to what fits them at no more than 3 posts a day.\n` : ""}${ctx.techTopics && ctx.techTopics.length > 0 && !ctx.direction ? `\n${techTrackRuleWithResearch(ctx.techTopics, ctx.techResearch ?? [])}\n` : ""}${ctx.explainers && !ctx.direction ? `\n${ctx.explainers}\n` : ""}${ctx.seasonal ? `\n${ctx.seasonal}\nWhen these events fall in next month, at least one campaign (or a share of a campaign's ideas) covers them, dated before each event.\n` : ""}
+${ctx.direction ? `\nThe owner's direction (follow it closely; it takes priority over the usual mix): ${ctx.direction}\nAt least one campaign must do exactly what the owner asked, with idea titles that match it. If the owner gives dates, use exactly those dates (any date from today, ${ctx.today}, is allowed), and set target_count to what fits them at no more than 3 posts a day.\n` : ""}${ctx.techTopics && ctx.techTopics.length > 0 && !ctx.direction ? `\n${techTrackRuleWithResearch(ctx.techTopics, ctx.techResearch ?? [])}\n` : ""}${ctx.explainers && !ctx.direction ? `\n${ctx.explainers}\n` : ""}${ctx.series && !ctx.direction ? `\n${ctx.series}\nPut the episodes in the campaigns whose subject fits each series (as ideas titled in the series form).\n` : ""}${ctx.seasonal ? `\n${ctx.seasonal}\nWhen these events fall in next month, at least one campaign (or a share of a campaign's ideas) covers them, dated before each event.\n` : ""}
 Reply with only a JSON object:
 ${PROPOSAL_FORMAT}`;
 }

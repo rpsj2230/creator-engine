@@ -57,6 +57,11 @@ export default async function TodoPage() {
                   ))}
                 </ol>
               )}
+              {t.state !== "done" && t.link && (
+                <a href={t.link.href} className="btn mt-3 inline-flex min-h-9 items-center px-3">
+                  {t.link.label}
+                </a>
+              )}
             </li>
           ))}
         </ol>

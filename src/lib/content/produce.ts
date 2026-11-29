@@ -15,6 +15,7 @@ import { lintDraft, lintFeedback, type LintResult } from "./lint";
 import { ownerInputNeeded, ownerPlaceholders, personalDetailsRule, promisesOwnStory, type PersonalQuestionsMode } from "./owner-questions-core";
 import { exemplarsFor, exemplarText, normalizeFormat, scaffoldText } from "./templates";
 import type { Playbook } from "./playbook";
+import { seriesWriteRule } from "./series";
 import { applyContest, hookContestPrompt, parseContest } from "./hook-contest";
 import { isTechnical } from "@/lib/media/visual-plan";
 
@@ -35,6 +36,8 @@ export type Brief = {
   // Lessons from the brand's own history (recurring review problems, the
   // owner's rejection reasons), so the same mistakes are not repeated.
   lessons?: string[];
+  // What this audience watches longest, from the published posts' results (results-core.ts).
+  results?: string;
   // The brand's own hook formulas, structures and examples, when it has edited
   // them; the built-in ones are used otherwise.
   playbook?: Pick<Playbook, "hooks" | "structures" | "examples">;
@@ -204,7 +207,7 @@ ${media}
 
 ${scaffoldText(fmt, brief.title, brief.playbook)}
 
-${style}${lessons}${brief.brandVoice ? `\n\n${brief.brandVoice}` : ""}
+${style}${lessons}${brief.results ? `\n\n${brief.results}` : ""}${seriesWriteRule(brief.title) ? `\n\n${seriesWriteRule(brief.title)}` : ""}${brief.brandVoice ? `\n\n${brief.brandVoice}` : ""}
 
 Quality rules: use specific, verifiable details rather than generic phrases; never invent personal experiences, prices or statistics; avoid filler such as "in today's fast-paced world" or "unlock the power of"; every point must help the viewer act or understand something new.
 

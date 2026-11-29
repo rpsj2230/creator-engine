@@ -139,11 +139,13 @@ export async function postsToWrite(
 // structures for the formats in the batch, two style references.
 export async function guideFor(db: SupabaseClient, brand: { id: string; name: string }, posts: BatchPost[], opts: { knowledge: boolean; maxContext?: number }): Promise<string> {
   const focus = posts.map((p) => p.title).join(" \n ").slice(0, 2000);
-  const [context, playbook, { data: kit }, { data: approved }] = await Promise.all([
+  const resultsP = import("@/lib/social/results").then((m) => m.resultsBriefFor(db, brand.id)).catch(() => "");
+  const [context, playbook, { data: kit }, { data: approved }, results] = await Promise.all([
     loadBrandContext(db, brand.id, opts.knowledge, focus),
     loadPlaybook(db, brand.id),
     db.from("brand_kits").select("identity").eq("brand_id", brand.id).maybeSingle(),
     db.from("content_items").select("script, hook, caption, hashtags").eq("brand_id", brand.id).in("status", ["approved", "published"]).eq("format", "short_video").gte("quality_score", 85).order("approved_at", { ascending: false }).limit(2),
+    resultsP,
   ]);
   const identity = parseIdentity((kit as { identity?: unknown } | null)?.identity);
   const formats = [...new Set(posts.map((p) => normalizeFormat(p.format.replace("_", " "))))];
@@ -159,6 +161,7 @@ export async function guideFor(db: SupabaseClient, brand: { id: string; name: st
     // A batch cannot ask the owner questions: a post that would need their
     // own story is written as an honest general post.
     personalRule: personalDetailsRule("never"),
+    results,
   });
 }
 
@@ -343,7 +346,7 @@ export async function importAnswers(db: SupabaseClient, brandId: string, text: s
 
 // What a chat app needs to plan a campaign: the brand (short form), its
 // pillars, and the posts it already has (so none is repeated).
-export async function planningContext(db: SupabaseClient, brand: { id: string; name: string }): Promise<{ context: string; pillars: { id: string; name: string }[]; recent: string[]; events: import("@/lib/campaigns/seasonal").PlanEvent[] }> {
+export async function planningContext(db: SupabaseClient, brand: { id: string; name: string }): Promise<{ context: string; pillars: { id: string; name: string }[]; recent: string[]; events: import("@/lib/campaigns/seasonal").PlanEvent[]; seriesTitles: string[] }> {
   // The coming festivals and events (the owner's standing rule), for the
   // prompt to keep those that fall in the campaign's dates.
   const eventsP = (async () => {
@@ -353,19 +356,33 @@ export async function planningContext(db: SupabaseClient, brand: { id: string; n
     const { liveEvents } = await import("@/lib/campaigns/seasonal-server");
     return (await liveEvents(db, brand.id, new Date().toISOString().slice(0, 10), 120)).events;
   })().catch(() => []);
-  const [context, { data: pillarRows }, { data: recentRows }, events] = await Promise.all([
+  // Every series episode made or planned (not rejected), for the next numbers;
+  // and what the published posts' results say this audience watches.
+  const seriesP = (async () => {
+    const { SERIES } = await import("./series");
+    const { data } = await db.from("content_items").select("title").eq("brand_id", brand.id).neq("status", "rejected").or(SERIES.map((s) => `title.ilike.${s.name.replace(/[,()]/g, "")} #*`).join(",")).limit(500);
+    return ((data ?? []) as { title: string }[]).map((r) => r.title);
+  })().catch(() => [] as string[]);
+  const resultsP = (async () => {
+    const { resultsBriefFor } = await import("@/lib/social/results");
+    return resultsBriefFor(db, brand.id);
+  })().catch(() => "");
+  const [context, { data: pillarRows }, { data: recentRows }, events, seriesTitles, results] = await Promise.all([
     loadBrandContext(db, brand.id, false),
     db.from("content_pillars").select("id, name, status").eq("brand_id", brand.id).eq("status", "approved").order("sort_order"),
     // Only topics that go out (approved, scheduled or published): a draft or a
     // post not approved yet may never be published, so it does not block its topic.
     db.from("content_items").select("title").eq("brand_id", brand.id).in("status", ["approved", "published"]).order("created_at", { ascending: false }).limit(300),
     eventsP,
+    seriesP,
+    resultsP,
   ]);
   return {
-    context: `You plan social media posts for ${brand.name}.\n\n${compactContext(context.text, 9_000)}`,
+    context: `You plan social media posts for ${brand.name}.\n\n${compactContext(context.text, 9_000)}${results ? `\n\n${results}` : ""}`,
     pillars: ((pillarRows ?? []) as { id: string; name: string }[]).map((p) => ({ id: p.id, name: p.name })),
     recent: ((recentRows ?? []) as { title: string }[]).map((r) => r.title),
     events,
+    seriesTitles,
   };
 }
 

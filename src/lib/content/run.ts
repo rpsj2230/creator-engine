@@ -3,6 +3,7 @@ import { createAdminClient } from "@/lib/supabase/admin";
 import { runAgent } from "@/lib/ai/gateway";
 import { isRetryable, produceContent, type Brief, type CampaignBrief, type MediaItem } from "./produce";
 import { learn, type PastPost, type PastReview } from "./lessons";
+import { resultsBriefFor } from "@/lib/social/results";
 import { loadPlaybook } from "./playbook-load";
 import { matchMedia } from "./media-match";
 import { parseIdentity, voiceBrief } from "@/lib/brand-kit/identity";
@@ -144,6 +145,7 @@ export async function loadBrief(admin: ReturnType<typeof createAdminClient>, con
     media,
     styleExamples,
     lessons: history.lessons,
+    results: await resultsBriefFor(admin, item.brand_id),
     playbook,
     brandVoice: voiceBrief(identity) || undefined,
     avoidWords: [...identity.avoidWords, ...identity.wordSwaps.map((w) => w.from)],

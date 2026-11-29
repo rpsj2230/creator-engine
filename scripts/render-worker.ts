@@ -19,12 +19,13 @@ import { kokoroArgs, kokoroLangCode, kokoroVoiceFor, parseSceneSeconds } from ".
 import { isVoiceSpec, OWN_VOICE_SPEC, STANDARD_VOICE, voiceEngine, voiceLanguage } from "../src/lib/media/builtin-voices";
 import { generateImage, imagePrompt } from "../src/lib/media/image-gen";
 import { isPictureLimit, type ScenePicture } from "../src/lib/media/pictures";
-import { coverrVideoSearchUrl, downloadStock, isStockUrl, isStockVideoUrl, parseCoverrVideos, parsePexelsVideos, parsePixabayVideos, pexelsVideoSearchUrl, pixabayVideoSearchUrl, pickStock, pickStockVideo, searchStockDetailed, stockAvailable, stockQueries, stockReportLine, stockWasBusy, type StockOptions, type StockPhoto, type StockSearch, type StockVideo } from "../src/lib/media/stock";
+import { coverrDownloadUrl, coverrVideoSearchUrl, downloadStock, isStockUrl, isStockVideoUrl, parseCoverrVideos, parsePexelsVideos, parsePixabayVideos, pexelsVideoSearchUrl, pixabayVideoSearchUrl, pickStock, pickStockVideo, searchStockDetailed, stockAvailable, stockQueries, stockReportLine, stockWasBusy, type StockOptions, type StockPhoto, type StockSearch, type StockVideo } from "../src/lib/media/stock";
 import { withImageStyle } from "../src/lib/brand-kit/identity";
 import type { FootageJob, RenderJob, SlidesJob, StoryJob, VoiceJob } from "../src/lib/media/render-job";
 import { canGhost, parseBbox, placeBlock, SLIDE_FRAME, SLIDE_SCALES, slideAlphaArgs, slideAss, slideMeasureArgs, slideRenderArgs } from "../src/lib/media/slides";
 import type { RenderSpec } from "../src/lib/media/render-spec";
-import { buildCaptions, captionsAss, chunkWords, parseSilences, type Silence } from "../src/lib/media/captions";
+import { buildCaptions, captionsAss, chunkWords, parseSilences, timeWords, type Silence } from "../src/lib/media/captions";
+import { PACE, punchIns, topicWords } from "../src/lib/media/pace";
 import { allowedVisuals, safePicturePrompt, safeQuery, visualTerms } from "../src/lib/media/visual-rules";
 import { COVER_FRAME, COVER_MAX_BYTES, coverArgs, coverAss, THUMBNAIL_FRAME, TITLE_CARD, titleCardEvent, withTitleCard, type CoverTheme } from "../src/lib/media/cover";
 import { boardEvents } from "../src/lib/media/boards";
@@ -307,6 +308,19 @@ async function findStockVideos(query: string): Promise<StockVideo[]> {
   return allowed;
 }
 
+// Coverr asks to be told when one of its clips is used (through the app,
+// which holds the key; directly when the worker has its own copy).
+async function tellCoverr(clipId: string): Promise<void> {
+  try {
+    const res = await fetch(`${APP_URL}/api/render/stock?type=track&id=${encodeURIComponent(clipId)}`, { headers: { Authorization: `Bearer ${SECRET}` }, signal: AbortSignal.timeout(15_000) });
+    const told = res.ok && ((await res.json().catch(() => null)) as { ok?: boolean } | null)?.ok === true;
+    const url = coverrDownloadUrl(clipId);
+    if (!told && COVERR_KEY && url) await fetch(url, { method: "PATCH", headers: { "x-api-key": COVERR_KEY }, signal: AbortSignal.timeout(15_000) });
+  } catch {
+    // Not telling Coverr never stops the video.
+  }
+}
+
 async function makeStockVideo(dir: string, index: number, query: string, seconds: number, used: Set<string>): Promise<{ path: string; credit: string } | null> {
   if (!videoFound.has(shapeKey(query))) videoFound.set(shapeKey(query), await findStockVideos(query));
   for (let attempt = 0; attempt < 2; attempt++) {
@@ -320,6 +334,7 @@ async function makeStockVideo(dir: string, index: number, query: string, seconds
       if (size > 80 * 1024 * 1024) throw new Error("clip too large");
       const path = join(dir, `scene${index}.mp4`);
       writeFileSync(path, Buffer.from(await res.arrayBuffer()));
+      if (clip.source === "coverr") await tellCoverr(clip.id);
       return { path, credit: clip.credit };
     } catch (error) {
       console.error(`stock video scene ${index}: ${error instanceof Error ? error.message : "failed"}`);
@@ -714,6 +729,27 @@ async function renderJob(job: RenderJob): Promise<void> {
     // A video made of slides carries no running captions: every slide already
     // shows its words, and captions would be drawn over them.
     const allSlides = spec.scenes.length > 0 && spec.scenes.every((scene) => scene.fit === "contain");
+    // The pauses in the recorded voice: they time the captions and the punch-ins.
+    const silences = voiceSilences(audioPath);
+    const captionScenes = scenes.map((s) => ({ text: s.narration?.trim() || s.caption.replace(/\s+/g, " "), seconds: s.seconds }));
+    const sceneStartsAt = scenes.reduce<number[]>((acc, s, i) => [...acc, i === 0 ? 0 : acc[i - 1] + scenes[i - 1].seconds], []);
+
+    // Faster editing: footage and picture scenes cut into shorter shots, a
+    // punch-in as the voice says each key word, a soft whoosh at each scene
+    // change. Never on slides, boards or whiteboards.
+    if (!allSlides) {
+      spec.scenes.forEach((scene, i) => {
+        if (scene.mediaKind === "video" && scenePaths[i]) scene.mediaSeconds = probeSeconds(scenePaths[i] as string) || null;
+      });
+      const zoomable = (i: number) => Boolean(spec.scenes[i]?.mediaUrl) && spec.scenes[i]?.fit !== "contain" && !spec.scenes[i]?.bare && !boards.some((b) => b.index === i);
+      const words = timeWords(captionScenes, voiceSeconds > 0 ? VOICE_TAIL_SECONDS : 0, silences);
+      const topic = topicWords([...(job.cover?.keys ?? []), job.cover?.line ?? ""]);
+      const punches = punchIns(words, { sceneStarts: sceneStartsAt, sceneSeconds: scenes.map((s) => s.seconds), allowed: zoomable, topic, from: job.cover?.line ? TITLE_CARD.seconds + 0.2 : PACE.punchFrom });
+      // Shorter cuts open the clip once per shot: kept to Shorts and Reels, so
+      // a long video's single FFmpeg run does not open hundreds of inputs.
+      spec.pace = { cuts: job.frame.height > job.frame.width && spec.scenes.length <= 30, punchIns: punches, whoosh: true };
+      console.log(`render ${job.contentId}: faster editing with ${punches.length} punch-in(s) and ${Math.max(0, spec.scenes.length - 1)} scene change(s)`);
+    }
 
     // Captions that keep time with the voice: a few words at a time, each
     // appearing as it is spoken, large and outlined on a dark band.
@@ -748,9 +784,9 @@ async function renderJob(job: RenderJob): Promise<void> {
       withBoards(titleCard(withoutBoardCaptions(buildCaptions({
         width: job.frame.width,
         height: job.frame.height,
-        scenes: scenes.map((s) => ({ text: s.narration?.trim() || s.caption.replace(/\s+/g, " "), seconds: s.seconds })),
+        scenes: captionScenes,
         tail: voiceSeconds > 0 ? VOICE_TAIL_SECONDS : 0,
-        silences: voiceSilences(audioPath),
+        silences,
         textColor: job.colors.text,
         accentColor: job.colors.accent,
         font: CAPTION_FONT,

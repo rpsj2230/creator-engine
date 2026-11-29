@@ -8,6 +8,7 @@
 // soft fade opens and closes the video. Pure and tested: the worker supplies local
 // file paths and runs the args, but the graph is built and checked here.
 import { CAPTION_SCRIM } from "./captions";
+import { PACE, punchZoomExpr, sceneChanges, sceneShots } from "./pace";
 import type { RenderSpec } from "./render-spec";
 import type { WatermarkPosition } from "@/lib/brand-kit/overlay";
 
@@ -73,7 +74,12 @@ export function buildFfmpegArgs(spec: RenderSpec, files: RenderFiles): string[] 
   const enhance = spec.enhance !== false;
   const motionOn = enhance && spec.motion !== false;
   const transitionsOn = spec.transitions !== false && n >= 2;
-  const t = transitionsOn ? TRANSITION : 0;
+  // Faster editing (pace.ts): shorter shots, punch-ins, whooshes, a quick push.
+  const pace = spec.pace ?? null;
+  const cutsOn = Boolean(pace?.cuts);
+  const maxShot = W > H ? PACE.maxShotWide : PACE.maxShot;
+  const t = transitionsOn ? (pace ? PACE.transitionSeconds : TRANSITION) : 0;
+  const transitionType = pace ? PACE.transition : "fade";
   const captionFont = files.fontPathBold || files.fontPath;
 
   // Music sits far under a voice; with no voice at all (a montage) it is the sound.
@@ -98,48 +104,81 @@ export function buildFfmpegArgs(spec: RenderSpec, files: RenderFiles): string[] 
     const contain = hasMedia && scene.fit === "contain";
     const kenBurns = hasMedia && kind === "image" && motionOn && !contain;
 
+    const pre = `s${i}pre`;
+    // Shorter cuts: a footage or picture scene (not a slide, board or
+    // whiteboard) is cut into shots joined by hard cuts.
+    const shots = cutsOn && hasMedia && !contain && !scene.bare && (kind === "image" || kind === "video") ? sceneShots(a, { maxShot, kind, mediaSeconds: scene.mediaSeconds }) : [{ offset: 0, seconds: a, zoom: 1, drift: 1 as const }];
+
     if (!hasMedia) {
       inputArgs.push("-f", "lavfi", "-t", String(a), "-i", `color=c=${ffColor(spec.backgroundColor)}:s=${W}x${H}:r=${fps}`);
-    } else if (kind === "image") {
-      // Ken Burns reads a single frame (no -t) and lets zoompan generate motion.
-      if (kenBurns) inputArgs.push("-loop", "1", "-i", path as string);
+    } else if (contain) {
+      if (kind === "video") inputArgs.push("-t", String(a), "-i", path as string);
       else inputArgs.push("-loop", "1", "-t", String(a), "-i", path as string);
-    } else {
-      inputArgs.push("-t", String(a), "-i", path as string);
     }
-    const idx = inputIndex++;
-
-    const pre = `s${i}pre`;
-    if (contain) {
-      // The whole slide in the middle, over a softly blurred, darkened,
-      // enlarged copy of itself that fills the rest of the frame. The blur is
-      // made small and scaled up, which is quick. The slide keeps the colours
-      // it was drawn in (no grade or sharpening).
-      const bw = Math.max(2, Math.round(W / 8 / 2) * 2);
-      const bh = Math.max(2, Math.round(H / 8 / 2) * 2);
-      filters.push(
-        `[${idx}:v]setsar=1,split=2[s${i}fg0][s${i}bg0]`,
-        `[s${i}bg0]scale=${bw}:${bh}:force_original_aspect_ratio=increase,crop=${bw}:${bh},boxblur=8:2,eq=brightness=-0.12:saturation=0.9,scale=${W}:${H},setsar=1[s${i}bg]`,
-        `[s${i}fg0]scale=${W}:${H}:force_original_aspect_ratio=decrease,setsar=1[s${i}fg]`,
-        `[s${i}bg][s${i}fg]overlay=(W-w)/2:(H-h)/2,fps=${fps},format=yuv420p,trim=duration=${a},setpts=PTS-STARTPTS[${pre}]`,
-      );
-    } else {
-      const chain = [`scale=${W}:${H}:force_original_aspect_ratio=increase`, `crop=${W}:${H}`, `setsar=1`];
-      if (!kenBurns) chain.push(`fps=${fps}`); // zoompan sets fps itself
-      chain.push(`format=yuv420p`);
-      if (hasMedia && enhance) chain.push("eq=contrast=1.06:saturation=1.12:brightness=0.02", "unsharp=5:5:0.4:5:5:0.0");
-      if (kenBurns) {
-        const frames = Math.max(1, Math.round(a * fps));
-        const step = (0.1 / frames).toFixed(6); // ~10% zoom across the scene
-        chain.push(
-          `zoompan=z='min(zoom+${step},1.10)':d=${frames}:x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':s=${W}x${H}:fps=${fps}`,
+    if (!hasMedia || contain) {
+      const idx = inputIndex++;
+      if (contain) {
+        // The whole slide in the middle, over a softly blurred, darkened,
+        // enlarged copy of itself that fills the rest of the frame. The blur is
+        // made small and scaled up, which is quick. The slide keeps the colours
+        // it was drawn in (no grade or sharpening).
+        const bw = Math.max(2, Math.round(W / 8 / 2) * 2);
+        const bh = Math.max(2, Math.round(H / 8 / 2) * 2);
+        filters.push(
+          `[${idx}:v]setsar=1,split=2[s${i}fg0][s${i}bg0]`,
+          `[s${i}bg0]scale=${bw}:${bh}:force_original_aspect_ratio=increase,crop=${bw}:${bh},boxblur=8:2,eq=brightness=-0.12:saturation=0.9,scale=${W}:${H},setsar=1[s${i}bg]`,
+          `[s${i}fg0]scale=${W}:${H}:force_original_aspect_ratio=decrease,setsar=1[s${i}fg]`,
+          `[s${i}bg][s${i}fg]overlay=(W-w)/2:(H-h)/2,fps=${fps},format=yuv420p,trim=duration=${a},setpts=PTS-STARTPTS[${pre}]`,
         );
+      } else {
+        filters.push(`[${idx}:v]scale=${W}:${H}:force_original_aspect_ratio=increase,crop=${W}:${H},setsar=1,fps=${fps},format=yuv420p,trim=duration=${a},setpts=PTS-STARTPTS[${pre}]`);
       }
-      // A clip shorter than its scene holds its last frame to the end of the
-      // scene; without this the whole video would stop where the clip runs out.
-      if (hasMedia && kind === "video") chain.push(`tpad=stop_mode=clone:stop_duration=${a}`);
-      chain.push(`trim=duration=${a}`, `setpts=PTS-STARTPTS`);
-      filters.push(`[${idx}:v]${chain.join(",")}[${pre}]`);
+    } else {
+      const shotLabels: string[] = [];
+      shots.forEach((shot, j) => {
+        const len = shot.seconds;
+        if (kind === "image") {
+          // Ken Burns reads a single frame (no -t) and lets zoompan generate motion.
+          if (kenBurns) inputArgs.push("-loop", "1", "-i", path as string);
+          else inputArgs.push("-loop", "1", "-t", String(len), "-i", path as string);
+        } else {
+          if (shot.offset > 0) inputArgs.push("-ss", shot.offset.toFixed(3));
+          inputArgs.push("-t", String(len), "-i", path as string);
+        }
+        const idx = inputIndex++;
+        const chain = [`scale=${W}:${H}:force_original_aspect_ratio=increase`, `crop=${W}:${H}`, `setsar=1`];
+        if (!kenBurns) chain.push(`fps=${fps}`); // zoompan sets fps itself
+        chain.push(`format=yuv420p`);
+        if (enhance) chain.push("eq=contrast=1.06:saturation=1.12:brightness=0.02", "unsharp=5:5:0.4:5:5:0.0");
+        if (kenBurns) {
+          const frames = Math.max(1, Math.round(len * fps));
+          if (shots.length === 1) {
+            const step = (0.1 / frames).toFixed(6); // ~10% zoom across the scene
+            chain.push(`zoompan=z='min(zoom+${step},1.10)':d=${frames}:x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':s=${W}x${H}:fps=${fps}`);
+          } else {
+            // Each shot its own move: in from the full picture, or out from a
+            // closer framing, drifting left or right.
+            const from = shot.zoom > 1 ? 1.14 : 1;
+            const dir = shot.zoom > 1 ? -1 : 1;
+            const z = `${from}${dir > 0 ? "+" : "-"}0.07*on/${frames}`;
+            const x = `(iw-iw/zoom)/2*(1${shot.drift > 0 ? "+" : "-"}0.5*on/${frames})`;
+            chain.push(`zoompan=z='${z}':d=${frames}:x='${x}':y='ih/2-(ih/zoom/2)':s=${W}x${H}:fps=${fps}`);
+          }
+        } else if (shot.zoom > 1) {
+          // The tighter framing of every other shot.
+          const zw = Math.round((W * shot.zoom) / 2) * 2;
+          const zh = Math.round((H * shot.zoom) / 2) * 2;
+          chain.push(`scale=${zw}:${zh}`, `crop=${W}:${H}`);
+        }
+        // A clip shorter than its shot holds its last frame to the end of the
+        // shot; without this the whole video would stop where the clip runs out.
+        if (kind === "video") chain.push(`tpad=stop_mode=clone:stop_duration=${len}`);
+        chain.push(`setsar=1`, `trim=duration=${len}`, `setpts=PTS-STARTPTS`);
+        const out = shots.length === 1 ? pre : `s${i}k${j}`;
+        filters.push(`[${idx}:v]${chain.join(",")}[${out}]`);
+        shotLabels.push(out);
+      });
+      if (shots.length > 1) filters.push(`${shotLabels.map((l) => `[${l}]`).join("")}concat=n=${shots.length}:v=1:a=0,fps=${fps},settb=1/${fps}[${pre}]`);
     }
 
     const label = `v${i}`;
@@ -168,7 +207,7 @@ export function buildFfmpegArgs(spec: RenderSpec, files: RenderFiles): string[] 
     for (let k = 1; k < n; k++) {
       const out = k === n - 1 ? "vasm" : `xf${k}`;
       const offset = (acc - t).toFixed(3);
-      filters.push(`[${prev}][${sceneLabels[k]}]xfade=transition=fade:duration=${t}:offset=${offset}[${out}]`);
+      filters.push(`[${prev}][${sceneLabels[k]}]xfade=transition=${transitionType}:duration=${t}:offset=${offset}[${out}]`);
       const aK = k < n - 1 ? durs[k] + t : durs[k];
       acc = acc + aK - t;
       prev = out;
@@ -179,6 +218,14 @@ export function buildFfmpegArgs(spec: RenderSpec, files: RenderFiles): string[] 
   } else {
     filters.push(`${sceneLabels.map((l) => `[${l}]`).join("")}concat=n=${n}:v=1:a=0[vcat]`);
     assembled = "vcat";
+  }
+
+  // Punch-ins on key words: the picture eases closer as the word is said and
+  // back after (before the captions, which stay the same size).
+  const zoom = punchZoomExpr(pace?.punchIns ?? []);
+  if (zoom) {
+    filters.push(`[${assembled}]zoompan=z='${zoom}':d=1:x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':s=${W}x${H}:fps=${fps},setsar=1[vpunch]`);
+    assembled = "vpunch";
   }
 
   // Animated captions: first a dark band over the lower part of the frame,
@@ -223,6 +270,27 @@ export function buildFfmpegArgs(spec: RenderSpec, files: RenderFiles): string[] 
   const audioIndex = inputIndex++;
   inputArgs.push("-i", files.audioPath);
   const voice = `[${audioIndex}:a]loudnorm=I=-16:TP=-1.5:LRA=11`;
+  // Soft transition sounds: one short whoosh (filtered noise, made here, so
+  // nothing to license), copied to each scene change, its peak on the cut.
+  const allChanges = pace?.whoosh ? sceneChanges(durs).map((c) => c + t / 2 - PACE.whooshPeak).filter((c) => c > 0.3 && c < totalD - 0.6) : [];
+  // A long video has many scene changes: at most 40 whooshes, spread evenly.
+  const every = Math.ceil(allChanges.length / 40);
+  const changes = every > 1 ? allChanges.filter((_, k) => k % every === 0) : allChanges;
+  const whooshLabels: string[] = [];
+  if (changes.length > 0) {
+    const whooshIndex = inputIndex++;
+    const len = PACE.whooshSeconds;
+    inputArgs.push("-f", "lavfi", "-t", String(len), "-i", `anoisesrc=d=${len}:c=pink:r=${AUDIO_RATE}:a=0.5:s=7`);
+    const split = changes.map((_, k) => `[wh${k}]`).join("");
+    filters.push(
+      `[${whooshIndex}:a]highpass=f=350,lowpass=f=4200,${AUDIO_FORMAT},afade=t=in:st=0:d=${PACE.whooshPeak},afade=t=out:st=${PACE.whooshPeak}:d=${(len - PACE.whooshPeak).toFixed(2)},volume=${PACE.whooshVolume}${changes.length > 1 ? `,asplit=${changes.length}${split}` : "[wh0]"}`,
+    );
+    changes.forEach((at, k) => {
+      const ms = Math.round(at * 1000);
+      filters.push(`[wh${k}]adelay=${ms}|${ms}[whd${k}]`);
+      whooshLabels.push(`[whd${k}]`);
+    });
+  }
   if (spec.musicUrl && files.musicPath) {
     const musicIndex = inputIndex++;
     // The bed loops, bounded to a little past the video so it can never run out
@@ -241,7 +309,11 @@ export function buildFfmpegArgs(spec: RenderSpec, files: RenderFiles): string[] 
     // the end. With the voice first, every video lost its final words. The
     // music goes first (its spare tail is the part that may be dropped) and the
     // voice second, which amix always plays out in full.
-    filters.push(`[a2][a1]amix=inputs=2:duration=longest:normalize=0[aout]`);
+    filters.push(`[a2]${whooshLabels.join("")}[a1]amix=inputs=${2 + whooshLabels.length}:duration=longest:normalize=0[aout]`);
+  } else if (whooshLabels.length > 0) {
+    // The voice last, so amix always plays it out in full (see above).
+    filters.push(`${voice},${AUDIO_FORMAT}[a1]`);
+    filters.push(`${whooshLabels.join("")}[a1]amix=inputs=${1 + whooshLabels.length}:duration=longest:normalize=0[aout]`);
   } else {
     filters.push(`${voice}[aout]`);
   }

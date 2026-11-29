@@ -54,6 +54,8 @@ export const readOwnerTodos = cache(async (db: SupabaseClient, brandId: string):
     onlineVoice: azureConfigured(),
     storageCapWaiting: capWait.count ?? 0,
     longVideosReady: await longReady(brandId),
+    results: await import("./social/results").then((m) => m.readResultsStatus(db, brandId)).catch(() => ({})),
+    instagramLogin: await import("./social/oauth").then((m) => (m.instagramConfigured() ? ("instagram" as const) : ("meta" as const))),
   });
   const choiceRows = (skips.data ?? []) as { details: { id?: unknown; skip?: unknown; add?: unknown } | null }[];
   return applySkips(todos, skippedTodos(choiceRows), addedTodos(choiceRows));

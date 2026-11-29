@@ -1,6 +1,6 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { cronAuthorized } from "@/lib/cron-auth";
-import { coverrVideoSearchUrl, parseCoverrVideos, parsePexelsVideos, parsePixabayVideos, byShape, pexelsVideoSearchUrl, pixabayVideoSearchUrl, searchStockDetailed, stockReportLine, type StockVideo } from "@/lib/media/stock";
+import { COVERR_CACHE_DAY, coverrCacheDay, coverrDownloadUrl, coverrVideoSearchUrl, parseCoverrVideos, parsePexelsVideos, parsePixabayVideos, byShape, pexelsVideoSearchUrl, pixabayVideoSearchUrl, searchStockDetailed, stockReportLine, type StockVideo } from "@/lib/media/stock";
 
 export const maxDuration = 60;
 
@@ -11,6 +11,13 @@ export const maxDuration = 60;
 // downloads the photographs itself.
 export async function GET(request: NextRequest) {
   if (!cronAuthorized(request)) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  // type=track: a Coverr clip was used in a video; Coverr asks to be told.
+  if (request.nextUrl.searchParams.get("type") === "track") {
+    const url = coverrDownloadUrl(request.nextUrl.searchParams.get("id") ?? "");
+    if (!url || !process.env.COVERR_API_KEY) return NextResponse.json({ ok: false });
+    const res = await fetch(url, { method: "PATCH", headers: { "x-api-key": process.env.COVERR_API_KEY }, cache: "no-store" }).catch(() => null);
+    return NextResponse.json({ ok: Boolean(res?.ok) });
+  }
   const query = (request.nextUrl.searchParams.get("q") ?? "").replace(/\s+/g, " ").trim().slice(0, 80);
   if (query.length < 2) return NextResponse.json({ error: "Missing q" }, { status: 400 });
   // shape=wide: for a landscape frame (a long YouTube video).
@@ -20,15 +27,22 @@ export async function GET(request: NextRequest) {
   // Each answer is kept for a day, as Pixabay requires.
   if (request.nextUrl.searchParams.get("type") === "video") {
     const asks: Promise<StockVideo[]>[] = [];
-    const get = async (url: string, headers: Record<string, string>, parse: (json: unknown) => StockVideo[], name: string) => {
+    const get = async (url: string, headers: Record<string, string>, parse: (json: unknown) => StockVideo[], name: string): Promise<{ found: StockVideo[]; status: number }> => {
       const res = await fetch(url, { headers, next: { revalidate: 86_400 } }).catch(() => null);
       const found = res?.ok ? parse(await res.json().catch(() => null)) : [];
       console.log(`stock video search "${query}" on ${name}: ${found.length} clip(s)${res && !res.ok ? ` (HTTP ${res.status})` : ""}`);
-      return found;
+      return { found, status: res?.status ?? 0 };
     };
-    if (process.env.PEXELS_API_KEY) asks.push(get(pexelsVideoSearchUrl(query, wide), { Authorization: process.env.PEXELS_API_KEY }, (json) => parsePexelsVideos(json, wide), "Pexels"));
-    if (process.env.PIXABAY_API_KEY) asks.push(get(pixabayVideoSearchUrl(query, process.env.PIXABAY_API_KEY), {}, (json) => parsePixabayVideos(json, wide), "Pixabay"));
-    if (process.env.COVERR_API_KEY) asks.push(get(coverrVideoSearchUrl(query), { "x-api-key": process.env.COVERR_API_KEY }, (json) => parseCoverrVideos(json, wide), "Coverr"));
+    const clips = (p: Promise<{ found: StockVideo[] }>) => p.then((r) => r.found);
+    if (process.env.PEXELS_API_KEY) asks.push(clips(get(pexelsVideoSearchUrl(query, wide), { Authorization: process.env.PEXELS_API_KEY }, (json) => parsePexelsVideos(json, wide), "Pexels")));
+    if (process.env.PIXABAY_API_KEY) asks.push(clips(get(pixabayVideoSearchUrl(query, process.env.PIXABAY_API_KEY), {}, (json) => parsePixabayVideos(json, wide), "Pixabay")));
+    if (process.env.COVERR_API_KEY) {
+      // Kept for the day only (its file addresses change at midnight UTC);
+      // asked once more without the filter only if Coverr refuses the filter.
+      const headers = { "x-api-key": process.env.COVERR_API_KEY, [COVERR_CACHE_DAY]: coverrCacheDay() };
+      const parse = (json: unknown) => parseCoverrVideos(json, wide);
+      asks.push(get(coverrVideoSearchUrl(query), headers, parse, "Coverr").then(async (r) => (r.status === 400 ? (await get(coverrVideoSearchUrl(query, { filter: false }), headers, parse, "Coverr (unfiltered)")).found : r.found)));
+    }
     if (asks.length === 0) return NextResponse.json({ videos: [], note: "No stock video key on the server (PIXABAY_API_KEY, COVERR_API_KEY or PEXELS_API_KEY)" });
     const videos = byShape((await Promise.all(asks)).flat(), wide);
     return NextResponse.json({ videos }, { headers: { "Cache-Control": "no-store" } });

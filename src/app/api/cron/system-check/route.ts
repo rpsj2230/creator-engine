@@ -105,6 +105,22 @@ export async function GET(request: NextRequest) {
     });
   }
 
+  // ?footage=1: where the pictures of recent videos came from (scene credits
+  // by library), to see whether the stock video keys are being used.
+  if (params.get("footage") === "1") {
+    const { data: rows } = await admin.from("content_items").select("id, updated_at, scene_plan").not("video_asset_id", "is", null).order("updated_at", { ascending: false }).limit(60);
+    const by: Record<string, number> = {};
+    let scenes = 0;
+    for (const r of (rows ?? []) as { scene_plan: unknown }[]) {
+      for (const sc of (Array.isArray(r.scene_plan) ? r.scene_plan : []) as { credit?: unknown; picture?: unknown; visual?: { kind?: unknown } }[]) {
+        scenes++;
+        const credit = typeof sc.credit === "string" ? sc.credit : "";
+        const key = /pixabay/i.test(credit) ? (/^video/i.test(credit) ? "pixabay video" : "pixabay photo") : /pexels/i.test(credit) ? (/^video/i.test(credit) ? "pexels video" : "pexels photo") : /coverr/i.test(credit) ? "coverr video" : /openverse|wikimedia/i.test(credit) ? "free photo archive" : `no credit (${String(sc.picture ?? sc.visual?.kind ?? "other")})`;
+        by[key] = (by[key] ?? 0) + 1;
+      }
+    }
+    return NextResponse.json({ videos: (rows ?? []).length, scenes, by, keys: { pixabay: Boolean(process.env.PIXABAY_API_KEY), pexels: Boolean(process.env.PEXELS_API_KEY), coverr: Boolean(process.env.COVERR_API_KEY) } });
+  }
   if (params.get("aiusage") === "1") {
     const since = new Date(Date.now() - 30 * 86_400_000).toISOString();
     const { data: calls } = await admin.from("ai_calls").select("agent_key, provider_name, model_id, status, input_tokens, output_tokens, cost_usd, error, created_at").eq("brand_id", brand.id).gte("created_at", since).order("created_at", { ascending: false }).limit(20000);

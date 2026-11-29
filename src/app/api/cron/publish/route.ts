@@ -29,5 +29,14 @@ export async function GET(request: NextRequest) {
   } catch {
     // Dating old posts is tidying; it never stops publishing.
   }
-  return NextResponse.json({ ran_at: new Date().toISOString(), ...results, dated, connections });
+  // How the published videos are doing (YouTube and Instagram), for the
+  // planners and writers to learn from. At most twice a day per post.
+  let learned = null;
+  try {
+    const { collectResults } = await import("@/lib/social/results");
+    learned = await collectResults(admin, { deadlineMs: 40_000 });
+  } catch {
+    // Reading results never stops publishing.
+  }
+  return NextResponse.json({ ran_at: new Date().toISOString(), ...results, dated, connections, learned });
 }

@@ -9,7 +9,7 @@ import { showActionToast } from "./action-toast";
 // above it) to paste into a free chat app. When the form's "replace" box is
 // ticked, the posts about to be replaced (`replaceTitles`) are left out of
 // the "do not repeat" list, so ChatGPT may plan those subjects again.
-export function PlanCopyButton({ context, pillars, recent, replaceTitles = [], events = [] }: { context: string; pillars: string[]; recent: string[]; replaceTitles?: string[]; events?: PlanEvent[] }) {
+export function PlanCopyButton({ context, pillars, recent, replaceTitles = [], events = [], seriesTitles = [] }: { context: string; pillars: string[]; recent: string[]; replaceTitles?: string[]; events?: PlanEvent[]; seriesTitles?: string[] }) {
   const [copied, setCopied] = useState(false);
   return (
     <button
@@ -29,6 +29,7 @@ export function PlanCopyButton({ context, pillars, recent, replaceTitles = [], e
           to: String(f.get("to") ?? ""),
           count: Math.max(1, Math.min(90, Number(f.get("count")) || 30)),
           events,
+          seriesTitles,
         });
         try {
           await navigator.clipboard.writeText(text);

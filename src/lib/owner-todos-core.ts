@@ -43,7 +43,7 @@ export function applySkips(todos: OwnerTodo[], skipped: Set<string>, added: Set<
     return optional ? { ...t, optional: true } : t;
   });
 }
-export type OwnerTodo = { id: string; title: string; why: string; steps: string[]; state: TodoState; detail?: string; priority: "high" | "normal"; optional?: boolean };
+export type OwnerTodo = { id: string; title: string; why: string; steps: string[]; state: TodoState; detail?: string; priority: "high" | "normal"; optional?: boolean; link?: { href: string; label: string } };
 
 export type TodoSignals = {
   // A stock-video key on the worker (GitHub secret) or the app (Vercel).
@@ -59,6 +59,10 @@ export type TodoSignals = {
   storageCapWaiting?: number;
   // Whether the database accepts long videos yet (false: migration 0033 to run).
   longVideosReady?: boolean;
+  // What YouTube and Instagram said when asked for results (results.ts), and
+  // which Meta sign-in Instagram uses ("instagram": its own; else Facebook's).
+  results?: { youtube?: string; instagram?: string };
+  instagramLogin?: "instagram" | "meta";
   now?: Date;
 };
 
@@ -70,12 +74,13 @@ export function ownerTodos(s: TodoSignals): OwnerTodo[] {
   const todos: OwnerTodo[] = [
     {
       id: "pixabay",
-      title: "Add a free Pixabay key (real stock video and better photos)",
-      why: "Footage scenes need real stock video clips. Pexels has paused new keys, so Pixabay is the source: free, also for commercial use, no credit needed, and one key gives both videos and photos. Without a key, scenes fall back to AI pictures (limited each day) or free photo archives, which are often off-topic.",
+      title: "A stock video key (Pixabay or Coverr)",
+      why: "Footage scenes need real stock video clips. One key is enough. Pixabay: free (no card), also for commercial use, no credit needed, and one key gives both videos and photos. Coverr: free Demo tier (50 searches an hour) with many vertical clips; the app adds a credit line to the caption of a post that uses one. Without a key, scenes fall back to AI pictures (limited each day) or free photo archives, which are often off-topic.",
       steps: [
         "Sign up free at pixabay.com (Join), then open pixabay.com/api/docs while signed in: your key is shown in the “Parameters” section next to “key”.",
         "Vercel → your project (creator-engine) → Settings → Environment Variables → Add: Key PIXABAY_API_KEY, Value = the key, Environment: Production. Save.",
         "Tell Claude (or redeploy from Vercel → Deployments → Redeploy). The next video made uses it, and this item ticks itself off.",
+        "Or Coverr instead: see the next item.",
       ],
       state: s.stockVideoKey ? "done" : "todo",
       detail: s.stockVideoKey === null ? "Not known yet: no video has been made since this check was added." : undefined,
@@ -84,10 +89,11 @@ export function ownerTodos(s: TodoSignals): OwnerTodo[] {
     {
       id: "coverr",
       title: "A second stock video source: Coverr (optional)",
-      why: "A backup library with many vertical clips. Its free tier asks for a credit, which the app adds to the caption (“Stock footage: Coverr”) only on posts that use a Coverr clip.",
+      why: "More clips to choose from, many of them vertical. Free Demo tier: 50 searches an hour, no card. The app never takes Coverr's premium clips (on the free tier they come watermarked) or AI-made ones, tells Coverr when a clip is used (their rule), and adds one credit line (“Stock footage: … on Coverr”) only to posts that use a Coverr clip.",
       steps: [
-        "Sign up at coverr.co, then open coverr.co/developers (or Profile → API) and add an app to get an API key.",
-        "Vercel → your project → Settings → Environment Variables → Add: COVERR_API_KEY = the key (Production). Redeploy.",
+        "Sign in at coverr.co → Profile → API → Create application. The key is shown at once.",
+        "Vercel → your project (creator-engine) → Settings → Environment Variables → Add: Key COVERR_API_KEY, Value = the key, Environment: Production. Save.",
+        "Tell Claude (or redeploy from Vercel → Deployments → Redeploy). Videos made after that search Coverr as well as Pixabay.",
       ],
       state: s.coverrKey ? "done" : "optional",
       priority: "normal",
@@ -148,11 +154,52 @@ export function ownerTodos(s: TodoSignals): OwnerTodo[] {
       priority: "high",
     });
   }
+  // Learning from results: what the owner must allow once for the app to
+  // read how long viewers watch.
+  if (s.results?.youtube === "api-off") {
+    todos.push({
+      id: "results-youtube-api",
+      title: "Let the app read your YouTube watch time (2 minutes, free)",
+      why: "To learn which hooks and topics hold viewers longest, the app reads each video's average watch time from YouTube Analytics. Google keeps that switched off until you turn it on for the project your YouTube sign-in uses. Until then only views, likes and comments are read.",
+      steps: [
+        "console.cloud.google.com → choose the project of your Google sign-in (the one with this app's OAuth client).",
+        "APIs & Services → Library → search “YouTube Analytics API” → Enable.",
+        "Nothing else: the next results check (within the hour) reads watch time, and this item ticks itself off.",
+      ],
+      state: "todo",
+      priority: "normal",
+    });
+  } else if (s.results?.youtube === "reconnect") {
+    todos.push({
+      id: "results-youtube-reconnect",
+      title: "Connect YouTube again, to read watch time",
+      why: "Reading how long viewers watch needs one more permission (“View YouTube Analytics reports”) than publishing. Until then only views, likes and comments are read.",
+      steps: ["Open the link below, sign in with the channel's Google account and allow everything asked. Publishing carries on as before."],
+      state: "todo",
+      priority: "normal",
+      link: { href: "/api/social/youtube/connect", label: "Connect YouTube again" },
+    });
+  }
+  if (s.results?.instagram === "permission") {
+    const own = s.instagramLogin === "instagram";
+    todos.push({
+      id: "results-instagram",
+      title: "Let the app read your Instagram results",
+      why: "To learn which hooks and topics hold viewers longest, the app reads each Reel's average watch time, shares and saves. Instagram needs one more permission for that, which must first be added to your Meta app.",
+      steps: [
+        `developers.facebook.com → My Apps → your app → Use cases → ${own ? "“API setup with Instagram login”" : "the Instagram use case (manage messaging and content on Instagram)"} → Customize → Permissions → add ${own ? "instagram_business_manage_insights" : "instagram_manage_insights"} (“Ready for testing” is enough for your own account).`,
+        "Then open the link below and allow the new permission. Publishing carries on as before; this item ticks itself off once Instagram answers.",
+      ],
+      state: "todo",
+      priority: "normal",
+      link: { href: `/api/social/${own ? "instagram" : "meta"}/connect?insights=1`, label: own ? "Connect Instagram again with results" : "Connect Facebook and Instagram again with results" },
+    });
+  }
   if (s.aiPicturesUsedUp) {
     todos.push({
       id: "ai-pictures",
       title: "Free AI pictures ran out today (optional)",
-      why: "The free Cloudflare plan allows about 40 to 100 AI pictures a day. Explainer boards and stock footage now cover most scenes, so this matters less once the Pexels key is in.",
+      why: "The free Cloudflare plan allows about 40 to 100 AI pictures a day. Explainer boards and stock footage now cover most scenes, so this matters less with a stock video key in.",
       steps: ["Nothing is needed: the allowance renews daily.", "For more pictures: Cloudflare dashboard → Workers & Pages → Plans → Workers Paid (US$5 a month)."],
       state: "optional",
       priority: "normal",
@@ -171,15 +218,15 @@ export const QUALITY_ROADMAP: RoadmapItem[] = [
   { title: "Bold thumbnail covers", detail: "Big fitted lines, the key word boxed in the brand colour, background blurred so nothing shows through.", status: "done" },
   { title: "Teacher-style explainer boards", detail: "Numbers, terms, steps, flows and comparisons drawn on screen, revealed as the voice explains them.", status: "done" },
   { title: "Whiteboard explainers", detail: "Handwritten in your colours on a white board, a pen writing each word (Settings → Video style per topic); dark boards as the fallback.", status: "done" },
-  { title: "More whiteboard engines (whiteboard-video-studio, handanim)", detail: "As further fallbacks, once package installs are allowed for this project and you have seen their samples.", status: "needs-you" },
+  { title: "Other whiteboard looks (optional)", detail: "The built-in whiteboard already draws handwriting, boxes, arrows, flowcharts and tables. handanim could add a different hand-drawn look; nothing for you to do, and a side-by-side sample can be made on request.", status: "next" },
   { title: "A visual plan for every scene", detail: "Board or real footage chosen from each scene's words; your own media used once each, never repeated.", status: "done" },
-  { title: "Real stock video footage", detail: "Built: footage scenes use Pixabay clips (Coverr and existing Pexels keys as extra sources). Needs your free Pixabay key (see your to-do).", status: "needs-you" },
+  { title: "Real stock video footage", detail: "Footage scenes use Pixabay clips (your key is set), with Coverr as an optional second source (see your to-do).", status: "done" },
   { title: "Teaching structure for AI posts", detail: "Hook → why it matters → everyday analogy → steps with one worked example → common mistake → one-line recap.", status: "done" },
   { title: "Hook tournament", detail: "Five hooks written with different proven formulas; an independent judge picks the strongest for each post.", status: "done" },
   { title: "Tighter 40–55 second scripts", detail: "Shorter scripts hold attention better, and fit an Instagram Story as a video.", status: "done" },
-  { title: "Stock video library", detail: "Clips found for your topics saved to the Media library, tagged and reused, so the best footage builds up over time.", status: "next" },
+  { title: "Stock video library", detail: "Planned: only clips used in videos you approve are remembered (as a list, not copies of the files), labelled with the library's own tags, the search that found them and the sentence they showed; clips in rejected or re-made videos are dropped; never two in a row from the same clip.", status: "next" },
   { title: "Hindi videos", detail: "2 a week (Settings → Hindi videos): Hindi versions of the best approved English videos, in Devanagari, with the Hindi voice, captions, cover and boards.", status: "done" },
-  { title: "Faster editing", detail: "Shorter cuts, punch-in zooms on key words and soft transition sounds, like the best explainer channels.", status: "next" },
-  { title: "Learning from results", detail: "Hooks and topics that hold viewers longest (from YouTube and Instagram insights) shape the next posts.", status: "next" },
-  { title: "Series formats", detail: "Recurring formats such as “AI in 60 seconds” and “NRI money myths”, so viewers come back for the next one.", status: "next" },
+  { title: "Faster editing", detail: "Footage and pictures cut into shots of about three seconds, a punch-in zoom as the voice says each key word (numbers, amounts, the topic's words), a soft whoosh and a quick push at each scene change. Boards and slides are never cut or zoomed.", status: "done" },
+  { title: "Learning from results", detail: "Watch time, views, shares and saves of each published video are read from YouTube and Instagram twice a day; the openings, topics, series and lengths that hold viewers longest go to every planner and writer (the app's AI and the ChatGPT prompts). Shown on the Dashboard; needs one-time permissions (see your to-do when asked).", status: "done" },
+  { title: "Series formats", detail: "“AI in 60 Seconds” and “NRI Money Myths”, one episode a week each: numbered titles, the same opening and sign-off every time, the series label on the cover and its hashtag in the caption, planned by the app's AI and the ChatGPT prompts.", status: "done" },
 ];

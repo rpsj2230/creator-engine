@@ -46,3 +46,37 @@ describe("stock search by the frame's shape", () => {
     expect(parsePixabay(pixabay, true)).toHaveLength(1);
   });
 });
+
+// Coverr's free (Demo) tier: no premium or AI-made clips, a credit line when
+// one is used, and Coverr told about each clip used.
+describe("Coverr clips on the free tier", () => {
+  it("asks for free, real clips and leaves out premium and AI-made ones", async () => {
+    const { coverrVideoSearchUrl, parseCoverrVideos, COVERR_FILTER } = await import("@/lib/media/stock");
+    expect(decodeURIComponent(coverrVideoSearchUrl("city"))).toContain(`filter=${COVERR_FILTER}`);
+    expect(coverrVideoSearchUrl("city", { filter: false })).not.toContain("filter=");
+    const url = (id: string) => `https://storage.coverr.co/videos/${id}/download?token=t`;
+    const found = parseCoverrVideos({
+      hits: [
+        { id: "free1", duration: 8, is_vertical: true, urls: { mp4_download: url("free1") }, user: { name: "Jane Doe" } },
+        { id: "prem", duration: 8, is_premium: true, urls: { mp4_download: url("prem") } },
+        { id: "ai", duration: 8, is_ai_generated: true, urls: { mp4_download: url("ai") } },
+      ],
+    });
+    expect(found.map((v) => v.id)).toEqual(["coverr-video:free1"]);
+    expect(found[0].credit).toBe("Video by Jane Doe on Coverr (coverr.co)");
+  });
+
+  it("credits Coverr in the caption only when a clip of theirs is used", async () => {
+    const { coverrCaptionLine } = await import("@/lib/media/stock");
+    expect(coverrCaptionLine(["Video by A on Pixabay", ""])).toBe("");
+    expect(coverrCaptionLine(["Video by Jane Doe on Coverr (coverr.co)", "Video by Jane Doe on Coverr (coverr.co)", "Video on Coverr (coverr.co)"])).toBe("Stock footage: Jane Doe on Coverr (coverr.co)");
+    expect(coverrCaptionLine(["Video on Coverr (coverr.co)"])).toBe("Stock footage: Coverr (coverr.co)");
+  });
+
+  it("tells Coverr about a used clip, and keeps each answer for its day only", async () => {
+    const { coverrDownloadUrl, coverrCacheDay } = await import("@/lib/media/stock");
+    expect(coverrDownloadUrl("coverr-video:S1YbPl1NfI")).toBe("https://api.coverr.co/videos/S1YbPl1NfI/stats/downloads");
+    expect(coverrDownloadUrl("pixabay-video:1")).toBeNull();
+    expect(coverrCacheDay(new Date("2026-11-29T23:59:00Z"))).toBe("2026-11-29");
+  });
+});

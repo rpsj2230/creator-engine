@@ -36,5 +36,12 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
       // Only a note; the sign-in goes ahead.
     }
   }
-  redirect(buildAuthUrl(kind, redirectUri, state));
+  // Instagram results: asked for when the owner follows the to-do link
+  // (?insights=1), and kept on later sign-ins once Instagram has answered.
+  let insights = request.nextUrl.searchParams.get("insights") === "1";
+  if (!insights && (kind === "meta" || kind === "instagram") && adminConfigured()) {
+    const { readResultsStatus } = await import("@/lib/social/results");
+    insights = (await readResultsStatus(createAdminClient(), brand.id).catch(() => ({}) as { instagram?: string })).instagram === "ok";
+  }
+  redirect(buildAuthUrl(kind, redirectUri, state, { insights }));
 }

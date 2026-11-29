@@ -5,6 +5,7 @@
 // the rules, and the posts go on as usual (approval, video, schedule).
 // Pure: the rules are tested directly.
 
+import { seriesWriteRule } from "./series";
 import { formatTarget, parseDraft, TEACHING, type Draft } from "./produce";
 import { normalizeFormat } from "./templates";
 import { BOARD_RULES, BOARD_TYPES, isTechnical, parseBoard, type Board, type SceneSpec } from "@/lib/media/visual-plan";
@@ -81,6 +82,7 @@ export function postBrief(p: BatchPost, today: string): string {
     narratorNote(p.narrator ?? null, p.language) || "",
     isTechnical(p.pillar, p.title) && fmt !== "image" ? [TEACHING, explainerFormatNote(fmt), explainerNotes(p.title, p.angle)].filter(Boolean).join("\n") : "",
     p.angle ? `Angle: ${p.angle}` : "",
+    seriesWriteRule(p.title),
     c ? `Campaign: ${c.name}` : "",
     c?.objective ? `Objective: ${c.objective}` : "",
     c?.audience ? `Who it is for: ${c.audience}` : "",
@@ -128,7 +130,7 @@ export const OUTPUT_RULES = [
 ].join("\n");
 
 // The rules every post follows, sent once at the top of a part.
-export function batchGuide(input: { brandName: string; context: string; voice?: string; avoidWords?: string[]; structures?: string[]; examples?: string[]; personalRule?: string }): string {
+export function batchGuide(input: { brandName: string; context: string; voice?: string; avoidWords?: string[]; structures?: string[]; examples?: string[]; personalRule?: string; results?: string }): string {
   return [
     `You are the scriptwriter for ${input.brandName}. Write the social media posts briefed below, exactly in this brand's voice.`,
     input.context,
@@ -138,6 +140,7 @@ export function batchGuide(input: { brandName: string; context: string; voice?: 
     input.examples && input.examples.length ? `Style references (match the voice and rhythm; do not copy wording or topics):\n${input.examples.map((e, i) => `Reference ${i + 1}:\n${e}`).join("\n\n")}` : "",
     "Quality rules: use specific, verifiable details rather than generic phrases; never invent personal experiences, prices or statistics; no filler such as \"in today's fast-paced world\" or \"unlock the power of\"; every point must help the viewer act or understand something new; the call to action comes last.",
     CRAFT_RULES,
+    input.results ?? "",
     input.personalRule ?? "",
   ]
     .filter(Boolean)

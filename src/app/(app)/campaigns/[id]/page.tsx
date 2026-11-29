@@ -260,7 +260,7 @@ export default async function CampaignPage({ params, searchParams }: { params: P
                     <label className="label" htmlFor="plan_count">How many posts</label>
                     <input className="input w-28" type="number" id="plan_count" name="count" min={1} max={90} defaultValue={addCount} />
                   </div>
-                  <PlanCopyButton context={planning.context} pillars={planning.pillars.map((p) => p.name)} recent={planning.recent} replaceTitles={replaceable.map((p) => p.title)} events={planning.events} />
+                  <PlanCopyButton context={planning.context} pillars={planning.pillars.map((p) => p.name)} recent={planning.recent} replaceTitles={replaceable.map((p) => p.title)} events={planning.events} seriesTitles={planning.seriesTitles} />
                 </div>
                 <div>
                   <label className="label" htmlFor="plan_ideas">ChatGPT&apos;s reply (the list of topics)</label>

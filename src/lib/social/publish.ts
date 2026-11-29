@@ -1,4 +1,6 @@
 import "server-only";
+import { coverrCaptionLine } from "@/lib/media/stock";
+import { seriesHashtag } from "@/lib/content/series";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { youtubeChapters, type ChapterScene } from "./chapters";
 import { COLLAB_TODO_ACTION } from "./collab-todo";
@@ -159,9 +161,11 @@ async function publishWith(admin: Admin, job: JobRow, noteConnection: (id: strin
   // identity column arrives with migration 0028; before it nothing is added.)
   const { data: kitRow } = await admin.from("brand_kits").select("identity").eq("brand_id", job.brand_id).maybeSingle();
   const identity = parseIdentity((kitRow as { identity?: unknown } | null)?.identity);
-  const hashtags = withBrandHashtags((item.hashtags ?? []) as string[], identity);
+  // A series episode also carries its series hashtag, first.
+  const seriesTag = seriesHashtag(item.title ?? "");
+  const hashtags = withBrandHashtags([...(seriesTag ? [seriesTag] : []), ...((item.hashtags ?? []) as string[]).filter((h) => h.replace(/^#/, "").toLowerCase() !== seriesTag?.toLowerCase())], identity);
   // Clips from Coverr's free tier must be credited: one line, only when used.
-  const footageCredit = Array.isArray(item.scene_plan) && (item.scene_plan as { credit?: unknown }[]).some((scene) => typeof scene.credit === "string" && /coverr/i.test(scene.credit)) ? "Stock footage: Coverr (coverr.co)" : "";
+  const footageCredit = coverrCaptionLine(Array.isArray(item.scene_plan) ? (item.scene_plan as { credit?: unknown }[]).map((scene) => scene.credit) : []);
   const caption = socialCaption(withLine(withSignOff(item.caption ?? "", identity), footageCredit), hashtags);
 
   // Collaborators who join posts in this pillar (set in Settings). A channel

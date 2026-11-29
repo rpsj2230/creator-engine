@@ -652,6 +652,10 @@ export default async function ContentPage({
             {STAGE_ORDER.filter((key) => key !== "reserve").map((key) => (
               <span key={key} className="flex items-center gap-1.5"><span className="h-2 w-2 rounded-full" style={{ backgroundColor: STAGE_DOT[key] }} />{STAGE_LABEL[key]}</span>
             ))}
+            <span className="flex items-center gap-1.5" title="Each campaign has its own colour, the same as in the campaign picker above. It says nothing about who wrote the post.">
+              <span className="h-3 w-1 rounded-sm" style={{ backgroundColor: campaigns[0] ? campaignColor(campaigns[0]) : "#14b8a6" }} />
+              Coloured edge: the post&apos;s campaign (no edge: a single post)
+            </span>
           </div>
         </section>
       )}
