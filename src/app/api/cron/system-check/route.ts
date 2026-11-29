@@ -785,7 +785,14 @@ export async function GET(request: NextRequest) {
       suggestions: needs.suggestions.length,
       channels: needs.channels.map((c) => c.title),
       knowledgeToConfirm: needs.knowledgeToConfirm,
+      knowledgeToRefresh: needs.knowledgeToRefresh,
       constitution: needs.constitution,
+      // Every other kind the menu's number counts.
+      setup: needs.setup.map((t) => (t as { title?: string }).title ?? JSON.stringify(t).slice(0, 80)),
+      collabs: needs.collabs.length,
+      offDates: needs.offDates.length,
+      rewrites: needs.rewrites.length,
+      scripts: needs.scripts,
     });
   }
 
