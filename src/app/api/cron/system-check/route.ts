@@ -69,6 +69,10 @@ export async function GET(request: NextRequest) {
     const { data: rows } = await admin.from("content_items").select("id, title, status, proposed_date, render_status").eq("brand_id", brand.id).neq("status", "rejected").ilike("title", seriesTitlePattern(series)).limit(300);
     const posts = ((rows ?? []) as { id: string; title: string; status: string; proposed_date: string | null; render_status: string | null }[]).filter((p) => seriesOf(p.title)?.key === series.key).sort((a, b) => (seriesOf(a.title)?.episode ?? 0) - (seriesOf(b.title)?.episode ?? 0));
     const asPosts = posts.map((p) => ({ title: p.title, status: p.status, date: p.proposed_date }));
+    // Dates the owner set by moving a post in the calendar.
+    const { OWNER_DATE_ACTION } = await import("@/lib/campaigns/calendar-core");
+    const { data: moved } = posts.length ? await admin.from("audit_logs").select("entity_id, details, created_at").eq("action", OWNER_DATE_ACTION).in("entity_id", posts.map((p) => p.id)).order("id", { ascending: false }).limit(100) : { data: [] };
+    const ownerDates = ((moved ?? []) as { entity_id: string; details: { date?: string } | null; created_at: string }[]).map((m) => ({ post: m.entity_id, date: m.details?.date ?? null, at: m.created_at }));
     const today = new Date().toISOString().slice(0, 10);
     return NextResponse.json({
       launch,
@@ -76,6 +80,7 @@ export async function GET(request: NextRequest) {
       made,
       next: launch ? nextCourseStep(series, launch, asPosts, today) : null,
       posts,
+      ownerDates,
       calendar: launch ? courseCalendar(series, launch.start) : [],
     });
   }
