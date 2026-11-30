@@ -114,6 +114,17 @@ export async function GET(request: NextRequest) {
     });
   }
 
+  // "?bucketcheck=<name>": whether the storage table's bucket rule accepts a
+  // name, without saving anything: the test row names a brand that does not
+  // exist, so it is always refused, by the bucket rule (checked first) when
+  // the name is not accepted, else by the missing brand.
+  const bucketName = params.get("bucketcheck");
+  if (bucketName) {
+    const { error } = await admin.from("storage_targets").insert({ brand_id: "00000000-0000-0000-0000-000000000000", name: "Bucket rule test", provider: "terabox", endpoint: "https://www.terabox.com", region: "auto", bucket: bucketName.slice(0, 200), capacity_bytes: 1, enabled: false, priority: 999 });
+    const message = error?.message ?? "saved (unexpected)";
+    return NextResponse.json({ bucket: bucketName, accepted: /foreign key/i.test(message), answer: message });
+  }
+
   // "?ytanalytics=1": the watch-time to-do's "Check now" (one small YouTube
   // Analytics request; the answer is saved, so the to-do updates itself).
   if (params.get("ytanalytics") === "1") {
