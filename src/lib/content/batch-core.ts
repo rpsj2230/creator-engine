@@ -262,7 +262,7 @@ export function parseScenes(raw: unknown, diagrams: Diagram[] = []): SceneSpec[]
   return out;
 }
 
-export function parseAnswers(text: string): { code: string; draft: Draft; visuals: string[]; checks: ClaimCheck[]; cover: string | null; diagrams: Diagram[]; scenes: SceneSpec[] }[] {
+export function parseAnswers(text: string): { code: string; draft: Draft; visuals: string[]; checks: ClaimCheck[]; cover: string | null; diagrams: Diagram[]; scenes: SceneSpec[]; companion?: unknown }[] {
   const objects: Record<string, unknown>[] = [];
   const collect = (v: unknown) => {
     if (Array.isArray(v)) v.forEach(collect);
@@ -274,7 +274,7 @@ export function parseAnswers(text: string): { code: string; draft: Draft; visual
   };
   jsonValues(text).forEach(collect);
   const seen = new Set<string>();
-  const out: { code: string; draft: Draft; visuals: string[]; checks: ClaimCheck[]; cover: string | null; diagrams: Diagram[]; scenes: SceneSpec[] }[] = [];
+  const out: { code: string; draft: Draft; visuals: string[]; checks: ClaimCheck[]; cover: string | null; diagrams: Diagram[]; scenes: SceneSpec[]; companion?: unknown }[] = [];
   for (const o of objects) {
     const code = normalizeCode(String(o.id ?? o.code ?? ""));
     if (!code || seen.has(code)) continue;
@@ -284,7 +284,7 @@ export function parseAnswers(text: string): { code: string; draft: Draft; visual
     seen.add(code);
     const coverText = [o.cover, o.cover_words, o.thumbnail, o.thumbnail_text].find((v) => typeof v === "string" && v.trim());
     const diagrams = parseDiagrams(o.diagrams ?? o.diagram);
-    out.push({ code, draft, visuals: parseVisuals(o.visuals ?? o.visual ?? o.footage), checks: parseChecks(o.checks ?? o.claims ?? o.fact_checks), cover: typeof coverText === "string" ? coverText.trim().slice(0, 120) : null, diagrams, scenes: parseScenes(o.scenes ?? o.scene_plan, diagrams) });
+    out.push({ code, draft, visuals: parseVisuals(o.visuals ?? o.visual ?? o.footage), checks: parseChecks(o.checks ?? o.claims ?? o.fact_checks), cover: typeof coverText === "string" ? coverText.trim().slice(0, 120) : null, diagrams, scenes: parseScenes(o.scenes ?? o.scene_plan, diagrams), ...(o.companion && typeof o.companion === "object" ? { companion: o.companion } : {}) });
   }
   return out;
 }

@@ -97,7 +97,10 @@ async function courseRunning(admin: SupabaseClient, brandId: string): Promise<bo
 // Launched courses (course-launch-core.ts): their trailer, then each episode
 // in order on its date, written ahead of time for the owner to approve. One
 // new post per course per run (the worker runs every few minutes).
-export async function keepCourses(admin: SupabaseClient, now = new Date()): Promise<string[]> {
+// With `prepare` (the owner asked for the whole course at once), every
+// remaining episode of one course is created in this run, dated in turn,
+// and left for a build session to write (not queued for the app's writer).
+export async function keepCourses(admin: SupabaseClient, now = new Date(), prepare?: { brandId: string; series: string }): Promise<string[]> {
   const made: string[] = [];
   const { seriesByKey, earlierTerms, nextCourseEpisode } = await import("./series");
   const { nextCourseStep, courseTrailerNote } = await import("./course-launch-core");
@@ -105,53 +108,58 @@ export async function keepCourses(admin: SupabaseClient, now = new Date()): Prom
   const today = now.toISOString().slice(0, 10);
   const { data: brands } = await admin.from("brands").select("id, created_by");
   for (const brand of (brands ?? []) as { id: string; created_by: string }[]) {
-    const launches = await launchesFor(admin, brand.id);
+    if (prepare && brand.id !== prepare.brandId) continue;
+    const launches = (await launchesFor(admin, brand.id)).filter((l) => !prepare || l.series === prepare.series);
     if (launches.length === 0) continue;
     if (!(await longVideosReady(admin, brand))) continue;
     const { data: pillars } = await admin.from("content_pillars").select("id, name").eq("brand_id", brand.id).eq("status", "approved");
     for (const launch of launches) {
       const series = seriesByKey(launch.series);
       if (!series?.course) continue;
-      const posts = await coursePosts(admin, brand.id, series);
-      const step = nextCourseStep(series, launch, posts, today);
-      if (!step) continue;
-      let note: string;
-      if (step.kind === "trailer") {
-        note = courseTrailerNote(series);
-      } else {
-        const next = nextCourseEpisode(series, posts.map((p) => p.title));
-        if (!next) continue;
-        note = courseEpisodeNote({
-          series: series.fullName ?? series.name,
-          episode: next.episode,
-          total: series.ideas.length,
-          topic: next.topic,
-          previous: next.previous,
-          next: next.next,
-          level: next.level,
-          teach: next.lesson?.teach,
-          agent: next.agent,
-          cover: next.lesson?.cover,
-          outcome: next.lesson?.outcome,
-          practice: next.lesson?.practice,
-          stack: series.stack,
-          project: series.project,
-          endsLevel: next.endsLevel,
-          terms: next.lesson?.terms,
-          earlier: earlierTerms(series, next.index),
-        });
+      for (let round = 0; round < (prepare ? 40 : 1); round++) {
+        const posts = await coursePosts(admin, brand.id, series);
+        const step = nextCourseStep(series, launch, posts, today, { all: Boolean(prepare) });
+        if (!step) break;
+        let note: string;
+        if (step.kind === "trailer") {
+          note = courseTrailerNote(series);
+        } else {
+          const next = nextCourseEpisode(series, posts.map((p) => p.title));
+          if (!next) continue;
+          note = courseEpisodeNote({
+            series: series.fullName ?? series.name,
+            episode: next.episode,
+            total: series.ideas.length,
+            topic: next.topic,
+            previous: next.previous,
+            next: next.next,
+            level: next.level,
+            teach: next.lesson?.teach,
+            agent: next.agent,
+            cover: next.lesson?.cover,
+            outcome: next.lesson?.outcome,
+            practice: next.lesson?.practice,
+            stack: series.stack,
+            project: series.project,
+            endsLevel: next.endsLevel,
+            terms: next.lesson?.terms,
+            earlier: earlierTerms(series, next.index),
+          });
+        }
+        const pillar = ((pillars ?? []) as { id: string; name: string }[]).find((p) => series.pillars.test(p.name));
+        const { data: created, error } = await admin
+          .from("content_items")
+          .insert({ brand_id: brand.id, title: step.title.slice(0, 200), language: "English", format: "long_video", pillar_id: pillar?.id ?? null, proposed_date: step.date, created_by: brand.created_by, revision_note: note })
+          .select("id")
+          .single();
+        if (error || !created) break;
+        await admin.from("audit_logs").insert({ brand_id: brand.id, actor_type: "system", action: LONG_VIDEO_ACTION, entity_type: "content_item", entity_id: created.id, details: { series: series.key, title: step.title, date: step.date, ...(prepare ? { prepared: true } : {}) } });
+        if (!prepare) {
+          const { enqueue } = await import("./queue");
+          await enqueue(admin, brand.id, [created.id as string]);
+        }
+        made.push(step.title);
       }
-      const pillar = ((pillars ?? []) as { id: string; name: string }[]).find((p) => series.pillars.test(p.name));
-      const { data: created, error } = await admin
-        .from("content_items")
-        .insert({ brand_id: brand.id, title: step.title.slice(0, 200), language: "English", format: "long_video", pillar_id: pillar?.id ?? null, proposed_date: step.date, created_by: brand.created_by, revision_note: note })
-        .select("id")
-        .single();
-      if (error || !created) continue;
-      await admin.from("audit_logs").insert({ brand_id: brand.id, actor_type: "system", action: LONG_VIDEO_ACTION, entity_type: "content_item", entity_id: created.id, details: { series: series.key, title: step.title, date: step.date } });
-      const { enqueue } = await import("./queue");
-      await enqueue(admin, brand.id, [created.id as string]);
-      made.push(step.title);
     }
   }
   return made;

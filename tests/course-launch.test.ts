@@ -86,3 +86,24 @@ describe("the release calendar", () => {
     expect(nextCourseStep(course, { ...launch, start: "2026-11-01" }, [], "2026-11-30")).toMatchObject({ kind: "trailer", date: "2026-11-30" });
   });
 });
+
+describe("preparing the whole course at once (the owner's request)", () => {
+  it("plans every remaining episode in turn, ignoring the review limits", () => {
+    const posts: CoursePost[] = [
+      { title: trailerTitle, status: "ready_for_approval", date: "2026-12-03" },
+      { title: ep(1), status: "ready_for_approval", date: "2026-12-13" },
+      { title: ep(2), status: "ready_for_approval", date: "2026-12-15" },
+    ];
+    // Normally nothing more before the trailer is approved.
+    expect(nextCourseStep(course, launch, posts, "2026-11-30")).toBeNull();
+    expect(nextCourseStep(course, launch, posts, "2026-11-30", { all: true })).toMatchObject({ episode: 3, date: "2026-12-17" });
+    let all = [...posts];
+    for (let n = 3; n <= 30; n++) {
+      const step = nextCourseStep(course, launch, all, "2026-11-30", { all: true })!;
+      expect(step).toMatchObject({ episode: n });
+      all = [...all, { title: step.title, status: "draft", date: step.date }];
+    }
+    expect(all[all.length - 1].date).toBe("2027-02-09");
+    expect(nextCourseStep(course, launch, all, "2026-11-30", { all: true })).toBeNull();
+  });
+});

@@ -75,6 +75,12 @@ export async function GET(request: NextRequest) {
       const { keepCourses } = await import("@/lib/content/long-videos");
       made = await keepCourses(admin);
     }
+    // "&prepare=1": every remaining episode created now, dated in turn, for a
+    // build session to write (the owner asked for the whole course at once).
+    if (params.get("prepare") === "1") {
+      const { keepCourses } = await import("@/lib/content/long-videos");
+      made = await keepCourses(admin, new Date(), { brandId: brand.id, series: series.key });
+    }
     const { data: launchRows } = await admin.from("audit_logs").select("details, created_at").eq("brand_id", brand.id).eq("action", COURSE_LAUNCH_ACTION).order("id", { ascending: false }).limit(20);
     const launch = ((launchRows ?? []) as { details: unknown }[]).map((r) => parseLaunch(r.details)).find((l) => l?.series === series.key) ?? null;
     const { data: rows } = await admin.from("content_items").select("id, title, status, proposed_date, render_status").eq("brand_id", brand.id).neq("status", "rejected").ilike("title", seriesTitlePattern(series)).limit(300);
@@ -90,7 +96,13 @@ export async function GET(request: NextRequest) {
       confirmed: launchConfirmed(asPosts),
       made,
       next: launch ? nextCourseStep(series, launch, asPosts, today) : null,
-      posts,
+      posts: await Promise.all(posts.map(async (p) => {
+        const { readCompanion } = await import("@/lib/content/course-companion");
+        const { companionKey } = await import("@/lib/content/course-companion-core");
+        const { data: full } = await admin.from("content_items").select("script").eq("id", p.id).maybeSingle();
+        const c = await readCompanion(admin, p.id).catch(() => null);
+        return { ...p, code: `P-${p.id.replace(/-/g, "").slice(0, 6).toUpperCase()}`, companion: c ? (c.key === companionKey((full as { script?: string | null } | null)?.script) ? "current" : "old") : "none" };
+      })),
       ownerDates,
       calendar: launch ? courseCalendar(series, launch.start) : [],
     });

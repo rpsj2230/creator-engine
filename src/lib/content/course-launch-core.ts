@@ -50,7 +50,9 @@ export const launchConfirmed = (posts: readonly CoursePost[]): boolean => posts.
 // `everyDays` after the one before (or on its planned day, whichever is
 // later), never in the past, while fewer than the allowed number of
 // episodes wait to be published.
-export function nextCourseStep(series: Series, launch: CourseLaunch, posts: readonly CoursePost[], today: string): CourseStep {
+// With `all`, the limits are lifted: every remaining episode is planned
+// (when the owner asks for the whole course to be prepared at once).
+export function nextCourseStep(series: Series, launch: CourseLaunch, posts: readonly CoursePost[], today: string, opts: { all?: boolean } = {}): CourseStep {
   const every = series.everyDays ?? 7;
   const mine = posts.filter((p) => seriesOf(p.title)?.key === series.key);
   const trailer = mine.find((p) => seriesOf(p.title)?.episode === 0);
@@ -62,8 +64,8 @@ export function nextCourseStep(series: Series, launch: CourseLaunch, posts: read
   const waiting = episodes.filter((p) => p.status !== "published").length;
   const next = nextCourseEpisode(series, mine.map((p) => p.title));
   if (!next) return null;
-  if (!confirmed && next.episode > PREVIEW_EPISODES) return null;
-  if (waiting >= (confirmed ? AHEAD : PREVIEW_EPISODES)) return null;
+  if (!opts.all && !confirmed && next.episode > PREVIEW_EPISODES) return null;
+  if (!opts.all && waiting >= (confirmed ? AHEAD : PREVIEW_EPISODES)) return null;
   const last = mine.map((p) => p.date).filter((d): d is string => Boolean(d && DAY.test(d))).sort().pop() ?? launch.start;
   const planned = addDays(launch.start, next.episode * every);
   let date = planned > addDays(last, every) ? planned : addDays(last, every);

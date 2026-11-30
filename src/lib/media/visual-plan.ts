@@ -362,7 +362,7 @@ export function placeDiagrams(plan: SceneVisual[], narrations: string[], diagram
 // (or, for a list or table, in the few scenes it stays on through); the
 // opening scene takes footage or a number board only. Pure.
 export type SceneSpec = { at: string; board?: Board; footage?: string };
-export function placeScenes(plan: SceneVisual[], narrations: string[], specs: SceneSpec[]): SceneVisual[] {
+export function placeScenes(plan: SceneVisual[], narrations: string[], specs: SceneSpec[], opts: { code?: string } = {}): SceneVisual[] {
   const out = plan.slice();
   const said = narrations.map(norm);
   // A scene shows one thing. When two of its sentences ask for something, a
@@ -390,7 +390,8 @@ export function placeScenes(plan: SceneVisual[], narrations: string[], specs: Sc
     }
     if (spec.board) {
       if (i === 0 && spec.board.type !== "stat") continue;
-      if (spec.board.type === "code") continue;
+      // A code board only with lines that are in the episode's code.
+      if (spec.board.type === "code" && !(opts.code && linesInCode(spec.board.lines, opts.code))) continue;
       const spans = spec.board.type === "steps" || spec.board.type === "flow" || spec.board.type === "table";
       if (!boardIsFaithful(spec.board, narrations.slice(i, i + (spans ? 5 : 1)).join(" "))) continue;
       out[i] = { kind: "board", board: spec.board };

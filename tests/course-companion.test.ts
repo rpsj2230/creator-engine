@@ -163,3 +163,21 @@ describe("the public build-along pages", () => {
     expect(publicBaseUrl({})).toBeNull();
   });
 });
+
+describe("build-session imports", () => {
+  it("keep each episode's companion with its script", async () => {
+    const { parseAnswers } = await import("@/lib/content/batch-core");
+    const [a] = parseAnswers(JSON.stringify([{ id: "P-ABCDEF", script: "A long enough script.", hook: "Hook.", companion: { steps: ["a", "b"], code: "", questions: [] } }]));
+    expect(a.companion).toMatchObject({ steps: ["a", "b"] });
+    const [b] = parseAnswers(JSON.stringify([{ id: "P-ABCDEF", script: "A long enough script.", hook: "Hook." }]));
+    expect(b.companion).toBeUndefined();
+  });
+
+  it("show a code board from a written scene plan only with the episode's own lines", () => {
+    const narr = ["Hello there friends", "First we keep the notes"];
+    const base = [{ kind: "footage" as const, query: "a" }, { kind: "footage" as const, query: "b" }];
+    const spec = [{ at: "First we keep the notes", board: { type: "code" as const, lines: ["client = chromadb.Client()"] } }];
+    expect(placeScenes(base, narr, spec, { code: CODE })[1].kind).toBe("board");
+    expect(placeScenes(base, narr, [{ at: "First we keep the notes", board: { type: "code" as const, lines: ["made_up()"] } }], { code: CODE })[1].kind).toBe("footage");
+  });
+});

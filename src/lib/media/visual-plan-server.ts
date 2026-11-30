@@ -58,7 +58,7 @@ export async function ensureVisualPlan(admin: SupabaseClient, post: { id: string
   if ((phrases.length > 0 || scenes.length > 0) && !(typeof rows[0]?.visualNote === "string" && rows[0].visualNote)) {
     // When the writer planned the boards, its plan decides them (the rules add none).
     const planned = scenes.filter((x) => x.board).length >= 2;
-    const plan = withinRules(placeScenes(phrasePlan(narrations, phrases.filter((p): p is string => typeof p === "string"), fallback, { ruleBoards: !planned }), narrations, scenes));
+    const plan = withinRules(placeScenes(phrasePlan(narrations, phrases.filter((p): p is string => typeof p === "string"), fallback, { ruleBoards: !planned }), narrations, scenes, { code }));
     await admin.from("content_items").update({ scene_plan: rows.map((r, i) => ({ ...r, visual: plan[i], ...(i === 0 ? { visualKey: key } : {}) })) }).eq("id", post.id);
     return plan;
   }

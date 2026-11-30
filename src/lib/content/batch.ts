@@ -241,7 +241,7 @@ export async function importAnswers(db: SupabaseClient, brandId: string, text: s
   let others: { id: string; title: string; status: string; proposed_date: string | null; campaign_id: string | null }[] | undefined;
   const { VISUAL_PHRASES_ACTION, CLAIMS_ACTION } = await import("./batch-core");
   const { acceptCoverLine, coverLineKey, COVER_LINE_ACTION } = await import("@/lib/media/cover-line");
-  for (const { code, draft: raw, visuals, checks, cover, scenes } of answers) {
+  for (const { code, draft: raw, visuals, checks, cover, scenes, companion } of answers) {
     const matches = byCode.get(code) ?? [];
     if (matches.length !== 1) {
       result.skipped.push(`${code}: ${matches.length === 0 ? "no post waiting for words has this code (already written, or not in this brand)" : "two posts share this code"}`);
@@ -314,6 +314,19 @@ export async function importAnswers(db: SupabaseClient, brandId: string, text: s
     // The picture phrases and the scene plan written with the script: the video's
     // scenes are planned from them, with no AI request.
     if (visuals.length > 0 || scenes.length > 0) await db.from("audit_logs").insert({ brand_id: brandId, ...actor, action: VISUAL_PHRASES_ACTION, entity_type: "content_item", entity_id: post.id, details: { phrases: visuals, ...(scenes.length ? { scenes } : {}), by } });
+    // A course episode's build-along companion written with the script in a
+    // build session (steps, code, questions), checked like the app's own and
+    // kept against this script (course-companion-core.ts).
+    if (by === "session" && companion) {
+      const { courseEpisodeOf } = await import("./series");
+      const found = courseEpisodeOf(title);
+      if (found) {
+        const { COMPANION_ACTION, companionKey, parseCompanion } = await import("./course-companion-core");
+        const parsed = parseCompanion(JSON.stringify(companion), companionKey(words.script), found.lesson.practice.kind === "build");
+        if (parsed) await db.from("audit_logs").insert({ brand_id: brandId, ...actor, action: COMPANION_ACTION, entity_type: "content_item", entity_id: post.id, details: { ...parsed, model: WRITER_NOTE[by] } });
+        else result.skipped.push(`${code}: its build-along companion did not pass the checks (the script was saved)`);
+      }
+    }
     // What to check before approving (always saved, so an old list never stays with a new script).
     await db.from("audit_logs").insert({ brand_id: brandId, ...actor, action: CLAIMS_ACTION, entity_type: "content_item", entity_id: post.id, details: { checks, by } });
     // The words for its cover, when they pass the same checks as the app's own
