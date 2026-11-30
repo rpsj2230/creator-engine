@@ -4,6 +4,11 @@ import { useEffect, useRef, useState, useTransition, type ReactNode } from "reac
 import { saveVisualPhrases } from "@/app/row-actions";
 import { showActionToast } from "./action-toast";
 import type { PostPreviewData } from "@/app/api/content/[id]/preview/route";
+import { scriptStats, scriptStatsText } from "@/lib/content/script-stats";
+import { FORMAT_LABEL } from "@/lib/content/labels";
+
+// A long YouTube video is landscape; every other video is vertical.
+const frame = (format: string | null | undefined) => (format === "long_video" ? "aspect-video" : "aspect-[9/16]");
 
 // A post opened in place in a list: its video (or slide images) and its
 // words, loaded only when opened so long lists stay fast. `children` are
@@ -75,12 +80,12 @@ function PreviewVideo({ data }: { data: PostPreviewData }) {
       {blocked ? (
         poster ? (
           // eslint-disable-next-line @next/next/no-img-element
-          <img src={poster} alt="The video's cover" className="aspect-[9/16] w-full rounded-lg border border-border bg-black object-contain" />
+          <img src={poster} alt="The video's cover" className={`${frame(data.format)} w-full rounded-lg border border-border bg-black object-contain`} />
         ) : (
-          <div className="aspect-[9/16] w-full rounded-lg border border-border bg-black" />
+          <div className={`${frame(data.format)} w-full rounded-lg border border-border bg-black`} />
         )
       ) : (
-        <video controls preload="none" playsInline className="aspect-[9/16] w-full rounded-lg border border-border bg-black object-contain" src={`/api/media/${data.previewId ?? data.videoId}`} poster={poster} onError={() => setFailed(true)} />
+        <video controls preload="none" playsInline className={`${frame(data.format)} w-full rounded-lg border border-border bg-black object-contain`} src={`/api/media/${data.previewId ?? data.videoId}`} poster={poster} onError={() => setFailed(true)} />
       )}
       {data.remaking && <p className="mt-1.5 text-xs text-muted">A new video is being made for the latest script; this is the previous version.</p>}
       {data.paused ? (
@@ -100,13 +105,18 @@ function PreviewVideo({ data }: { data: PostPreviewData }) {
 
 function PreviewBody({ data }: { data: PostPreviewData }) {
   const building = ["voicing", "voiced", "rendering"].includes(String(data.renderStatus ?? "")) || data.slidesStatus === "pending" || data.slidesStatus === "rendering";
+  // A long script opens in a scrolling box; one click shows all of it.
+  const [whole, setWhole] = useState(false);
+  const stats = scriptStats(data.script);
+  const long = stats.words > 250;
+  const spoken = data.format !== "carousel" && data.format !== "image";
   return (
     <div className="flex flex-col gap-4 sm:flex-row">
-      <div className="shrink-0 sm:w-56">
+      <div className={`shrink-0 ${data.format === "long_video" ? "sm:w-80" : "sm:w-56"}`}>
         {data.videoId ? (
           <PreviewVideo data={data} />
         ) : data.slideIds.length === 0 ? (
-          <div className="flex aspect-[9/16] w-full items-center justify-center rounded-lg border border-dashed border-border p-3 text-center text-xs text-muted">
+          <div className={`flex ${frame(data.format)} w-full items-center justify-center rounded-lg border border-dashed border-border p-3 text-center text-xs text-muted`}>
             {building || data.status === "approved" ? "The video is being made (usually within 30 minutes). It appears here when it is finished." : "The video is made after you approve the script."}
           </div>
         ) : null}
@@ -132,8 +142,26 @@ function PreviewBody({ data }: { data: PostPreviewData }) {
         )}
         {data.script && (
           <div>
-            <p className="mb-0.5 text-xs font-semibold uppercase tracking-wide text-muted">{data.format === "carousel" || data.format === "image" ? "Slides" : "Script"}</p>
-            <p className="max-h-80 overflow-y-auto whitespace-pre-wrap leading-relaxed">{data.script}</p>
+            <p className="mb-0.5 text-xs font-semibold uppercase tracking-wide text-muted">{spoken ? "Script" : "Slides"}</p>
+            {spoken && (
+              <p className="mb-1 text-xs text-muted">
+                {[FORMAT_LABEL[data.format ?? ""] ?? "", scriptStatsText(data.script)].filter(Boolean).join(" · ")}
+              </p>
+            )}
+            <div className={`whitespace-pre-wrap leading-relaxed ${whole ? "" : "max-h-80 overflow-y-auto"}`}>
+              {data.script.split("\n").map((line, i) =>
+                /^\s*Chapter:/i.test(line) ? (
+                  <p key={i} className="mt-3 font-semibold">{line.trim()}</p>
+                ) : (
+                  <p key={i}>{line || "\u00a0"}</p>
+                ),
+              )}
+            </div>
+            {long && (
+              <button type="button" className="mt-1 text-xs font-medium text-accent hover:underline" onClick={() => setWhole((v) => !v)}>
+                {whole ? "Show less" : `Show the whole script (${stats.words.toLocaleString("en-US")} words)`}
+              </button>
+            )}
           </div>
         )}
         {data.caption && (

@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { scriptStatsText } from "@/lib/content/script-stats";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { Download } from "lucide-react";
@@ -438,7 +439,10 @@ export default async function ContentItemPage({ params, searchParams }: { params
           )}
           <div>
             <label className="label" htmlFor="script">Script</label>
-            <textarea className="input" id="script" name="script" rows={12} defaultValue={item.script} />
+            {item.script && item.format !== "carousel" && item.format !== "image" && (
+              <p className="hint mb-1">{[FORMAT_LABEL[String(item.format)] ?? "", scriptStatsText(item.script)].filter(Boolean).join(" · ")}</p>
+            )}
+            <textarea className="input" id="script" name="script" rows={item.format === "long_video" ? 30 : 12} defaultValue={item.script} />
           </div>
           <div>
             <label className="label" htmlFor="caption">Caption</label>
