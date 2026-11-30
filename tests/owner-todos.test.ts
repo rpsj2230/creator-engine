@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { openTodos, ownerTodos, QUALITY_ROADMAP } from "@/lib/owner-todos-core";
+import { CHECKABLE_TODOS, openTodos, ownerTodos, QUALITY_ROADMAP } from "@/lib/owner-todos-core";
+import { youtubeChannelProbeUrl } from "@/lib/social/results-core";
 
 const base = { stockVideoKey: false, aiPictures: true, aiPicturesUsedUp: false, backup: { at: null, known: true }, onlineVoice: false, now: new Date("2026-11-25T10:00:00Z") };
 
@@ -26,5 +27,24 @@ describe("the owner's to-do list", () => {
   it("has a quality plan with built, building and next items", () => {
     const statuses = new Set(QUALITY_ROADMAP.map((r) => r.status));
     for (const s of ["done", "next"]) expect(statuses.has(s as never)).toBe(true);
+  });
+});
+
+describe("the YouTube watch-time to-do can be checked at once", () => {
+  it("offers Check now while YouTube Analytics is off or needs reconnecting, and disappears once it answers", () => {
+    const off = ownerTodos({ ...base, results: { youtube: "api-off" } }).find((t) => t.id === "results-youtube-api");
+    expect(off?.checkable).toBe(true);
+    expect(off?.steps.join(" ")).toContain("Check now");
+    expect(ownerTodos({ ...base, results: { youtube: "reconnect" } }).find((t) => t.id === "results-youtube-reconnect")?.checkable).toBe(true);
+    expect(ownerTodos({ ...base, results: { youtube: "ok" } }).some((t) => t.id.startsWith("results-youtube"))).toBe(false);
+    expect([...CHECKABLE_TODOS]).toEqual(["results-youtube-api", "results-youtube-reconnect"]);
+  });
+
+  it("asks for the smallest channel report (no video needed)", () => {
+    const url = decodeURIComponent(youtubeChannelProbeUrl("2026-11-23", "2026-11-30"));
+    expect(url).toContain("youtubeanalytics.googleapis.com/v2/reports?");
+    expect(url).toContain("ids=channel==MINE");
+    expect(url).toContain("metrics=views");
+    expect(url).not.toContain("filters=");
   });
 });

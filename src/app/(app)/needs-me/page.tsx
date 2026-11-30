@@ -12,7 +12,7 @@ import { getActiveBrand } from "@/lib/brand";
 import { FORMAT_LABEL } from "@/lib/content/labels";
 import { readNeedsMe, type NeedPost } from "@/lib/needs-me";
 import { PostPreview } from "@/components/post-preview";
-import { KeepBothButton, PostNoteFields, PostRowActions, SkipTodoButton } from "@/components/post-row-actions";
+import { KeepBothButton, PostNoteFields, PostRowActions, SkipTodoButton, TodoButtons } from "@/components/post-row-actions";
 import { CampaignDatesPanel } from "@/components/campaign-dates-panel";
 import { CollabInvites } from "@/components/collab-invites";
 import { ListNavScope } from "@/components/detail-nav";
@@ -127,8 +127,8 @@ export default async function NeedsMePage({ searchParams }: { searchParams: Prom
                 <p className="hint mt-0.5">{t.why}</p>
               </div>
               <div className="flex flex-wrap gap-2">
-                <Link href={`/todo#${t.id}`} className="btn min-h-9 px-3">See the steps</Link>
-                <SkipTodoButton id={t.id} />
+                <Link href={`/todo#${t.id}`} className={t.checkable ? "btn-secondary min-h-9 px-3" : "btn min-h-9 px-3"}>See the steps</Link>
+                {t.checkable ? <TodoButtons id={t.id} state="todo" checkable /> : <SkipTodoButton id={t.id} />}
               </div>
             </li>
           ))}

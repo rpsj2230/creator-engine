@@ -114,6 +114,13 @@ export async function GET(request: NextRequest) {
     });
   }
 
+  // "?ytanalytics=1": the watch-time to-do's "Check now" (one small YouTube
+  // Analytics request; the answer is saved, so the to-do updates itself).
+  if (params.get("ytanalytics") === "1") {
+    const { probeYouTubeAnalytics } = await import("@/lib/social/results");
+    return NextResponse.json(await probeYouTubeAnalytics(admin, brand.id));
+  }
+
   // "?reviewbrief=<post id>": the brief the app's reviewers are given for a
   // post (its brand rules, voice, playbook and lessons), to review it by.
   const reviewId = params.get("reviewbrief");

@@ -43,7 +43,11 @@ export function applySkips(todos: OwnerTodo[], skipped: Set<string>, added: Set<
     return optional ? { ...t, optional: true } : t;
   });
 }
-export type OwnerTodo = { id: string; title: string; why: string; steps: string[]; state: TodoState; detail?: string; priority: "high" | "normal"; optional?: boolean; link?: { href: string; label: string } };
+// `checkable`: the app can test it on demand ("Check now"), not only on its timer.
+export type OwnerTodo = { id: string; title: string; why: string; steps: string[]; state: TodoState; detail?: string; priority: "high" | "normal"; optional?: boolean; checkable?: boolean; link?: { href: string; label: string } };
+
+// The to-dos "Check now" can test at once.
+export const CHECKABLE_TODOS = ["results-youtube-api", "results-youtube-reconnect"] as const;
 
 export type TodoSignals = {
   // A stock-video key on the worker (GitHub secret) or the app (Vercel).
@@ -164,19 +168,21 @@ export function ownerTodos(s: TodoSignals): OwnerTodo[] {
       steps: [
         "console.cloud.google.com → choose the project of your Google sign-in (the one with this app's OAuth client).",
         "APIs & Services → Library → search “YouTube Analytics API” → Enable.",
-        "Nothing else: the next results check (within the hour) reads watch time, and this item ticks itself off.",
+        "Press Check now: the app asks YouTube Analytics at once and this item ticks itself off. (Without it, the next results check does the same, within a day.) Just enabled? Google can take a few minutes to apply it.",
       ],
       state: "todo",
       priority: "normal",
+      checkable: true,
     });
   } else if (s.results?.youtube === "reconnect") {
     todos.push({
       id: "results-youtube-reconnect",
       title: "Connect YouTube again, to read watch time",
       why: "Reading how long viewers watch needs one more permission (“View YouTube Analytics reports”) than publishing. Until then only views, likes and comments are read.",
-      steps: ["Open the link below, sign in with the channel's Google account and allow everything asked. Publishing carries on as before."],
+      steps: ["Open the link below, sign in with the channel's Google account and allow everything asked. Publishing carries on as before.", "Then press Check now: this item ticks itself off once watch time can be read."],
       state: "todo",
       priority: "normal",
+      checkable: true,
       link: { href: "/api/social/youtube/connect", label: "Connect YouTube again" },
     });
   }

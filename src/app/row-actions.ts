@@ -463,6 +463,33 @@ export async function addTodoRow(id: string, add: boolean): Promise<RowResult> {
   };
 }
 
+// "Check now" on a to-do the app can test at once (owner-todos-core.ts
+// CHECKABLE_TODOS): the YouTube watch-time items ask YouTube Analytics
+// straight away; when it answers, the item ticks itself off.
+export async function checkTodoRow(id: string): Promise<RowResult> {
+  const { CHECKABLE_TODOS } = await import("@/lib/owner-todos-core");
+  if (!(CHECKABLE_TODOS as readonly string[]).includes(id)) return { ok: false, message: "This one is checked by the app on its own." };
+  const ctx = await owner();
+  if (!ctx) return { ok: false, message: "Only the brand owner can do this." };
+  if (!adminConfigured()) return { ok: false, message: "The app's server key is not set, so it cannot check this now." };
+  const { createAdminClient } = await import("@/lib/supabase/admin");
+  const { probeYouTubeAnalytics } = await import("@/lib/social/results");
+  const probe = await probeYouTubeAnalytics(createAdminClient(), ctx.brand.id).catch(() => ({ status: "failed" as const, detail: "the check could not run" }));
+  revalidatePath("/", "layout");
+  switch (probe.status) {
+    case "ok":
+      return { ok: true, message: "Done: the app can read your YouTube watch time now, and this to-do is ticked off. Watch time is added to your videos' results at the next results check." };
+    case "api-off":
+      return { ok: false, message: "Google still reports the YouTube Analytics API as switched off for the project your YouTube sign-in uses. If you enabled it just now, wait 2 to 5 minutes and press Check now again. If it still fails, check that you enabled it in the same Google Cloud project as this app's OAuth client (APIs & Services → Credentials shows the client)." };
+    case "reconnect":
+      return { ok: false, message: "The API is on, but your YouTube sign-in does not yet allow reading analytics. Use Connect YouTube again on this to-do (it now shows the link), allow everything, then press Check now." };
+    case "not-connected":
+      return { ok: false, message: "YouTube is not connected, so there is nothing to check. Connect it in Channels first." };
+    default:
+      return { ok: false, message: `The check did not finish (${probe.detail ?? "no answer"}). Try again in a minute.` };
+  }
+}
+
 export async function skipTodoRow(id: string, skip: boolean): Promise<RowResult> {
   if (!/^[a-z0-9-]{1,60}$/i.test(id)) return { ok: false, message: "That to-do was not found." };
   const ctx = await owner();

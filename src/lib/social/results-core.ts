@@ -81,6 +81,13 @@ export function parseYouTubeStats(json: unknown): Map<string, PostResult> {
   return out;
 }
 
+// The smallest YouTube Analytics request (the channel's views over a few
+// days, no video needed): the owner's "Check now" after switching the API on.
+export function youtubeChannelProbeUrl(startDate: string, endDate: string): string {
+  const q = new URLSearchParams({ ids: "channel==MINE", startDate, endDate, metrics: "views" });
+  return `https://youtubeanalytics.googleapis.com/v2/reports?${q.toString()}`;
+}
+
 // Why YouTube refused, in the owner's terms: the Analytics API not switched
 // on in Google Cloud, or the sign-in lacking the permission.
 export function youtubeRefusal(status: number, body: string): "api-off" | "reconnect" | null {

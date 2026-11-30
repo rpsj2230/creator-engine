@@ -15,6 +15,7 @@ import {
   RESULTS_STATUS_ACTION,
   resultsBrief,
   youtubeAnalyticsUrl,
+  youtubeChannelProbeUrl,
   youtubeRefusal,
   youtubeStatsUrl,
   type Learning,
@@ -63,6 +64,31 @@ async function saveStatus(admin: SupabaseClient, brandId: string, status: Result
 export async function readResultsStatus(admin: SupabaseClient, brandId: string): Promise<ResultsStatus> {
   const { data } = await admin.from("audit_logs").select("details").eq("brand_id", brandId).eq("action", RESULTS_STATUS_ACTION).order("id", { ascending: false }).limit(1);
   return ((data?.[0] as { details?: ResultsStatus } | undefined)?.details ?? {}) as ResultsStatus;
+}
+
+// The owner's "Check now" on the watch-time to-do: one small Analytics
+// request at once (the results timer only asks when a published video is
+// due, which can be hours away). The answer is saved like the timer's, so
+// the to-do ticks itself off (or turns into "Connect YouTube again").
+export type YouTubeProbe = { status: "ok" | "api-off" | "reconnect" | "not-connected" | "failed"; detail?: string };
+export async function probeYouTubeAnalytics(admin: SupabaseClient, brandId: string): Promise<YouTubeProbe> {
+  const tokens = await tokensFor(admin, brandId, "youtube").catch(() => null);
+  if (!tokens) return { status: "not-connected" };
+  const end = new Date().toISOString().slice(0, 10);
+  const start = new Date(Date.now() - 7 * DAY).toISOString().slice(0, 10);
+  const res = await fetch(youtubeChannelProbeUrl(start, end), { headers: { Authorization: `Bearer ${tokens.accessToken}` }, signal: AbortSignal.timeout(20_000) }).catch(() => null);
+  if (!res) return { status: "failed", detail: "YouTube did not answer" };
+  if (res.ok) {
+    await saveStatus(admin, brandId, { youtube: "ok" });
+    return { status: "ok" };
+  }
+  const body = await res.text().catch(() => "");
+  const why = youtubeRefusal(res.status, body);
+  if (why) {
+    await saveStatus(admin, brandId, { youtube: why });
+    return { status: why };
+  }
+  return { status: "failed", detail: `YouTube answered HTTP ${res.status}` };
 }
 
 // The length of a post's video, from its scene plan (for the share watched on Instagram).
