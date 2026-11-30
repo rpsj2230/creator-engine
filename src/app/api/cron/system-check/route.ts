@@ -133,6 +133,24 @@ export async function GET(request: NextRequest) {
       dueMb: Math.round(due.reduce((n, d) => n + Number(d.asset.size_bytes ?? 0), 0) / 104857.6) / 10,
       due: due.slice(0, 20).map((d) => ({ post: d.post.id, title: String(d.post.title ?? "").slice(0, 60), outAt: d.outAt, mb: Math.round(Number(d.asset.size_bytes ?? 0) / 104857.6) / 10, from: d.asset.storage_target_id })),
       firstReadToday: decision,
+      // Every published post with its video in main storage: when its last
+      // channel went out, and any channel not yet out (which holds it back).
+      waiting: await (async () => {
+        const { data: posts } = await admin.from("content_items").select("id, title, video_asset_id").eq("brand_id", brand.id).eq("status", "published").not("video_asset_id", "is", null).limit(500);
+        const list = (posts ?? []) as { id: string; title: string; video_asset_id: string }[];
+        if (!list.length) return [];
+        const { data: assets } = await admin.from("media_assets").select("id, storage_target_id, size_bytes").in("id", list.map((p) => p.video_asset_id));
+        const { data: targets } = await admin.from("storage_targets").select("id, provider").eq("brand_id", brand.id);
+        const s3 = new Set(((targets ?? []) as { id: string; provider: string }[]).filter((t) => t.provider !== "terabox").map((t) => t.id));
+        const onS3 = new Map(((assets ?? []) as { id: string; storage_target_id: string | null; size_bytes: number | null }[]).filter((a) => a.storage_target_id && s3.has(a.storage_target_id)).map((a) => [a.id, a]));
+        const { data: jobs } = await admin.from("publish_jobs").select("content_id, platform, status, published_at, updated_at").in("content_id", list.map((p) => p.id));
+        const rows = list.filter((p) => onS3.has(p.video_asset_id)).map((p) => {
+          const mine = ((jobs ?? []) as { content_id: string; platform: string; status: string; published_at: string | null; updated_at: string }[]).filter((j) => j.content_id === p.id);
+          const out = mine.filter((j) => j.status === "published").map((j) => j.published_at ?? j.updated_at).sort();
+          return { title: p.title.slice(0, 50), lastOut: out.at(-1) ?? null, mb: Math.round(Number(onS3.get(p.video_asset_id)?.size_bytes ?? 0) / 104857.6) / 10, notOut: mine.filter((j) => j.status !== "published" && j.status !== "canceled").map((j) => `${j.platform}:${j.status}`) };
+        });
+        return rows.sort((a, b) => String(a.lastOut).localeCompare(String(b.lastOut)));
+      })(),
     });
   }
 
