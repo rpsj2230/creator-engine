@@ -51,12 +51,31 @@ export default async function EpisodePage({ params }: { params: Promise<{ series
         )}
       </section>
 
+      {lesson && lesson.terms.length > 0 && (
+        <section className="card">
+          <h2 className="mb-2 text-lg font-semibold">Key terms in this episode</h2>
+          <dl className="space-y-2 text-sm">
+            {lesson.terms.map((t) => (
+              <div key={t.term}>
+                <dt className="font-semibold">{t.term}</dt>
+                <dd className="text-muted">{t.meaning}</dd>
+              </div>
+            ))}
+          </dl>
+          <p className="mt-3 text-sm">
+            <Link href={`${learnPath(series)}/glossary`} className="text-accent">
+              Every term in the course, A to Z →
+            </Link>
+          </p>
+        </section>
+      )}
+
       {lesson && (
         <section className="card">
           <h2 className="mb-2 text-lg font-semibold">{lesson.practice.kind === "build" ? "Build along" : "Try it yourself"}</h2>
           <p className="text-sm">{lesson.practice.task}</p>
           {lesson.practice.kind === "build" && (
-            <p className="mt-2 text-sm text-muted">You need a free Google account (for Google Colab) and, from episode 8, a free AI key. Nothing to install and nothing to pay.</p>
+            <p className="mt-2 text-sm text-muted">You need a free Google account (for Google Colab) and, for the AI parts, a free AI key; the steps show how to get one. Nothing to install and nothing to pay.</p>
           )}
         </section>
       )}

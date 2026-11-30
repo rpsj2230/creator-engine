@@ -7,8 +7,8 @@ import { publicBaseUrl } from "@/lib/public-url";
 import { isPublicPath } from "@/lib/public-paths";
 
 const course = SERIES.find((s) => s.key === "ai-decoded")!;
-const rag = course.course![9];
-const nets = course.course![2];
+const rag = course.course![12];
+const nets = course.course![3];
 
 const CODE = [
   "!pip install -q chromadb sentence-transformers",
@@ -40,8 +40,9 @@ const answer = (code: string) =>
 
 describe("the build-along companion of a course episode", () => {
   it("is written from the script, continues the previous code and keeps the course's tools", () => {
-    const prompt = companionPrompt({ series: course.fullName!, episode: 10, title: "AI Decoded #10: Give AI a memory", lesson: rag, level: { number: 4, total: 7, name: "Memory and senses" }, stack: course.stack, project: course.project, script: "Today we store your notes in Chroma.", previousCode: "print('episode 9')" });
-    expect(prompt).toContain("episode 10");
+    const prompt = companionPrompt({ series: course.fullName!, episode: 13, title: "Vector Databases Explained | AI Decoded #13", lesson: rag, level: { number: 4, total: 7, name: "Memory and senses" }, stack: course.stack, project: course.project, script: "Today we store your notes in Chroma.", previousCode: "print('episode 9')" });
+    expect(prompt).toContain("episode 13");
+    expect(prompt).toContain("Vector database, Vector index (HNSW)");
     expect(prompt).toContain("building AI agents on their own");
     expect(prompt).toContain("Store your notes in Chroma");
     expect(prompt).toContain("print('episode 9')");

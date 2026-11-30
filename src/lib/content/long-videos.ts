@@ -78,14 +78,14 @@ export async function keepLongVideos(admin: SupabaseClient, now = new Date()): P
 
 // The next episode of a course series for a brand whose topics fit it.
 async function nextCourse(admin: SupabaseClient, brandId: string): Promise<{ title: string; note: string; pillarId: string | null; series: string } | null> {
-  const { SERIES, episodeTitle, nextCourseEpisode } = await import("./series");
+  const { SERIES, earlierTerms, episodeTitle, nextCourseEpisode, seriesTitlePattern } = await import("./series");
   const { courseEpisodeNote } = await import("./long-videos-core");
   const { data: pillars } = await admin.from("content_pillars").select("id, name").eq("brand_id", brandId).eq("status", "approved");
   const pillarList = (pillars ?? []) as { id: string; name: string }[];
   for (const series of SERIES.filter((s) => s.auto && s.format === "long_video")) {
     const pillar = pillarList.find((p) => series.pillars.test(p.name));
     if (!pillar) continue;
-    const { data: rows } = await admin.from("content_items").select("title").eq("brand_id", brandId).neq("status", "rejected").ilike("title", `${series.name} #%`).limit(200);
+    const { data: rows } = await admin.from("content_items").select("title").eq("brand_id", brandId).neq("status", "rejected").ilike("title", seriesTitlePattern(series)).limit(200);
     const next = nextCourseEpisode(series, ((rows ?? []) as { title: string }[]).map((r) => r.title));
     if (!next) continue;
     return {
@@ -106,6 +106,8 @@ async function nextCourse(admin: SupabaseClient, brandId: string): Promise<{ tit
         stack: series.stack,
         project: series.project,
         endsLevel: next.endsLevel,
+        terms: next.lesson?.terms,
+        earlier: earlierTerms(series, next.index),
       }),
       pillarId: pillar.id,
       series: series.key,

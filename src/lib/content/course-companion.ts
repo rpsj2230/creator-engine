@@ -1,7 +1,7 @@
 import "server-only";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { COMPANION_ACTION, COMPANION_FAILED_ACTION, companionKey, companionPrompt, parseCompanion, parseCompanionRecord, type Companion } from "./course-companion-core";
-import { courseEpisodeOf, courseLinkLines, episodeTitle, SERIES, seriesOf } from "./series";
+import { courseEpisodeOf, courseLinkLines, episodeTitle, SERIES, seriesOf, seriesTitlePattern } from "./series";
 
 // The build-along companion of each course episode (course-companion-core.ts):
 // written by the writer's AI once the episode has a script, again whenever
@@ -21,8 +21,8 @@ async function previousCode(db: SupabaseClient, brandId: string, title: string):
   const n = seriesOf(title)?.episode ?? 0;
   if (!found || n <= 1) return null;
   for (let back = n - 1; back >= Math.max(1, n - 3); back--) {
-    const { data } = await db.from("content_items").select("id").eq("brand_id", brandId).neq("status", "rejected").ilike("title", `${found.series.name} #${back}:%`).order("created_at", { ascending: false }).limit(1);
-    const id = (data?.[0] as { id?: string } | undefined)?.id;
+    const { data } = await db.from("content_items").select("id, title").eq("brand_id", brandId).neq("status", "rejected").ilike("title", seriesTitlePattern(found.series, back)).order("created_at", { ascending: false }).limit(5);
+    const id = ((data ?? []) as { id: string; title: string }[]).find((r) => seriesOf(r.title)?.episode === back)?.id;
     if (!id) continue;
     const companion = await readCompanion(db, id);
     if (companion?.code) return companion.code;
@@ -97,7 +97,7 @@ export async function keepCourseCompanions(admin: SupabaseClient, deadline: numb
     const { data } = await admin
       .from("content_items")
       .select("id, brand_id, title, script")
-      .ilike("title", `${series.name} #%`)
+      .ilike("title", seriesTitlePattern(series))
       .neq("status", "rejected")
       .not("script", "is", null)
       .order("created_at", { ascending: false })

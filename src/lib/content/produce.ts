@@ -15,7 +15,7 @@ import { lintDraft, lintFeedback, type LintResult } from "./lint";
 import { ownerInputNeeded, ownerPlaceholders, personalDetailsRule, promisesOwnStory, type PersonalQuestionsMode } from "./owner-questions-core";
 import { exemplarsFor, exemplarText, normalizeFormat, scaffoldText } from "./templates";
 import type { Playbook } from "./playbook";
-import { seriesWriteRule } from "./series";
+import { seriesOf, seriesWriteRule } from "./series";
 import { applyContest, hookContestPrompt, parseContest } from "./hook-contest";
 import { isTechnical } from "@/lib/media/visual-plan";
 
@@ -392,7 +392,7 @@ export async function produceContent(brief: Brief, run: RunAgent, options: Produ
     }
 
     // A retitled post is reviewed under its new title, as the general post it now is.
-    if (draft.title && draft.title !== title) title = draft.title;
+    if (draft.title && draft.title !== title && !seriesOf(brief.title)) title = draft.title;
     const reviewShared = title === brief.title ? shared : briefText({ ...brief, title });
     // A general post is judged as one: the creator's own test or story is
     // deliberately not part of it, whatever the campaign brief says.

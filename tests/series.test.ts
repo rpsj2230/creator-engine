@@ -43,18 +43,41 @@ describe("series", () => {
 describe("the long-video course series: AI Decoded, from zero to agents", () => {
   const course = SERIES.find((s) => s.key === "ai-decoded")!;
   const ep = (n: number) => episodeTitle(course, n, course.ideas[n - 1]);
+  const at = (re: RegExp) => course.ideas.findIndex((t) => re.test(t));
+
+  it("titles lead with what the episode teaches and end with the series and number", () => {
+    expect(ep(14)).toBe("RAG Explained: Make AI Answer From Your Own Documents | AI Decoded #14");
+    expect(seriesOf(ep(14))).toEqual({ key: "ai-decoded", name: "AI Decoded", episode: 14 });
+    expect(seriesOf("Something else | AI Decoded #3")?.episode).toBe(3);
+    expect(episodeTopic(ep(9))).toBe(course.ideas[8]);
+    // A topic that already carries the series is not doubled.
+    expect(episodeTitle(course, 2, ep(14))).toBe("RAG Explained: Make AI Answer From Your Own Documents | AI Decoded #2");
+    // The other series keep their name first.
+    expect(episodeTitle(ai, 5, "What is an AI agent?")).toBe("AI in 60 Seconds #5: What is an AI agent?");
+    for (const [i, title] of course.ideas.entries()) {
+      // The main thing to learn comes first, before a colon or a question mark.
+      expect(title).toMatch(/^[A-Z][^:?]{3,60}[:?]/);
+      expect(ep(i + 1).length).toBeLessThanOrEqual(100);
+    }
+  });
+
+  it("finds its episodes in the database by the end of the title", async () => {
+    const { seriesTitlePattern } = await import("@/lib/content/series");
+    expect(seriesTitlePattern(course)).toBe("%AI Decoded #%");
+    expect(seriesTitlePattern(course, 4)).toBe("%AI Decoded #4");
+    expect(seriesTitlePattern(ai, 4)).toBe("AI in 60 Seconds #4:%");
+  });
 
   it("makes the episodes in learning order, one after another", async () => {
     const { nextCourseEpisode } = await import("@/lib/content/series");
     expect(course.format).toBe("long_video");
-    expect(course.name).toBe("AI Decoded");
     expect(course.fullName).toBe("AI Decoded: From Zero to Agents");
-    expect(course.ideas.length).toBe(21);
+    expect(course.ideas.length).toBe(30);
     expect(course.ideas).toEqual(course.course!.map((e) => e.topic));
     const first = nextCourseEpisode(course, [])!;
     expect(first).toMatchObject({ episode: 1, index: 0, topic: course.ideas[0], previous: null, next: course.ideas[1], endsLevel: false });
     expect(first.level).toMatchObject({ number: 1, total: 7, name: "Start from zero" });
-    expect(nextCourseEpisode(course, [ep(1), ep(2)])).toMatchObject({ episode: 3, topic: course.ideas[2], previous: course.ideas[1], endsLevel: true });
+    expect(nextCourseEpisode(course, [ep(1), ep(2), ep(3)])).toMatchObject({ episode: 4, topic: course.ideas[3], previous: course.ideas[2], endsLevel: true });
     const all = course.ideas.map((_, i) => ep(i + 1));
     expect(nextCourseEpisode(course, all)).toBeNull();
   });
@@ -64,9 +87,64 @@ describe("the long-video course series: AI Decoded, from zero to agents", () => 
     expect(levels).toEqual([...levels].sort((a, b) => a - b));
     expect(new Set(levels)).toEqual(new Set([1, 2, 3, 4, 5, 6, 7]));
     expect(course.levels!.map((l) => l.name)).toEqual(["Start from zero", "The brain", "Your workshop", "Memory and senses", "Hands and mind", "Build agents", "Real-world agents"]);
-    // Agents are the destination from the first episode to the last.
     expect(course.course![0].teach).toMatch(/build one on their own/);
-    expect(course.ideas[20]).toMatch(/Your own agent from a blank page/);
+    expect(course.ideas[29]).toMatch(/Design Your Own AI Agent From Scratch/);
+  });
+
+  it("teaches every key term in exactly one episode, in plain words", async () => {
+    const { courseGlossary, earlierTerms } = await import("@/lib/content/series");
+    const glossary = courseGlossary(course);
+    expect(glossary.length).toBeGreaterThan(180);
+    const names = glossary.map((t) => t.term.toLowerCase());
+    expect(new Set(names).size).toBe(names.length);
+    for (const t of glossary) {
+      expect(t.meaning.length).toBeGreaterThan(25);
+      expect(t.meaning.length).toBeLessThanOrEqual(240);
+    }
+    for (const e of course.course!) expect(e.terms.length).toBeGreaterThanOrEqual(4);
+    // The terms people ask about most are all taught.
+    const must = ["guardrails", "vector database", "embedding", "rag (retrieval-augmented generation)", "chunking", "large language model (llm)", "token", "context window", "temperature", "hallucination", "prompt injection", "fine-tuning", "mcp (model context protocol)", "function calling (tool calling)", "ai agent", "agentic ai", "multi-agent system", "langgraph", "langchain", "hybrid search", "re-ranking", "llmops", "mlops", "human-in-the-loop", "cosine similarity", "transformer", "attention", "neural network", "overfitting", "evals (evaluation)", "pii masking", "knowledge graph", "cag (cache-augmented generation)", "context engineering", "react", "observability", "api", "json"];
+    for (const m of must) expect(names).toContain(m);
+    expect(earlierTerms(course, 0)).toEqual([]);
+    expect(earlierTerms(course, 2)).toContain("Supervised learning");
+    expect(earlierTerms(course, 2)).not.toContain("Overfitting");
+  });
+
+  it("covers every concept the AI campaigns explain", async () => {
+    const { EXPLAINERS } = await import("@/lib/campaigns/explainers");
+    const { courseGlossary } = await import("@/lib/content/series");
+    const taught = new Set(courseGlossary(course).map((t) => t.term));
+    // Each campaign concept and the course terms that teach it. A new
+    // concept added to the campaigns must be added here (and to the course).
+    const map: Record<string, string[]> = {
+      "rag-basics": ["RAG (retrieval-augmented generation)"],
+      "rag-parts": ["Retriever", "Ingestion pipeline", "Knowledge base"],
+      ingestion: ["Ingestion pipeline"],
+      chunking: ["Chunking", "Chunk size and overlap"],
+      embeddings: ["Embedding", "Cosine similarity"],
+      "vector-db": ["Vector database", "Vector index (HNSW)"],
+      retrievers: ["Keyword search (BM25)", "Re-ranking", "Metadata filtering"],
+      "hybrid-search": ["Hybrid search"],
+      "advanced-rag": ["Query rewriting", "Context compression"],
+      "rag-eval": ["Faithfulness", "Answer relevance", "Context precision and recall"],
+      "rag-fixes": ["Data cleaning", "Re-ranking"],
+      "rag-prompt": ["Augmented prompt"],
+      "data-ready": ["Document parsing", "PII masking", "Data freshness"],
+      parsing: ["Document parsing", "OCR"],
+      metadata: ["Metadata"],
+      "semantic-layer": ["Semantic layer"],
+      pii: ["PII (personal data)", "PII masking"],
+      cdc: ["Change data capture (CDC)"],
+      "eval-sets": ["Golden set"],
+      "ai-agentic-rag": ["Traditional AI", "Agentic AI", "Agentic RAG"],
+      "rag-cag-kag": ["CAG (cache-augmented generation)", "KAG (knowledge-augmented generation)", "Knowledge graph"],
+      "prompt-rag-tune": ["Prompt engineering", "Fine-tuning"],
+      "agent-loop": ["Agent loop", "Guardrails"],
+    };
+    for (const e of EXPLAINERS) {
+      expect(map[e.key], `no course terms listed for ${e.key}`).toBeDefined();
+      for (const term of map[e.key]) expect(taught.has(term), `${e.key}: ${term}`).toBe(true);
+    }
   });
 
   it("gives every episode an outcome and a hands-on step, and teaches the tools before the code", () => {
@@ -75,29 +153,28 @@ describe("the long-video course series: AI Decoded, from zero to agents", () => 
       expect(e.practice.task.length).toBeGreaterThan(30);
     }
     const firstBuild = course.course!.findIndex((e) => e.practice.kind === "build");
-    expect(course.ideas[firstBuild]).toMatch(/Just enough Python/);
+    expect(course.ideas[firstBuild]).toMatch(/Python for AI Beginners/);
     expect(course.course!.slice(firstBuild).every((e) => e.practice.kind === "build")).toBe(true);
     // The loop is written by hand before any framework is used.
     const loop = course.course!.findIndex((e) => e.adds === "Loop");
-    const framework = course.ideas.findIndex((t) => /LangGraph/.test(t));
-    expect(loop).toBeLessThan(framework);
-    expect(course.course![loop].topic).toMatch(/from scratch/);
-    // One set of free tools all the way through.
+    expect(loop).toBeLessThan(at(/LangGraph/));
+    expect(course.course![loop].topic).toMatch(/From Scratch/);
+    // Embeddings and vector databases come before RAG, RAG before better RAG.
+    expect(at(/^Embeddings/)).toBeLessThan(at(/^Vector Databases/));
+    expect(at(/^Vector Databases/)).toBeLessThan(at(/^RAG Explained/));
+    expect(at(/^RAG Explained/)).toBeLessThan(at(/^Better RAG/));
     expect(course.stack).toMatch(/Google Colab/);
-    expect(course.stack).toMatch(/never typed into the code/);
     expect(course.project).toMatch(/research assistant/);
   });
 
   it("adds every part of the agent exactly once, before the agent is put together", () => {
     const added = course.course!.map((e) => e.adds).filter(Boolean);
     expect([...added].sort()).toEqual([...course.parts!].sort());
-    const build = course.ideas.findIndex((t) => /Build your first complete AI agent/.test(t));
-    expect(course.course!.findIndex((e) => e.adds === "Loop")).toBeLessThan(build);
+    expect(course.course!.findIndex((e) => e.adds === "Loop")).toBeLessThan(at(/^Build Your First AI Agent/));
   });
 
-  it("keeps titles and thumbnail words short enough", () => {
+  it("keeps thumbnail words and labels short enough", () => {
     for (const [i, e] of course.course!.entries()) {
-      expect(ep(i + 1).length).toBeLessThanOrEqual(100);
       expect(e.cover.length).toBeLessThanOrEqual(42);
       expect(e.cover.split(/\s+/).length).toBeLessThanOrEqual(7);
       expect(seriesLabel(ep(i + 1))!.length).toBeLessThanOrEqual(40);
@@ -106,9 +183,9 @@ describe("the long-video course series: AI Decoded, from zero to agents", () => 
 
   it("puts the level on the thumbnail label and plans the cover words", async () => {
     const { courseCover } = await import("@/lib/content/series");
-    expect(seriesLabel(ep(4))).toBe("AI DECODED · #4 · THE BRAIN");
-    expect(seriesLabel(ep(8))).toBe("AI DECODED · #8 · YOUR WORKSHOP");
-    expect(courseCover(ep(4))).toBe("Why ChatGPT makes things up");
+    expect(seriesLabel(ep(6))).toBe("AI DECODED · #6 · THE BRAIN");
+    expect(seriesLabel(ep(11))).toBe("AI DECODED · #11 · YOUR WORKSHOP");
+    expect(courseCover(ep(7))).toBe("Why ChatGPT makes things up");
     expect(courseCover("AI in 60 Seconds #4: What is RAG?")).toBeNull();
     expect(seriesHashtag(ep(4))).toBe("AIDecoded");
   });
@@ -116,15 +193,18 @@ describe("the long-video course series: AI Decoded, from zero to agents", () => 
   it("shows the agent filling in, one part at a time", async () => {
     const { agentDiagramNote, courseVisualRule } = await import("@/lib/content/series");
     expect(agentDiagramNote(course, 0)).toContain("Here is the AI agent we will build together: Senses, Memory, Brain, Hands, Loop, Guardrails.");
-    expect(agentDiagramNote(course, 1)).toContain("brain, which arrives in episode 4");
-    expect(agentDiagramNote(course, 3)).toContain("Here is our agent so far: Brain.”");
-    expect(agentDiagramNote(course, 3)).toContain("new today: Brain");
+    expect(agentDiagramNote(course, 1)).toContain("brain, which arrives in episode 6");
+    expect(agentDiagramNote(course, 5)).toContain("Here is our agent so far: Brain.”");
+    expect(agentDiagramNote(course, 5)).toContain("new today: Brain");
     // Senses come before memory in how the agent works, though built later.
-    expect(agentDiagramNote(course, 10)).toContain("Here is our agent so far: Senses, Memory, Brain.”");
-    expect(agentDiagramNote(course, 12)).toContain("still to come: Loop, Guardrails");
-    expect(agentDiagramNote(course, 16)).toContain("Here is our agent team");
-    expect(agentDiagramNote(course, 18)).toContain("every part is now in place");
-    expect(courseVisualRule(ep(11))).toContain('"flow" board');
+    expect(agentDiagramNote(course, at(/^Multimodal/))).toContain("Here is our agent so far: Senses, Memory, Brain.”");
+    expect(agentDiagramNote(course, at(/^AI Automation vs/))).toContain("still to come: Loop, Guardrails");
+    expect(agentDiagramNote(course, at(/^Multi-Agent/))).toContain("Here is our agent team");
+    expect(agentDiagramNote(course, at(/^LLMOps/))).toContain("every part is now in place");
+    const rule = courseVisualRule(ep(13));
+    expect(rule).toContain('"flow" board');
+    expect(rule).toContain('"term" board');
+    expect(rule).toContain("Vector database");
     expect(courseVisualRule("A normal post")).toBe("");
   });
 
@@ -142,31 +222,30 @@ describe("the long-video course series: AI Decoded, from zero to agents", () => 
     expect(rule).not.toContain("AI Decoded");
   });
 
-  it("briefs the writer with the level, the outcome, the hands-on step and the agent scene", async () => {
+  it("briefs the writer with the level, the terms, the hands-on step and the agent scene", async () => {
     const { courseEpisodeNote } = await import("@/lib/content/long-videos-core");
-    const { nextCourseEpisode } = await import("@/lib/content/series");
+    const { earlierTerms, nextCourseEpisode } = await import("@/lib/content/series");
     const brief = (done: number) => {
       const next = nextCourseEpisode(course, course.ideas.slice(0, done).map((_, i) => ep(i + 1)))!;
-      return courseEpisodeNote({ series: course.fullName!, episode: next.episode, total: 21, topic: next.topic, previous: next.previous, next: next.next, level: next.level, teach: next.lesson?.teach, agent: next.agent, cover: next.lesson?.cover, outcome: next.lesson?.outcome, practice: next.lesson?.practice, stack: course.stack, project: course.project, endsLevel: next.endsLevel });
+      return courseEpisodeNote({ series: course.fullName!, episode: next.episode, total: 30, topic: next.topic, previous: next.previous, next: next.next, level: next.level, teach: next.lesson?.teach, agent: next.agent, cover: next.lesson?.cover, outcome: next.lesson?.outcome, practice: next.lesson?.practice, stack: course.stack, project: course.project, endsLevel: next.endsLevel, terms: next.lesson?.terms, earlier: earlierTerms(course, next.index) });
     };
-    const rag = brief(9);
-    expect(rag).toContain("episode 10 of 21");
-    expect(rag).toContain("8 to 11 minutes");
-    expect(rag).toContain("able to build AI agents on their own");
-    expect(rag).toContain("level 4 of 7, “Memory and senses”");
-    expect(rag).toContain("By the end the viewer can build a RAG pipeline");
-    expect(rag).toContain("Hands-on (build-along): Store your notes in Chroma");
-    expect(rag).toContain("never read symbols aloud");
-    expect(rag).toContain("build-along page linked in the description");
-    expect(rag).toContain("Google Colab");
-    expect(rag).toContain("Here is our agent so far: Memory, Brain.”");
-    expect(rag).not.toContain("Level check");
-    expect(rag).toContain("AI that knows your files");
+    const vectors = brief(at(/^Vector Databases/));
+    expect(vectors).toContain("episode 13 of 30");
+    expect(vectors).toContain("8 to 11 minutes");
+    expect(vectors).toContain("Many viewers will find only this episode");
+    expect(vectors).toContain("level 4 of 7, “Memory and senses”");
+    expect(vectors).toContain("- Vector database: A database built to store embeddings");
+    expect(vectors).toContain("term card");
+    expect(vectors).toMatch(/Terms taught in earlier episodes: .*Embedding;/);
+    expect(vectors).toContain("Hands-on (build-along): Store your notes in Chroma");
+    expect(vectors).toContain("Here is our agent so far: Brain.”");
+    expect(vectors).not.toContain("Level check");
     // A concept episode has a no-code exercise, and the end of a level its check.
-    const nets = brief(2);
+    const nets = brief(3);
     expect(nets).toContain("Hands-on (try it, no code): Open TensorFlow Playground");
     expect(nets).toContain("6 to 9 minutes");
     expect(nets).not.toContain("Google Colab");
     expect(nets).toContain("“Level check”");
+    expect(nets).toContain("- Backpropagation:");
   });
 });

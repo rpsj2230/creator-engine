@@ -9,6 +9,7 @@ import { lintDraft } from "./lint";
 import { loadPlaybook } from "./playbook-load";
 import { exemplarsFor, exemplarText, normalizeFormat, scaffoldText } from "./templates";
 import { personalDetailsRule } from "./owner-questions-core";
+import { seriesOf } from "./series";
 import {
   BATCH_CLAIM_ACTION,
   batchGuide,
@@ -259,7 +260,8 @@ export async function importAnswers(db: SupabaseClient, brandId: string, text: s
     const lint = lintDraft(draft, { format: normalizeFormat(post.format.replace("_", " ")), language: post.language, hasSources: (post.sources ?? []).length > 0 || Boolean(post.idea_id), avoidWords });
     const words = lint.fixed;
     const status = importStatus(lint.score, lint.blocking);
-    const title = words.title && words.title.length >= 4 ? words.title.slice(0, 200) : post.title;
+    // A series episode keeps its title: its name and number are the series.
+    const title = words.title && words.title.length >= 4 && !seriesOf(post.title) ? words.title.slice(0, 200) : post.title;
     const issues = lint.issues.map((i) => i.message);
     const summary = `${WRITER_NOTE[by]}; checked by the rules only (no AI review): ${lint.score}/100.${issues.length ? ` Points: ${issues.slice(0, 6).join("; ")}` : ""}`.slice(0, 1500);
     // Only a post still without words is written (another writer may have been quicker).

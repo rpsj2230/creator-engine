@@ -47,14 +47,23 @@ export function courseEpisodeNote(opts: {
   stack?: string | null;
   project?: string | null;
   endsLevel?: boolean;
+  terms?: { term: string; meaning: string }[] | null;
+  earlier?: string[] | null;
 }): string {
   const build = opts.practice?.kind === "build";
   return [
     `Make episode ${opts.episode} of ${opts.total} of our long YouTube series "${opts.series}" (${build ? "8 to 11 minutes, up to about 1,600 spoken words" : "6 to 9 minutes"}, landscape, in chapters): ${opts.topic}.`,
-    "The series is a complete free course: someone who watches every episode and does each hands-on step must truly understand the ideas and be able to build AI agents on their own. Assume only what earlier episodes taught; never skip a step or use a term before explaining it.",
+    "The series is a complete free course: someone who watches every episode and does each hands-on step must truly understand the ideas and be able to build AI agents on their own.",
+    "Many viewers will find only this episode (from search or a recommendation): it must teach its main idea completely on its own. Name the main idea in the first sentence. Early on, explain in one or two plain sentences each earlier idea it builds on, and say which episode covers it in depth. Never skip a step, and never use a term without explaining it.",
     ...(opts.level ? [`It is in level ${opts.level.number} of ${opts.level.total}, “${opts.level.name}”: ${opts.level.goal}. Say the level near the start, so viewers see how far along the path to building agents they are.`] : []),
     ...(opts.outcome ? [`By the end the viewer can ${opts.outcome}. Say this promise in the first 30 seconds, and make sure the episode really delivers it.`] : []),
     ...(opts.teach ? [`What this episode must teach: ${opts.teach}`] : []),
+    ...(opts.terms && opts.terms.length
+      ? [
+          `Key terms this episode must introduce and explain in detail, each in its own moment: say the term, what it means in plain words, an everyday picture, a small concrete example, and why it matters for building AI agents (the screen shows each one as a term card while you explain it). Use these meanings, in your own words:\n${opts.terms.map((t) => `- ${t.term}: ${t.meaning}`).join("\n")}`,
+        ]
+      : []),
+    ...(opts.earlier && opts.earlier.length ? [`Terms taught in earlier episodes: if you use any of them, explain it again in one plain line for viewers who start here: ${opts.earlier.join("; ")}.`] : []),
     "Teach it from zero for a beginner first (an everyday analogy, then the idea in plain words), then go deeper for developers (how it works inside, a worked example, the common mistakes, and the tools people use). Draw every process as a flow, compare options in a table, and explain each new term the first time it appears.",
     ...(opts.practice
       ? [

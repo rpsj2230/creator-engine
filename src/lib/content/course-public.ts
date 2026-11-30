@@ -2,7 +2,7 @@ import "server-only";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { readCompanion } from "./course-companion";
 import type { Companion } from "./course-companion-core";
-import { courseEpisodeOf, seriesByKey, seriesOf, type CourseEpisode, type Series } from "./series";
+import { courseEpisodeOf, seriesByKey, seriesOf, seriesTitlePattern, type CourseEpisode, type Series } from "./series";
 
 // What the public build-along pages (/learn/<series>/<episode>) show. An
 // episode's page opens only once its video is out on YouTube, so nothing is
@@ -20,7 +20,7 @@ export function courseSeries(key: string): Series | null {
 // The episodes of a course already out on YouTube, by number (the latest
 // post of each number when there are several).
 export async function publishedEpisodes(db: SupabaseClient, series: Series): Promise<Map<number, PublishedEpisode>> {
-  const { data: posts } = await db.from("content_items").select("id, title, created_at").ilike("title", `${series.name} #%`).neq("status", "rejected").order("created_at", { ascending: true }).limit(400);
+  const { data: posts } = await db.from("content_items").select("id, title, created_at").ilike("title", seriesTitlePattern(series)).neq("status", "rejected").order("created_at", { ascending: true }).limit(400);
   const list = ((posts ?? []) as { id: string; title: string }[]).filter((p) => seriesOf(p.title)?.key === series.key);
   if (list.length === 0) return new Map();
   const { data: jobs } = await db.from("publish_jobs").select("content_id, post_url").eq("platform", "youtube").eq("status", "published").in("content_id", list.map((p) => p.id));

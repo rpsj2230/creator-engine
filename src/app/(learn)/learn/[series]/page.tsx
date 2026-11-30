@@ -35,6 +35,11 @@ export default async function CoursePage({ params }: { params: Promise<{ series:
           <li>Answer the three self-check questions before moving on.</li>
         </ol>
         <p className="mt-2 text-sm text-muted">Everything runs free in your browser with Google Colab and a free AI key. No paid service is needed.</p>
+        <p className="mt-2 text-sm">
+          <Link href={`${learnPath(series)}/glossary`} className="text-accent">
+            Every term in the course, A to Z →
+          </Link>
+        </p>
       </section>
       {levels.map((level, li) => {
         const episodes = series.course!.map((e, i) => ({ e, n: i + 1 })).filter(({ e }) => e.level === li + 1);
@@ -59,6 +64,7 @@ export default async function CoursePage({ params }: { params: Promise<{ series:
                     <span className="block text-muted">
                       {done ? "" : "Coming soon · "}By the end you can {e.outcome}.
                     </span>
+                    {e.terms.length > 0 && <span className="block text-xs text-muted">Key terms: {e.terms.map((t) => t.term).join(", ")}</span>}
                   </li>
                 );
               })}

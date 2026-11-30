@@ -64,7 +64,7 @@ export function companionPrompt(opts: {
       ? '- code: one complete Python program for Google Colab that runs as it is once the steps are done, split into cells by lines that say exactly "# %%". Install packages at the top with "!pip install -q ...". Read any key with google.colab.userdata, never typed into the code. A short plain-English comment above every few lines, and print statements that show the result. Lines under 70 characters. Under 120 lines. Use only libraries and calls you are sure exist in their current versions, and the simplest code a beginner can read.'
       : '- code: "" (this episode has no code).',
     `- needs: ${build ? "the packages the code installs" : "[]"}.`,
-    "- questions: exactly 3 self-check questions on the episode's key ideas, each with an answer of one or two sentences.",
+    `- questions: exactly 3 self-check questions on the episode's key ideas${opts.lesson.terms.length ? ` and terms (${opts.lesson.terms.map((t) => t.term).join(", ")})` : ""}, each with an answer of one or two sentences.`,
   ].join("\n");
 }
 

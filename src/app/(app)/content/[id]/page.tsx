@@ -564,6 +564,19 @@ export default async function ContentItemPage({ params, searchParams }: { params
             Episode {course.index + 1} of {course.series.fullName ?? course.series.name}: {course.lesson.practice.kind === "build" ? "steps, complete code and questions" : "steps and questions"}. It goes public at{" "}
             <span className="font-mono">{learnPath(course.series, seriesOf(item.title)?.episode)}</span> once the video is on YouTube, and the description links to it.
           </p>
+          {course.lesson.terms.length > 0 && (
+            <details className="mb-3 text-sm">
+              <summary className="cursor-pointer font-medium">Key terms this episode explains ({course.lesson.terms.length})</summary>
+              <dl className="mt-2 space-y-1.5">
+                {course.lesson.terms.map((t) => (
+                  <div key={t.term}>
+                    <dt className="font-medium">{t.term}</dt>
+                    <dd className="text-muted">{t.meaning}</dd>
+                  </div>
+                ))}
+              </dl>
+            </details>
+          )}
           {!companion ? (
             <p className="text-sm text-muted">Being written from the script (within about 20 minutes of the script being ready).</p>
           ) : (
