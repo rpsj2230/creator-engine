@@ -81,7 +81,7 @@ const EPISODES: CourseEpisode[] = [
     short: "Neural networks",
     cover: "AI's brain, zero maths",
     outcome: "describe what neurons, layers and weights do, how a network learns from its mistakes, and why GPUs matter",
-    practice: { kind: "try", task: "Open TensorFlow Playground in the browser (free, no sign-up): train a network, add a layer, change the learning rate, and watch the picture it draws change." },
+    practice: { kind: "try", task: "Open TensorFlow Playground, which runs in your browser with nothing to install: train a network, add a layer, change the learning rate, and watch the picture it draws change." },
     teach: "A neural network built up from one neuron to layers, with a picture-friendly example (recognising a handwritten digit). How it learns from a mistake, without equations. Why deep learning took off: lots of data and fast chips. This is the material our agent's brain is made of.",
     terms: [
       ["Neural network", "A model made of many simple connected units that learn together by adjusting how strongly they are connected."],
@@ -103,7 +103,7 @@ const EPISODES: CourseEpisode[] = [
     short: "Transformers and attention",
     cover: "The idea behind ChatGPT",
     outcome: "explain what a transformer is, how attention lets AI understand context, and what pre-training means",
-    practice: { kind: "try", task: "Take the sentence “The animal didn't cross the street because it was too tired”, decide what “it” means, then change “tired” to “wide” and decide again. Ask any free chatbot the same question: that is attention at work." },
+    practice: { kind: "try", task: "Take the sentence “The animal didn't cross the street because it was too tired”, decide what “it” means, then change “tired” to “wide” and decide again. Ask any chat assistant the same question: that is attention at work." },
     teach: "Why older language AI struggled with long sentences, and how the transformer reads all the words together. Attention shown with the “it” example. Pre-training on huge amounts of text, and foundation models that are adapted to many tasks. Where NLP fits.",
     terms: [
       ["Natural language processing (NLP)", "The field of AI that works with human language: understanding, translating, summarising and writing text."],
@@ -119,7 +119,7 @@ const EPISODES: CourseEpisode[] = [
     short: "How LLMs work",
     cover: "How ChatGPT really works",
     outcome: "explain how a large language model writes, what tokens, the context window and temperature are, and choose settings for a task",
-    practice: { kind: "try", task: "Paste a paragraph into a free online tokenizer and count its tokens; then ask a chatbot the same creative question three times and compare the answers to see randomness at work." },
+    practice: { kind: "try", task: "Paste a paragraph into an online tokenizer and count its tokens; then ask a chat assistant the same creative question three times and compare the answers to see randomness at work." },
     teach: "How an LLM writes one token at a time, shown step by step. Why the context window limits what it can consider. What temperature changes, with the same prompt at low and high settings. Knowledge cutoff, and open-weight versus closed models. The language model is the agent's brain.",
     adds: "Brain",
     terms: [
@@ -139,7 +139,7 @@ const EPISODES: CourseEpisode[] = [
     short: "AI hallucinations",
     cover: "Why ChatGPT makes things up",
     outcome: "explain why AI makes things up, spot the warning signs, and use five practical fixes",
-    practice: { kind: "try", task: "Ask a free chatbot for three sources on a niche topic and check whether they exist; then ask again, telling it to say “I don't know” when it is not sure, and compare." },
+    practice: { kind: "try", task: "Ask a chat assistant for three sources on a niche topic and check whether they exist; then ask again, telling it to say “I don't know” when it is not sure, and compare." },
     teach: "Why next-token prediction produces confident mistakes. Warning signs of a made-up answer. Five fixes, each shown: give it trusted information (grounding), ask for sources, lower the temperature, allow “I don't know”, and verify important claims. Why agents must be grounded before they act.",
     terms: [
       ["Hallucination", "When an AI states something false or made up with confidence, because it predicts likely-sounding text rather than checking facts."],
@@ -154,7 +154,7 @@ const EPISODES: CourseEpisode[] = [
     short: "Prompt engineering",
     cover: "Prompts that actually work",
     outcome: "write prompts with a role, task, context, examples and output format, and use system prompts, few-shot examples and step-by-step reasoning",
-    practice: { kind: "try", task: "In any free AI chatbot, rebuild one weak prompt with the five parts and compare the answers. Save your best prompt: it becomes your assistant's instructions in episode 11." },
+    practice: { kind: "try", task: "In any chat assistant you use, rebuild one weak prompt with the five parts and compare the answers. Save your best prompt: it becomes your assistant's instructions in episode 11." },
     teach: "A weak prompt rebuilt part by part: role, task, context, examples, output format. Zero-shot and few-shot side by side. Asking for step-by-step reasoning. The system prompt as an agent's job description, and structured output so a program can read the answer.",
     terms: [
       ["Prompt", "The instructions and information you give an AI model."],
@@ -173,12 +173,12 @@ const EPISODES: CourseEpisode[] = [
     cover: "Teach AI new skills",
     outcome: "explain what fine-tuning is, how it compares with better prompts and with looking things up, and recognise good training examples",
     practice: { kind: "try", task: "Write ten example question-and-answer pairs for a task you care about, in the format fine-tuning uses, then decide whether a prompt with three of them would already be enough." },
-    teach: "Pre-training versus fine-tuning, and what fine-tuning can and cannot change. Better prompts, looking things up from your documents (RAG, taught in episode 14) and fine-tuning compared in a table on cost, effort and when to use each. How chatbots were taught to be helpful (RLHF). Where PyTorch, TensorFlow and Hugging Face fit.",
+    teach: "Pre-training versus fine-tuning, and what fine-tuning can and cannot change. Better prompts, looking things up from your documents (RAG, taught in episode 14) and fine-tuning compared in a table on cost, effort and when to use each. How chat assistants were taught to be helpful (RLHF). Where PyTorch, TensorFlow and Hugging Face fit.",
     terms: [
       ["Fine-tuning", "Training an existing model further on your own examples so it learns a style, a format or a narrow skill."],
       ["Training examples", "Pairs of an input and the ideal output, used to fine-tune a model."],
       ["LoRA", "A cheap way to fine-tune: instead of changing the whole model, it trains a small add-on that adjusts it."],
-      ["RLHF", "Reinforcement learning from human feedback: people rate answers and the model is trained towards the ones they prefer. It is how chatbots learned to be helpful."],
+      ["RLHF", "Reinforcement learning from human feedback: people rate answers and the model is trained towards the ones they prefer. It is how chat assistants learned to be helpful."],
       ["PyTorch and TensorFlow", "The two most widely used free libraries for building and training neural networks."],
       ["Hugging Face", "A popular site and set of free libraries for sharing and using open models and datasets."],
     ],

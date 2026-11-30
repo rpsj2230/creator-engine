@@ -86,7 +86,7 @@ export const SERIES: Series[] = [
     hashtag: "AIin60Seconds",
     ideas: [
       "What is an LLM?", "What is a prompt, really?", "What is RAG?", "What is a vector database?", "What are embeddings?", "What is an AI agent?",
-      "Chatbot vs agent", "What is a context window?", "What are tokens?", "What is fine-tuning?", "What is an AI hallucination?", "What is MCP?",
+      "Chat assistant vs AI agent", "What is a context window?", "What are tokens?", "What is fine-tuning?", "What is an AI hallucination?", "What is MCP?",
       "What is agentic AI?", "What is a workflow automation?", "What is multimodal AI?", "What is temperature in AI?",
     ],
   },
