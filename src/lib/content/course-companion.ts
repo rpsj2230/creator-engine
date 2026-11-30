@@ -1,7 +1,7 @@
 import "server-only";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { COMPANION_ACTION, COMPANION_FAILED_ACTION, companionKey, companionPrompt, parseCompanion, parseCompanionRecord, type Companion } from "./course-companion-core";
-import { courseEpisodeOf, courseLinkLines, episodeTitle, SERIES, seriesOf, seriesTitlePattern } from "./series";
+import { courseEpisodeOf, courseLinkLines, courseTrailerOf, episodeTitle, SERIES, seriesOf, seriesTitlePattern } from "./series";
 
 // The build-along companion of each course episode (course-companion-core.ts):
 // written by the writer's AI once the episode has a script, again whenever
@@ -114,10 +114,12 @@ export async function keepCourseCompanions(admin: SupabaseClient, deadline: numb
 // companion is written ("" otherwise, or for any other post).
 export async function courseDescriptionLines(db: SupabaseClient, post: { id: string; title: string | null }): Promise<string> {
   try {
+    const { publicBaseUrl } = await import("@/lib/public-url");
+    // The trailer links to the whole course and the glossary.
+    if (courseTrailerOf(post.title)) return courseLinkLines(post.title, publicBaseUrl());
     if (!courseEpisodeOf(post.title)) return "";
     const companion = await readCompanion(db, post.id);
     if (!companion) return "";
-    const { publicBaseUrl } = await import("@/lib/public-url");
     return courseLinkLines(post.title, publicBaseUrl());
   } catch {
     return "";

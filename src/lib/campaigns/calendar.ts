@@ -4,6 +4,9 @@ import { brandSchedule } from "@/lib/social/queue-publishing";
 import { dateInZone } from "@/lib/content/posting-schedule";
 import { readKeeper } from "@/lib/content/keeper";
 import { addDay, campaignFit, capacityFor, firstFreeDays, OWNER_DATE_ACTION, placeDates, rebalance, type CalendarPost, type Capacity, type DatePost, type Move } from "./calendar-core";
+import { seriesByKey, seriesOf } from "@/lib/content/series";
+
+const onCourseCalendar = (title: string): boolean => Boolean(seriesByKey(seriesOf(title)?.key ?? "")?.everyDays);
 
 // The shared calendar (calendar-core.ts) read from the database: how many
 // posts each day can take, and how many it already has from every campaign.
@@ -164,7 +167,8 @@ export async function rebalanceCalendar(db: SupabaseClient, brand: BrandRef, lim
     id: r.id,
     title: r.title,
     date: r.proposed_date,
-    fixed: r.status === "published" || scheduled.has(r.id) || ownerDate.get(r.id) === r.proposed_date,
+    // A course episode keeps its day: the course runs on a fixed rhythm.
+    fixed: r.status === "published" || scheduled.has(r.id) || ownerDate.get(r.id) === r.proposed_date || onCourseCalendar(r.title),
     approved: r.status === "approved",
     createdAt: r.created_at,
     window: r.campaign_id ? windows.get(r.campaign_id) : undefined,

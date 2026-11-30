@@ -44,6 +44,42 @@ export async function GET(request: NextRequest) {
     return NextResponse.json({ post, jobs });
   }
 
+  // "?courseplan=<series key>": a course's launch day, its calendar (trailer
+  // and every episode), the posts made so far and what is made next.
+  // "&launch=YYYY-MM-DD" sets (or moves) the launch day first, and "&run=1"
+  // makes the next post now instead of on the worker's next pass.
+  const planKey = params.get("courseplan");
+  if (planKey) {
+    const { seriesByKey, seriesOf, seriesTitlePattern } = await import("@/lib/content/series");
+    const { COURSE_LAUNCH_ACTION, courseCalendar, launchConfirmed, nextCourseStep, parseLaunch } = await import("@/lib/content/course-launch-core");
+    const series = seriesByKey(planKey);
+    if (!series?.course) return NextResponse.json({ error: "No such course" }, { status: 404 });
+    const setTo = params.get("launch");
+    if (setTo) {
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(setTo)) return NextResponse.json({ error: "launch must be YYYY-MM-DD" }, { status: 400 });
+      await admin.from("audit_logs").insert({ brand_id: brand.id, actor_type: "system", action: COURSE_LAUNCH_ACTION, entity_type: "brand", entity_id: brand.id, details: { series: series.key, start: setTo } });
+    }
+    let made: string[] = [];
+    if (params.get("run") === "1") {
+      const { keepCourses } = await import("@/lib/content/long-videos");
+      made = await keepCourses(admin);
+    }
+    const { data: launchRows } = await admin.from("audit_logs").select("details, created_at").eq("brand_id", brand.id).eq("action", COURSE_LAUNCH_ACTION).order("id", { ascending: false }).limit(20);
+    const launch = ((launchRows ?? []) as { details: unknown }[]).map((r) => parseLaunch(r.details)).find((l) => l?.series === series.key) ?? null;
+    const { data: rows } = await admin.from("content_items").select("id, title, status, proposed_date, render_status").eq("brand_id", brand.id).neq("status", "rejected").ilike("title", seriesTitlePattern(series)).limit(300);
+    const posts = ((rows ?? []) as { id: string; title: string; status: string; proposed_date: string | null; render_status: string | null }[]).filter((p) => seriesOf(p.title)?.key === series.key).sort((a, b) => (seriesOf(a.title)?.episode ?? 0) - (seriesOf(b.title)?.episode ?? 0));
+    const asPosts = posts.map((p) => ({ title: p.title, status: p.status, date: p.proposed_date }));
+    const today = new Date().toISOString().slice(0, 10);
+    return NextResponse.json({
+      launch,
+      confirmed: launchConfirmed(asPosts),
+      made,
+      next: launch ? nextCourseStep(series, launch, asPosts, today) : null,
+      posts,
+      calendar: launch ? courseCalendar(series, launch.start) : [],
+    });
+  }
+
   // "?play=<post id>": why a post's video does or does not play in the app:
   // the video and light copy on record, whether their files are listed, and
   // today's download budget decision for watching them.

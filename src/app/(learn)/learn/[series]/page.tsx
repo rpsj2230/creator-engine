@@ -27,6 +27,11 @@ export default async function CoursePage({ params }: { params: Promise<{ series:
         <h1 className="text-3xl font-bold">{series.fullName ?? series.name}</h1>
         <p className="mt-3 text-base">{series.promise}</p>
       </section>
+      {out.get(0)?.videoUrl && (
+        <a href={out.get(0).videoUrl} className="btn inline-flex" target="_blank" rel="noreferrer">
+          Watch the course trailer
+        </a>
+      )}
       <section className="card">
         <h2 className="mb-2 text-lg font-semibold">How to take the course</h2>
         <ol className="list-decimal space-y-1 pl-5 text-sm">

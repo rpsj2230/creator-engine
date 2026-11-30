@@ -71,6 +71,17 @@ export async function GET(request: NextRequest) {
       // Tried again on the next pass.
     }
   }
+  // A launched course: its trailer, then each episode on its date, written
+  // ahead for the owner to approve.
+  let course: string[] = [];
+  if (Date.now() < started + 210_000) {
+    try {
+      const { keepCourses } = await import("@/lib/content/long-videos");
+      course = await keepCourses(createAdminClient());
+    } catch {
+      // Tried again on the next pass.
+    }
+  }
   // Each course episode's build-along page (steps, code, questions), once
   // it has a script, and again when the script changes.
   let companions = 0;
@@ -157,5 +168,5 @@ export async function GET(request: NextRequest) {
     const stillDue = await dueJobs(createAdminClient(), 1);
     if (stillDue.length > 0) continued = await kickApp("/api/cron/worker");
   }
-  return NextResponse.json({ ran_at: new Date().toISOString(), results, probe, suggested, kept, built, hindi, long, companions, alerts, pushed, freed, archived, continued });
+  return NextResponse.json({ ran_at: new Date().toISOString(), results, probe, suggested, kept, built, hindi, long, course, companions, alerts, pushed, freed, archived, continued });
 }

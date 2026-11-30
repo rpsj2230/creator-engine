@@ -63,7 +63,8 @@ describe("the long-video course series: AI Decoded, from zero to agents", () => 
 
   it("finds its episodes in the database by the end of the title", async () => {
     const { seriesTitlePattern } = await import("@/lib/content/series");
-    expect(seriesTitlePattern(course)).toBe("%AI Decoded #%");
+    expect(seriesTitlePattern(course)).toBe("%| AI Decoded%");
+    expect(seriesTitlePattern(course, 0)).toBe("%| AI Decoded Trailer");
     expect(seriesTitlePattern(course, 4)).toBe("%AI Decoded #4");
     expect(seriesTitlePattern(ai, 4)).toBe("AI in 60 Seconds #4:%");
   });

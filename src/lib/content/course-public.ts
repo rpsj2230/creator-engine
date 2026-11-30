@@ -29,7 +29,8 @@ export async function publishedEpisodes(db: SupabaseClient, series: Series): Pro
   for (const p of list) {
     if (!url.has(p.id)) continue;
     const n = seriesOf(p.title)?.episode ?? 0;
-    if (n > 0) out.set(n, { episode: n, postId: p.id, title: p.title, videoUrl: url.get(p.id) ?? null });
+    // Episode 0 is the trailer: once it is out, the course page opens.
+    if (n >= 0) out.set(n, { episode: n, postId: p.id, title: p.title, videoUrl: url.get(p.id) ?? null });
   }
   return out;
 }

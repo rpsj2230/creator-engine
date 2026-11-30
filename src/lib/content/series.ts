@@ -35,6 +35,10 @@ export type Series = {
   // Seconds #4: What is RAG?") or last, after what the episode teaches
   // ("RAG Explained: ... | AI Decoded #14").
   titleAt?: "start" | "end";
+  // A course released on a calendar: a trailer on its launch day, then an
+  // episode every `everyDays` days (course-launch-core.ts).
+  everyDays?: number;
+  trailer?: { topic: string; cover: string };
   // A course in levels, each episode with its cover words, what it must
   // teach and the part of the agent it adds (its `ideas` are the topics).
   levels?: CourseLevel[];
@@ -58,6 +62,8 @@ export type CourseEpisode = {
   // episode's build-along page.
   practice: { kind: "try" | "build"; task: string };
   teach: string;
+  // Its main subject in a few words, for the trailer's lists ("RAG").
+  short: string;
   // The part of the agent this episode adds to the running agent diagram.
   adds?: string;
   // An agent-diagram instruction of its own, instead of the usual one.
@@ -112,8 +118,9 @@ const escape = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 export function seriesOf(title: string | null | undefined): { key: string; name: string; episode: number } | null {
   const t = (title ?? "").trim();
   for (const s of SERIES) {
-    const m = new RegExp(`^${escape(s.name)}\\s*#\\s*(\\d{1,4})\\b`, "i").exec(t) ?? new RegExp(`[|–—-]\\s*${escape(s.name)}\\s*#\\s*(\\d{1,4})\\s*$`, "i").exec(t);
-    if (m) return { key: s.key, name: s.name, episode: Number(m[1]) };
+    const m = new RegExp(`^${escape(s.name)}\\s*#\\s*(\\d{1,4})\\b`, "i").exec(t) ?? new RegExp(`[|–—-]\\s*${escape(s.name)}\\s*(?:#\\s*(\\d{1,4})|trailer)\\s*$`, "i").exec(t);
+    // A course's trailer ("... | AI Decoded Trailer") is its episode 0.
+    if (m) return { key: s.key, name: s.name, episode: m[1] === undefined ? 0 : Number(m[1]) };
   }
   return null;
 }
@@ -121,7 +128,7 @@ export function seriesOf(title: string | null | undefined): { key: string; name:
 // A pattern (for a database "ilike" search) that finds a series' episodes,
 // or one episode; the results are checked with seriesOf.
 export function seriesTitlePattern(series: Series, episode?: number): string {
-  if (series.titleAt === "end") return episode ? `%${series.name} #${episode}` : `%${series.name} #%`;
+  if (series.titleAt === "end") return episode === 0 ? `%| ${series.name} Trailer` : episode ? `%${series.name} #${episode}` : `%| ${series.name}%`;
   return episode ? `${series.name} #${episode}:%` : `${series.name} #%`;
 }
 
@@ -131,14 +138,15 @@ export const seriesByKey = (key: string): Series | undefined => SERIES.find((s) 
 // series named last, "RAG Explained: ... | AI Decoded #14".
 export function episodeTitle(series: Series, episode: number, topic: string): string {
   const clean = episodeTopic(topic.replace(new RegExp(`^${escape(series.name)}\\s*(#\\s*\\d+)?\\s*[:\\-–—]?\\s*`, "i"), ""));
-  return series.titleAt === "end" ? `${clean} | ${series.name} #${episode}` : `${series.name} #${episode}: ${clean}`;
+  if (series.titleAt === "end") return episode === 0 ? `${clean} | ${series.name} Trailer` : `${clean} | ${series.name} #${episode}`;
+  return `${series.name} #${episode}: ${clean}`;
 }
 
 // The topic of an episode, without the series name and number.
 export const episodeTopic = (title: string): string =>
   title
     .replace(/^[^:]*#\s*\d+\s*[:\-–—]\s*/, "")
-    .replace(/\s*[|–—-]\s*[^|–—]*#\s*\d+\s*$/, "")
+    .replace(/\s*[|–—-]\s*[^|–—]*(#\s*\d+|\btrailer)\s*$/i, "")
     .trim();
 
 // The next episode number of each series, from the titles made so far.
@@ -193,6 +201,7 @@ export function seriesWriteRule(title: string): string {
 export function seriesLabel(title: string): string | null {
   const s = seriesOf(title);
   if (!s) return null;
+  if (s.episode === 0) return `${s.name.toUpperCase()} · TRAILER`;
   const base = `${s.name.toUpperCase()} · #${s.episode}`;
   const found = courseEpisodeOf(title);
   const level = found ? found.series.levels?.[found.lesson.level - 1] : undefined;
@@ -216,14 +225,23 @@ export const learnPath = (series: Series, episode?: number): string => `/learn/$
 // The lines a course episode's YouTube description ends with: its
 // build-along page and the whole course.
 export function courseLinkLines(title: string | null | undefined, base: string | null): string {
+  const trailer = courseTrailerOf(title);
+  if (trailer && base) return [`The full free course, all ${trailer.course?.length ?? 0} episodes, with the code for every step: ${base}${learnPath(trailer)}`, `Every AI term explained simply: ${base}${learnPath(trailer)}/glossary`].join("\n");
   const found = courseEpisodeOf(title);
   const n = seriesOf(title)?.episode;
   if (!found || !n || !base) return "";
   return [`Build along: the steps, the complete code, a notebook and a quiz: ${base}${learnPath(found.series, n)}`, `The full free course, from zero to building AI agents: ${base}${learnPath(found.series)}`].join("\n");
 }
 
-// The thumbnail words planned for a course episode.
-export const courseCover = (title: string | null | undefined): string | null => courseEpisodeOf(title)?.lesson.cover ?? null;
+// A course's trailer (its episode 0), if the title is one.
+export function courseTrailerOf(title: string | null | undefined): Series | null {
+  const found = seriesOf(title);
+  const series = found?.episode === 0 ? seriesByKey(found.key) : undefined;
+  return series?.trailer ? series : null;
+}
+
+// The thumbnail words planned for a course episode (or its trailer).
+export const courseCover = (title: string | null | undefined): string | null => courseEpisodeOf(title)?.lesson.cover ?? courseTrailerOf(title)?.trailer?.cover ?? null;
 
 // What a course episode shows of the agent the series builds: the parts
 // added so far, in the order the agent uses them, said in one scene that
@@ -254,6 +272,8 @@ export function agentDiagramNote(series: Series, index: number): string {
 // The extra rule for the visuals of a course episode: its agent scene is
 // drawn as the same flow every week, one more box each time.
 export function courseVisualRule(title: string | null | undefined): string {
+  const trailer = courseTrailerOf(title);
+  if (trailer) return `This is the trailer of ${trailer.fullName ?? trailer.name}. A scene that lists a level's episodes gets a "flow" board with exactly the episode names it says, in order (up to 6 boxes). A scene that says “Here is the AI agent we will build together” gets a "flow" board with exactly the parts it names. Use footage for the opening and the human moments.`;
   const found = courseEpisodeOf(title);
   if (!found) return "";
   const terms = found.lesson.terms.map((t) => t.term);

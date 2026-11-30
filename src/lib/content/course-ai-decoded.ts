@@ -24,6 +24,7 @@ const EPISODES: CourseEpisode[] = [
   ep({
     level: 1,
     topic: "What Is AI? The One Map That Makes AI, Machine Learning and Agents Click",
+    short: "What AI really is",
     cover: "AI explained in one map",
     outcome: "explain how AI, machine learning, deep learning, generative AI and AI agents fit together, and what the agent built in this series will do",
     practice: { kind: "try", task: "Pause and place six everyday apps on the map (a maps app, a spam filter, film recommendations, face unlock, ChatGPT, a voice assistant), then check against the answers shown on screen." },
@@ -40,6 +41,7 @@ const EPISODES: CourseEpisode[] = [
   ep({
     level: 1,
     topic: "Machine Learning Explained: How Computers Learn From Examples",
+    short: "Machine learning",
     cover: "How machines actually learn",
     outcome: "explain how a machine learns from examples, name the three main kinds of learning, and train a small model in the browser",
     practice: { kind: "try", task: "Train an image model in a few minutes with Google's free Teachable Machine in the browser (no code): two classes, a few examples each, then test it with new pictures." },
@@ -59,6 +61,7 @@ const EPISODES: CourseEpisode[] = [
   ep({
     level: 1,
     topic: "Why AI Gets It Wrong: Overfitting, Bad Data and Bias Explained",
+    short: "Why AI gets it wrong",
     cover: "Why AI gets it wrong",
     outcome: "explain why AI models make mistakes, spot overfitting and biased data, and know how good models are tested",
     practice: { kind: "try", task: "In Teachable Machine, train a model using pictures taken against only one background, test it somewhere else and watch it fail; then add varied examples and see it improve." },
@@ -75,6 +78,7 @@ const EPISODES: CourseEpisode[] = [
   ep({
     level: 1,
     topic: "Neural Networks Explained Simply: How AI's Brain Learns (No Maths)",
+    short: "Neural networks",
     cover: "AI's brain, zero maths",
     outcome: "describe what neurons, layers and weights do, how a network learns from its mistakes, and why GPUs matter",
     practice: { kind: "try", task: "Open TensorFlow Playground in the browser (free, no sign-up): train a network, add a layer, change the learning rate, and watch the picture it draws change." },
@@ -96,6 +100,7 @@ const EPISODES: CourseEpisode[] = [
   ep({
     level: 2,
     topic: "Transformers and Attention Explained: The Idea Behind ChatGPT",
+    short: "Transformers and attention",
     cover: "The idea behind ChatGPT",
     outcome: "explain what a transformer is, how attention lets AI understand context, and what pre-training means",
     practice: { kind: "try", task: "Take the sentence “The animal didn't cross the street because it was too tired”, decide what “it” means, then change “tired” to “wide” and decide again. Ask any free chatbot the same question: that is attention at work." },
@@ -111,6 +116,7 @@ const EPISODES: CourseEpisode[] = [
   ep({
     level: 2,
     topic: "How LLMs Work: Tokens, Context Windows and Temperature Explained",
+    short: "How LLMs work",
     cover: "How ChatGPT really works",
     outcome: "explain how a large language model writes, what tokens, the context window and temperature are, and choose settings for a task",
     practice: { kind: "try", task: "Paste a paragraph into a free online tokenizer and count its tokens; then ask a chatbot the same creative question three times and compare the answers to see randomness at work." },
@@ -130,6 +136,7 @@ const EPISODES: CourseEpisode[] = [
   ep({
     level: 2,
     topic: "AI Hallucinations Explained: Why ChatGPT Makes Things Up and 5 Fixes",
+    short: "AI hallucinations",
     cover: "Why ChatGPT makes things up",
     outcome: "explain why AI makes things up, spot the warning signs, and use five practical fixes",
     practice: { kind: "try", task: "Ask a free chatbot for three sources on a niche topic and check whether they exist; then ask again, telling it to say “I don't know” when it is not sure, and compare." },
@@ -144,6 +151,7 @@ const EPISODES: CourseEpisode[] = [
   ep({
     level: 2,
     topic: "Prompt Engineering for Beginners: The 5-Part Prompt for Reliable Answers",
+    short: "Prompt engineering",
     cover: "Prompts that actually work",
     outcome: "write prompts with a role, task, context, examples and output format, and use system prompts, few-shot examples and step-by-step reasoning",
     practice: { kind: "try", task: "In any free AI chatbot, rebuild one weak prompt with the five parts and compare the answers. Save your best prompt: it becomes your assistant's instructions in episode 11." },
@@ -161,6 +169,7 @@ const EPISODES: CourseEpisode[] = [
   ep({
     level: 2,
     topic: "Fine-Tuning Explained: How to Teach an AI Model New Skills (and When Not To)",
+    short: "Fine-tuning",
     cover: "Teach AI new skills",
     outcome: "explain what fine-tuning is, how it compares with better prompts and with looking things up, and recognise good training examples",
     practice: { kind: "try", task: "Write ten example question-and-answer pairs for a task you care about, in the format fine-tuning uses, then decide whether a prompt with three of them would already be enough." },
@@ -179,6 +188,7 @@ const EPISODES: CourseEpisode[] = [
   ep({
     level: 3,
     topic: "Python for AI Beginners: Only What You Need to Build AI Agents",
+    short: "Python for AI",
     cover: "Just enough Python for AI",
     outcome: "read and change short Python programs: variables, lists, dictionaries, functions, loops, if, and JSON",
     practice: { kind: "build", task: "In a free Google Colab notebook, run and change small exercises: a list of notes, a dictionary that describes a tool, a function, a loop that stops on a condition, and reading JSON. Each is a piece the agent uses later." },
@@ -198,6 +208,7 @@ const EPISODES: CourseEpisode[] = [
   ep({
     level: 3,
     topic: "APIs Explained: Call an AI Model From Python in 10 Lines",
+    short: "APIs and your first AI app",
     cover: "Your first AI program",
     outcome: "send messages to an AI model from code, keep an API key safe, use a system prompt and get answers back as JSON",
     practice: { kind: "build", task: "Start the build-along notebook: get a free API key, store it in Colab's Secrets, send a first message, add your system prompt from episode 8 and ask for the answer as JSON. Your assistant can now answer questions, following your instructions." },
@@ -218,6 +229,7 @@ const EPISODES: CourseEpisode[] = [
   ep({
     level: 4,
     topic: "Embeddings Explained: How AI Turns Meaning Into Numbers",
+    short: "Embeddings",
     cover: "How AI finds meaning",
     outcome: "explain what embeddings are, measure how close two meanings are, and search notes by meaning",
     practice: { kind: "build", task: "Turn ten of your own notes into embeddings with a free model that runs inside the notebook, and write a search that returns the three notes closest in meaning to any question. Your assistant can now find the right note." },
@@ -233,6 +245,7 @@ const EPISODES: CourseEpisode[] = [
   ep({
     level: 4,
     topic: "Vector Databases Explained: How AI Searches by Meaning, Not Keywords",
+    short: "Vector databases",
     cover: "Search by meaning, not words",
     outcome: "explain what a vector database does and how it finds close matches fast, and store, label and filter your own notes in one",
     practice: { kind: "build", task: "Store your notes in Chroma with labels (source and date), then search with and without a filter and compare the results." },
@@ -249,6 +262,7 @@ const EPISODES: CourseEpisode[] = [
   ep({
     level: 4,
     topic: "RAG Explained: Make AI Answer From Your Own Documents",
+    short: "RAG",
     cover: "AI that knows your files",
     outcome: "explain how RAG works and build a pipeline that answers from your own documents, names its sources and says when it does not know",
     practice: { kind: "build", task: "Fetch the best three passages from Chroma for a question and have the model answer only from them, naming the note it used and saying so when the notes do not cover the question." },
@@ -265,6 +279,7 @@ const EPISODES: CourseEpisode[] = [
   ep({
     level: 4,
     topic: "Chunking and Ingestion Explained: Prepare Your Documents for RAG",
+    short: "Chunking and ingestion",
     cover: "Prepare your docs for AI",
     outcome: "prepare real documents for search: parse, clean, chunk with overlap, hide personal data and keep it up to date",
     practice: { kind: "build", task: "Load a PDF and a web page, clean them, cut them into overlapping chunks, hide email addresses and phone numbers, and store them; then compare answers with small and large chunks." },
@@ -285,6 +300,7 @@ const EPISODES: CourseEpisode[] = [
   ep({
     level: 4,
     topic: "Better RAG Answers: Hybrid Search, Re-Ranking and Query Rewriting",
+    short: "Better RAG",
     cover: "Make RAG answers better",
     outcome: "improve a RAG system with hybrid search, re-ranking, query rewriting and context compression, and know when CAG, knowledge graphs or agentic RAG fit better",
     practice: { kind: "build", task: "Add keyword search to your assistant, merge it with meaning search (hybrid search), re-rank the results, and compare the answers before and after." },
@@ -304,6 +320,7 @@ const EPISODES: CourseEpisode[] = [
   ep({
     level: 4,
     topic: "Multimodal AI Explained: How AI Reads, Sees and Listens",
+    short: "Multimodal AI",
     cover: "AI's eyes and ears",
     outcome: "explain how AI understands images, scanned text and speech, and give your agent the ability to read pictures and voice notes",
     practice: { kind: "build", task: "Give your assistant a picture to read (a receipt or a slide) and a scanned page, and turn a short voice note into text it can work with." },
@@ -323,6 +340,7 @@ const EPISODES: CourseEpisode[] = [
   ep({
     level: 5,
     topic: "Function Calling Explained: How AI Agents Use Tools and Apps",
+    short: "Function calling",
     cover: "AI that uses tools",
     outcome: "describe tools to a model, let it choose them, run them in your code and send back the results",
     practice: { kind: "build", task: "Give your assistant two tools, a calculator and a Wikipedia lookup (free, no key), describe each one clearly, and handle the model's requests to use them." },
@@ -339,6 +357,7 @@ const EPISODES: CourseEpisode[] = [
   ep({
     level: 5,
     topic: "MCP Explained: The USB-C Port That Connects AI to Your Tools",
+    short: "MCP",
     cover: "MCP in plain words",
     outcome: "explain what the Model Context Protocol is and why it matters, and turn your own tools into an MCP server",
     practice: { kind: "build", task: "Turn your calculator and Wikipedia tools into a small MCP server with the official Python SDK, then list and call its tools from a small client." },
@@ -354,6 +373,7 @@ const EPISODES: CourseEpisode[] = [
   ep({
     level: 5,
     topic: "AI Automation vs AI Agents: The Difference and When to Use Each",
+    short: "Automation vs agents",
     cover: "Automation vs AI agent",
     outcome: "explain what makes something an AI agent, and choose between a fixed workflow and an agent for a task",
     practice: { kind: "build", task: "Build one task twice: first as a fixed three-step workflow, then as a model that chooses its own steps, and compare the results, the cost and what can go wrong." },
@@ -371,6 +391,7 @@ const EPISODES: CourseEpisode[] = [
   ep({
     level: 5,
     topic: "How AI Agents Think: Build the Plan, Act, Check Loop From Scratch",
+    short: "The agent loop",
     cover: "How an AI agent thinks",
     outcome: "write the agent loop yourself: plan, act with a tool, observe, check, repeat, and stop safely",
     practice: { kind: "build", task: "Write the loop in about forty lines with no framework: the model plans, calls tools, reads the results, decides whether the task is done, and stops at a step limit. Your assistant now works on its own." },
@@ -389,6 +410,7 @@ const EPISODES: CourseEpisode[] = [
   ep({
     level: 5,
     topic: "AI Agent Memory Explained: Short-Term, Long-Term and Context Engineering",
+    short: "Agent memory",
     cover: "How AI agents remember",
     outcome: "give an agent short-term and long-term memory, keep long conversations within the context window, and decide what goes into its context",
     practice: { kind: "build", task: "Give your assistant memory: keep the conversation, summarise it when it gets long, and save facts about you to a file it reads next time." },
@@ -407,6 +429,7 @@ const EPISODES: CourseEpisode[] = [
   ep({
     level: 6,
     topic: "Build Your First AI Agent: A Python Research Assistant, Step by Step",
+    short: "Your first AI agent",
     cover: "Build your first AI agent",
     outcome: "plan an agent and connect memory, senses, tools and the loop into one working agent, and debug it by reading its trace",
     practice: { kind: "build", task: "Connect everything into one research assistant: given a question, it searches your notes and Wikipedia, does any maths, and writes a short report with its sources, keeping a trace of every step." },
@@ -422,6 +445,7 @@ const EPISODES: CourseEpisode[] = [
   ep({
     level: 6,
     topic: "LangChain vs LangGraph Explained: Build AI Agents With a Framework",
+    short: "LangChain and LangGraph",
     cover: "LangChain vs LangGraph",
     outcome: "explain what agent frameworks do, the difference between LangChain and LangGraph, and when not to use a framework",
     practice: { kind: "build", task: "Rebuild the assistant from episode 23 as a LangGraph graph, and compare the two versions side by side." },
@@ -437,6 +461,7 @@ const EPISODES: CourseEpisode[] = [
   ep({
     level: 6,
     topic: "Multi-Agent Systems Explained: Build a Team of AI Agents",
+    short: "Multi-agent systems",
     cover: "AI agents working as a team",
     outcome: "split a task across a planner, a researcher and a writer, pass work between them, and know when one agent is enough",
     practice: { kind: "build", task: "Turn your assistant into a team of three: a planner that breaks the question down, a researcher that uses the tools, and a writer that produces the report." },
@@ -455,6 +480,7 @@ const EPISODES: CourseEpisode[] = [
   ep({
     level: 7,
     topic: "AI Evals Explained: How to Test If Your AI Agent Is Any Good",
+    short: "AI evals",
     cover: "Test your AI agent",
     outcome: "build a test set, score an agent's answers automatically, measure a RAG system's quality, and catch changes that make it worse",
     practice: { kind: "build", task: "Write ten test questions with the answers you expect, run your assistant on them, score the results with exact checks and a model as judge, and improve one weak spot." },
@@ -472,6 +498,7 @@ const EPISODES: CourseEpisode[] = [
   ep({
     level: 7,
     topic: "AI Guardrails Explained: Protect Your Agent From Prompt Injection",
+    short: "AI guardrails",
     cover: "AI agents that don't break",
     outcome: "add guardrails to an agent: block prompt injection, filter inputs and outputs, limit permissions and ask a person before risky actions",
     practice: { kind: "build", task: "Hide an instruction inside a document (a prompt injection) and watch your assistant obey it; then add guardrails: input and output checks, a step and cost limit, your approval before risky actions, and a log of every step." },
@@ -490,6 +517,7 @@ const EPISODES: CourseEpisode[] = [
   ep({
     level: 7,
     topic: "LLMOps Explained: Monitor, Speed Up and Cut the Cost of AI Agents",
+    short: "LLMOps",
     cover: "Run AI agents for real",
     outcome: "run an agent in real use: watch its traces and costs, make it faster and cheaper, and change it safely",
     practice: { kind: "build", task: "Log every step of your assistant with its time and tokens, show the cost of each question, cache repeated questions, and send easy steps to a cheaper model." },
@@ -508,6 +536,7 @@ const EPISODES: CourseEpisode[] = [
   ep({
     level: 7,
     topic: "Deploy an AI Agent for Free: Put It Online With Gradio",
+    short: "Deploy your agent",
     cover: "Put your AI agent online",
     outcome: "turn your agent into a web page and host it free, with its key kept secret",
     practice: { kind: "build", task: "Wrap your assistant in a Gradio web page, keep the key secret, and publish it on free hosting such as Hugging Face Spaces so others can try it." },
@@ -523,6 +552,7 @@ const EPISODES: CourseEpisode[] = [
   ep({
     level: 7,
     topic: "Design Your Own AI Agent From Scratch: The Agent Canvas and Roadmap",
+    short: "Design your own agent",
     cover: "Your zero-to-agents roadmap",
     outcome: "design and build an agent for your own problem without following a tutorial, and plan what to learn next",
     practice: { kind: "build", task: "Use the agent design canvas (problem, users, tools, memory, loop, guardrails, tests) to plan your own agent, then build its first version." },
@@ -544,6 +574,9 @@ export const AI_DECODED: Series = {
   // Titles lead with what the episode teaches; the series and number end
   // them: "RAG Explained: Make AI Answer From Your Own Documents | AI Decoded #14".
   titleAt: "end",
+  // A trailer on the launch day, then a new episode every other day.
+  everyDays: 2,
+  trailer: { topic: "Learn AI From Zero to Building AI Agents: The Free 30-Episode Course", cover: "Zero to AI agents in 30 episodes" },
   promise: "A free weekly course in long videos that takes a complete beginner from zero to building AI agents on their own: each episode teaches one idea completely, explains every term it uses, and ends with something the viewer does themselves; together they build one working AI agent, part by part.",
   pillars: /\b(ai|tech|automation|productivity|tools?)\b/i,
   format: "long_video",
