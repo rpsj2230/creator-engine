@@ -1,6 +1,7 @@
 import "server-only";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { isTechnical, parseBoard, parseVisualPlan, phrasePlan, placeScenes, planKey, rulePlan, visualPrompt, type Board, type SceneSpec, type SceneVisual } from "./visual-plan";
+import { courseVisualRule } from "@/lib/content/series";
 import { footageQueries } from "./stock";
 import { safeQuery } from "./visual-rules";
 
@@ -62,7 +63,7 @@ export async function ensureVisualPlan(admin: SupabaseClient, post: { id: string
     ownerId,
     agentKey: "scriptwriter",
     task: "visual_plan",
-    input: visualPrompt({ title: post.title ?? "", pillar: post.pillarName, technical: isTechnical(post.pillarName, post.title ?? ""), scenes: narrations, language: post.language ?? undefined, rules: post.visualRules, note: typeof rows[0]?.visualNote === "string" ? rows[0].visualNote : undefined }),
+    input: visualPrompt({ title: post.title ?? "", pillar: post.pillarName, technical: isTechnical(post.pillarName, post.title ?? ""), scenes: narrations, language: post.language ?? undefined, rules: [post.visualRules, courseVisualRule(post.title)].filter(Boolean).join("\n") || undefined, note: typeof rows[0]?.visualNote === "string" ? rows[0].visualNote : undefined }),
     // A long video has many scenes: more room to answer, and more time.
     maxTokens: Math.min(16_000, 600 + narrations.length * 80),
     budgetMs: narrations.length > 25 ? 150_000 : 30_000,

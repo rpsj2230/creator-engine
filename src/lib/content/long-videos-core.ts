@@ -31,12 +31,27 @@ export function longVideoDate(today: string, minDays = 4): string {
 }
 
 // The writer's brief for an episode of a long-video course series.
-export function courseEpisodeNote(opts: { series: string; episode: number; total: number; topic: string; previous: string | null; next: string | null }): string {
+export function courseEpisodeNote(opts: {
+  series: string;
+  episode: number;
+  total: number;
+  topic: string;
+  previous: string | null;
+  next: string | null;
+  level?: { number: number; total: number; name: string; goal: string } | null;
+  teach?: string | null;
+  agent?: string | null;
+  cover?: string | null;
+}): string {
   return [
     `Make episode ${opts.episode} of ${opts.total} of our long YouTube series "${opts.series}" (6 to 9 minutes, landscape, in chapters): ${opts.topic}.`,
+    ...(opts.level ? [`It is in level ${opts.level.number} of ${opts.level.total}, “${opts.level.name}”: ${opts.level.goal}. Say the level near the start, so viewers see how far along the path to building agents they are.`] : []),
+    ...(opts.teach ? [`What this episode must teach: ${opts.teach}`] : []),
     "Teach it from zero for a beginner first (an everyday analogy, then the idea in plain words), then go deeper for developers (how it works inside, a worked example, the common mistakes, and the tools people use). Draw every process as a flow, compare options in a table, and explain each new term the first time it appears.",
+    ...(opts.agent ? [`The running thread of the series is one AI agent that gains a part every few episodes. ${opts.agent}`] : []),
     opts.previous ? `It follows the episode on “${opts.previous}”: recap that in 30 seconds at the start and build on it.` : "It is the first episode: say what the whole series will cover, in one line.",
-    opts.next ? `End by saying the next episode is “${opts.next}”.` : "It is the last episode: end by summing up the whole series.",
+    opts.next ? `End by saying the next episode is “${opts.next}”, and why it matters for building an agent.` : "It is the last episode: end by summing up the whole series.",
+    ...(opts.cover ? [`The thumbnail says “${opts.cover}”: the first 30 seconds must deliver on it.`] : []),
     "Write it in your own words and examples for our audience (Indians in Singapore and India, working professionals, students and developers); use only facts you can stand behind.",
   ].join("\n");
 }

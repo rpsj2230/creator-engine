@@ -1,5 +1,6 @@
 import "server-only";
 import type { SupabaseClient } from "@supabase/supabase-js";
+import { courseCover } from "@/lib/content/series";
 import { coverLine } from "./cover";
 import { acceptCoverLine, COVER_LINE_ACTION, coverLineKey, coverLinePrompt, parseCoverRecord, savedCoverLine, type CoverRecord } from "./cover-line";
 
@@ -21,7 +22,12 @@ export async function ensureCoverLine(admin: SupabaseClient, post: Post): Promis
   const fallback = coverLine(title, post.hook);
   try {
     const key = coverLineKey(title, post.hook);
-    const saved = savedCoverLine(await readCoverRecord(admin, post.brand_id, post.id), key);
+    const record = await readCoverRecord(admin, post.brand_id, post.id);
+    if (record?.by === "owner") return record.line;
+    // A course episode's thumbnail words are planned with the course.
+    const planned = courseCover(title);
+    if (planned) return planned;
+    const saved = savedCoverLine(record, key);
     if (saved) return saved;
 
     const { data: brand } = await admin.from("brands").select("created_by").eq("id", post.brand_id).maybeSingle();

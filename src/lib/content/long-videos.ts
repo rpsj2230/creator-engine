@@ -90,7 +90,18 @@ async function nextCourse(admin: SupabaseClient, brandId: string): Promise<{ tit
     if (!next) continue;
     return {
       title: episodeTitle(series, next.episode, next.topic),
-      note: courseEpisodeNote({ series: series.name, episode: next.episode, total: series.ideas.length, topic: next.topic, previous: next.previous, next: next.next }),
+      note: courseEpisodeNote({
+        series: series.fullName ?? series.name,
+        episode: next.episode,
+        total: series.ideas.length,
+        topic: next.topic,
+        previous: next.previous,
+        next: next.next,
+        level: next.level,
+        teach: next.lesson?.teach,
+        agent: next.agent,
+        cover: next.lesson?.cover,
+      }),
       pillarId: pillar.id,
       series: series.key,
     };
