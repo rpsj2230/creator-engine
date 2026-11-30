@@ -278,7 +278,7 @@ export function courseVisualRule(title: string | null | undefined): string {
   if (!found) return "";
   const terms = found.lesson.terms.map((t) => t.term);
   return [
-    `This is an episode of ${found.series.fullName ?? found.series.name}, a course that builds one AI agent part by part. A scene that says “Here is our agent so far”, “Here is the AI agent we will build”, “Here is our agent team” or “Here is the agent you can now build” gets a "flow" board with exactly the parts it names, in the order said.`,
+    `This is an episode of ${found.series.fullName ?? found.series.name}, a course that builds one AI agent part by part. A scene that says “Here is our agent so far”, “Here is the AI agent we will build”, “Here is our agent team” or “Here is the agent you can now build” gets a "flow" board with exactly the parts it names, in the order said; when it names only one part, a "term" board instead, with the term “Our agent so far” and that part as its meaning.`,
     ...(terms.length ? [`The episode teaches these key terms: ${terms.join("; ")}. The scene where the narration says what one of them means gets a "term" board with the term and its meaning in the narration's own words.`] : []),
   ].join("\n");
 }

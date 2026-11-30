@@ -207,6 +207,8 @@ describe("the long-video course series: AI Decoded, from zero to agents", () => 
     expect(rule).toContain('"term" board');
     expect(rule).toContain("Vector database");
     expect(courseVisualRule("A normal post")).toBe("");
+    // With only the brain built, the agent scene is one card.
+    expect(courseVisualRule(ep(7))).toContain("when it names only one part, a \"term\" board");
   });
 
   it("links each episode's YouTube description to its build-along page", async () => {
