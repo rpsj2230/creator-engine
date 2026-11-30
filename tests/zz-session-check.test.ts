@@ -27,6 +27,16 @@ it.skipIf(!process.env.CHECK_FILE)("session check", () => {
     const placed = placeScenes(narr.map(() => ({ kind: "footage" as const, query: "x" })), narr, a.scenes, { code });
     const wanted = a.scenes.filter((s) => s.board);
     const missing = wanted.filter((s) => !placed.some((p) => p.kind === "board" && JSON.stringify(p.board) === JSON.stringify(s.board)));
+    // Each board must sit on the sentence its "at" words come from (a
+    // sentence ending in a short number is not split, so a board can land on
+    // a neighbour while still being "placed").
+    const norm = (t: string) => t.toLowerCase().replace(/[^a-z0-9\s]/g, " ").split(/\s+/).filter(Boolean);
+    const offSentence = wanted.filter((s) => {
+      const i = placed.findIndex((p) => p.kind === "board" && JSON.stringify(p.board) === JSON.stringify(s.board));
+      if (i < 0) return false;
+      const at = norm(s.at).slice(0, 8).join(" ");
+      return !` ${norm(narr[i] ?? "").join(" ")} `.includes(` ${at} `);
+    }).map((s) => s.at);
     const words = a.draft.script.split(/\s+/).filter(Boolean).length;
     const chapters = (a.draft.script.match(/^Chapter:/gm) ?? []).length;
     const text = `${a.draft.hook} ${a.draft.script} ${a.draft.caption}`;
@@ -54,6 +64,7 @@ it.skipIf(!process.env.CHECK_FILE)("session check", () => {
       a.draft.hook.split(/\s+/).length > 15 && "hook over 15 words",
       /\?\s*$/.test(a.draft.hook) && "hook is a question (use a bold statement)",
       missing.length && `boards not placed: ${missing.map((m) => m.at).join(" | ")}`,
+      offSentence.length && `boards on another sentence than their words: ${offSentence.join(" | ")}`,
       !comp && "companion missing or fails the checks (steps 2-10, questions 2-5, build code 40-9000 chars, no keys)",
       comp && comp.questions.length !== 3 && "companion needs exactly 3 questions",
       build && compile !== "ok" && `code ${compile}`,
