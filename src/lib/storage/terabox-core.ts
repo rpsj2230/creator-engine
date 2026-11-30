@@ -12,6 +12,10 @@ export const TERABOX_UA = "terabox;1.37.0.7;PC;PC-Windows;10.0.22631;WindowsTera
 export const TERABOX_BASE = "https://www.terabox.com";
 export const CHUNK_BYTES = 4 * 1024 * 1024;
 export const ARCHIVE_FOLDER = "/Social Media archive";
+// The storage table's "bucket" for the TeraBox account. TeraBox has no
+// buckets (the folder above is fixed), but every storage row needs a name
+// the database accepts: letters, numbers, "-" and "_", 3 to 128 long.
+export const TERABOX_BUCKET = "terabox-archive";
 
 export const ARCHIVE_SETTINGS_ACTION = "storage.archive_settings";
 export const ARCHIVE_HEALTH_ACTION = "terabox.health";

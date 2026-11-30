@@ -5,6 +5,7 @@ import {
   chunkRanges,
   classifyErrno,
   uploadHostCandidates,
+  TERABOX_BUCKET,
   dueForArchive,
   extractJsToken,
   isArchiveProvider,
@@ -136,6 +137,12 @@ describe("TeraBox uploads", () => {
     expect(e.message).toContain("errno 31045");
     expect(e.message).toContain("user not exists");
     expect(classifyErrno(31045, "x").message).toBe("TeraBox answered in an unexpected way (x, errno 31045).");
+  });
+});
+
+describe("the TeraBox storage row", () => {
+  it("has a bucket name the database accepts (storage_targets_bucket_check, migration 0009)", () => {
+    expect(/^[A-Za-z0-9_-]{3,128}$/.test(TERABOX_BUCKET)).toBe(true);
   });
 });
 
