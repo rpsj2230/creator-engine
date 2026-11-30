@@ -203,18 +203,35 @@ const summary = (done: number, verb: string, problems: string[]) =>
 export async function scheduleMany(list: string[]): Promise<RowResult> {
   const ctx = await owner();
   if (!ctx) return { ok: false, message: "Only the brand owner can schedule publishing." };
+  const wanted = ids(list);
+  if (wanted.length === 0) return { ok: false, message: "Tick the posts to schedule first." };
+  // Sorted first, so the answer says plainly why a post was left out. A post
+  // already waiting to go out keeps its time (scheduling it again would move it).
+  const { data: rows, error: readError } = await ctx.supabase.from("content_items").select("id, status").eq("brand_id", ctx.brand.id).in("id", wanted);
+  if (readError) return { ok: false, message: readError.message };
+  const { data: waiting } = await ctx.supabase.from("publish_jobs").select("content_id").in("content_id", wanted).in("status", ["queued", "running"]);
+  const busy = new Set(((waiting ?? []) as { content_id: string }[]).map((j) => j.content_id));
+  const list2 = (rows ?? []) as { id: string; status: string }[];
+  const notApproved = list2.filter((r) => r.status !== "approved" && r.status !== "published").length;
+  const already = list2.filter((r) => (r.status === "approved" || r.status === "published") && busy.has(r.id)).length;
   let done = 0;
   const problems: string[] = [];
-  for (const id of ids(list)) {
-    const result = await queuePublishing(ctx.supabase, ctx.brand, id, "auto");
+  for (const r of list2.filter((r) => (r.status === "approved" || r.status === "published") && !busy.has(r.id))) {
+    const result = await queuePublishing(ctx.supabase, ctx.brand, r.id, "auto");
     if (!result.ok) problems.push(result.message);
     else {
       done++;
-      if (result.runNow) publishSoon(id, result.count);
+      if (result.runNow) publishSoon(r.id, result.count);
     }
   }
-  revalidatePath("/", "layout");
-  return { ok: done > 0, message: summary(done, "scheduled at their best free posting times", problems) };
+  if (done > 0) revalidatePath("/", "layout");
+  const parts = [
+    done > 0 ? `Scheduled ${done} post${done === 1 ? "" : "s"} at ${done === 1 ? "its" : "their"} best free posting time${done === 1 ? "" : "s"}.` : "Nothing was scheduled.",
+    already > 0 ? `${already} ${already === 1 ? "was" : "were"} already scheduled and keep${already === 1 ? "s its time" : " their times"}.` : "",
+    notApproved > 0 ? `${notApproved} ${notApproved === 1 ? "is" : "are"} not approved yet: approve the script first.` : "",
+    problems.length > 0 ? `${problems.length} could not be scheduled: ${[...new Set(problems)].slice(0, 2).join("; ")}` : "",
+  ];
+  return { ok: done > 0, message: parts.filter(Boolean).join(" ") };
 }
 
 export async function approveMany(list: string[]): Promise<RowResult> {
@@ -257,7 +274,7 @@ export async function approveMany(list: string[]): Promise<RowResult> {
       ? `Approved ${approved.length} post${approved.length === 1 ? "" : "s"}: ${approved.length === 1 ? "its video is" : "their videos are"} being made now (usually within 30 minutes), then ${approved.length === 1 ? "it waits" : "they wait"} under Ready to schedule.`
       : "Nothing was approved.",
     noScript > 0 ? `${noScript} ${noScript === 1 ? "has" : "have"} no script yet, so ${noScript === 1 ? "it was" : "they were"} left out: get the scripts first.` : "",
-    already > 0 ? `${already} ${already === 1 ? "was" : "were"} already approved.` : "",
+    already > 0 ? `${already} ${already === 1 ? "was" : "were"} already approved${approved.length === 0 ? ": to send them out, use Schedule selected" : ""}.` : "",
     problems.length > 0 ? `${problems.length} could not be approved: ${[...new Set(problems)].slice(0, 2).join("; ")}` : "",
   ];
   return { ok: approved.length > 0, message: parts.filter(Boolean).join(" ") };

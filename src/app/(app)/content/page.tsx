@@ -249,7 +249,7 @@ export default async function ContentPage({
 
   const row = (item: Item, selectable: boolean, from = "") => (
     <li key={item.id} className="card flex flex-wrap items-center gap-3" style={campaignBorder(item)}>
-      {selectable && <input type="checkbox" name="ids" value={item.id} aria-label={`Select ${item.title}`} />}
+      {selectable && <input type="checkbox" name="ids" value={item.id} data-stage={stageOf(item)} aria-label={`Select ${item.title}`} />}
       <div className="min-w-0 flex-1">
         <Link href={`/content/${item.id}${from ? `?from=${from}` : ""}`} className="font-semibold hover:underline">{item.title}</Link>
         <p className="hint mt-1">
@@ -589,7 +589,7 @@ export default async function ContentPage({
           ) : editable ? (
             <form>
               <input type="hidden" name="back" value={qs({})} />
-              <InPlaceBulkBar actions={brand.role === "owner" ? (stageKey === "ready_for_approval" || stageKey === "needs_revision" ? ["approve", "reject", "delete"] : ["reject", "delete"]) : ["delete"]} primary={brand.role === "owner" && (stageKey === "ready_for_approval" || stageKey === "needs_revision") ? "approve" : undefined} />
+              <InPlaceBulkBar actions={brand.role === "owner" ? ["approve", "schedule", "reject", "delete"] : ["delete"]} primary={brand.role === "owner" ? (stageKey === "ready_to_schedule" ? "schedule" : "approve") : undefined} />
               {editable && <GroupIntoCampaign campaigns={campaigns.filter((c) => !c.ends_on || c.ends_on >= todayThere).map((c) => ({ id: c.id, name: c.name }))} />}
               <ListNavScope name={`Posts · ${stageLabel ?? monthLabel}`} items={navItems(listItems)}>
                 <ul className="space-y-2">{slicePage(listItems, params.page).rows.map((item) => row(item, item.status !== "published", `month-${month}`))}</ul>

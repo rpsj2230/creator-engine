@@ -25,6 +25,7 @@ import { isRunning } from "@/lib/ai-task-core";
 import { AiTaskStatus } from "@/components/ai-task-status";
 import { ASSET_KIND_LABEL, CAMPAIGN_STATUS_LABEL, campaignColor, type Campaign, type MediaAsset } from "@/lib/campaigns/types";
 import { postStage, STAGE_LABEL, STAGE_TONE } from "@/lib/content/stage";
+import { FORMAT_LABEL } from "@/lib/content/labels";
 import type { Pillar } from "@/lib/types";
 
 export const metadata: Metadata = { title: "Campaign" };
@@ -329,12 +330,12 @@ export default async function CampaignPage({ params, searchParams }: { params: P
             ) : (
               <form>
                 <input type="hidden" name="back" value={path} />
-                {editable && <InPlaceBulkBar actions={brand.role === "owner" ? ["approve", "reject", "delete"] : ["delete"]} primary={brand.role === "owner" ? "approve" : undefined} />}
+                {editable && <InPlaceBulkBar actions={brand.role === "owner" ? ["approve", "schedule", "reject", "delete"] : ["delete"]} primary={brand.role === "owner" ? "approve" : undefined} />}
                 <ListNavScope name={`Campaign · ${String(campaign.name ?? "")}`} items={posts.map((p) => ({ href: `/content/${p.id}`, title: p.title }))}>
                 <ul className="space-y-2">
                   {posts.map((p) => (
                     <li key={p.id} className="card flex flex-wrap items-center gap-3">
-                      {editable && <input type="checkbox" name="ids" value={p.id} disabled={p.status === "published"} aria-label={`Select ${p.title}`} title={p.status === "published" ? "Published posts cannot be removed here" : undefined} />}
+                      {editable && <input type="checkbox" name="ids" value={p.id} data-stage={stageOf(p)} disabled={p.status === "published"} aria-label={`Select ${p.title}`} title={p.status === "published" ? "Published posts cannot be removed here" : undefined} />}
                       <Link href={`/content/${p.id}?from=campaign-${id}`} className="min-w-0 flex-1 font-medium hover:underline">{p.title}</Link>
                       <span className="flex min-w-0 flex-wrap items-center gap-2">
                         {p.proposed_date && (
@@ -343,6 +344,7 @@ export default async function CampaignPage({ params, searchParams }: { params: P
                             {timeOfPost(p.id).at ? ` · ${timeText(timeOfPost(p.id), zone)}` : ""}
                           </span>
                         )}
+                        {p.format && FORMAT_LABEL[p.format] && <span className="badge">{FORMAT_LABEL[p.format]}</span>}
                         {chat && p.status === "draft" ? (
                           <span className="badge border-warn text-warn">Needs a script</span>
                         ) : (
