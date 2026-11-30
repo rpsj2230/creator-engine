@@ -84,6 +84,58 @@ async function coursePosts(admin: SupabaseClient, brandId: string, series: impor
   return ((data ?? []) as { title: string; status: string; proposed_date: string | null }[]).filter((p) => seriesOf(p.title)?.key === series.key).map((p) => ({ title: p.title, status: p.status, date: p.proposed_date }));
 }
 
+// The campaign a course's posts belong to (one per course and brand): made
+// once, remembered by its id (renaming it in the app keeps it), its end
+// date widened when episodes move later. Its posts keep their own dates:
+// the campaign's date tools leave course episodes alone.
+const COURSE_CAMPAIGN_ACTION = "course.campaign";
+async function courseCampaign(admin: SupabaseClient, brand: { id: string; created_by: string }, series: import("./series").Series, start: string, pillarId: string | null): Promise<string | null> {
+  const { data: records } = await admin.from("audit_logs").select("details").eq("brand_id", brand.id).eq("action", COURSE_CAMPAIGN_ACTION).order("id", { ascending: false }).limit(20);
+  let id = ((records ?? []) as { details: { series?: string; campaignId?: string } | null }[]).find((r) => r.details?.series === series.key)?.details?.campaignId ?? null;
+  if (id) {
+    const { data: found } = await admin.from("campaigns").select("id").eq("id", id).maybeSingle();
+    if (!found) id = null;
+  }
+  if (id) return id;
+  const { courseCalendar } = await import("./course-launch-core");
+  const calendar = courseCalendar(series, start);
+  const { data: created, error } = await admin
+    .from("campaigns")
+    .insert({
+      brand_id: brand.id,
+      name: series.fullName ?? series.name,
+      brief: series.promise,
+      objective: "Take viewers from zero to building their own AI agent, one episode every other day, each with a hands-on step and a build-along page.",
+      status: "active",
+      pillar_id: pillarId,
+      starts_on: start,
+      ends_on: calendar[calendar.length - 1]?.date ?? start,
+      target_count: calendar.length,
+      color: "#7C3AED",
+      created_by: brand.created_by,
+    })
+    .select("id")
+    .single();
+  if (error || !created) return null;
+  await admin.from("audit_logs").insert({ brand_id: brand.id, actor_type: "system", action: COURSE_CAMPAIGN_ACTION, entity_type: "campaign", entity_id: created.id, details: { series: series.key, campaignId: created.id } });
+  return created.id as string;
+}
+
+// Every post of the course in its campaign, and the campaign's dates wide
+// enough to hold all of them.
+async function placeInCampaign(admin: SupabaseClient, brandId: string, series: import("./series").Series, campaignId: string): Promise<void> {
+  const { seriesTitlePattern, seriesOf } = await import("./series");
+  const { data } = await admin.from("content_items").select("id, title, proposed_date, campaign_id").eq("brand_id", brandId).neq("status", "rejected").ilike("title", seriesTitlePattern(series)).limit(300);
+  const rows = ((data ?? []) as { id: string; title: string; proposed_date: string | null; campaign_id: string | null }[]).filter((r) => seriesOf(r.title)?.key === series.key);
+  const loose = rows.filter((r) => r.campaign_id !== campaignId).map((r) => r.id);
+  if (loose.length) await admin.from("content_items").update({ campaign_id: campaignId }).in("id", loose).eq("brand_id", brandId);
+  const dates = rows.map((r) => r.proposed_date).filter((d): d is string => Boolean(d)).sort();
+  if (dates.length) {
+    await admin.from("campaigns").update({ ends_on: dates[dates.length - 1] }).eq("id", campaignId).lt("ends_on", dates[dates.length - 1]);
+    await admin.from("campaigns").update({ starts_on: dates[0] }).eq("id", campaignId).gt("starts_on", dates[0]);
+  }
+}
+
 // Whether a brand has a launched course with episodes still to make.
 async function courseRunning(admin: SupabaseClient, brandId: string): Promise<boolean> {
   const { seriesByKey, nextCourseEpisode } = await import("./series");
@@ -116,6 +168,9 @@ export async function keepCourses(admin: SupabaseClient, now = new Date(), prepa
     for (const launch of launches) {
       const series = seriesByKey(launch.series);
       if (!series?.course) continue;
+      const coursePillar = ((pillars ?? []) as { id: string; name: string }[]).find((p) => series.pillars.test(p.name));
+      const campaignId = await courseCampaign(admin, brand, series, launch.start, coursePillar?.id ?? null).catch(() => null);
+      if (campaignId) await placeInCampaign(admin, brand.id, series, campaignId).catch(() => undefined);
       for (let round = 0; round < (prepare ? 40 : 1); round++) {
         const posts = await coursePosts(admin, brand.id, series);
         const step = nextCourseStep(series, launch, posts, today, { all: Boolean(prepare) });
@@ -149,7 +204,7 @@ export async function keepCourses(admin: SupabaseClient, now = new Date(), prepa
         const pillar = ((pillars ?? []) as { id: string; name: string }[]).find((p) => series.pillars.test(p.name));
         const { data: created, error } = await admin
           .from("content_items")
-          .insert({ brand_id: brand.id, title: step.title.slice(0, 200), language: "English", format: "long_video", pillar_id: pillar?.id ?? null, proposed_date: step.date, created_by: brand.created_by, revision_note: note })
+          .insert({ brand_id: brand.id, title: step.title.slice(0, 200), language: "English", format: "long_video", pillar_id: pillar?.id ?? null, campaign_id: campaignId, proposed_date: step.date, created_by: brand.created_by, revision_note: note })
           .select("id")
           .single();
         if (error || !created) break;

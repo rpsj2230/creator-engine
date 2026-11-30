@@ -83,8 +83,8 @@ export async function GET(request: NextRequest) {
     }
     const { data: launchRows } = await admin.from("audit_logs").select("details, created_at").eq("brand_id", brand.id).eq("action", COURSE_LAUNCH_ACTION).order("id", { ascending: false }).limit(20);
     const launch = ((launchRows ?? []) as { details: unknown }[]).map((r) => parseLaunch(r.details)).find((l) => l?.series === series.key) ?? null;
-    const { data: rows } = await admin.from("content_items").select("id, title, status, proposed_date, render_status").eq("brand_id", brand.id).neq("status", "rejected").ilike("title", seriesTitlePattern(series)).limit(300);
-    const posts = ((rows ?? []) as { id: string; title: string; status: string; proposed_date: string | null; render_status: string | null }[]).filter((p) => seriesOf(p.title)?.key === series.key).sort((a, b) => (seriesOf(a.title)?.episode ?? 0) - (seriesOf(b.title)?.episode ?? 0));
+    const { data: rows } = await admin.from("content_items").select("id, title, status, proposed_date, render_status, campaign_id").eq("brand_id", brand.id).neq("status", "rejected").ilike("title", seriesTitlePattern(series)).limit(300);
+    const posts = ((rows ?? []) as { id: string; title: string; status: string; proposed_date: string | null; render_status: string | null; campaign_id: string | null }[]).filter((p) => seriesOf(p.title)?.key === series.key).sort((a, b) => (seriesOf(a.title)?.episode ?? 0) - (seriesOf(b.title)?.episode ?? 0));
     const asPosts = posts.map((p) => ({ title: p.title, status: p.status, date: p.proposed_date }));
     // Dates the owner set by moving a post in the calendar.
     const { OWNER_DATE_ACTION } = await import("@/lib/campaigns/calendar-core");
@@ -104,6 +104,12 @@ export async function GET(request: NextRequest) {
         return { ...p, code: `P-${p.id.replace(/-/g, "").slice(0, 6).toUpperCase()}`, companion: c ? (c.key === companionKey((full as { script?: string | null } | null)?.script) ? "current" : "old") : "none" };
       })),
       ownerDates,
+      campaigns: await (async () => {
+        const ids = [...new Set(posts.map((p) => p.campaign_id).filter((x): x is string => Boolean(x)))];
+        if (!ids.length) return [];
+        const { data: cs } = await admin.from("campaigns").select("id, name, status, starts_on, ends_on, pillar_id").in("id", ids);
+        return (cs ?? []).map((c) => ({ ...c, posts: posts.filter((p) => p.campaign_id === (c as { id: string }).id).length }));
+      })(),
       calendar: launch ? courseCalendar(series, launch.start) : [],
     });
   }

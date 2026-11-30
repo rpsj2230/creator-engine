@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { episodeTitle, episodeTopic, nextEpisodes, SERIES, seriesHashtag, seriesLabel, seriesOf, seriesPlanRule, seriesWriteRule } from "@/lib/content/series";
+import { episodeTitle, episodeTopic, nextEpisodes, onReleaseCalendar, SERIES, seriesHashtag, seriesLabel, seriesOf, seriesPlanRule, seriesWriteRule } from "@/lib/content/series";
 
 const ai = SERIES.find((s) => s.key === "ai-in-60")!;
 
@@ -44,6 +44,14 @@ describe("the long-video course series: AI Decoded, from zero to agents", () => 
   const course = SERIES.find((s) => s.key === "ai-decoded")!;
   const ep = (n: number) => episodeTitle(course, n, course.ideas[n - 1]);
   const at = (re: RegExp) => course.ideas.findIndex((t) => re.test(t));
+
+  it("course posts (trailer and episodes) keep their release dates; other series posts do not", () => {
+    expect(onReleaseCalendar(ep(14))).toBe(true);
+    expect(onReleaseCalendar(episodeTitle(course, 0, course.trailer!.topic))).toBe(true);
+    expect(onReleaseCalendar(episodeTitle(ai, 3, ai.ideas[0]))).toBe(false);
+    expect(onReleaseCalendar("Five things to do in your first week abroad")).toBe(false);
+    expect(onReleaseCalendar(null)).toBe(false);
+  });
 
   it("titles lead with what the episode teaches and end with the series and number", () => {
     expect(ep(14)).toBe("RAG Explained: Make AI Answer From Your Own Documents | AI Decoded #14");

@@ -134,6 +134,11 @@ export function seriesTitlePattern(series: Series, episode?: number): string {
 
 export const seriesByKey = (key: string): Series | undefined => SERIES.find((s) => s.key === key);
 
+// Whether a post belongs to a course released on its own calendar (a series
+// with `everyDays`): its date is part of the course's rhythm, so campaign
+// date tools (rebalance, re-spread) never move it.
+export const onReleaseCalendar = (title: string | null | undefined): boolean => Boolean(seriesByKey(seriesOf(title ?? "")?.key ?? "")?.everyDays);
+
 // The title of an episode: "AI in 60 Seconds #4: What is RAG?", or for a
 // series named last, "RAG Explained: ... | AI Decoded #14".
 export function episodeTitle(series: Series, episode: number, topic: string): string {
