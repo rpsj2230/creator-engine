@@ -59,6 +59,17 @@ export async function GET(request: NextRequest) {
       if (!/^\d{4}-\d{2}-\d{2}$/.test(setTo)) return NextResponse.json({ error: "launch must be YYYY-MM-DD" }, { status: 400 });
       await admin.from("audit_logs").insert({ brand_id: brand.id, actor_type: "system", action: COURSE_LAUNCH_ACTION, entity_type: "brand", entity_id: brand.id, details: { series: series.key, start: setTo } });
     }
+    // "&move=<episode>:YYYY-MM-DD": the owner's new date for one episode
+    // (kept like a date moved in the calendar; later episodes follow it).
+    const move = /^(\d{1,2}):(\d{4}-\d{2}-\d{2})$/.exec(params.get("move") ?? "");
+    if (move) {
+      const { data: found } = await admin.from("content_items").select("id, title, proposed_date").eq("brand_id", brand.id).neq("status", "rejected").ilike("title", seriesTitlePattern(series, Number(move[1]))).limit(5);
+      const post = ((found ?? []) as { id: string; title: string; proposed_date: string | null }[]).find((p) => seriesOf(p.title)?.episode === Number(move[1]));
+      if (!post) return NextResponse.json({ error: `Episode ${move[1]} has no post yet` }, { status: 404 });
+      await admin.from("content_items").update({ proposed_date: move[2] }).eq("id", post.id);
+      const { OWNER_DATE_ACTION } = await import("@/lib/campaigns/calendar-core");
+      await admin.from("audit_logs").insert({ brand_id: brand.id, actor_type: "system", action: OWNER_DATE_ACTION, entity_type: "content_item", entity_id: post.id, details: { date: move[2], from: post.proposed_date, by: "owner, in the build session" } });
+    }
     let made: string[] = [];
     if (params.get("run") === "1") {
       const { keepCourses } = await import("@/lib/content/long-videos");
@@ -83,6 +94,17 @@ export async function GET(request: NextRequest) {
       ownerDates,
       calendar: launch ? courseCalendar(series, launch.start) : [],
     });
+  }
+
+  // "?reviewbrief=<post id>": the brief the app's reviewers are given for a
+  // post (its brand rules, voice, playbook and lessons), to review it by.
+  const reviewId = params.get("reviewbrief");
+  if (reviewId && /^[0-9a-f-]{36}$/i.test(reviewId)) {
+    const { loadBrief } = await import("@/lib/content/run");
+    const { briefText } = await import("@/lib/content/produce");
+    const loaded = await loadBrief(admin, reviewId);
+    if (!loaded) return NextResponse.json({ error: "Post not found" }, { status: 404 });
+    return NextResponse.json({ title: loaded.item.title, brief: briefText(loaded.brief) });
   }
 
   // "?play=<post id>": why a post's video does or does not play in the app:
