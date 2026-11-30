@@ -45,3 +45,15 @@ describe("two identical copies", () => {
     expect(out.earlier.assets.map((a) => a.id)).toEqual(["m1"]);
   });
 });
+
+describe("GitHub refusing to start the video maker", () => {
+  it("is told from a real failure by the job never running a step", async () => {
+    const { refusedByGitHub } = await import("@/lib/worker-dispatch-core");
+    const run = { id: 1, status: "completed", conclusion: "failure", created_at: "2026-11-30T04:36:04Z" };
+    expect(refusedByGitHub(run, [{ steps: [] }])).toBe(true);
+    expect(refusedByGitHub(run, [])).toBe(true);
+    expect(refusedByGitHub(run, [{ steps: [{ name: "Set up job" }] }])).toBe(false);
+    expect(refusedByGitHub({ ...run, conclusion: "success" }, [{ steps: [] }])).toBe(false);
+    expect(refusedByGitHub(null, [])).toBe(false);
+  });
+});
