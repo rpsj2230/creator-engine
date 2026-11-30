@@ -539,14 +539,14 @@ const EPISODES: CourseEpisode[] = [
     short: "Deploy your agent",
     cover: "Put your AI agent online",
     outcome: "turn your agent into a web page and host it free, with its key kept secret",
-    practice: { kind: "build", task: "Wrap your assistant in a Gradio web page, keep the key secret, and publish it on free hosting such as Hugging Face Spaces so others can try it." },
+    practice: { kind: "build", task: "Wrap your assistant in a Gradio web page, keep the key secret, try it with Gradio's free share link from Colab (it works only while the notebook runs), and publish it on free hosting such as Render's free web service, or on Hugging Face Spaces if your plan allows Gradio Spaces, so others can try it." },
     teach: "From notebook to app, as a flow. A simple web page around the agent. Keeping the key secret on the server. Free hosting and its limits. What to watch once real people use it (cost, errors, abuse).",
     terms: [
       ["Deployment", "Putting an app on a server so other people can use it."],
       ["Hosting", "The service and the computer an app runs on."],
       ["Web app", "An app people use in their browser, with nothing to install."],
-      ["Gradio", "A free Python library that turns a function into a simple web page in a few lines."],
-      ["Hugging Face Spaces", "A free service that hosts Gradio apps (and similar ones), with secrets kept on the server."],
+      ["Gradio", "A free, open-source Python library that turns a function into a simple web page in a few lines."],
+      ["Hugging Face Spaces", "A Hugging Face service that hosts Gradio apps (and similar ones), with secrets kept on the server; new Gradio Spaces now need a paid plan, so check its current plans."],
     ],
   }),
   ep({
