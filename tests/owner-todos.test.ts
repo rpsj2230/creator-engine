@@ -49,3 +49,13 @@ describe("the YouTube watch-time to-do can be checked at once", () => {
     expect(url).not.toContain("filters=");
   });
 });
+
+describe("the backup to-do answers the password question", () => {
+  it("lists every place that uses the database password", () => {
+    const backup = ownerTodos(base).find((t) => t.id === "backup")!;
+    const note = backup.notes?.[0];
+    expect(note?.title).toContain("reset the Supabase database password");
+    const yes = (note?.table?.rows ?? []).filter(([, answer]) => answer.startsWith("Yes")).map(([where]) => where);
+    expect(yes).toEqual(["SUPABASE_DB_URL (GitHub secret, for the backup)", "RESTORE_DB_URL (GitHub secret, for restoring)", "A database tool on your own computer (e.g. TablePlus, DBeaver)"]);
+  });
+});

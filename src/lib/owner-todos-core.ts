@@ -51,7 +51,10 @@ export function applySkips(todos: OwnerTodo[], skipped: Set<string>, added: Set<
   });
 }
 // `checkable`: the app can test it on demand ("Check now"), not only on its timer.
-export type OwnerTodo = { id: string; title: string; why: string; steps: string[]; state: TodoState; detail?: string; priority: "high" | "normal"; optional?: boolean; checkable?: boolean; markedDone?: boolean; link?: { href: string; label: string } };
+// `notes`: a question the owner may have about the steps, answered under them
+// (a short text, an optional two-column table, then closing lines).
+export type TodoNote = { title: string; intro?: string; table?: { head: [string, string]; rows: [string, string][] }; after?: string[] };
+export type OwnerTodo = { id: string; title: string; why: string; steps: string[]; state: TodoState; detail?: string; priority: "high" | "normal"; optional?: boolean; checkable?: boolean; markedDone?: boolean; link?: { href: string; label: string }; notes?: TodoNote[] };
 
 // The to-dos "Check now" can test at once.
 export const CHECKABLE_TODOS = ["results-youtube-api", "results-youtube-reconnect", "results-instagram"] as const;
@@ -123,6 +126,28 @@ export function ownerTodos(s: TodoSignals): OwnerTodo[] {
       state: backupFresh ? "done" : "todo",
       detail: s.backup.known ? (s.backup.at ? `Last backup: ${s.backup.at.slice(0, 10)}.` : "No backup has been made yet.") : "GitHub could not be asked just now.",
       priority: "high",
+      notes: [
+        {
+          title: "If you reset the Supabase database password, what else needs updating?",
+          intro: "Nothing that runs today. Checked across the whole project:",
+          table: {
+            head: ["Where", "Uses the database password?"],
+            rows: [
+              ["The app on Vercel", "No. It connects with Supabase's API keys (SUPABASE_SECRET_KEY, the publishable key), which a password reset does not change."],
+              ["Video, publish and background workers (GitHub Actions)", "No. They use CRON_SECRET and the app's address."],
+              ["The database's 10-minute timer", "No. It uses the app's address and its own worker password."],
+              ["SUPABASE_DB_URL (GitHub secret, for the backup)", "Yes: create it (or update it) with the new password."],
+              ["RESTORE_DB_URL (GitHub secret, for restoring)", "Yes, if you ever added it. Update it to the new password, or add it only when you need a restore."],
+              ["A database tool on your own computer (e.g. TablePlus, DBeaver)", "Yes, if you saved a connection in one."],
+            ],
+          },
+          after: [
+            "Your clients' databases are separate Supabase projects with their own passwords, so a reset here does not affect them.",
+            "So: reset the password, put the Session pooler URI into SUPABASE_DB_URL, let your password manager generate and save BACKUP_PASSPHRASE, then run database-backup.",
+            "This item ticks itself off once the first backup exists. If the run fails, open GitHub → Actions → database-backup and read the failed run's message (most often a wrong password in SUPABASE_DB_URL), or ask Claude to read it.",
+          ],
+        },
+      ],
     },
     {
       id: "voice",
