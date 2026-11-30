@@ -14,6 +14,22 @@ export const machineOrder = (a: AppAddresses, env: string[] = []): string[] => u
 // The order to show people.
 export const peopleOrder = (a: AppAddresses): string[] => unique([a.main, a.backup]);
 
+// Where a sign-in with an outside service (Facebook, Google, ...) must start.
+// The service only sends people back to the return addresses registered
+// with it, which are the app's two addresses. Opened anywhere else (a Vercel
+// preview address such as creator-engine-git-main-...vercel.app), the
+// sign-in moves first to the backup address, which always answers, else to
+// the main one. Null: stay (already on one of them, nothing known, or a
+// computer of the developer's own).
+export function signInOrigin(current: string, a: AppAddresses): string | null {
+  const here = current.replace(/\/+$/, "").toLowerCase();
+  const host = here.replace(/^https?:\/\//, "").split(/[/:]/)[0];
+  if (host === "localhost" || host === "127.0.0.1") return null;
+  const known = peopleOrder(a).map((x) => x.toLowerCase());
+  if (known.length === 0 || known.includes(here)) return null;
+  return (a.backup ?? a.main ?? "").replace(/\/+$/, "") || null;
+}
+
 // Each address with a path, joined for an instruction: "A and B".
 export function atBoth(a: AppAddresses, path: string, fallback = ""): string {
   const list = peopleOrder(a).map((base) => `${base}${path}`);

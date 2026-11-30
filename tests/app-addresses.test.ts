@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { atBoth, machineOrder, outsideSettings, peopleOrder } from "@/lib/app-addresses";
+import { atBoth, machineOrder, outsideSettings, peopleOrder, signInOrigin } from "@/lib/app-addresses";
 
 const both = { main: "https://social.rupash.indevs.in", backup: "https://creator-engine-beta.vercel.app" };
 
@@ -31,5 +31,22 @@ describe("the app's two addresses", () => {
     expect(find("Supabase → database timer", "The address").values).toEqual(["https://creator-engine-beta.vercel.app"]);
     // Nothing tells the owner to redirect one address to the other.
     expect(JSON.stringify(list)).not.toMatch(/redirect (the old|it) to/i);
+  });
+});
+
+describe("where a sign-in with Facebook, Google and the rest starts", () => {
+  const a = { main: "https://social.example.com", backup: "https://creator-engine-beta.vercel.app" };
+  it("stays on either registered address", () => {
+    expect(signInOrigin("https://social.example.com", a)).toBeNull();
+    expect(signInOrigin("https://creator-engine-beta.vercel.app", a)).toBeNull();
+    expect(signInOrigin("https://Creator-Engine-Beta.vercel.app/", a)).toBeNull();
+  });
+  it("moves from a Vercel preview address to the backup (it always answers), else the main one", () => {
+    expect(signInOrigin("https://creator-engine-git-main-someone.vercel.app", a)).toBe("https://creator-engine-beta.vercel.app");
+    expect(signInOrigin("https://creator-engine-abc123.vercel.app", { main: "https://social.example.com/", backup: null })).toBe("https://social.example.com");
+  });
+  it("stays when nothing is known, or on the developer's own computer", () => {
+    expect(signInOrigin("https://creator-engine-git-main-someone.vercel.app", { main: null, backup: null })).toBeNull();
+    expect(signInOrigin("http://localhost:3000", a)).toBeNull();
   });
 });

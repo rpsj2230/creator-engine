@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
+import { signInMove } from "@/lib/app-addresses-server";
 import type { NextRequest } from "next/server";
 import { getActiveBrand } from "@/lib/brand";
 import { buildAuthUrl, isOAuthKind, KIND_KEYS, KIND_SITE, kindConfigured } from "@/lib/social/oauth";
@@ -13,6 +14,11 @@ import { adminConfigured, createAdminClient } from "@/lib/supabase/admin";
 export async function GET(request: NextRequest, { params }: { params: Promise<{ kind: string }> }) {
   const { kind } = await params;
   const fail = (message: string): never => redirect(`/publish?error=${encodeURIComponent(message)}`);
+  // Only the app's own addresses are registered with the service as return
+  // addresses: from anywhere else (a Vercel preview address), start there.
+  const move = await signInMove(request.nextUrl);
+  if (move) redirect(move);
+
   if (!isOAuthKind(kind)) return fail("Unknown connection.");
 
   const brand = await getActiveBrand();
