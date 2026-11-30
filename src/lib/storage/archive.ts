@@ -23,6 +23,7 @@ import {
   type ArchiveSettings,
   type FailureKind,
   type HealthEntry,
+  inArchiveNight,
 } from "./terabox-core";
 
 // The TeraBox archive: published videos move from the main storage to the
@@ -251,7 +252,10 @@ export async function archiveSweep(admin: SupabaseClient, deadline: number): Pro
     // A broken archive is only retried at the check interval, not every pass.
     if (health.state === "broken" && !due) continue;
     const settings = await readArchiveSettings(admin, brandId);
-    if (settings.afterDays) {
+    // Videos move once a night (1 to 5 am, the brand's time), not on every pass.
+    const { brandSchedule } = await import("@/lib/social/queue-publishing");
+    const zone = (await brandSchedule(admin, brandId, null)).timezone;
+    if (settings.afterDays && inArchiveNight(new Date(), zone)) {
       const r = await moveDueVideos(admin, brandId, { deadline, max: 10, afterDays: settings.afterDays });
       moved += r.moved;
       if (r.moved > 0 || r.failed > 0) continue;

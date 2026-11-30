@@ -5,6 +5,7 @@ import {
   chunkRanges,
   classifyErrno,
   uploadHostCandidates,
+  inArchiveNight,
   TERABOX_BUCKET,
   dueForArchive,
   extractJsToken,
@@ -146,3 +147,15 @@ describe("the TeraBox storage row", () => {
   });
 });
 
+
+describe("moving to TeraBox once a night", () => {
+  it("runs from 1 am to before 5 am in the brand's time zone", () => {
+    // 17:30 UTC is 1:30 am in Singapore; 21:10 UTC is 5:10 am there.
+    expect(inArchiveNight(new Date("2026-12-01T17:30:00Z"), "Asia/Singapore")).toBe(true);
+    expect(inArchiveNight(new Date("2026-12-01T16:59:00Z"), "Asia/Singapore")).toBe(false);
+    expect(inArchiveNight(new Date("2026-12-01T21:10:00Z"), "Asia/Singapore")).toBe(false);
+    expect(inArchiveNight(new Date("2026-12-01T03:00:00Z"), "Asia/Singapore")).toBe(false);
+    // India: 1:30 am IST is 20:00 UTC the day before.
+    expect(inArchiveNight(new Date("2026-12-01T20:00:00Z"), "Asia/Kolkata")).toBe(true);
+  });
+});

@@ -27,6 +27,20 @@ export const DEFAULT_ARCHIVE_DAYS = 7;
 // a day; after a failure, once more an hour later, so one blip raises nothing
 // and a real problem is reported within the hour.
 export const CHECK_EVERY_HOURS = 24;
+
+// Moving happens once a night (the owner's choice), in the brand's own time
+// zone: from 1 am, with the passes until 5 am finishing what the first could
+// not (each pass moves up to 10 videos). "Move due videos now" works any time.
+export const ARCHIVE_NIGHT = { fromHour: 1, toHour: 5 } as const;
+export function inArchiveNight(at: Date, timeZone: string, night: { fromHour: number; toHour: number } = ARCHIVE_NIGHT): boolean {
+  let hour: number;
+  try {
+    hour = Number(new Intl.DateTimeFormat("en-GB", { timeZone, hour: "2-digit", hourCycle: "h23" }).format(at));
+  } catch {
+    hour = at.getUTCHours();
+  }
+  return hour >= night.fromHour && hour < night.toHour;
+}
 export const RECHECK_AFTER_FAILURE_HOURS = 1;
 
 export function isS3Provider(provider: string): boolean {
