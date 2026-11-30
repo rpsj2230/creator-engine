@@ -26,8 +26,11 @@ export function daysLeftInMonth(now: Date): number {
   return Math.max(1, Math.round((end - today) / 86_400_000));
 }
 
-export function shouldStart(items: readonly PacingItem[], minutes: PacingMinutes | null, now: Date): PacingDecision {
+// A public repository's GitHub Actions minutes are free and unlimited:
+// then anything waiting is made at once, with no batching.
+export function shouldStart(items: readonly PacingItem[], minutes: PacingMinutes | null, now: Date, opts: { freeMinutes?: boolean } = {}): PacingDecision {
   if (items.length === 0) return { start: false, reason: "nothing is waiting", urgent: false };
+  if (opts.freeMinutes) return { start: true, reason: `${items.length} waiting; the repository is public, so GitHub minutes are free`, urgent: false };
   const t = now.getTime();
   const urgent = items.filter((i) => i.due && hours(Date.parse(i.due) - t) <= URGENT_HOURS);
   if (urgent.length > 0) return { start: true, reason: `${urgent.length} post${urgent.length === 1 ? " is" : "s are"} due within ${URGENT_HOURS} hours`, urgent: true };

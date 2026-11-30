@@ -44,6 +44,22 @@ export async function GET(request: NextRequest) {
     return NextResponse.json({ post, jobs });
   }
 
+  // "?play=<post id>": why a post's video does or does not play in the app:
+  // the video and light copy on record, whether their files are listed, and
+  // today's download budget decision for watching them.
+  const playId = params.get("play");
+  if (playId && /^[0-9a-f-]{36}$/i.test(playId)) {
+    const { data: post } = await admin.from("content_items").select("id, title, render_status, render_error, video_asset_id").eq("id", playId).eq("brand_id", brand.id).maybeSingle();
+    if (!post) return NextResponse.json({ error: "Post not found" }, { status: 404 });
+    const { previewOf } = await import("@/lib/media/system-media");
+    const { data: light } = await admin.from("media_assets").select("id").eq("brand_id", brand.id).contains("tags", [previewOf(playId)]).order("created_at", { ascending: false }).limit(1);
+    const ids = [(post as { video_asset_id: string | null }).video_asset_id, (light?.[0] as { id?: string } | undefined)?.id].filter((x): x is string => Boolean(x));
+    const { data: assets } = ids.length ? await admin.from("media_assets").select("id, name, size_bytes, storage_target_id, storage_path, created_at").in("id", ids) : { data: [] };
+    const { checkRead, budgetView } = await import("@/lib/storage/read-budget");
+    const decisions = await Promise.all(ids.map(async (id) => ({ id, preview: await checkRead(id, "preview") })));
+    return NextResponse.json({ post, lightCopy: (light?.[0] as { id?: string } | undefined)?.id ?? null, assets, decisions, budget: await budgetView(admin, brand.id) });
+  }
+
   // "?rebuild=<id>": build one post's video again from its voiceover, exactly
   // as the "rebuild" button on the post does.
   // ?aiusage=1: the last 30 days of AI calls, per day and per agent, with the

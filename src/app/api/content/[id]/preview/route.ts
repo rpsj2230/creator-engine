@@ -32,6 +32,11 @@ export type PostPreviewData = {
   ownMedia: { id: string; title: string; kind: string }[];
   // What to check before approving (from ChatGPT, with the script).
   checks: { claim: string; verify: string }[];
+  // Why the video cannot be played in the app right now (today's free
+  // downloads are kept for the scheduled posts), when that is so.
+  paused?: string | null;
+  // A new video is being made; the one shown is the previous version.
+  remaking?: boolean;
 };
 
 export async function GET(_request: NextRequest, { params }: { params: Promise<{ id: string }> }) {
@@ -56,6 +61,21 @@ export async function GET(_request: NextRequest, { params }: { params: Promise<{
     coverId = (cover?.[0]?.id as string | undefined) ?? null;
     previewId = (light?.[0]?.id as string | undefined) ?? null;
   }
+  // A video whose file record is gone cannot be played: shown as not made yet.
+  let videoId = (row.video_asset_id as string | null) ?? null;
+  let paused: string | null = null;
+  if (videoId) {
+    const watch = previewId ?? videoId;
+    const { data: asset } = await supabase.from("media_assets").select("id").eq("id", watch).maybeSingle();
+    if (!asset) {
+      videoId = null;
+      previewId = null;
+    } else {
+      const { checkRead } = await import("@/lib/storage/read-budget");
+      const decision = await checkRead(watch, "preview").catch(() => ({ ok: true as const }));
+      if (!decision.ok) paused = `Playing it here is paused to keep today's free downloads for your scheduled posts (${decision.reason}). It plays again after 5:30 am India time; the post itself is not affected.`;
+    }
+  }
   const { VISUAL_PHRASES_ACTION, CLAIMS_ACTION } = await import("@/lib/content/batch-core");
   const [phraseR, checksR, mediaR] = await Promise.all([
     supabase.from("audit_logs").select("details").eq("action", VISUAL_PHRASES_ACTION).eq("entity_id", id).order("id", { ascending: false }).limit(1),
@@ -79,7 +99,7 @@ export async function GET(_request: NextRequest, { params }: { params: Promise<{
     caption: (row.caption as string | null) ?? null,
     hashtags: Array.isArray(row.hashtags) ? (row.hashtags as string[]) : [],
     summary: (row.quality_summary as string | null) ?? null,
-    videoId: (row.video_asset_id as string | null) ?? null,
+    videoId,
     coverId,
     previewId,
     voiceId: (row.voiceover_asset_id as string | null) ?? null,
@@ -89,6 +109,8 @@ export async function GET(_request: NextRequest, { params }: { params: Promise<{
     phrases: Array.isArray(phraseDetails?.phrases) ? (phraseDetails!.phrases as unknown[]).filter((p): p is string => typeof p === "string") : [],
     phrasesBy: typeof phraseDetails?.by === "string" ? phraseDetails.by : null,
     ownMedia,
+    paused,
+    remaking: Boolean(videoId) && ["voicing", "voiced", "rendering"].includes(String(row.render_status ?? "")),
     checks: Array.isArray(checkList) ? (checkList as { claim?: unknown; verify?: unknown }[]).filter((c) => typeof c?.claim === "string").map((c) => ({ claim: String(c.claim), verify: typeof c.verify === "string" ? c.verify : "" })) : [],
   };
   return NextResponse.json(preview, { headers: { "Cache-Control": "private, no-store" } });

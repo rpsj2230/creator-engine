@@ -1,6 +1,26 @@
 import "server-only";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { daysLeftInMonth, shouldStart, type PacingDecision, type PacingItem } from "./render-pacing-core";
+import { dispatchTarget } from "./worker-dispatch-core";
+
+// Whether the repository the video maker runs in is public (its GitHub
+// Actions minutes are then free). Asked at most every 30 minutes; unknown
+// counts as private, so the minutes are still saved.
+let visibility: { at: number; isPublic: boolean } | null = null;
+export async function repositoryIsPublic(): Promise<boolean> {
+  if (visibility && Date.now() - visibility.at < 30 * 60_000) return visibility.isPublic;
+  const target = dispatchTarget(process.env);
+  if (!target) return false;
+  try {
+    const res = await fetch(`https://api.github.com/repos/${target.repo}`, { headers: { Authorization: `Bearer ${target.token}`, Accept: "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28" }, signal: AbortSignal.timeout(4000), cache: "no-store" });
+    if (!res.ok) return false;
+    const repo = (await res.json()) as { private?: boolean };
+    visibility = { at: Date.now(), isPublic: repo.private === false };
+    return visibility.isPublic;
+  } catch {
+    return false;
+  }
+}
 
 // Gathers what the video maker has waiting (voiceovers, videos, slide images,
 // footage edits), when each post is due, and the minutes used, then decides
@@ -37,6 +57,9 @@ export async function pacingDecision(admin: SupabaseClient, now = new Date()): P
     due: firstJob.get(i.id) ?? (i.proposed_date ? `${i.proposed_date}T00:00:00Z` : null),
     since: i.updated_at,
   }));
+
+  // A public repository runs the video maker free: no need to wait.
+  if (await repositoryIsPublic()) return { ...shouldStart(pacingItems, null, now, { freeMinutes: true }), waiting: ids.length };
 
   // This month's and today's minutes, as the runs report them.
   let minutes = null;

@@ -64,13 +64,47 @@ export function PostPreview({ id, label = "Preview", children, stamp }: { id: st
   );
 }
 
+// The video, or its cover with the reason it cannot be played right now.
+// A video the browser cannot load says so instead of sitting there silently.
+function PreviewVideo({ data }: { data: PostPreviewData }) {
+  const [failed, setFailed] = useState(false);
+  const poster = data.coverId ? `/api/media/${data.coverId}` : undefined;
+  const blocked = data.paused || failed;
+  return (
+    <div>
+      {blocked ? (
+        poster ? (
+          // eslint-disable-next-line @next/next/no-img-element
+          <img src={poster} alt="The video's cover" className="aspect-[9/16] w-full rounded-lg border border-border bg-black object-contain" />
+        ) : (
+          <div className="aspect-[9/16] w-full rounded-lg border border-border bg-black" />
+        )
+      ) : (
+        <video controls preload="none" playsInline className="aspect-[9/16] w-full rounded-lg border border-border bg-black object-contain" src={`/api/media/${data.previewId ?? data.videoId}`} poster={poster} onError={() => setFailed(true)} />
+      )}
+      {data.remaking && <p className="mt-1.5 text-xs text-muted">A new video is being made for the latest script; this is the previous version.</p>}
+      {data.paused ? (
+        <p className="mt-1.5 text-xs text-muted">{data.paused}</p>
+      ) : failed ? (
+        <p className="mt-1.5 text-xs text-muted">
+          This video could not be loaded just now{data.remaking ? " (it is being replaced by the new one)" : ""}. Try again in a few minutes, or{" "}
+          <a href={`/content/${data.id}`} className="text-accent">
+            open the post
+          </a>
+          .
+        </p>
+      ) : null}
+    </div>
+  );
+}
+
 function PreviewBody({ data }: { data: PostPreviewData }) {
   const building = ["voicing", "voiced", "rendering"].includes(String(data.renderStatus ?? "")) || data.slidesStatus === "pending" || data.slidesStatus === "rendering";
   return (
     <div className="flex flex-col gap-4 sm:flex-row">
       <div className="shrink-0 sm:w-56">
         {data.videoId ? (
-          <video controls preload="none" playsInline className="aspect-[9/16] w-full rounded-lg border border-border bg-black object-contain" src={`/api/media/${data.previewId ?? data.videoId}`} poster={data.coverId ? `/api/media/${data.coverId}` : undefined} />
+          <PreviewVideo data={data} />
         ) : data.slideIds.length === 0 ? (
           <div className="flex aspect-[9/16] w-full items-center justify-center rounded-lg border border-dashed border-border p-3 text-center text-xs text-muted">
             {building || data.status === "approved" ? "The video is being made (usually within 30 minutes). It appears here when it is finished." : "The video is made after you approve the script."}

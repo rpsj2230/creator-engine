@@ -44,3 +44,15 @@ describe("pacing the video maker", () => {
     expect(daysLeftInMonth(new Date("2026-12-01T00:00:00Z"))).toBe(31);
   });
 });
+
+describe("a public repository (free GitHub minutes)", () => {
+  it("makes anything waiting at once, whatever the month's minutes", async () => {
+    const { shouldStart } = await import("@/lib/render-pacing-core");
+    const now = new Date("2026-11-30T08:00:00Z");
+    const one = [{ due: "2026-12-20T00:00:00Z", since: "2026-11-30T07:59:00Z" }];
+    const spent = { usedMonth: 5000, budget: 1000, usedToday: 900, daysLeft: 1 };
+    expect(shouldStart(one, spent, now).start).toBe(false);
+    expect(shouldStart(one, spent, now, { freeMinutes: true })).toMatchObject({ start: true });
+    expect(shouldStart([], null, now, { freeMinutes: true }).start).toBe(false);
+  });
+});
