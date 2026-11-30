@@ -355,7 +355,7 @@ export async function remakeVideoRow(id: string, note: string): Promise<RowResul
   if (error) return { ok: false, message: error.message };
   after(async () => {
     const { startRenderWorker } = await import("@/lib/worker-dispatch");
-    await startRenderWorker().catch(() => null);
+    await startRenderWorker({ now: true }).catch(() => null);
   });
   revalidatePath("/", "layout");
   return { ok: true, message: `${short(data.title)}: a new video is being made${own ? " with your note" : ""} (same words and voice). It comes back to Ready to schedule when finished.` };

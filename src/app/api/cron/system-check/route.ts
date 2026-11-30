@@ -1012,7 +1012,7 @@ export async function GET(request: NextRequest) {
     if (params.get("go") === "1" && pick.length > 0) {
       for (const c of pick) await admin.from("content_items").update({ render_status: "voiced", render_error: null }).eq("id", c.id).eq("render_status", "ready");
       const { startRenderWorker } = await import("@/lib/worker-dispatch");
-      await startRenderWorker();
+      await startRenderWorker({ now: true });
     }
     return NextResponse.json({ posts: pick.length, started: params.get("go") === "1", titles: pick.map((c) => c.title) });
   }
@@ -1183,7 +1183,7 @@ export async function GET(request: NextRequest) {
     if (rows.length > 0) {
       await admin.from("content_items").update({ render_status: "voicing", render_error: WORKER_VOICE_NOTE }).in("id", rows.map((r) => r.id));
       const { startRenderWorker } = await import("@/lib/worker-dispatch");
-      await startRenderWorker();
+      await startRenderWorker({ now: true });
     }
     return NextResponse.json({ requeued: rows.length, titles: rows.map((r) => r.title) });
   }
@@ -1422,7 +1422,7 @@ export async function GET(request: NextRequest) {
       .select("id")
       .maybeSingle();
     if (!queued) return NextResponse.json({ error: "That post has no voiceover to build from, or is being worked on now." }, { status: 409 });
-    return NextResponse.json({ rebuilding: rebuildId, worker: await startRenderWorker() });
+    return NextResponse.json({ rebuilding: rebuildId, worker: await startRenderWorker({ now: true }) });
   }
 
   // "?refootage=<id>": edit a post's footage again, exactly as the button on

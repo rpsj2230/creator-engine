@@ -54,9 +54,22 @@ export async function lastStartRefused(workflow: string = RENDER_WORKFLOW): Prom
   }
 }
 
-export async function startRenderWorker(): Promise<StartResult> {
+// `now`: the owner asked for this (a button such as "Build the video now"),
+// so it starts at once. Otherwise the run is paced (render-pacing-core.ts):
+// videos are made together in batches, at once only for posts due soon, so
+// the free monthly GitHub minutes last the month.
+export async function startRenderWorker(opts: { now?: boolean } = {}): Promise<StartResult> {
   const target = dispatchTarget(process.env);
   if (!target) return { started: false, reason: "No GITHUB_DISPATCH_TOKEN is set, so the worker starts on its timer." };
+  if (!opts.now && adminConfigured()) {
+    try {
+      const { pacingDecision } = await import("./render-pacing");
+      const plan = await pacingDecision(createAdminClient());
+      if (!plan.start) return { started: false, reason: `Not started yet, to save GitHub minutes: ${plan.reason}.` };
+    } catch {
+      // Without the pacing facts, the run starts as before.
+    }
+  }
   // GitHub refused the last start (no minutes left, or billing): asked again
   // only once an hour, and the owner is told (see the dispatch route).
   const refusal = await lastStartRefused();

@@ -290,7 +290,7 @@ async function saveWords(formData: FormData): Promise<{ id: string; path: string
         await supabase.from("content_items").update({ render_status: "voiced", render_error: null }).eq("id", id);
         after(async () => {
           const { startRenderWorker } = await import("@/lib/worker-dispatch");
-          await startRenderWorker().catch(() => null);
+          await startRenderWorker({ now: true }).catch(() => null);
         });
         remade = ` The video and its cover are being rebuilt with the new ${coverChanged && input.title === current.title && input.hook === (current.hook ?? "") ? "cover words" : "title"}; the current video stays until the new one is ready.`;
       }
@@ -603,7 +603,7 @@ export async function buildWithoutPictures(formData: FormData) {
   const { error } = await supabase.from("content_items").update({ render_status: "voiced", render_error: NO_PICTURES_NOTE }).eq("id", id).eq("brand_id", brand.id);
   if (error) go(path, "error", error.message);
   const { startRenderWorker } = await import("@/lib/worker-dispatch");
-  await startRenderWorker();
+  await startRenderWorker({ now: true });
   revalidatePath(path);
   go(path, "notice", "The video is being built now with plain backgrounds. It appears here in a few minutes.");
 }
@@ -643,7 +643,7 @@ export async function renderVideoAction(formData: FormData) {
   if (error) go(path, "error", error.message);
   revalidatePath(path);
   const { startRenderWorker } = await import("@/lib/worker-dispatch");
-  const start = await startRenderWorker();
+  const start = await startRenderWorker({ now: true });
   go(path, "notice", start.started ? "Assembling the video now. It appears here in a few minutes and you are notified when it is ready." : "Queued for video assembly. You will be notified when the video is ready.");
 }
 
@@ -729,7 +729,7 @@ export async function renderSlidesAction(formData: FormData) {
   if (error) go(path, "error", error.code === "PGRST204" || /slides_/.test(error.message) ? "To create slide images, run migration 0025_slide_images.sql in Supabase first." : error.message);
   revalidatePath(path);
   const { startRenderWorker } = await import("@/lib/worker-dispatch");
-  const start = await startRenderWorker();
+  const start = await startRenderWorker({ now: true });
   go(path, "notice", start.started ? "Drawing the slide images now. They appear here in a few minutes and you are notified when they are ready." : "Slide images queued. They are drawn on the video worker's next run and you are notified when they are ready.");
 }
 
