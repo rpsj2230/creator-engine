@@ -37,7 +37,8 @@ describe("the YouTube watch-time to-do can be checked at once", () => {
     expect(off?.steps.join(" ")).toContain("Check now");
     expect(ownerTodos({ ...base, results: { youtube: "reconnect" } }).find((t) => t.id === "results-youtube-reconnect")?.checkable).toBe(true);
     expect(ownerTodos({ ...base, results: { youtube: "ok" } }).some((t) => t.id.startsWith("results-youtube"))).toBe(false);
-    expect([...CHECKABLE_TODOS]).toEqual(["results-youtube-api", "results-youtube-reconnect"]);
+    expect([...CHECKABLE_TODOS]).toEqual(["results-youtube-api", "results-youtube-reconnect", "results-instagram"]);
+    expect(ownerTodos({ ...base, results: { instagram: "permission" } }).find((t) => t.id === "results-instagram")?.checkable).toBe(true);
   });
 
   it("asks for the smallest channel report (no video needed)", () => {

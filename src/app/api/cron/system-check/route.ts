@@ -114,6 +114,28 @@ export async function GET(request: NextRequest) {
     });
   }
 
+  // "?archiveplan=1": the TeraBox archive's plan (read only): the published
+  // videos due to move now, and whether today's free downloads let them.
+  if (params.get("archiveplan") === "1") {
+    const { archivePlan, readArchiveSettings, readArchiveHealth } = await import("@/lib/storage/archive");
+    const settings = await readArchiveSettings(admin, brand.id);
+    const health = await readArchiveHealth(admin, brand.id).catch(() => null);
+    const { due } = await archivePlan(admin, brand.id, settings.afterDays ?? 7);
+    const { checkRead } = await import("@/lib/storage/read-budget");
+    const first = due[0];
+    const decision = first ? await checkRead(first.asset.id, "background").catch((e) => ({ ok: false, reason: String(e) })) : null;
+    const { data: published } = await admin.from("content_items").select("id").eq("brand_id", brand.id).eq("status", "published").limit(1000);
+    return NextResponse.json({
+      afterDays: settings.afterDays,
+      health,
+      publishedPosts: (published ?? []).length,
+      dueNow: due.length,
+      dueMb: Math.round(due.reduce((n, d) => n + Number(d.asset.size_bytes ?? 0), 0) / 104857.6) / 10,
+      due: due.slice(0, 20).map((d) => ({ post: d.post.id, title: String(d.post.title ?? "").slice(0, 60), outAt: d.outAt, mb: Math.round(Number(d.asset.size_bytes ?? 0) / 104857.6) / 10, from: d.asset.storage_target_id })),
+      firstReadToday: decision,
+    });
+  }
+
   // "?bucketcheck=<name>": whether the storage table's bucket rule accepts a
   // name, without saving anything: the test row names a brand that does not
   // exist, so it is always refused, by the bucket rule (checked first) when
@@ -123,6 +145,12 @@ export async function GET(request: NextRequest) {
     const { error } = await admin.from("storage_targets").insert({ brand_id: "00000000-0000-0000-0000-000000000000", name: "Bucket rule test", provider: "terabox", endpoint: "https://www.terabox.com", region: "auto", bucket: bucketName.slice(0, 200), capacity_bytes: 1, enabled: false, priority: 999 });
     const message = error?.message ?? "saved (unexpected)";
     return NextResponse.json({ bucket: bucketName, accepted: /foreign key/i.test(message), answer: message });
+  }
+
+  // "?igresults=1": the Instagram results to-do's "Check now" (saved likewise).
+  if (params.get("igresults") === "1") {
+    const { probeInstagramInsights } = await import("@/lib/social/results");
+    return NextResponse.json(await probeInstagramInsights(admin, brand.id));
   }
 
   // "?ytanalytics=1": the watch-time to-do's "Check now" (one small YouTube

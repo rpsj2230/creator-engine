@@ -91,6 +91,30 @@ export async function probeYouTubeAnalytics(admin: SupabaseClient, brandId: stri
   return { status: "failed", detail: `YouTube answered HTTP ${res.status}` };
 }
 
+// The same "Check now" for the Instagram results to-do: the insights of the
+// newest Instagram post the app published (Instagram has no account-wide
+// test for this permission). Saved like the timer's answer.
+export type InstagramProbe = { status: "ok" | "permission" | "not-connected" | "no-post" | "failed"; detail?: string };
+export async function probeInstagramInsights(admin: SupabaseClient, brandId: string): Promise<InstagramProbe> {
+  const tokens = await tokensFor(admin, brandId, "instagram").catch(() => null);
+  if (!tokens) return { status: "not-connected" };
+  const { data: jobs } = await admin.from("publish_jobs").select("external_post_id").eq("brand_id", brandId).eq("platform", "instagram").eq("status", "published").not("external_post_id", "is", null).order("updated_at", { ascending: false }).limit(1);
+  const mediaId = ((jobs ?? [])[0] as { external_post_id?: string } | undefined)?.external_post_id;
+  if (!mediaId) return { status: "no-post" };
+  const res = await fetch(`${instagramInsightsUrl(instagramHost(tokens.login), mediaId, INSTAGRAM_POST_METRICS)}&access_token=${encodeURIComponent(tokens.accessToken)}`, { signal: AbortSignal.timeout(20_000) }).catch(() => null);
+  if (!res) return { status: "failed", detail: "Instagram did not answer" };
+  if (res.ok) {
+    await saveStatus(admin, brandId, { instagram: "ok" });
+    return { status: "ok" };
+  }
+  const body = await res.text().catch(() => "");
+  if (instagramNeedsPermission(res.status, body)) {
+    await saveStatus(admin, brandId, { instagram: "permission" });
+    return { status: "permission" };
+  }
+  return { status: "failed", detail: `Instagram answered HTTP ${res.status}` };
+}
+
 // The length of a post's video, from its scene plan (for the share watched on Instagram).
 const planSeconds = (plan: unknown): number | null => {
   const total = (Array.isArray(plan) ? plan : []).reduce((s: number, sc: { seconds?: unknown }) => s + (typeof sc?.seconds === "number" ? sc.seconds : 0), 0);

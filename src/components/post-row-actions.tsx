@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState, useTransition } from "react";
-import { amendRow, approveRow, bringBackRejected, checkTodoRow, closeRejected, keepBothRow, rejectRow, remakeVideoRow, reserveRow, reviewRejectedAgain, rewriteRow, scheduleRow, skipTodoRow, addTodoRow, writeGeneralMany, type RowResult } from "@/app/row-actions";
+import { amendRow, approveRow, bringBackRejected, checkTodoRow, closeRejected, markTodoDoneRow, keepBothRow, rejectRow, remakeVideoRow, reserveRow, reviewRejectedAgain, rewriteRow, scheduleRow, skipTodoRow, addTodoRow, writeGeneralMany, type RowResult } from "@/app/row-actions";
 import { showActionToast } from "./action-toast";
 
 // One post's own buttons in a list. They work in place: the page does not
@@ -304,7 +304,7 @@ export function SkipTodoButton({ id, skipped = false }: { id: string; skipped?: 
 
 // The buttons of one to-do, by its state: Skip; Add to my to-do (optional
 // items); Remove from my to-do (an optional item that was added); Show again.
-export function TodoButtons({ id, state, optional = false, checkable = false }: { id: string; state: "todo" | "done" | "optional" | "skipped"; optional?: boolean; checkable?: boolean }) {
+export function TodoButtons({ id, state, optional = false, checkable = false, markedDone = false }: { id: string; state: "todo" | "done" | "optional" | "skipped"; optional?: boolean; checkable?: boolean; markedDone?: boolean }) {
   const router = useRouter();
   const [pending, startTransition] = useTransition();
   const [busy, setBusy] = useState<string | null>(null);
@@ -330,12 +330,16 @@ export function TodoButtons({ id, state, optional = false, checkable = false }: 
       {pending && busy === key ? "Working…" : label}
     </button>
   );
-  if (state === "done") return null;
+  // Done by the app's own check: nothing to press. Marked done by the owner:
+  // it can be shown again.
+  if (state === "done" && !markedDone) return null;
+  if (state === "done") return <span className="flex flex-wrap gap-2">{button("show", "Show again", () => skipTodoRow(id, false), false, "Show it in Needs me again until it is done")}</span>;
   return (
     <span className="flex flex-wrap gap-2">
       {checkable && (state === "todo" || state === "skipped") && button("check", "Check now", () => checkTodoRow(id), true, "Test it now: when it works, this ticks itself off")}
       {state === "optional" && button("add", "Add to my to-do", () => addTodoRow(id, true), true, "Show it in Needs me until it is done")}
       {state === "todo" && optional && button("remove", "Remove from my to-do", () => addTodoRow(id, false), false, "Back to optional")}
+      {(state === "todo" || state === "skipped") && button("done", "Mark as done", () => markTodoDoneRow(id), !checkable, "You have done it: close it (Show again on the To-do page brings it back)")}
       {(state === "todo" || state === "optional") && button("skip", "Skip", () => skipTodoRow(id, true), false, "Hide it from Needs me; it stays here, marked Skipped")}
       {state === "skipped" && button("show", "Show again", () => skipTodoRow(id, false), false, optional ? "Back to optional" : "Show it in Needs me again until it is done")}
       {last && !last.ok && <span className="basis-full text-sm text-danger" role="status">{last.message}</span>}

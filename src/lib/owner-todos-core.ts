@@ -12,8 +12,10 @@ export type TodoState = "todo" | "done" | "optional" | "skipped";
 // marked Skipped, with "Show again". "Add to my to-do" turns an optional item
 // into a to-do, shown in Needs me until it is done or skipped.
 export const TODO_SKIP_ACTION = "owner_todo.skip";
-export type TodoChoice = "skip" | "add";
-export function todoChoices(rows: { details: { id?: unknown; skip?: unknown; add?: unknown } | null }[]): Map<string, TodoChoice> {
+// "Mark as done": the owner says it is done (something the app cannot check
+// at once); it then counts as done until "Show again".
+export type TodoChoice = "skip" | "add" | "done";
+export function todoChoices(rows: { details: { id?: unknown; skip?: unknown; add?: unknown; done?: unknown } | null }[]): Map<string, TodoChoice> {
   const seen = new Set<string>();
   const out = new Map<string, TodoChoice>();
   // Newest first: the first record of each item is its current choice.
@@ -21,7 +23,8 @@ export function todoChoices(rows: { details: { id?: unknown; skip?: unknown; add
     const id = typeof r.details?.id === "string" ? r.details.id : "";
     if (!id || seen.has(id)) continue;
     seen.add(id);
-    if (r.details?.skip === true) out.set(id, "skip");
+    if (r.details?.done === true) out.set(id, "done");
+    else if (r.details?.skip === true) out.set(id, "skip");
     else if (r.details?.add === true) out.set(id, "add");
   }
   return out;
@@ -32,11 +35,15 @@ export function skippedTodos(rows: { details: { id?: unknown; skip?: unknown; ad
 export function addedTodos(rows: { details: { id?: unknown; skip?: unknown; add?: unknown } | null }[]): Set<string> {
   return new Set([...todoChoices(rows)].filter(([, c]) => c === "add").map(([id]) => id));
 }
+export function markedDoneTodos(rows: { details: { id?: unknown; skip?: unknown; add?: unknown; done?: unknown } | null }[]): Set<string> {
+  return new Set([...todoChoices(rows)].filter(([, c]) => c === "done").map(([id]) => id));
+}
 // `optional` marks an item that is optional by nature (so "Show again" puts it
 // back as optional, and "Remove from my to-do" is offered once added).
-export function applySkips(todos: OwnerTodo[], skipped: Set<string>, added: Set<string> = new Set()): OwnerTodo[] {
+export function applySkips(todos: OwnerTodo[], skipped: Set<string>, added: Set<string> = new Set(), markedDone: Set<string> = new Set()): OwnerTodo[] {
   return todos.map((t) => {
     if (t.state === "done") return t;
+    if (markedDone.has(t.id)) return { ...t, state: "done" as const, markedDone: true, optional: t.state === "optional" };
     const optional = t.state === "optional";
     if (skipped.has(t.id)) return { ...t, state: "skipped" as const, optional };
     if (optional && added.has(t.id)) return { ...t, state: "todo" as const, optional: true };
@@ -44,10 +51,10 @@ export function applySkips(todos: OwnerTodo[], skipped: Set<string>, added: Set<
   });
 }
 // `checkable`: the app can test it on demand ("Check now"), not only on its timer.
-export type OwnerTodo = { id: string; title: string; why: string; steps: string[]; state: TodoState; detail?: string; priority: "high" | "normal"; optional?: boolean; checkable?: boolean; link?: { href: string; label: string } };
+export type OwnerTodo = { id: string; title: string; why: string; steps: string[]; state: TodoState; detail?: string; priority: "high" | "normal"; optional?: boolean; checkable?: boolean; markedDone?: boolean; link?: { href: string; label: string } };
 
 // The to-dos "Check now" can test at once.
-export const CHECKABLE_TODOS = ["results-youtube-api", "results-youtube-reconnect"] as const;
+export const CHECKABLE_TODOS = ["results-youtube-api", "results-youtube-reconnect", "results-instagram"] as const;
 
 export type TodoSignals = {
   // A stock-video key on the worker (GitHub secret) or the app (Vercel).
@@ -194,10 +201,12 @@ export function ownerTodos(s: TodoSignals): OwnerTodo[] {
       why: "To learn which hooks and topics hold viewers longest, the app reads each Reel's average watch time, shares and saves. Instagram needs one more permission for that, which must first be added to your Meta app.",
       steps: [
         `developers.facebook.com → My Apps → your app → Use cases → ${own ? "“API setup with Instagram login”" : "the Instagram use case (manage messaging and content on Instagram)"} → Customize → Permissions → add ${own ? "instagram_business_manage_insights" : "instagram_manage_insights"} (“Ready for testing” is enough for your own account).`,
-        "Then open the link below and allow the new permission. Publishing carries on as before; this item ticks itself off once Instagram answers.",
+        "Then open the link below and allow the new permission. Publishing carries on as before.",
+        "Then press Check now: the app asks Instagram for your newest post's results and this item ticks itself off when it answers. (No Instagram post published yet? Mark it as done; the first results check after a post goes out confirms it.)",
       ],
       state: "todo",
       priority: "normal",
+      checkable: true,
       link: { href: `/api/social/${own ? "instagram" : "meta"}/connect?insights=1`, label: own ? "Connect Instagram again with results" : "Connect Facebook and Instagram again with results" },
     });
   }

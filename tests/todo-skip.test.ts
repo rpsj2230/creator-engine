@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { addedTodos, applySkips, openTodos, skippedTodos, type OwnerTodo } from "@/lib/owner-todos-core";
+import { addedTodos, applySkips, markedDoneTodos, openTodos, skippedTodos, todoChoices, type OwnerTodo } from "@/lib/owner-todos-core";
 
 const todo = (id: string, state: OwnerTodo["state"] = "todo"): OwnerTodo => ({ id, title: id, why: "", steps: [], state, priority: "normal" });
 
@@ -43,3 +43,23 @@ describe("optional to-dos: skip, or add to my to-do", () => {
     expect(applySkips([todo("coverr", "done")], new Set(["coverr"]), new Set(["coverr"]))[0].state).toBe("done");
   });
 });
+
+describe("Mark as done", () => {
+  const todo = (id: string, state: OwnerTodo["state"] = "todo"): OwnerTodo => ({ id, title: id, why: "", steps: [], state, priority: "normal" });
+  it("closes a to-do the owner finished; Show again (the latest choice) brings it back", () => {
+    const rows = [{ details: { id: "results-instagram", done: true } }];
+    const done = markedDoneTodos(rows);
+    const out = applySkips([todo("results-instagram"), todo("backup")], new Set(), new Set(), done);
+    expect(out[0]).toMatchObject({ state: "done", markedDone: true });
+    expect(out[1].state).toBe("todo");
+    expect(openTodos(out)).toBe(1);
+    // Newest first: "Show again" after "Mark as done".
+    expect(todoChoices([{ details: { id: "results-instagram", skip: false } }, ...rows]).get("results-instagram")).toBeUndefined();
+  });
+  it("a to-do the app already sees done stays done without a mark", () => {
+    const out = applySkips([todo("voice", "done")], new Set(["voice"]), new Set(), new Set(["voice"]));
+    expect(out[0].state).toBe("done");
+    expect(out[0].markedDone).toBeUndefined();
+  });
+});
+

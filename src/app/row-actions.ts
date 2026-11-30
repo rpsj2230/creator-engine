@@ -473,6 +473,23 @@ export async function checkTodoRow(id: string): Promise<RowResult> {
   if (!ctx) return { ok: false, message: "Only the brand owner can do this." };
   if (!adminConfigured()) return { ok: false, message: "The app's server key is not set, so it cannot check this now." };
   const { createAdminClient } = await import("@/lib/supabase/admin");
+  if (id === "results-instagram") {
+    const { probeInstagramInsights } = await import("@/lib/social/results");
+    const ig = await probeInstagramInsights(createAdminClient(), ctx.brand.id).catch(() => ({ status: "failed" as const, detail: "the check could not run" }));
+    revalidatePath("/", "layout");
+    switch (ig.status) {
+      case "ok":
+        return { ok: true, message: "Done: the app can read your Instagram results now, and this to-do is ticked off." };
+      case "permission":
+        return { ok: false, message: "Instagram still refuses the results permission. Check that the insights permission is added to your Meta app's Instagram use case (step 1), then use the link on this to-do, allow everything, and press Check now again." };
+      case "no-post":
+        return { ok: false, message: "There is no published Instagram post yet to test with. Press Mark as done: the first results check after a post goes out confirms it (and shows this again if Instagram still refuses)." };
+      case "not-connected":
+        return { ok: false, message: "Instagram is not connected, so there is nothing to check. Connect it in Channels first." };
+      default:
+        return { ok: false, message: `The check did not finish (${ig.detail ?? "no answer"}). Try again in a minute.` };
+    }
+  }
   const { probeYouTubeAnalytics } = await import("@/lib/social/results");
   const probe = await probeYouTubeAnalytics(createAdminClient(), ctx.brand.id).catch(() => ({ status: "failed" as const, detail: "the check could not run" }));
   revalidatePath("/", "layout");
@@ -488,6 +505,20 @@ export async function checkTodoRow(id: string): Promise<RowResult> {
     default:
       return { ok: false, message: `The check did not finish (${probe.detail ?? "no answer"}). Try again in a minute.` };
   }
+}
+
+// "Mark as done": the owner closes a to-do they have finished (it then
+// counts as done; "Show again" on the To-do page brings it back).
+export async function markTodoDoneRow(id: string): Promise<RowResult> {
+  if (!/^[a-z0-9-]{1,60}$/i.test(id)) return { ok: false, message: "That to-do was not found." };
+  const ctx = await owner();
+  if (!ctx) return { ok: false, message: "Only the brand owner can do this." };
+  const { TODO_SKIP_ACTION } = await import("@/lib/owner-todos-core");
+  const user = await getUser();
+  const { error } = await ctx.supabase.from("audit_logs").insert({ brand_id: ctx.brand.id, actor_id: user.id, action: TODO_SKIP_ACTION, entity_type: "owner_todo", details: { id, done: true } });
+  if (error) return { ok: false, message: error.message };
+  revalidatePath("/", "layout");
+  return { ok: true, message: "Marked as done. It no longer shows in Needs me; the To-do page keeps it under Done, where Show again brings it back." };
 }
 
 export async function skipTodoRow(id: string, skip: boolean): Promise<RowResult> {

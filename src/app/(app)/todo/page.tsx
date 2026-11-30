@@ -45,8 +45,8 @@ export default async function TodoPage() {
             <li key={t.id} id={t.id} className="card scroll-mt-4">
               <div className="flex flex-wrap items-center gap-2">
                 <h3 className="min-w-0 flex-1 font-semibold">{t.title}</h3>
-                <span className={`badge ${STATE[t.state].tone}`}>{t.state === "todo" && t.optional ? "To do (added by you)" : STATE[t.state].label}</span>
-                <TodoButtons id={t.id} state={t.state} optional={t.optional} checkable={t.checkable} />
+                <span className={`badge ${STATE[t.state].tone}`}>{t.state === "todo" && t.optional ? "To do (added by you)" : t.markedDone ? "Done (marked by you)" : STATE[t.state].label}</span>
+                <TodoButtons id={t.id} state={t.state} optional={t.optional} checkable={t.checkable} markedDone={t.markedDone} />
               </div>
               <p className="hint mt-1">{t.why}</p>
               {t.detail && <p className="mt-1 text-sm">{t.detail}</p>}

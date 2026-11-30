@@ -12,7 +12,7 @@ import { getActiveBrand } from "@/lib/brand";
 import { FORMAT_LABEL } from "@/lib/content/labels";
 import { readNeedsMe, type NeedPost } from "@/lib/needs-me";
 import { PostPreview } from "@/components/post-preview";
-import { KeepBothButton, PostNoteFields, PostRowActions, SkipTodoButton, TodoButtons } from "@/components/post-row-actions";
+import { KeepBothButton, PostNoteFields, PostRowActions, TodoButtons } from "@/components/post-row-actions";
 import { CampaignDatesPanel } from "@/components/campaign-dates-panel";
 import { CollabInvites } from "@/components/collab-invites";
 import { ListNavScope } from "@/components/detail-nav";
@@ -118,7 +118,7 @@ export default async function NeedsMePage({ searchParams }: { searchParams: Prom
         </nav>
       )}
 
-      <Group title="Your to-do" id="setup" count={needs.setup.length} hint="Things only you can set up. Each one ticks itself off once it is done. Skip hides one you do not want to do now (it stays on the To-do page, where Show again brings it back). Full steps and the quality plan are on the To-do page.">
+      <Group title="Your to-do" id="setup" count={needs.setup.length} hint="Things only you can set up. Each one ticks itself off once the app sees it done; Check now asks at once where it can, and Mark as done closes one you have finished. Skip hides one you do not want to do now. Both stay on the To-do page, where Show again brings them back. Full steps and the quality plan are on the To-do page.">
         <ul className="space-y-2">
           {needs.setup.map((t) => (
             <li key={t.id} className="card flex flex-wrap items-center gap-3">
@@ -128,7 +128,7 @@ export default async function NeedsMePage({ searchParams }: { searchParams: Prom
               </div>
               <div className="flex flex-wrap gap-2">
                 <Link href={`/todo#${t.id}`} className={t.checkable ? "btn-secondary min-h-9 px-3" : "btn min-h-9 px-3"}>See the steps</Link>
-                {t.checkable ? <TodoButtons id={t.id} state="todo" checkable /> : <SkipTodoButton id={t.id} />}
+                <TodoButtons id={t.id} state="todo" optional={t.optional} checkable={t.checkable} />
               </div>
             </li>
           ))}
