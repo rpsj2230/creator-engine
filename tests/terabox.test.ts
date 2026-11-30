@@ -4,6 +4,7 @@ import {
   archivePath,
   chunkRanges,
   classifyErrno,
+  uploadHostCandidates,
   dueForArchive,
   extractJsToken,
   isArchiveProvider,
@@ -120,3 +121,21 @@ describe("dueForArchive", () => {
     expect(dueForArchive([post("a", "v-a", "approved"), post("b", null)], jobs, onS3, 7, NOW)).toEqual([]);
   });
 });
+
+describe("TeraBox uploads", () => {
+  it("tries the servers TeraBox names first, then the account's regional one, then the usual one", () => {
+    expect(uploadHostCandidates(["c-sg.terabox.com", "C-JP.terabox.com"], "https://dm.terabox.com")).toEqual(["c-sg.terabox.com", "c-jp.terabox.com", "dm-data.terabox.com"]);
+    expect(uploadHostCandidates([null, undefined], "https://www.terabox.com")).toEqual(["c-jp.terabox.com"]);
+  });
+  it("never sends a part outside terabox.com", () => {
+    expect(uploadHostCandidates(["evil.example.com", "terabox.com.evil.net"], "https://www.terabox.com")).toEqual(["c-jp.terabox.com"]);
+  });
+  it("an unexpected answer carries TeraBox's own words", () => {
+    const e = classifyErrno(31045, "upload part 1 of 1", "user not exists");
+    expect(e.kind).toBe("changed");
+    expect(e.message).toContain("errno 31045");
+    expect(e.message).toContain("user not exists");
+    expect(classifyErrno(31045, "x").message).toBe("TeraBox answered in an unexpected way (x, errno 31045).");
+  });
+});
+

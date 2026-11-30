@@ -10,6 +10,7 @@ import {
   classifyErrno,
   extractJsToken,
   teraboxSign,
+  uploadHostCandidates,
 } from "./terabox-core";
 
 // The app's connection to the owner's TeraBox account, used only to keep
@@ -73,7 +74,7 @@ export class TeraboxClient {
       this.base = `https://${prefix}.terabox.com`;
       return this.call(path, { ...opts, retried: true });
     }
-    if (errno !== 0) throw classifyErrno(errno, opts.where);
+    if (errno !== 0) throw classifyErrno(errno, opts.where, String(json.errmsg ?? json.error_msg ?? json.show_msg ?? ""));
     return json;
   }
 
@@ -116,15 +117,19 @@ export class TeraboxClient {
     }
   }
 
-  private async uploadHost(): Promise<string> {
-    try {
-      const res = await fetch("https://jp-data.terabox.com/rest/2.0/pcs/file?method=locateupload", { headers: { "User-Agent": TERABOX_UA }, signal: AbortSignal.timeout(30_000) });
-      const json = (await res.json()) as { host?: string };
-      if (json.host && /^[a-z0-9.-]+\.terabox\.com$/i.test(json.host)) return json.host;
-    } catch {
-      // The usual upload address below.
-    }
-    return "c-jp.terabox.com";
+  // The upload servers to try, best first (see uploadHostCandidates).
+  private async uploadHosts(): Promise<string[]> {
+    const ask = async (url: string, withLogin: boolean): Promise<string | null> => {
+      try {
+        const res = await fetch(url, { headers: withLogin ? this.headers() : { "User-Agent": TERABOX_UA }, signal: AbortSignal.timeout(20_000) });
+        const json = (await res.json()) as { host?: string };
+        return typeof json.host === "string" ? json.host : null;
+      } catch {
+        return null;
+      }
+    };
+    const named = await Promise.all([ask(`${this.base}/rest/2.0/pcs/file?method=locateupload`, true), ask("https://jp-data.terabox.com/rest/2.0/pcs/file?method=locateupload", false)]);
+    return uploadHostCandidates(named, this.base);
   }
 
   // Uploads a file in 4 MB parts, each checked against TeraBox's own MD5, then
@@ -144,22 +149,41 @@ export class TeraboxClient {
     const uploadId = String(pre.uploadid ?? "");
     if (Number(pre.return_type) !== 2) {
       if (!uploadId) throw new TeraboxError("changed", "TeraBox did not start the upload (no upload id).");
-      const host = await this.uploadHost();
-      for (let i = 0; i < parts.length; i++) {
-        if (Date.now() > deadline) throw new TeraboxError("network", "The upload ran out of time; it is tried again on the next pass.");
+      // The path goes in once (the address encodes it); "uploadsign" as
+      // TeraBox's own clients send it. A server that refuses the first part
+      // is left for the next one TeraBox names.
+      const hosts = await this.uploadHosts();
+      const sendPart = async (host: string, i: number): Promise<void> => {
         const piece = bytes.subarray(parts[i].start, parts[i].end);
+        const form = new FormData();
+        form.append("file", new Blob([new Uint8Array(piece)]), "blob");
+        const res = await this.call(`https://${host}/rest/2.0/pcs/superfile2`, {
+          method: "POST",
+          query: { method: "upload", path, uploadid: uploadId, uploadsign: "0", partseq: String(i) },
+          body: form,
+          where: `upload part ${i + 1} of ${parts.length} (${host})`,
+        });
+        if (String(res.md5 ?? "") !== sums[i]) throw new TeraboxError("changed", `TeraBox received part ${i + 1} differently (MD5 mismatch).`);
+      };
+      let host = "";
+      let firstError: unknown = null;
+      for (const candidate of hosts) {
+        try {
+          await sendPart(candidate, 0);
+          host = candidate;
+          break;
+        } catch (error) {
+          if (error instanceof TeraboxError && error.kind === "login") throw error;
+          firstError ??= error;
+        }
+      }
+      if (!host) throw firstError ?? new TeraboxError("changed", "No TeraBox upload server took the file.");
+      for (let i = 1; i < parts.length; i++) {
+        if (Date.now() > deadline) throw new TeraboxError("network", "The upload ran out of time; it is tried again on the next pass.");
         let lastError: unknown;
         for (let attempt = 0; attempt < 3; attempt++) {
           try {
-            const form = new FormData();
-            form.append("file", new Blob([new Uint8Array(piece)]), name);
-            const res = await this.call(`https://${host}/rest/2.0/pcs/superfile2`, {
-              method: "POST",
-              query: { method: "upload", path: encodeURIComponent(path), uploadid: uploadId, partseq: String(i) },
-              body: form,
-              where: `upload part ${i + 1} of ${parts.length}`,
-            });
-            if (String(res.md5 ?? "") !== sums[i]) throw new TeraboxError("changed", `TeraBox received part ${i + 1} differently (MD5 mismatch).`);
+            await sendPart(host, i);
             lastError = null;
             break;
           } catch (error) {

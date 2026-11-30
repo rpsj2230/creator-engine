@@ -95,11 +95,25 @@ export class TeraboxError extends Error {
   }
 }
 
-export function classifyErrno(errno: number, where: string): TeraboxError {
+// `said`: TeraBox's own words for the error, when it gives any (kept short),
+// so an unexpected answer can be understood from the alert alone.
+export function classifyErrno(errno: number, where: string, said = ""): TeraboxError {
+  const note = said.trim() ? `: “${said.trim().replace(/\s+/g, " ").slice(0, 120)}”` : "";
   if (errno === -6) return new TeraboxError("login", `TeraBox no longer accepts the saved login (${where}, errno ${errno}).`);
   if (errno === 9000) return new TeraboxError("region", `TeraBox says it is not available from the app's server region (${where}).`);
   if (errno === -10) return new TeraboxError("full", `The TeraBox account is full (${where}, errno ${errno}).`);
-  return new TeraboxError("changed", `TeraBox answered in an unexpected way (${where}, errno ${errno}).`);
+  return new TeraboxError("changed", `TeraBox answered in an unexpected way (${where}, errno ${errno}${note}).`);
+}
+
+// The servers to send upload parts to, best first: the ones TeraBox names for
+// the account (asked at its own address and at the Japanese data address),
+// the account's regional data server, then the usual one. Each is a
+// *.terabox.com host; repeats are dropped.
+export function uploadHostCandidates(named: (string | null | undefined)[], base: string): string[] {
+  const ok = (h: string | null | undefined): h is string => Boolean(h && /^[a-z0-9.-]+\.terabox\.com$/i.test(h));
+  const prefix = /^https:\/\/([a-z0-9-]+)\.terabox\.com$/i.exec(base)?.[1];
+  const regional = prefix && prefix !== "www" ? `${prefix}-data.terabox.com` : null;
+  return [...new Set([...named, regional, "c-jp.terabox.com"].filter(ok).map((h) => h.toLowerCase()))];
 }
 
 export const KIND_TEXT: Record<FailureKind, { title: string; fix: string }> = {
