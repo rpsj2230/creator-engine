@@ -191,12 +191,12 @@ export async function workerPrompts(db: SupabaseClient, brand: { id: string; nam
 
 export type ImportResult = { written: { id: string; title: string; status: string; score: number }[]; skipped: string[] };
 
-export const WRITER_NOTE = { chat: "Written with ChatGPT (copy and paste)", worker: "Written by the open model on the GitHub worker" } as const;
+export const WRITER_NOTE = { chat: "Written with ChatGPT (copy and paste)", worker: "Written by the open model on the GitHub worker", session: "Written in the build session (Claude) from the post's brief" } as const;
 
 // Reads pasted answers and saves each post it recognises: words checked and
 // tidied by the rules, a version kept, ready for the owner's approval (or
 // under Fix and approve when the rules found problems).
-export async function importAnswers(db: SupabaseClient, brandId: string, text: string, by: "chat" | "worker", opts: { again?: boolean; fix?: boolean; actorId?: string | null } = {}): Promise<ImportResult> {
+export async function importAnswers(db: SupabaseClient, brandId: string, text: string, by: keyof typeof WRITER_NOTE, opts: { again?: boolean; fix?: boolean; actorId?: string | null } = {}): Promise<ImportResult> {
   // Records are saved as the signed-in owner when there is one: the database
   // accepts records from a signed-in session only under their own name.
   const actor = opts.actorId ? { actor_id: opts.actorId, actor_type: "user" as const } : { actor_type: "system" as const };
@@ -338,7 +338,7 @@ export async function importAnswers(db: SupabaseClient, brandId: string, text: s
     await db.from("notifications").insert({
       brand_id: brandId,
       type: "approval",
-      title: `${result.written.length} post${result.written.length === 1 ? "" : "s"} written (${by === "chat" ? "with ChatGPT" : "GitHub worker"})`,
+      title: `${result.written.length} post${result.written.length === 1 ? "" : "s"} written (${by === "chat" ? "with ChatGPT" : by === "session" ? "in the build session" : "GitHub worker"})`,
       body: `${ready} ready for your approval${result.written.length - ready > 0 ? `, ${result.written.length - ready} under Fix and approve (the rules found points to check)` : ""}.`,
       link: "/needs-me",
     });

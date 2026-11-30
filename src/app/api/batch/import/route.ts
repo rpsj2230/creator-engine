@@ -21,7 +21,8 @@ export async function POST(request: NextRequest) {
   const answers = typeof body?.answers === "string" ? body.answers : "";
   if (!answers.trim()) return NextResponse.json({ error: "No answers" }, { status: 400 });
   const { importAnswers } = await import("@/lib/content/batch");
-  const result = await importAnswers(admin, brand.id, answers.slice(0, 200_000), "worker");
+  // "?by=session": scripts written in a build session, labelled as such.
+  const result = await importAnswers(admin, brand.id, answers.slice(0, 200_000), params.get("by") === "session" ? "session" : "worker");
   // Only codes and outcomes go back to the worker (its log is public).
   return NextResponse.json({ written: result.written.map((w) => ({ id: w.id, status: w.status, score: w.score })), skipped: result.skipped.map((s) => s.split(":")[0]) });
 }

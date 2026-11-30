@@ -13,7 +13,7 @@ type Review = { reviewer: "critic" | "fact_checker" | "brand_editor"; score: num
 export async function POST(request: NextRequest) {
   if (!cronAuthorized(request)) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   if (!adminConfigured()) return NextResponse.json({ error: "SUPABASE_SECRET_KEY is not set" }, { status: 503 });
-  const body = (await request.json().catch(() => null)) as { postId?: string; attempt?: number; reviews?: Review[]; score?: number; blocking?: boolean; summary?: string; versionNote?: string; sources?: { title: string; url: string; date: string | null }[] } | null;
+  const body = (await request.json().catch(() => null)) as { postId?: string; attempt?: number; reviews?: Review[]; score?: number; blocking?: boolean; summary?: string; versionNote?: string; sources?: { title: string; url: string; date: string | null }[]; fixWorkerNotes?: boolean } | null;
   if (!body?.postId || !/^[0-9a-f-]{36}$/i.test(body.postId) || !Array.isArray(body.reviews)) return NextResponse.json({ error: "postId and reviews are required" }, { status: 400 });
   const admin = createAdminClient();
   const { data: post } = await admin.from("content_items").select("id, brand_id, status").eq("id", body.postId).maybeSingle();
@@ -31,6 +31,11 @@ export async function POST(request: NextRequest) {
   // The official pages the episode's claims rest on (checked in the session).
   if (Array.isArray(body.sources)) update.sources = body.sources.filter((x) => x && typeof x.url === "string" && /^https:\/\//.test(x.url)).slice(0, 10);
   if (Object.keys(update).length) await admin.from("content_items").update(update).eq("id", row.id);
+  // Versions imported earlier under the GitHub worker's label were written
+  // in the session: their note says so.
+  if (body.fixWorkerNotes === true) {
+    await admin.from("content_versions").update({ note: "Written in the build session (Claude) from the post's brief" }).eq("content_id", row.id).eq("note", "Written by the open model on the GitHub worker");
+  }
   if (typeof body.versionNote === "string") {
     const { data: last } = await admin.from("content_versions").select("id").eq("content_id", row.id).order("version", { ascending: false }).limit(1);
     const id = (last?.[0] as { id?: string } | undefined)?.id;
