@@ -14,7 +14,7 @@ export type Series = {
   promise: string;
   // The topics it fits (matched against a pillar's name), for planners.
   pillars: RegExp;
-  format: "short_video" | "carousel";
+  format: "short_video" | "carousel" | "long_video";
   // Episodes per week (0.5: one a fortnight).
   perWeek: number;
   // How every episode opens and ends, so the series is recognisable.
@@ -23,6 +23,9 @@ export type Series = {
   hashtag: string;
   // Topics to draw on, in rough order (planners skip those already done).
   ideas: string[];
+  // Made by the weekly long-video job, one episode a week in the order of
+  // `ideas` (a course), not by the campaign planners.
+  auto?: boolean;
 };
 
 export const SERIES: Series[] = [
@@ -57,6 +60,37 @@ export const SERIES: Series[] = [
       "“You must close your Indian accounts when you move abroad”", "“The cheapest remittance app is the one with no fee”", "“Fixed deposits in India are tax-free for NRIs”",
       "“You cannot invest in Indian mutual funds from abroad”", "“Gifts from parents abroad are always taxable”", "“You do not need to file an Indian tax return if you live abroad”",
       "“Buying property in India from abroad is not allowed”", "“Your Indian credit score does not matter once you leave”", "“Gold is the safest way to save for NRIs”",
+    ],
+  },
+  {
+    key: "ai-basics-to-advanced",
+    name: "AI from Basics to Advanced",
+    promise: "A complete course in weekly long videos: one AI topic each week, from what AI is to building agents and an AI career, explained from zero for beginners and deep enough for developers.",
+    pillars: /\b(ai|tech|automation|productivity|tools?)\b/i,
+    format: "long_video",
+    perWeek: 1,
+    opening: "Open with “Episode <number> of AI from Basics to Advanced” and the one question this episode answers, then a 30-second recap of the previous episode's key idea and how today's topic builds on it.",
+    closing: "End with a recap of the three things to remember, one small exercise the viewer can try today, then: “Next episode: <next topic>. Subscribe so you don't miss it.”",
+    hashtag: "AIBasicsToAdvanced",
+    auto: true,
+    // In learning order: each episode builds on the one before.
+    ideas: [
+      "What AI really is, and what it is not",
+      "Machine learning: how computers learn from examples",
+      "Deep learning and neural networks, without the maths",
+      "Generative AI and LLMs: how ChatGPT writes",
+      "Prompt engineering: getting reliable answers",
+      "Embeddings and vector databases: how AI finds meaning",
+      "RAG: giving AI your own documents",
+      "NLP: how AI reads and understands text",
+      "Computer vision: how AI sees images",
+      "Training and fine-tuning a model",
+      "The AI toolkit: LangChain, PyTorch and TensorFlow explained",
+      "Function calling and workflow automation",
+      "AI agents: from chatbot to assistant that acts",
+      "Multi-agent systems: AI teams that work together",
+      "MLOps and LLMOps: running AI in real products",
+      "Your AI career roadmap, with real projects to build",
     ],
   },
 ];
@@ -102,7 +136,7 @@ export const episodesIn = (series: Series, days: number): number => Math.max(ser
 export function seriesPlanRule(opts: { titles: readonly string[]; days: number; pillars?: readonly string[] }): string {
   const next = nextEpisodes(opts.titles);
   const done = new Set(opts.titles.map((t) => episodeTopic(t).toLowerCase()));
-  const live = SERIES.filter((s) => !opts.pillars || opts.pillars.length === 0 || opts.pillars.some((p) => s.pillars.test(p)));
+  const live = SERIES.filter((s) => !s.auto && (!opts.pillars || opts.pillars.length === 0 || opts.pillars.some((p) => s.pillars.test(p))));
   if (live.length === 0) return "";
   const lines = [
     "SERIES (recurring formats that bring viewers back): plan these episodes among the posts, spread through the dates, each titled exactly “<Series name> #<number>: <topic>”, numbers in order with no gaps:",
@@ -140,4 +174,14 @@ export function seriesLabel(title: string): string | null {
 export function seriesHashtag(title: string): string | null {
   const found = seriesOf(title);
   return found ? (seriesByKey(found.key)?.hashtag ?? null) : null;
+}
+
+// The next episode of a course series (made in order by the weekly job): its
+// number, topic, and the topics before and after it. Null when all are done.
+export function nextCourseEpisode(series: Series, titles: readonly string[]): { episode: number; topic: string; previous: string | null; next: string | null } | null {
+  const done = new Set(titles.filter((t) => seriesOf(t)?.key === series.key).map((t) => episodeTopic(t).toLowerCase()));
+  const index = series.ideas.findIndex((idea) => !done.has(idea.toLowerCase()));
+  if (index < 0) return null;
+  const episode = nextEpisodes(titles).get(series.key) ?? index + 1;
+  return { episode, topic: series.ideas[index], previous: index > 0 ? series.ideas[index - 1] : null, next: series.ideas[index + 1] ?? null };
 }

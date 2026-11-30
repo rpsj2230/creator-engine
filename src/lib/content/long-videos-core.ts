@@ -29,3 +29,14 @@ export function longVideoDate(today: string, minDays = 4): string {
   while (d.getUTCDay() !== 6) d.setUTCDate(d.getUTCDate() + 1);
   return d.toISOString().slice(0, 10);
 }
+
+// The writer's brief for an episode of a long-video course series.
+export function courseEpisodeNote(opts: { series: string; episode: number; total: number; topic: string; previous: string | null; next: string | null }): string {
+  return [
+    `Make episode ${opts.episode} of ${opts.total} of our long YouTube series "${opts.series}" (6 to 9 minutes, landscape, in chapters): ${opts.topic}.`,
+    "Teach it from zero for a beginner first (an everyday analogy, then the idea in plain words), then go deeper for developers (how it works inside, a worked example, the common mistakes, and the tools people use). Draw every process as a flow, compare options in a table, and explain each new term the first time it appears.",
+    opts.previous ? `It follows the episode on “${opts.previous}”: recap that in 30 seconds at the start and build on it.` : "It is the first episode: say what the whole series will cover, in one line.",
+    opts.next ? `End by saying the next episode is “${opts.next}”.` : "It is the last episode: end by summing up the whole series.",
+    "Write it in your own words and examples for our audience (Indians in Singapore and India, working professionals, students and developers); use only facts you can stand behind.",
+  ].join("\n");
+}

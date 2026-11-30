@@ -32,6 +32,23 @@ export async function keepLongVideos(admin: SupabaseClient, now = new Date()): P
     const rows = (log ?? []) as { details: { source?: string } | null; created_at: string }[];
     if (!hindiDue(perWeek, rows.map((r) => new Date(r.created_at)), now)) continue;
     if (!(await longVideosReady(admin, brand))) continue;
+    // A course series (series.ts) comes first: its next episode, in order,
+    // until every episode is made; then deep dives on the best Shorts again.
+    const course = await nextCourse(admin, brand.id);
+    if (course) {
+      const { data: created, error } = await admin
+        .from("content_items")
+        .insert({ brand_id: brand.id, title: course.title.slice(0, 200), language: "English", format: "long_video", pillar_id: course.pillarId, proposed_date: longVideoDate(now.toISOString().slice(0, 10)), created_by: brand.created_by, revision_note: course.note })
+        .select("id")
+        .single();
+      if (!error && created) {
+        await admin.from("audit_logs").insert({ brand_id: brand.id, actor_type: "system", action: LONG_VIDEO_ACTION, entity_type: "content_item", entity_id: created.id, details: { series: course.series, title: course.title } });
+        const { enqueue } = await import("./queue");
+        await enqueue(admin, brand.id, [created.id as string]);
+        made.push(course.title);
+        continue;
+      }
+    }
     const used = new Set(rows.map((r) => r.details?.source).filter(Boolean));
     const since = new Date(now.getTime() - 45 * 86_400_000).toISOString();
     const { data: candidates } = await admin
@@ -57,4 +74,26 @@ export async function keepLongVideos(admin: SupabaseClient, now = new Date()): P
     made.push(source.title);
   }
   return made;
+}
+
+// The next episode of a course series for a brand whose topics fit it.
+async function nextCourse(admin: SupabaseClient, brandId: string): Promise<{ title: string; note: string; pillarId: string | null; series: string } | null> {
+  const { SERIES, episodeTitle, nextCourseEpisode } = await import("./series");
+  const { courseEpisodeNote } = await import("./long-videos-core");
+  const { data: pillars } = await admin.from("content_pillars").select("id, name").eq("brand_id", brandId).eq("status", "approved");
+  const pillarList = (pillars ?? []) as { id: string; name: string }[];
+  for (const series of SERIES.filter((s) => s.auto && s.format === "long_video")) {
+    const pillar = pillarList.find((p) => series.pillars.test(p.name));
+    if (!pillar) continue;
+    const { data: rows } = await admin.from("content_items").select("title").eq("brand_id", brandId).neq("status", "rejected").ilike("title", `${series.name} #%`).limit(200);
+    const next = nextCourseEpisode(series, ((rows ?? []) as { title: string }[]).map((r) => r.title));
+    if (!next) continue;
+    return {
+      title: episodeTitle(series, next.episode, next.topic),
+      note: courseEpisodeNote({ series: series.name, episode: next.episode, total: series.ideas.length, topic: next.topic, previous: next.previous, next: next.next }),
+      pillarId: pillar.id,
+      series: series.key,
+    };
+  }
+  return null;
 }
