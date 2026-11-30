@@ -71,6 +71,17 @@ export async function GET(request: NextRequest) {
       // Tried again on the next pass.
     }
   }
+  // Each course episode's build-along page (steps, code, questions), once
+  // it has a script, and again when the script changes.
+  let companions = 0;
+  if (Date.now() < started + 200_000) {
+    try {
+      const { keepCourseCompanions } = await import("@/lib/content/course-companion");
+      companions = await keepCourseCompanions(createAdminClient(), started + 260_000);
+    } catch {
+      // Tried again on the next pass.
+    }
+  }
   let suggested = null;
   if (Date.now() < started + 190_000) {
     try {
@@ -146,5 +157,5 @@ export async function GET(request: NextRequest) {
     const stillDue = await dueJobs(createAdminClient(), 1);
     if (stillDue.length > 0) continued = await kickApp("/api/cron/worker");
   }
-  return NextResponse.json({ ran_at: new Date().toISOString(), results, probe, suggested, kept, built, hindi, long, alerts, pushed, freed, archived, continued });
+  return NextResponse.json({ ran_at: new Date().toISOString(), results, probe, suggested, kept, built, hindi, long, companions, alerts, pushed, freed, archived, continued });
 }

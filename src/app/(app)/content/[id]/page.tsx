@@ -31,6 +31,9 @@ import { coverLineKey, savedCoverLine } from "@/lib/media/cover-line";
 import { coverLine } from "@/lib/media/cover";
 import { InPlaceForm } from "@/components/in-place-form";
 import { bringBackVideo } from "@/app/archive-actions";
+import { courseEpisodeOf, learnPath, seriesOf } from "@/lib/content/series";
+import { readCompanion } from "@/lib/content/course-companion";
+import { companionKey } from "@/lib/content/course-companion-core";
 import { setExtraSlides, setPostCampaign } from "@/app/new-post-actions";
 
 export const metadata: Metadata = { title: "Content" };
@@ -85,6 +88,11 @@ export default async function ContentItemPage({ params, searchParams }: { params
   const ownCover = coverRecord?.by === "owner" ? coverRecord.line : "";
   const autoCover = (coverRecord?.by === "ai" ? savedCoverLine(coverRecord, coverLineKey(item.title, item.hook)) : null) ?? coverLine(item.title ?? "", item.hook);
   const siblings = ((siblingsR.data ?? []) as { id: string; title: string }[]).map((r) => ({ href: `/content/${r.id}`, title: r.title }));
+  // A course episode's build-along page (steps, code, questions), written
+  // after its script: shown here so the owner can check it before approving.
+  const course = courseEpisodeOf(item.title);
+  const companion = course ? await readCompanion(supabase, id).catch(() => null) : null;
+  const companionCurrent = Boolean(companion && companion.key === companionKey(item.script));
   // The list this page was opened from (Needs me → Ready to schedule, a month
   // of posts, a campaign…): previous / next stay in it.
   const fromKey = (flash as { from?: unknown }).from;
@@ -547,6 +555,46 @@ export default async function ContentItemPage({ params, searchParams }: { params
               </li>
             ))}
           </ul>
+        </section>
+      )}
+      {course && (
+        <section className="card mb-6">
+          <h2 className="mb-1 font-semibold">Build-along page</h2>
+          <p className="hint mb-2 text-sm">
+            Episode {course.index + 1} of {course.series.fullName ?? course.series.name}: {course.lesson.practice.kind === "build" ? "steps, complete code and questions" : "steps and questions"}. It goes public at{" "}
+            <span className="font-mono">{learnPath(course.series, seriesOf(item.title)?.episode)}</span> once the video is on YouTube, and the description links to it.
+          </p>
+          {!companion ? (
+            <p className="text-sm text-muted">Being written from the script (within about 20 minutes of the script being ready).</p>
+          ) : (
+            <div className="space-y-3 text-sm">
+              {!companionCurrent && <p className="text-muted">The script has changed since this was written; a new version is on its way.</p>}
+              <p>By the end the viewer can {course.lesson.outcome}.</p>
+              <ol className="list-decimal space-y-1 pl-5">
+                {companion.steps.map((step, i) => (
+                  <li key={i}>{step}</li>
+                ))}
+              </ol>
+              {companion.code && (
+                <details>
+                  <summary className="cursor-pointer font-medium">The code ({companion.code.split("\n").length} lines{companion.needs.length ? `; installs ${companion.needs.join(", ")}` : ""})</summary>
+                  <pre className="mt-2 overflow-x-auto rounded-lg bg-[#1e1e2e] p-3 text-xs leading-relaxed text-[#cdd6f4]">
+                    <code>{companion.code}</code>
+                  </pre>
+                </details>
+              )}
+              <details>
+                <summary className="cursor-pointer font-medium">Self-check questions ({companion.questions.length})</summary>
+                <ol className="mt-2 list-decimal space-y-1 pl-5">
+                  {companion.questions.map((q, i) => (
+                    <li key={i}>
+                      {q.q} <span className="text-muted">Answer: {q.a}</span>
+                    </li>
+                  ))}
+                </ol>
+              </details>
+            </div>
+          )}
         </section>
       )}
       {referenceMedia.length > 0 && (

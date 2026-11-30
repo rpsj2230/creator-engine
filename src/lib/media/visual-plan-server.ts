@@ -1,7 +1,7 @@
 import "server-only";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { isTechnical, parseBoard, parseVisualPlan, phrasePlan, placeScenes, planKey, rulePlan, visualPrompt, type Board, type SceneSpec, type SceneVisual } from "./visual-plan";
-import { courseVisualRule } from "@/lib/content/series";
+import { courseEpisodeOf, courseVisualRule } from "@/lib/content/series";
 import { footageQueries } from "./stock";
 import { safeQuery } from "./visual-rules";
 
@@ -17,7 +17,15 @@ export async function ensureVisualPlan(admin: SupabaseClient, post: { id: string
   const rows = (Array.isArray(post.scene_plan) ? post.scene_plan : []) as Row[];
   if (rows.length === 0) return null;
   const narrations = rows.map(textOf);
-  const key = planKey(narrations);
+  // A course episode's build-along code (course-companion.ts): its lines can
+  // be shown on code boards. A plan made before the code existed is made
+  // again once it does.
+  let code = "";
+  if (courseEpisodeOf(post.title)) {
+    const { readCompanion } = await import("@/lib/content/course-companion");
+    code = (await readCompanion(admin, post.id).catch(() => null))?.code ?? "";
+  }
+  const key = `${planKey(narrations)}${code ? ":code" : ""}`;
   const blocked = post.blocked ?? [];
   // A kept plan is used as it is, except a search that touches a blocked
   // visual word (rules added after it was made), which becomes a neutral one.
@@ -63,7 +71,7 @@ export async function ensureVisualPlan(admin: SupabaseClient, post: { id: string
     ownerId,
     agentKey: "scriptwriter",
     task: "visual_plan",
-    input: visualPrompt({ title: post.title ?? "", pillar: post.pillarName, technical: isTechnical(post.pillarName, post.title ?? ""), scenes: narrations, language: post.language ?? undefined, rules: [post.visualRules, courseVisualRule(post.title)].filter(Boolean).join("\n") || undefined, note: typeof rows[0]?.visualNote === "string" ? rows[0].visualNote : undefined }),
+    input: visualPrompt({ title: post.title ?? "", pillar: post.pillarName, technical: isTechnical(post.pillarName, post.title ?? ""), scenes: narrations, language: post.language ?? undefined, rules: [post.visualRules, courseVisualRule(post.title)].filter(Boolean).join("\n") || undefined, note: typeof rows[0]?.visualNote === "string" ? rows[0].visualNote : undefined, code: code || undefined }),
     // A long video has many scenes: more room to answer, and more time.
     maxTokens: Math.min(16_000, 600 + narrations.length * 80),
     budgetMs: narrations.length > 25 ? 150_000 : 30_000,
@@ -72,7 +80,7 @@ export async function ensureVisualPlan(admin: SupabaseClient, post: { id: string
   // No model answered: boards by rules (numbered points, figures), footage
   // for the rest; the AI plan is asked for again next time.
   if (!reply?.ok) return withinRules(rulePlan(narrations, fallback));
-  const plan = withinRules(parseVisualPlan(reply.text, narrations, fallback));
+  const plan = withinRules(parseVisualPlan(reply.text, narrations, fallback, { code }));
   await admin
     .from("content_items")
     .update({ scene_plan: rows.map((r, i) => ({ ...r, visual: plan[i], ...(i === 0 ? { visualKey: key } : {}) })) })

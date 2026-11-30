@@ -6,6 +6,7 @@
 //   places, objects), found with a short search phrase.
 // Boards carry only what the narration says: no number or fact is added.
 // Pure: the prompt and the checks on the answer are tested directly.
+import { linesInCode } from "@/lib/content/course-companion-core";
 
 export type Board =
   | { type: "stat"; value: string; label: string }
@@ -16,7 +17,10 @@ export type Board =
   | { type: "math"; expression: string; note?: string }
   // A small comparison table: 2-3 columns (the first header may be blank
   // when the first column names the rows), 2-4 rows, short cells.
-  | { type: "table"; columns: string[]; rows: string[][] };
+  | { type: "table"; columns: string[]; rows: string[][] }
+  // A few lines of a course episode's build-along code, copied exactly
+  // (indentation kept), shown in a code panel while the voice explains them.
+  | { type: "code"; title?: string; lines: string[] };
 
 export type SceneVisual = { kind: "board"; board: Board } | { kind: "footage"; query: string };
 
@@ -57,7 +61,11 @@ export const BOARD_RULES: string[] = [
   'Write "AI agent", never "chatbot".',
 ];
 
-export function visualPrompt(opts: { title: string; pillar: string; technical: boolean; scenes: string[]; language?: string; rules?: string; note?: string }): string {
+// The code board, offered only for a course episode with build-along code.
+export const CODE_BOARD = '{"type":"code","title":"Ask the model","lines":["reply = client.chat.completions.create(","    model=MODEL, messages=messages)","print(reply.choices[0].message.content)"]}  (2-10 consecutive lines copied exactly from the episode\'s code below, with the same spelling and indentation; a title of 2-4 words)';
+export const CODE_RULE = 'This episode walks through code. Give each scene that explains a piece of the code a "code" board with exactly those lines, in the order the narration goes through them, so the viewer sees each piece as it is explained. Never invent or change a line: copy them from the code below.';
+
+export function visualPrompt(opts: { title: string; pillar: string; technical: boolean; scenes: string[]; language?: string; rules?: string; note?: string; code?: string }): string {
   const hindi = /hindi/i.test(opts.language ?? "") || /[\u0900-\u097F]/.test(opts.scenes.join(" "));
   return [
     `Plan the visuals of a short vertical video, scene by scene. Title: "${opts.title}". Topic area: ${opts.pillar || "general"}.`,
@@ -66,12 +74,14 @@ export function visualPrompt(opts: { title: string; pillar: string; technical: b
     "For each scene choose ONE:",
     '- a "board": a clean explainer drawn on screen, like a good teacher or a finance explainer channel. Types:',
     ...BOARD_TYPES.map((l) => `  ${l}`),
+    ...(opts.code ? [`  ${CODE_BOARD}`] : []),
     '- "footage": real stock video of something concrete and filmable, with a 2-5 word search phrase, e.g. "woman typing laptop night", "singapore mrt train", "family video call phone". Never abstract words ("success", "AI", "technology concept").',
     "",
     "Rules:",
     `- ${opts.technical ? "This is a technical explainer: use boards for most scenes (about 2 in 3), footage for the human moments." : "This is about everyday life: use footage for most scenes (about 2 in 3), boards for numbers, steps and comparisons."}`,
     ...BOARD_RULES.map((r) => `- ${r}`),
     ...(opts.rules ? ["", opts.rules] : []),
+    ...(opts.code ? ["", CODE_RULE, "The episode's code:", opts.code.slice(0, 8000)] : []),
     ...(opts.note ? ["", `The owner watched the last version and asks for this change in the visuals (follow it within the rules above): ${opts.note.replace(/\s+/g, " ").slice(0, 500)}`] : []),
     "",
     "Scenes (narration):",
@@ -127,6 +137,16 @@ export function parseBoard(raw: unknown): Board | null {
         .slice(0, 4);
       return rows.length >= 2 ? { type: "table", columns, rows } : null;
     }
+    case "code": {
+      // Indentation is part of the code: only the line ends are trimmed.
+      const lines = (Array.isArray(b.lines) ? b.lines : [])
+        .filter((l): l is string => typeof l === "string")
+        .map((l) => l.replace(/\t/g, "    ").replace(/\s+$/, "").slice(0, 80))
+        .filter((l) => l.trim().length > 0)
+        .slice(0, 10);
+      const title = clip(b.title, 30);
+      return lines.length >= 1 ? { type: "code", ...(title ? { title } : {}), lines } : null;
+    }
     default:
       return null;
   }
@@ -139,6 +159,7 @@ const numbersIn = (text: string) => (text.match(/\d[\d,.]*/g) ?? []).map((n) => 
 const NUMBER_WORDS: Record<string, string> = { zero: "0", one: "1", two: "2", three: "3", four: "4", five: "5", six: "6", seven: "7", eight: "8", nine: "9", ten: "10", eleven: "11", twelve: "12", thirteen: "13", fourteen: "14", fifteen: "15", sixteen: "16", seventeen: "17", eighteen: "18", nineteen: "19", twenty: "20", thirty: "30", forty: "40", fifty: "50", sixty: "60", seventy: "70", eighty: "80", ninety: "90", hundred: "100", thousand: "1000", first: "1", second: "2", third: "3", fourth: "4", fifth: "5" };
 const spokenNumbers = (text: string) => (text.toLowerCase().match(/[a-z]+/g) ?? []).map((w) => NUMBER_WORDS[w]).filter((n): n is string => Boolean(n));
 export function boardIsFaithful(board: Board, narration: string): boolean {
+  if (board.type === "code") return true;
   const said = new Set([...numbersIn(narration), ...spokenNumbers(narration)]);
   const shown = JSON.stringify(board);
   return numbersIn(shown).every((n) => said.has(n));
@@ -147,7 +168,7 @@ export function boardIsFaithful(board: Board, narration: string): boolean {
 // Footage phrases are kept concrete: abstract words alone find nothing useful.
 const ABSTRACT = /^(ai|artificial intelligence|technology|tech|success|innovation|future|concept|data|digital|abstract|idea|ideas|business)$/i;
 
-export function parseVisualPlan(text: string, narrations: string[], fallbackQuery: (i: number) => string): SceneVisual[] {
+export function parseVisualPlan(text: string, narrations: string[], fallbackQuery: (i: number) => string, opts: { code?: string } = {}): SceneVisual[] {
   const json = text.match(/\{[\s\S]*\}/)?.[0] ?? "";
   let raw: unknown[] = [];
   try {
@@ -160,7 +181,9 @@ export function parseVisualPlan(text: string, narrations: string[], fallbackQuer
     const r = (raw[i] ?? {}) as { kind?: unknown; board?: unknown; query?: unknown };
     if (r.kind === "board") {
       const board = parseBoard(r.board);
-      if (board && boardIsFaithful(board, narration)) return { kind: "board" as const, board };
+      // A code board shows only lines that are in the episode's code.
+      const fromCode = board?.type !== "code" || Boolean(opts.code && linesInCode(board.lines, opts.code));
+      if (board && fromCode && boardIsFaithful(board, narration)) return { kind: "board" as const, board };
     }
     let query = clip(r.query, 60).toLowerCase();
     if (!query || ABSTRACT.test(query) || used.has(query)) query = fallbackQuery(i);
@@ -325,7 +348,7 @@ export function placeDiagrams(plan: SceneVisual[], narrations: string[], diagram
     }
     if (best < 0) continue;
     const window = narrations.slice(best, best + 4).join(" ");
-    if (!boardIsFaithful(d.board, window)) continue;
+    if (d.board.type === "code" || !boardIsFaithful(d.board, window)) continue;
     out[best] = { kind: "board", board: d.board };
     taken.add(best);
   }
@@ -367,6 +390,7 @@ export function placeScenes(plan: SceneVisual[], narrations: string[], specs: Sc
     }
     if (spec.board) {
       if (i === 0 && spec.board.type !== "stat") continue;
+      if (spec.board.type === "code") continue;
       const spans = spec.board.type === "steps" || spec.board.type === "flow" || spec.board.type === "table";
       if (!boardIsFaithful(spec.board, narrations.slice(i, i + (spans ? 5 : 1)).join(" "))) continue;
       out[i] = { kind: "board", board: spec.board };

@@ -274,7 +274,10 @@ async function publishWith(admin: Admin, job: JobRow, noteConnection: (id: strin
     // channel is named in the description, where its @handle links to it.
     // A long video's chapters go in its description, so YouTube shows them.
     const chapters = item.format === "long_video" ? youtubeChapters(Array.isArray(item.scene_plan) ? (item.scene_plan as ChapterScene[]) : []) : "";
-    const { snippet, status } = youtubeSnippet({ title: item.title, caption: withLine(withLine(withLine(item.caption ?? "", chapters), footageCredit), collaborators.youtubeLine), hashtags });
+    // A course episode links to its build-along page and the whole course.
+    const { courseDescriptionLines } = await import("@/lib/content/course-companion");
+    const courseLines = await courseDescriptionLines(admin, { id: item.id, title: item.title });
+    const { snippet, status } = youtubeSnippet({ title: item.title, caption: withLine(withLine(withLine(withLine(item.caption ?? "", courseLines), chapters), footageCredit), collaborators.youtubeLine), hashtags });
     // YouTube Collabs are added per video in YouTube Studio (no API); the
     // link opens this video's page there, so only the posts that have a
     // collaborator ever get one.

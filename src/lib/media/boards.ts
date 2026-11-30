@@ -84,6 +84,48 @@ export function flowPulses(from: number, end: number, every = 0.9, pass = 0.7): 
   return out;
 }
 
+// Code is drawn in DejaVu Sans Mono (installed with the worker's ffmpeg):
+// each character advances 0.602 of the font size.
+export const CODE_FONT = "DejaVu Sans Mono";
+const CODE_ADVANCE = 0.602;
+const CODE_KEYWORDS = new Set("def return for in if elif else while import from as with try except finally class pass break continue lambda yield and or not is None True False async await raise global".split(" "));
+
+// One line of code as caption text: braces escaped, a backslash drawn as a
+// look-alike (libass would read it as a command), the indentation kept as
+// hard spaces, and keywords, strings and comments coloured.
+export function codeText(line: string, colors: { accent: string; text: string }): string {
+  const STRING = "&HA1E3A6&";
+  const COMMENT = "&H9C847F&";
+  const esc = (t: string) => t.replace(/\\/g, "\u2216").replace(/\{/g, "\\{").replace(/\}/g, "\\}");
+  const indent = line.match(/^ */)?.[0].length ?? 0;
+  let out = "\\h".repeat(indent);
+  let rest = line.slice(indent);
+  const paint = (text: string, color: string) => (out += `{\\c${color}}${esc(text)}{\\c${colors.text}}`);
+  while (rest.length > 0) {
+    const comment = /^#.*/.exec(rest);
+    if (comment) {
+      paint(comment[0], COMMENT);
+      break;
+    }
+    const str = /^(f|r|b)?("([^"\\]|\\.)*"?|'([^'\\]|\\.)*'?)/.exec(rest);
+    if (str) {
+      paint(str[0], STRING);
+      rest = rest.slice(str[0].length);
+      continue;
+    }
+    const word = /^[A-Za-z_][A-Za-z0-9_]*/.exec(rest);
+    if (word) {
+      if (CODE_KEYWORDS.has(word[0])) paint(word[0], colors.accent);
+      else out += esc(word[0]);
+      rest = rest.slice(word[0].length);
+      continue;
+    }
+    out += esc(rest[0] === " " ? " " : rest[0]);
+    rest = rest.slice(1);
+  }
+  return out;
+}
+
 export function boardEvents(board: Board, opts: { start: number; end: number; frame: Frame; theme: BoardTheme; style?: string; cues?: (number | undefined)[] }): string[] {
   const { width: W, height: H } = opts.frame;
   // Laid out for the vertical frame; on a landscape frame (a long YouTube
@@ -264,6 +306,36 @@ export function boardEvents(board: Board, opts: { start: number; end: number; fr
           ev(2, t + 0.08 * j, `{\\an5\\q2\\pos(${colX(j)},${cy - px(2)})${fade}${pop}\\fn${DISPLAY_FONT}\\fs${size}\\fsp1\\b0\\c${j === 0 ? accent : white}\\bord0\\shad0}${assText(cell)}`);
         });
         y += rowH + px(12);
+      });
+      break;
+    }
+    case "code": {
+      // A dark editor window: a title bar with three dots and the piece's
+      // name, then the lines in a monospace font, each appearing as the voice
+      // gets to it, the newest marked by an accent bar at its left.
+      const lines = board.lines;
+      const n = lines.length;
+      const longest = Math.max(12, ...lines.map((l) => l.length));
+      const barH = px(78);
+      const pad = px(46);
+      const areaH = bottom - top;
+      const size = Math.max(px(26), Math.min(px(52), Math.floor((avail - 2 * pad) / (longest * CODE_ADVANCE)), Math.floor((areaH - barH - 2 * pad) / (n * 1.45))));
+      const lineH = Math.round(size * 1.45);
+      const panelH = barH + 2 * pad + n * lineH;
+      const y0 = Math.round(mid - panelH / 2);
+      const t0 = at(0, n + 1);
+      ev(1, t0, `{${draw("&H2E1E1E&", "&H10&")}${fade}}${box(cx, y0 + panelH / 2, avail, panelH, px(22))}{\\p0}`);
+      ev(1, t0, `{${draw(accent)}${fade}}${outline(cx, y0 + panelH / 2, avail, panelH, px(22), px(3))}{\\p0}`);
+      ["&H5F56FF&", "&H2EBDFF&", "&H3FC927&"].forEach((c, i) => ev(2, t0, `{${draw(c)}${fade}}${circle(left + px(44) + i * px(40), y0 + Math.round(barH / 2), px(12))}{\\p0}`));
+      if (board.title) ev(2, t0, `{\\an4\\q2\\pos(${left + px(170)},${y0 + Math.round(barH / 2)})${fade}\\fn${DISPLAY_FONT}\\fs${px(40)}\\fsp2\\b0\\c${accent}\\bord0\\shad0}${assText(board.title.toUpperCase())}`);
+      ev(1, t0, `{${draw("&HFFFFFF&", "&HE0&")}${fade}}${box(cx, y0 + barH, avail - px(6), px(2), 0)}{\\p0}`);
+      const times = lines.map((_, i) => Math.max(t0 + 0.3, cueOr(i, n)));
+      lines.forEach((line, i) => {
+        const y = y0 + barH + pad + i * lineH + Math.round(lineH / 2);
+        const x = left + pad;
+        ev(2, times[i], `{\\an4\\q2\\pos(${x},${y})${fade}\\fn${CODE_FONT}\\fs${size}\\b0\\c${white}\\bord0\\shad0}${codeText(line, { accent, text: white })}`, [x, left]);
+        const until = i < n - 1 ? times[i + 1] : opts.end;
+        out.push(`Dialogue: 1,${assTime(times[i])},${assTime(until)},${style},,0,0,0,,{${draw(accent)}\\fad(120,120)}${box(left + px(18), y, px(8), lineH - px(10), px(4))}{\\p0}`);
       });
       break;
     }
