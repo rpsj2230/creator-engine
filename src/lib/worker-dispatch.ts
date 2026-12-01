@@ -3,9 +3,10 @@ import { machineOrder } from "./app-addresses";
 import { readAppAddresses } from "./app-addresses-server";
 import { adminConfigured, createAdminClient } from "./supabase/admin";
 import { APP_AGENT } from "./system-check-core";
-import { activeRunsRequest, appBase, dispatchProblem, dispatchRequest, dispatchTarget, latestRunRequest, RENDER_WORKFLOW } from "./worker-dispatch-core";
+import { activeRunsRequest, appBase, dispatchProblem, dispatchRequest, dispatchTarget, latestRunRequest, refusedByGitHub, REFUSED_RETRY_MS, RENDER_WORKFLOW, runJobsRequest, type JobInfo, type RunInfo } from "./worker-dispatch-core";
 
-export type StartResult = { started: boolean; reason?: string };
+// refused: GitHub would not start the last run (minutes used up or billing).
+export type StartResult = { started: boolean; reason?: string; refused?: boolean };
 
 // Whether the app can start the render worker itself.
 export function renderDispatchConfigured(): boolean {
@@ -34,9 +35,47 @@ export async function startWorkflow(workflow: string, inputs?: Record<string, st
   }
 }
 
-export async function startRenderWorker(): Promise<StartResult> {
+// Whether GitHub refused to start the latest run of a workflow, and when.
+export async function lastStartRefused(workflow: string = RENDER_WORKFLOW): Promise<{ refused: boolean; at?: string } | null> {
+  const target = dispatchTarget(process.env);
+  if (!target) return null;
+  try {
+    const latest = latestRunRequest(target, workflow);
+    const res = await quick(latest.url, latest.init, 4000);
+    if (!res.ok) return null;
+    const run = (((await res.json()) as { workflow_runs?: RunInfo[] }).workflow_runs ?? [])[0] ?? null;
+    if (!run || run.conclusion !== "failure") return { refused: false };
+    const jobsReq = runJobsRequest(target, run.id);
+    const jr = await quick(jobsReq.url, jobsReq.init, 4000);
+    const jobs = jr.ok ? (((await jr.json()) as { jobs?: JobInfo[] }).jobs ?? []) : [];
+    return { refused: refusedByGitHub(run, jobs), at: run.created_at };
+  } catch {
+    return null;
+  }
+}
+
+// `now`: the owner asked for this (a button such as "Build the video now"),
+// so it starts at once. Otherwise the run is paced (render-pacing-core.ts):
+// videos are made together in batches, at once only for posts due soon, so
+// the free monthly GitHub minutes last the month.
+export async function startRenderWorker(opts: { now?: boolean } = {}): Promise<StartResult> {
   const target = dispatchTarget(process.env);
   if (!target) return { started: false, reason: "No GITHUB_DISPATCH_TOKEN is set, so the worker starts on its timer." };
+  if (!opts.now && adminConfigured()) {
+    try {
+      const { pacingDecision } = await import("./render-pacing");
+      const plan = await pacingDecision(createAdminClient());
+      if (!plan.start) return { started: false, reason: `Not started yet, to save GitHub minutes: ${plan.reason}.` };
+    } catch {
+      // Without the pacing facts, the run starts as before.
+    }
+  }
+  // GitHub refused the last start (no minutes left, or billing): asked again
+  // only once an hour, and the owner is told (see the dispatch route).
+  const refusal = await lastStartRefused();
+  if (refusal?.refused && refusal.at && Date.now() - Date.parse(refusal.at) < REFUSED_RETRY_MS) {
+    return { started: false, refused: true, reason: "GitHub refused to start the video maker (the account's Actions minutes are used up, or a payment or spending limit stops it). Asked again within the hour." };
+  }
   try {
     const waiting = activeRunsRequest(target, RENDER_WORKFLOW, "queued");
     const res = await quick(waiting.url, waiting.init, 4000);
@@ -46,8 +85,8 @@ export async function startRenderWorker(): Promise<StartResult> {
     }
     const request = dispatchRequest(target, RENDER_WORKFLOW);
     const started = await quick(request.url, request.init, 6000);
-    if (started.status === 204) return { started: true };
-    return { started: false, reason: dispatchProblem(started.status) };
+    if (started.status === 204) return { started: true, refused: refusal?.refused === true };
+    return { started: false, reason: dispatchProblem(started.status), refused: refusal?.refused === true };
   } catch (error) {
     return { started: false, reason: error instanceof Error ? error.message : "Could not reach GitHub." };
   }

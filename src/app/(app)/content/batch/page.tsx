@@ -35,13 +35,16 @@ export default async function BatchPage({ searchParams }: { searchParams: Promis
   // ?post=<id>: only that post (a single post, or one to rewrite with ChatGPT).
   const onlyPost = params.post && /^[0-9a-f-]{36}$/i.test(params.post) ? params.post : null;
   const again = params.again === "1" && (Boolean(campaignId) || Boolean(onlyPost));
+  // ?fix=<id,id,…>: rejected posts to improve with their reason and the reviewers' points (from Rejected posts).
+  const fixIds = (params.fix ?? "").split(",").map((x) => x.trim()).filter((x) => /^[0-9a-f-]{36}$/i.test(x)).slice(0, 30);
+  const fixing = fixIds.length > 0;
   const { data: campaignRow } = campaignId ? await supabase.from("campaigns").select("id, name").eq("id", campaignId).eq("brand_id", brand.id).maybeSingle() : { data: null };
   const campaign = campaignRow as { id: string; name: string } | null;
   const { batchParts, claimedIds, postsToWrite, readWritingMode } = await import("@/lib/content/batch");
   const [mode, claimed, allPosts] = await Promise.all([
     readWritingMode(supabase, brand.id),
     claimedIds(supabase, brand.id),
-    postsToWrite(supabase, brand, campaign || onlyPost ? { from: "2000-01-01", to: "2999-12-31", undated: true } : { from, to, undated }, { again }),
+    postsToWrite(supabase, brand, campaign || onlyPost || fixing ? { from: "2000-01-01", to: "2999-12-31", undated: true } : { from, to, undated }, fixing ? { fix: fixIds } : { again }),
   ]);
   let posts = onlyPost ? allPosts.filter((p) => p.id === onlyPost) : allPosts;
   if (campaign) {
@@ -74,16 +77,20 @@ export default async function BatchPage({ searchParams }: { searchParams: Promis
     <div className="max-w-4xl">
       {campaign ? (
         <Link href={`/campaigns/${campaign.id}`} className="hint">← {campaign.name}</Link>
+      ) : fixing ? (
+        <Link href="/content/rejected" className="hint">← Rejected posts</Link>
       ) : (
         <Link href="/content" className="hint">← Posts</Link>
       )}
-      <h1 className="mb-1 mt-2 text-2xl font-bold">{campaign ? (again ? "Get the scripts again" : "Get the scripts") : "Write with ChatGPT"}</h1>
+      <h1 className="mb-1 mt-2 text-2xl font-bold">{fixing ? "Fix rejected posts with ChatGPT" : campaign ? (again ? "Get the scripts again" : "Get the scripts") : "Write with ChatGPT"}</h1>
       <p className="hint mb-4">
-        {campaign
+        {fixing
+          ? `${posts.length} rejected post${posts.length === 1 ? "" : "s"}. Each prompt gives ChatGPT the post's current script, why it was rejected and the reviewers' points to fix. Paste its reply back: each post is checked again and waits for your approval (a date already past is cleared). Until then, the posts stay under Rejected.`
+          : campaign
           ? `${campaign.name} · ${posts.length} post${posts.length === 1 ? "" : "s"}${batch.parts.length > 0 ? ` in ${batch.parts.length} prompt${batch.parts.length === 1 ? "" : "s"} of up to ${size}` : ""}${again ? " · posts not approved yet: saving replaces each script (the old one is kept as a version)" : ""}`
           : "Get the scripts of your planned posts from a free chat app: copy a prompt, paste the reply back."}
       </p>
-      {!campaign && mode.mode === "app" && (
+      {!campaign && !fixing && mode.mode === "app" && (
         <p className="mb-4 rounded-lg border border-warn px-4 py-3 text-sm">
           The app&apos;s AI writes most posts as soon as they are planned, so few wait here.{" "}
           <Link href="/settings#writing" className="text-accent hover:underline">Change who writes in Settings</Link>.
@@ -91,7 +98,7 @@ export default async function BatchPage({ searchParams }: { searchParams: Promis
       )}
       {posts.length > 0 && steps}
 
-      {!campaign && <form className="card mb-6 flex flex-wrap items-end gap-3" method="get">
+      {!campaign && !fixing && <form className="card mb-6 flex flex-wrap items-end gap-3" method="get">
         <div>
           <label className="label" htmlFor="from">From</label>
           <input className="input" type="date" id="from" name="from" defaultValue={from} />
@@ -131,7 +138,9 @@ export default async function BatchPage({ searchParams }: { searchParams: Promis
         {posts.length === 0 ? (
           <div className="card space-y-2">
             <p className="hint">
-              {campaign
+              {fixing
+                ? "None of these posts is rejected any more: each was fixed or brought back already."
+                : campaign
                 ? again
                   ? "No post of this campaign is waiting for approval."
                   : "Every post of this campaign has its script. Approve them on the campaign's page or in Needs me."
@@ -162,6 +171,7 @@ export default async function BatchPage({ searchParams }: { searchParams: Promis
                   {isOwner && (
                     <InPlaceForm action={importBatchAnswers} className="mt-3 space-y-2 border-t border-border pt-3" submitLabel="Save the scripts" resetOnSuccess>
                       {again && <input type="hidden" name="again" value="1" />}
+                      {fixing && <input type="hidden" name="fix" value="1" />}
                       <label className="label" htmlFor={`answers-${i}`}>ChatGPT&apos;s reply to prompt {i + 1}</label>
                       <textarea className="input font-mono text-xs" id={`answers-${i}`} name="answers" rows={4} placeholder='Paste the whole reply here. It starts with [{"id": "P-…"' required />
                     </InPlaceForm>

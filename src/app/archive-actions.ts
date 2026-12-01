@@ -7,7 +7,7 @@ import { getActiveBrand, getUser } from "@/lib/brand";
 import { GB } from "@/lib/storage/keys";
 import { loadTargets } from "@/lib/storage";
 import { TeraboxClient } from "@/lib/storage/terabox";
-import { ARCHIVE_FOLDER, ARCHIVE_SETTINGS_ACTION, KIND_TEXT, TERABOX_BASE, TeraboxError, parseArchiveSettings, parseTeraboxCookie } from "@/lib/storage/terabox-core";
+import { ARCHIVE_SETTINGS_ACTION, KIND_TEXT, TERABOX_BASE, TERABOX_BUCKET, TeraboxError, parseArchiveSettings, parseTeraboxCookie } from "@/lib/storage/terabox-core";
 import { archiveTarget, bringBack, checkArchive, moveDueVideos, readArchiveSettings, recordArchiveHealth, teraboxFor } from "@/lib/storage/archive";
 
 type Result = { ok: boolean; message: string };
@@ -40,7 +40,7 @@ export async function connectTerabox(formData: FormData): Promise<Result> {
   }
   const { data: created, error } = await supabase
     .from("storage_targets")
-    .insert({ brand_id: brand.id, name: "TeraBox archive", provider: "terabox", endpoint: TERABOX_BASE, region: "auto", bucket: ARCHIVE_FOLDER, capacity_bytes: quota?.total ?? 1024 * GB, priority: 900 })
+    .insert({ brand_id: brand.id, name: "TeraBox archive", provider: "terabox", endpoint: TERABOX_BASE, region: "auto", bucket: TERABOX_BUCKET, capacity_bytes: quota?.total ?? 1024 * GB, priority: 900 })
     .select("id")
     .single();
   if (error || !created) {

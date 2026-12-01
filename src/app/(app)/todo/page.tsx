@@ -45,8 +45,8 @@ export default async function TodoPage() {
             <li key={t.id} id={t.id} className="card scroll-mt-4">
               <div className="flex flex-wrap items-center gap-2">
                 <h3 className="min-w-0 flex-1 font-semibold">{t.title}</h3>
-                <span className={`badge ${STATE[t.state].tone}`}>{t.state === "todo" && t.optional ? "To do (added by you)" : STATE[t.state].label}</span>
-                <TodoButtons id={t.id} state={t.state} optional={t.optional} />
+                <span className={`badge ${STATE[t.state].tone}`}>{t.state === "todo" && t.optional ? "To do (added by you)" : t.markedDone ? "Done (marked by you)" : STATE[t.state].label}</span>
+                <TodoButtons id={t.id} state={t.state} optional={t.optional} checkable={t.checkable} markedDone={t.markedDone} />
               </div>
               <p className="hint mt-1">{t.why}</p>
               {t.detail && <p className="mt-1 text-sm">{t.detail}</p>}
@@ -56,6 +56,41 @@ export default async function TodoPage() {
                     <li key={step}>{step}</li>
                   ))}
                 </ol>
+              )}
+              {(t.notes ?? []).map((note) => (
+                <details key={note.title} className="mt-3 rounded-lg border border-border px-3 py-2 text-sm" open={t.state !== "done"}>
+                  <summary className="cursor-pointer font-medium">{note.title}</summary>
+                  {note.intro && <p className="mt-2">{note.intro}</p>}
+                  {note.table && (
+                    <div className="mt-2 overflow-x-auto">
+                      <table className="w-full border-collapse text-left">
+                        <thead>
+                          <tr className="border-b border-border">
+                            {note.table.head.map((h) => (
+                              <th key={h} className="py-1.5 pr-3 font-semibold">{h}</th>
+                            ))}
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {note.table.rows.map(([where, answer]) => (
+                            <tr key={where} className="border-b border-border align-top last:border-0">
+                              <td className="py-1.5 pr-3 font-medium">{where}</td>
+                              <td className="py-1.5 pr-3">{answer}</td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  )}
+                  {(note.after ?? []).map((line) => (
+                    <p key={line} className="mt-2">{line}</p>
+                  ))}
+                </details>
+              ))}
+              {t.state !== "done" && t.link && (
+                <a href={t.link.href} className="btn mt-3 inline-flex min-h-9 items-center px-3">
+                  {t.link.label}
+                </a>
               )}
             </li>
           ))}

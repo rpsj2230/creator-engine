@@ -203,18 +203,35 @@ const summary = (done: number, verb: string, problems: string[]) =>
 export async function scheduleMany(list: string[]): Promise<RowResult> {
   const ctx = await owner();
   if (!ctx) return { ok: false, message: "Only the brand owner can schedule publishing." };
+  const wanted = ids(list);
+  if (wanted.length === 0) return { ok: false, message: "Tick the posts to schedule first." };
+  // Sorted first, so the answer says plainly why a post was left out. A post
+  // already waiting to go out keeps its time (scheduling it again would move it).
+  const { data: rows, error: readError } = await ctx.supabase.from("content_items").select("id, status").eq("brand_id", ctx.brand.id).in("id", wanted);
+  if (readError) return { ok: false, message: readError.message };
+  const { data: waiting } = await ctx.supabase.from("publish_jobs").select("content_id").in("content_id", wanted).in("status", ["queued", "running"]);
+  const busy = new Set(((waiting ?? []) as { content_id: string }[]).map((j) => j.content_id));
+  const list2 = (rows ?? []) as { id: string; status: string }[];
+  const notApproved = list2.filter((r) => r.status !== "approved" && r.status !== "published").length;
+  const already = list2.filter((r) => (r.status === "approved" || r.status === "published") && busy.has(r.id)).length;
   let done = 0;
   const problems: string[] = [];
-  for (const id of ids(list)) {
-    const result = await queuePublishing(ctx.supabase, ctx.brand, id, "auto");
+  for (const r of list2.filter((r) => (r.status === "approved" || r.status === "published") && !busy.has(r.id))) {
+    const result = await queuePublishing(ctx.supabase, ctx.brand, r.id, "auto");
     if (!result.ok) problems.push(result.message);
     else {
       done++;
-      if (result.runNow) publishSoon(id, result.count);
+      if (result.runNow) publishSoon(r.id, result.count);
     }
   }
-  revalidatePath("/", "layout");
-  return { ok: done > 0, message: summary(done, "scheduled at their best free posting times", problems) };
+  if (done > 0) revalidatePath("/", "layout");
+  const parts = [
+    done > 0 ? `Scheduled ${done} post${done === 1 ? "" : "s"} at ${done === 1 ? "its" : "their"} best free posting time${done === 1 ? "" : "s"}.` : "Nothing was scheduled.",
+    already > 0 ? `${already} ${already === 1 ? "was" : "were"} already scheduled and keep${already === 1 ? "s its time" : " their times"}.` : "",
+    notApproved > 0 ? `${notApproved} ${notApproved === 1 ? "is" : "are"} not approved yet: approve the script first.` : "",
+    problems.length > 0 ? `${problems.length} could not be scheduled: ${[...new Set(problems)].slice(0, 2).join("; ")}` : "",
+  ];
+  return { ok: done > 0, message: parts.filter(Boolean).join(" ") };
 }
 
 export async function approveMany(list: string[]): Promise<RowResult> {
@@ -257,7 +274,7 @@ export async function approveMany(list: string[]): Promise<RowResult> {
       ? `Approved ${approved.length} post${approved.length === 1 ? "" : "s"}: ${approved.length === 1 ? "its video is" : "their videos are"} being made now (usually within 30 minutes), then ${approved.length === 1 ? "it waits" : "they wait"} under Ready to schedule.`
       : "Nothing was approved.",
     noScript > 0 ? `${noScript} ${noScript === 1 ? "has" : "have"} no script yet, so ${noScript === 1 ? "it was" : "they were"} left out: get the scripts first.` : "",
-    already > 0 ? `${already} ${already === 1 ? "was" : "were"} already approved.` : "",
+    already > 0 ? `${already} ${already === 1 ? "was" : "were"} already approved${approved.length === 0 ? ": to send them out, use Schedule selected" : ""}.` : "",
     problems.length > 0 ? `${problems.length} could not be approved: ${[...new Set(problems)].slice(0, 2).join("; ")}` : "",
   ];
   return { ok: approved.length > 0, message: parts.filter(Boolean).join(" ") };
@@ -355,7 +372,7 @@ export async function remakeVideoRow(id: string, note: string): Promise<RowResul
   if (error) return { ok: false, message: error.message };
   after(async () => {
     const { startRenderWorker } = await import("@/lib/worker-dispatch");
-    await startRenderWorker().catch(() => null);
+    await startRenderWorker({ now: true }).catch(() => null);
   });
   revalidatePath("/", "layout");
   return { ok: true, message: `${short(data.title)}: a new video is being made${own ? " with your note" : ""} (same words and voice). It comes back to Ready to schedule when finished.` };
@@ -444,6 +461,64 @@ export async function addTodoRow(id: string, add: boolean): Promise<RowResult> {
     ok: true,
     message: add ? "Added to your to-do. It shows in Needs me until it is done (it ticks itself off) or you skip it." : "Removed from your to-do. It stays here as optional.",
   };
+}
+
+// "Check now" on a to-do the app can test at once (owner-todos-core.ts
+// CHECKABLE_TODOS): the YouTube watch-time items ask YouTube Analytics
+// straight away; when it answers, the item ticks itself off.
+export async function checkTodoRow(id: string): Promise<RowResult> {
+  const { CHECKABLE_TODOS } = await import("@/lib/owner-todos-core");
+  if (!(CHECKABLE_TODOS as readonly string[]).includes(id)) return { ok: false, message: "This one is checked by the app on its own." };
+  const ctx = await owner();
+  if (!ctx) return { ok: false, message: "Only the brand owner can do this." };
+  if (!adminConfigured()) return { ok: false, message: "The app's server key is not set, so it cannot check this now." };
+  const { createAdminClient } = await import("@/lib/supabase/admin");
+  if (id === "results-instagram") {
+    const { probeInstagramInsights } = await import("@/lib/social/results");
+    const ig = await probeInstagramInsights(createAdminClient(), ctx.brand.id).catch(() => ({ status: "failed" as const, detail: "the check could not run" }));
+    revalidatePath("/", "layout");
+    switch (ig.status) {
+      case "ok":
+        return { ok: true, message: "Done: the app can read your Instagram results now, and this to-do is ticked off." };
+      case "permission":
+        return { ok: false, message: "Instagram still refuses the results permission. Check that the insights permission is added to your Meta app's Instagram use case (step 1), then use the link on this to-do, allow everything, and press Check now again." };
+      case "no-post":
+        return { ok: false, message: "There is no published Instagram post yet to test with. Press Mark as done: the first results check after a post goes out confirms it (and shows this again if Instagram still refuses)." };
+      case "not-connected":
+        return { ok: false, message: "Instagram is not connected, so there is nothing to check. Connect it in Channels first." };
+      default:
+        return { ok: false, message: `The check did not finish (${ig.detail ?? "no answer"}). Try again in a minute.` };
+    }
+  }
+  const { probeYouTubeAnalytics } = await import("@/lib/social/results");
+  const probe = await probeYouTubeAnalytics(createAdminClient(), ctx.brand.id).catch(() => ({ status: "failed" as const, detail: "the check could not run" }));
+  revalidatePath("/", "layout");
+  switch (probe.status) {
+    case "ok":
+      return { ok: true, message: "Done: the app can read your YouTube watch time now, and this to-do is ticked off. Watch time is added to your videos' results at the next results check." };
+    case "api-off":
+      return { ok: false, message: "Google still reports the YouTube Analytics API as switched off for the project your YouTube sign-in uses. If you enabled it just now, wait 2 to 5 minutes and press Check now again. If it still fails, check that you enabled it in the same Google Cloud project as this app's OAuth client (APIs & Services → Credentials shows the client)." };
+    case "reconnect":
+      return { ok: false, message: "The API is on, but your YouTube sign-in does not yet allow reading analytics. Use Connect YouTube again on this to-do (it now shows the link), allow everything, then press Check now." };
+    case "not-connected":
+      return { ok: false, message: "YouTube is not connected, so there is nothing to check. Connect it in Channels first." };
+    default:
+      return { ok: false, message: `The check did not finish (${probe.detail ?? "no answer"}). Try again in a minute.` };
+  }
+}
+
+// "Mark as done": the owner closes a to-do they have finished (it then
+// counts as done; "Show again" on the To-do page brings it back).
+export async function markTodoDoneRow(id: string): Promise<RowResult> {
+  if (!/^[a-z0-9-]{1,60}$/i.test(id)) return { ok: false, message: "That to-do was not found." };
+  const ctx = await owner();
+  if (!ctx) return { ok: false, message: "Only the brand owner can do this." };
+  const { TODO_SKIP_ACTION } = await import("@/lib/owner-todos-core");
+  const user = await getUser();
+  const { error } = await ctx.supabase.from("audit_logs").insert({ brand_id: ctx.brand.id, actor_id: user.id, action: TODO_SKIP_ACTION, entity_type: "owner_todo", details: { id, done: true } });
+  if (error) return { ok: false, message: error.message };
+  revalidatePath("/", "layout");
+  return { ok: true, message: "Marked as done. It no longer shows in Needs me; the To-do page keeps it under Done, where Show again brings it back." };
 }
 
 export async function skipTodoRow(id: string, skip: boolean): Promise<RowResult> {

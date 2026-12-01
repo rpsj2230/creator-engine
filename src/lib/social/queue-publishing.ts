@@ -4,7 +4,7 @@ import { dateInZone, extraSlotOn, formatInZone, nextFreeSlot, parseSchedule, slo
 import { normalizePlatform, PLATFORM_LABEL, type SocialPlatform } from "@/lib/social/core";
 import { channelsThatTake, effectiveChannels, partsFor } from "@/lib/content/default-channels";
 import { hasSlides } from "@/lib/media/slides-queue";
-import { readCarouselVideo, readDefaultChannels } from "@/lib/content/default-channels-server";
+import { readDefaultChannels } from "@/lib/content/default-channels-server";
 
 // Putting an approved post in the publishing queue. Shared by the Schedule and
 // Publish now buttons and by the background gap filler, so both follow the
@@ -35,14 +35,17 @@ export async function queuePublishing(supabase: SupabaseClient, brand: ActiveBra
   // A carousel or image post publishes its slide images; anything else its video.
   const { data: slideRow } = await supabase.from("content_items").select("slide_asset_ids").eq("id", id).maybeSingle();
   const hasSlideImages = Array.isArray(slideRow?.slide_asset_ids) && slideRow.slide_asset_ids.length > 0;
+  // A carousel or image post goes out as its images only: a video made from
+  // its slides (as earlier versions did) is never sent.
+  const slidePost = hasSlides(item.format);
+  const hasOwnVideo = !slidePost && Boolean(item.video_asset_id);
   // A video still being made counts: each channel that takes it waits for it.
-  const videoComing = !item.video_asset_id && ["voicing", "voiced", "rendering"].includes(String(item.render_status ?? ""));
-  if (!item.video_asset_id && !videoComing && !hasSlideImages) return { ok: false, message: "Create the video (or the slide images) before scheduling it to publish." };
+  const videoComing = !slidePost && !item.video_asset_id && ["voicing", "voiced", "rendering"].includes(String(item.render_status ?? ""));
+  if (!hasOwnVideo && !videoComing && !hasSlideImages) return { ok: false, message: slidePost ? "Create the slide images before scheduling it to publish." : "Create the video before scheduling it to publish." };
 
-  const [{ data: conns }, defaults, carouselVideo] = await Promise.all([
+  const [{ data: conns }, defaults] = await Promise.all([
     supabase.from("social_connections").select("platform").eq("brand_id", brand.id).eq("enabled", true),
     readDefaultChannels(supabase, brand.id),
-    readCarouselVideo(supabase, brand.id),
   ]);
   const connected = new Set((conns ?? []).map((c) => c.platform as string));
   // A post with no channels ticked goes to the brand's default channels.
@@ -53,11 +56,11 @@ export async function queuePublishing(supabase: SupabaseClient, brand: ActiveBra
   // YouTube without a video, Instagram takes at most ten images.
   const slideCount = hasSlideImages ? (slideRow!.slide_asset_ids as string[]).length : 0;
   const shape = {
-    hasVideo: Boolean(item.video_asset_id) || videoComing,
+    hasVideo: hasOwnVideo || videoComing,
     slideCount,
     asSlides: hasSlideImages && hasSlides(item.format),
     wide: item.format === "long_video",
-    alsoVideo: item.format === "carousel" && carouselVideo,
+    alsoVideo: false,
   };
   const fit = channelsThatTake(named.filter((p) => connected.has(p)), shape);
   const wanted = fit.ok;

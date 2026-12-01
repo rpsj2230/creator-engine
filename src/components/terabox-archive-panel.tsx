@@ -46,7 +46,8 @@ export async function TeraboxArchivePanel({ db, brandId, targets, used, isOwner,
         <div>
           <h2 className="font-semibold">TeraBox archive for published videos</h2>
           <p className="hint mt-1 text-sm">
-            Moves published videos from your main storage to your TeraBox account some days after they went out on every channel. They still play
+            Moves published videos from your main storage to your TeraBox account some days after they went out on every channel, once a night
+            from 1 am (your time; “Move due videos now” below does it at once). They still play
             in the app (streamed from TeraBox), and the TeraBox app shows them in “{ARCHIVE_FOLDER.slice(1)}”, in a folder for the month and
             inside it one for the day each video was published (for example 2026-11 → 2026-11-25). Covers, words and voiceovers stay here. New
             videos are never saved to TeraBox. Each video is played back from TeraBox before its copy here is deleted, and the connection is checked

@@ -67,3 +67,23 @@ export function dispatchProblem(status: number): string {
   if (status === 422) return "GitHub refused the request: the workflow may be disabled, or the branch name is wrong.";
   return `GitHub answered with status ${status}.`;
 }
+
+// GitHub refused to start a run: the run failed within seconds without
+// running a single step (on a private repository, when the month's free
+// minutes are used up and no spending is allowed, or a payment failed).
+export type RunInfo = { id: number; conclusion: string | null; status: string; created_at: string; run_started_at?: string | null; updated_at?: string | null };
+export type JobInfo = { steps?: unknown[] | null; started_at?: string | null; completed_at?: string | null; conclusion?: string | null };
+export function refusedByGitHub(run: RunInfo | null, jobs: JobInfo[]): boolean {
+  if (!run || run.status !== "completed" || run.conclusion !== "failure") return false;
+  if (jobs.length === 0) return true;
+  return jobs.every((j) => (j.steps ?? []).length === 0);
+}
+
+// The jobs of a run (to tell a refused start from a real failure).
+export function runJobsRequest(target: DispatchTarget, runId: number): { url: string; init: { headers: Record<string, string> } } {
+  return { url: `https://api.github.com/repos/${target.repo}/actions/runs/${runId}/jobs?per_page=5`, init: { headers: githubHeaders(target.token) } };
+}
+
+// While GitHub refuses, the app asks again at most this often (each attempt
+// is a failed run in the Actions list, though it costs no minutes).
+export const REFUSED_RETRY_MS = 60 * 60_000;

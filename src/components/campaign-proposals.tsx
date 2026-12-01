@@ -5,6 +5,7 @@ import type { Proposal } from "@/lib/campaigns/strategy";
 import { readAiTask } from "@/lib/ai-task";
 import { isRunning } from "@/lib/ai-task-core";
 import { AiTaskStatus } from "./ai-task-status";
+import { ChatSuggestions } from "./chat-suggestions";
 
 // AI campaign suggestions waiting for the owner. Nothing is created until accepted.
 export async function CampaignProposals() {
@@ -24,7 +25,7 @@ export async function CampaignProposals() {
 
   return (
     <section className="mb-6 space-y-3">
-      <h2 className="text-lg font-semibold">AI suggestions ({proposals.length})</h2>
+      <h2 className="text-lg font-semibold">Suggestions ({proposals.length})</h2>
       {isOwner && (
         <form action={requestProposalsAction} className="card space-y-2">
           <label className="label" htmlFor="direction">What should the campaigns be about? (optional)</label>
@@ -42,6 +43,7 @@ export async function CampaignProposals() {
           </div>
         </form>
       )}
+      {isOwner && <ChatSuggestions />}
       <AiTaskStatus task={task} />
       {proposals.length === 0 ? (
         <p className="hint card">
@@ -54,7 +56,10 @@ export async function CampaignProposals() {
           <article key={s.id} className="card space-y-3">
             <div className="flex flex-wrap items-start justify-between gap-2">
               <div className="min-w-0">
-                <h3 className="font-semibold">{s.payload.name}</h3>
+                <h3 className="font-semibold">
+                  {s.payload.name}
+                  {s.payload.writing === "chat" && <span className="badge ml-2" title="Suggested in ChatGPT; accepting it creates a campaign written with ChatGPT">ChatGPT</span>}
+                </h3>
                 {s.payload.objective && <p className="text-sm">{s.payload.objective}</p>}
               </div>
               <span className="badge">

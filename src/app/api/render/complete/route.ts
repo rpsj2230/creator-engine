@@ -27,10 +27,22 @@ type CompleteBody = {
   scenePictures?: unknown[];
   // Who made each stock photograph ("" for scenes without one).
   sceneCredits?: unknown[];
+  // The stock clip each scene used (null for none), for the clip library.
+  sceneClips?: unknown[];
   picturesProblem?: string;
   // What the worker can use (a stock-video key, AI pictures, today's allowance).
   capabilities?: { stockVideoKey?: boolean; aiPictures?: boolean; aiPicturesUsedUp?: boolean };
   cover?: { storage_path?: string; storage_target_id?: string | null; size?: number } | null;
+  // The Instagram Story parts of a video longer than a Story takes, in order.
+  story?: { storage_path?: string; storage_target_id?: string | null; size?: number; seconds?: number }[] | null;
+  // A long video's vertical teaser for Instagram.
+  teaser?: { storage_path?: string; storage_target_id?: string | null; size?: number; seconds?: number; fingerprint?: { size?: number; md5?: string; sha256?: string; etag?: string } | null; mirror?: { storage_path?: string; storage_target_id?: string | null; size?: number; etag?: string } | null } | null;
+  // The light preview for watching the video in the app.
+  preview?: { storage_path?: string; storage_target_id?: string | null; size?: number } | null;
+  // The finished file's size and fingerprints, and its identical second copy
+  // in another storage account (mirror-core.ts).
+  fingerprint?: { size?: number; md5?: string; sha256?: string; etag?: string } | null;
+  mirror?: { storage_path?: string; storage_target_id?: string | null; size?: number; etag?: string } | null;
 };
 
 // The worker reports the outcome of a render here. On success it registers the
@@ -49,7 +61,7 @@ export async function POST(request: NextRequest) {
   if (!body.contentId) return NextResponse.json({ error: "Missing contentId" }, { status: 400 });
 
   const admin = createAdminClient();
-  const { data: item } = await admin.from("content_items").select("id, brand_id, title, scene_plan, render_error").eq("id", body.contentId).maybeSingle();
+  const { data: item } = await admin.from("content_items").select("id, brand_id, title, scene_plan, render_error, pillar_id").eq("id", body.contentId).maybeSingle();
   if (!item) return NextResponse.json({ error: "Content not found" }, { status: 404 });
 
   if (!body.ok && body.waitForPictures) {
@@ -110,6 +122,19 @@ export async function POST(request: NextRequest) {
   // another post or asked for a description.
   await admin.from("media_assets").update({ tags: [VIDEO_TAG], description: `The finished video for “${String(item.title).slice(0, 150)}”.` }).eq("id", assetId);
 
+  // The identical second copy in the other storage account: kept only once
+  // both stored copies are proven identical to the file the worker made.
+  if (body.mirror) {
+    try {
+      const { recordMirror } = await import("@/lib/storage/mirror");
+      const fp = body.fingerprint;
+      const kept = await recordMirror(admin, item.brand_id, body.contentId, { assetId, storage_path: body.storage_path, storage_target_id: body.storage_target_id ?? null }, body.mirror, fp ? { size: Number(fp.size), md5: String(fp.md5 ?? ""), sha256: fp.sha256, etag: fp.etag } : null, "video");
+      if (!kept.ok) console.error(`second copy for ${body.contentId}: ${kept.reason}`);
+    } catch (error) {
+      console.error(`second copy for ${body.contentId}: ${error instanceof Error ? error.message : "failed"}`);
+    }
+  }
+
   // The video's cover, sent to each channel as its thumbnail. The cover of an
   // earlier build of this video is no longer used, so its file is removed.
   if (body.cover?.storage_path) {
@@ -138,6 +163,23 @@ export async function POST(request: NextRequest) {
     }
   }
 
+  // The Story parts (when the video is longer than a Story takes), tagged
+  // with their order; the parts of an earlier build of this video go.
+  try {
+    const { recordPreview, recordStoryParts, recordTeaser } = await import("@/lib/media/story-parts-server");
+    await recordStoryParts(admin, item.brand_id, body.contentId, String(item.title ?? ""), body.story);
+    const teaserId = body.teaser ? await recordTeaser(admin, item.brand_id, body.contentId, String(item.title ?? ""), body.teaser) : null;
+    // The teaser's identical second copy, proven identical before it is kept.
+    if (teaserId && body.teaser?.storage_path) {
+      const { recordMirror } = await import("@/lib/storage/mirror");
+      const fp = body.teaser.fingerprint;
+      await recordMirror(admin, item.brand_id, body.contentId, { assetId: teaserId, storage_path: body.teaser.storage_path, storage_target_id: body.teaser.storage_target_id ?? null }, body.teaser.mirror, fp ? { size: Number(fp.size), md5: String(fp.md5 ?? ""), sha256: fp.sha256, etag: fp.etag } : null, "teaser").catch((error) => console.error(`teaser second copy for ${body.contentId}: ${error instanceof Error ? error.message : "failed"}`));
+    }
+    if (body.preview) await recordPreview(admin, item.brand_id, body.contentId, body.preview);
+  } catch (error) {
+    console.error(`story parts for ${body.contentId}: ${error instanceof Error ? error.message : "could not be recorded"}`);
+  }
+
   // What each scene shows is kept with the scene plan, so the post can say
   // when a scene has no picture, and why.
   const plan = Array.isArray(item.scene_plan) ? (item.scene_plan as Record<string, unknown>[]) : [];
@@ -149,10 +191,32 @@ export async function POST(request: NextRequest) {
       const credit = typeof credits[index] === "string" ? (credits[index] as string).replace(/\s+/g, " ").trim().slice(0, 160) : "";
       const rest = { ...scene };
       delete (rest as { credit?: unknown }).credit;
-      return { ...rest, picture: pictures[index], ...(pictures[index] === "stock" && credit ? { credit } : {}) };
+      // Stock photos and stock clips keep their credit (Coverr's free tier
+      // requires one in the caption of a post that uses its clip).
+      return { ...rest, picture: pictures[index], ...((pictures[index] === "stock" || pictures[index] === "footage") && credit ? { credit } : {}) };
     });
   }
   await admin.from("content_items").update(values).eq("id", body.contentId);
+  // The clip library: the clips this video used replace the ones its earlier
+  // version used. They count once the post is scheduled or published.
+  if (Array.isArray(body.sceneClips)) {
+    try {
+      const { clipUseFrom } = await import("@/lib/media/clip-library-core");
+      const { recordClipUses } = await import("@/lib/media/clip-library");
+      const pillarId = (item as { pillar_id?: string | null }).pillar_id;
+      const { data: pillar } = pillarId ? await admin.from("content_pillars").select("name").eq("id", pillarId).maybeSingle() : { data: null };
+      const uses = body.sceneClips.flatMap((raw, index) => {
+        if (!raw) return [];
+        const scene = (plan[index] ?? {}) as { narration?: unknown; caption?: unknown };
+        const sentence = typeof scene.narration === "string" ? scene.narration : typeof scene.caption === "string" ? scene.caption : "";
+        const use = clipUseFrom(raw, { sentence, topic: (pillar as { name?: string } | null)?.name ?? "" });
+        return use ? [use] : [];
+      });
+      await recordClipUses(admin, item.brand_id as string, body.contentId, uses);
+    } catch (error) {
+      console.error(`clip library for ${body.contentId}: ${error instanceof Error ? error.message : "failed"}`);
+    }
+  }
   if (body.capabilities && typeof body.capabilities === "object") {
     const c = body.capabilities;
     await admin.from("audit_logs").insert({ brand_id: item.brand_id, actor_type: "system", action: WORKER_CAPABILITIES_ACTION, entity_type: "brand", entity_id: item.brand_id, details: { stockVideoKey: c.stockVideoKey === true, aiPictures: c.aiPictures === true, aiPicturesUsedUp: c.aiPicturesUsedUp === true, at: new Date().toISOString() } }).then(() => undefined, () => undefined);

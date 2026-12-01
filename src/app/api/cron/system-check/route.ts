@@ -44,6 +44,167 @@ export async function GET(request: NextRequest) {
     return NextResponse.json({ post, jobs });
   }
 
+  // "?courseplan=<series key>": a course's launch day, its calendar (trailer
+  // and every episode), the posts made so far and what is made next.
+  // "&launch=YYYY-MM-DD" sets (or moves) the launch day first, and "&run=1"
+  // makes the next post now instead of on the worker's next pass.
+  const planKey = params.get("courseplan");
+  if (planKey) {
+    const { seriesByKey, seriesOf, seriesTitlePattern } = await import("@/lib/content/series");
+    const { COURSE_LAUNCH_ACTION, courseCalendar, launchConfirmed, nextCourseStep, parseLaunch } = await import("@/lib/content/course-launch-core");
+    const series = seriesByKey(planKey);
+    if (!series?.course) return NextResponse.json({ error: "No such course" }, { status: 404 });
+    const setTo = params.get("launch");
+    if (setTo) {
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(setTo)) return NextResponse.json({ error: "launch must be YYYY-MM-DD" }, { status: 400 });
+      await admin.from("audit_logs").insert({ brand_id: brand.id, actor_type: "system", action: COURSE_LAUNCH_ACTION, entity_type: "brand", entity_id: brand.id, details: { series: series.key, start: setTo } });
+    }
+    // "&move=<episode>:YYYY-MM-DD": the owner's new date for one episode
+    // (kept like a date moved in the calendar; later episodes follow it).
+    const move = /^(\d{1,2}):(\d{4}-\d{2}-\d{2})$/.exec(params.get("move") ?? "");
+    if (move) {
+      const { data: found } = await admin.from("content_items").select("id, title, proposed_date").eq("brand_id", brand.id).neq("status", "rejected").ilike("title", seriesTitlePattern(series, Number(move[1]))).limit(5);
+      const post = ((found ?? []) as { id: string; title: string; proposed_date: string | null }[]).find((p) => seriesOf(p.title)?.episode === Number(move[1]));
+      if (!post) return NextResponse.json({ error: `Episode ${move[1]} has no post yet` }, { status: 404 });
+      await admin.from("content_items").update({ proposed_date: move[2] }).eq("id", post.id);
+      const { OWNER_DATE_ACTION } = await import("@/lib/campaigns/calendar-core");
+      await admin.from("audit_logs").insert({ brand_id: brand.id, actor_type: "system", action: OWNER_DATE_ACTION, entity_type: "content_item", entity_id: post.id, details: { date: move[2], from: post.proposed_date, by: "owner, in the build session" } });
+    }
+    let made: string[] = [];
+    if (params.get("run") === "1") {
+      const { keepCourses } = await import("@/lib/content/long-videos");
+      made = await keepCourses(admin);
+    }
+    // "&prepare=1": every remaining episode created now, dated in turn, for a
+    // build session to write (the owner asked for the whole course at once).
+    if (params.get("prepare") === "1") {
+      const { keepCourses } = await import("@/lib/content/long-videos");
+      made = await keepCourses(admin, new Date(), { brandId: brand.id, series: series.key });
+    }
+    const { data: launchRows } = await admin.from("audit_logs").select("details, created_at").eq("brand_id", brand.id).eq("action", COURSE_LAUNCH_ACTION).order("id", { ascending: false }).limit(20);
+    const launch = ((launchRows ?? []) as { details: unknown }[]).map((r) => parseLaunch(r.details)).find((l) => l?.series === series.key) ?? null;
+    const { data: rows } = await admin.from("content_items").select("id, title, status, proposed_date, render_status, campaign_id").eq("brand_id", brand.id).neq("status", "rejected").ilike("title", seriesTitlePattern(series)).limit(300);
+    const posts = ((rows ?? []) as { id: string; title: string; status: string; proposed_date: string | null; render_status: string | null; campaign_id: string | null }[]).filter((p) => seriesOf(p.title)?.key === series.key).sort((a, b) => (seriesOf(a.title)?.episode ?? 0) - (seriesOf(b.title)?.episode ?? 0));
+    const asPosts = posts.map((p) => ({ title: p.title, status: p.status, date: p.proposed_date }));
+    // Dates the owner set by moving a post in the calendar.
+    const { OWNER_DATE_ACTION } = await import("@/lib/campaigns/calendar-core");
+    const { data: moved } = posts.length ? await admin.from("audit_logs").select("entity_id, details, created_at").eq("action", OWNER_DATE_ACTION).in("entity_id", posts.map((p) => p.id)).order("id", { ascending: false }).limit(100) : { data: [] };
+    const ownerDates = ((moved ?? []) as { entity_id: string; details: { date?: string } | null; created_at: string }[]).map((m) => ({ post: m.entity_id, date: m.details?.date ?? null, at: m.created_at }));
+    const today = new Date().toISOString().slice(0, 10);
+    return NextResponse.json({
+      launch,
+      confirmed: launchConfirmed(asPosts),
+      made,
+      next: launch ? nextCourseStep(series, launch, asPosts, today) : null,
+      posts: await Promise.all(posts.map(async (p) => {
+        const { readCompanion } = await import("@/lib/content/course-companion");
+        const { companionKey } = await import("@/lib/content/course-companion-core");
+        const { data: full } = await admin.from("content_items").select("script").eq("id", p.id).maybeSingle();
+        const c = await readCompanion(admin, p.id).catch(() => null);
+        return { ...p, code: `P-${p.id.replace(/-/g, "").slice(0, 6).toUpperCase()}`, companion: c ? (c.key === companionKey((full as { script?: string | null } | null)?.script) ? "current" : "old") : "none" };
+      })),
+      ownerDates,
+      campaigns: await (async () => {
+        const ids = [...new Set(posts.map((p) => p.campaign_id).filter((x): x is string => Boolean(x)))];
+        if (!ids.length) return [];
+        const { data: cs } = await admin.from("campaigns").select("id, name, status, starts_on, ends_on, pillar_id").in("id", ids);
+        return (cs ?? []).map((c) => ({ ...c, posts: posts.filter((p) => p.campaign_id === (c as { id: string }).id).length }));
+      })(),
+      calendar: launch ? courseCalendar(series, launch.start) : [],
+    });
+  }
+
+  // "?archiveplan=1": the TeraBox archive's plan (read only): the published
+  // videos due to move now, and whether today's free downloads let them.
+  if (params.get("archiveplan") === "1") {
+    const { archivePlan, readArchiveSettings, readArchiveHealth } = await import("@/lib/storage/archive");
+    const settings = await readArchiveSettings(admin, brand.id);
+    const health = await readArchiveHealth(admin, brand.id).catch(() => null);
+    const { due } = await archivePlan(admin, brand.id, settings.afterDays ?? 7);
+    const { checkRead } = await import("@/lib/storage/read-budget");
+    const first = due[0];
+    const decision = first ? await checkRead(first.asset.id, "background").catch((e) => ({ ok: false, reason: String(e) })) : null;
+    const { data: published } = await admin.from("content_items").select("id").eq("brand_id", brand.id).eq("status", "published").limit(1000);
+    return NextResponse.json({
+      afterDays: settings.afterDays,
+      health,
+      publishedPosts: (published ?? []).length,
+      dueNow: due.length,
+      dueMb: Math.round(due.reduce((n, d) => n + Number(d.asset.size_bytes ?? 0), 0) / 104857.6) / 10,
+      due: due.slice(0, 20).map((d) => ({ post: d.post.id, title: String(d.post.title ?? "").slice(0, 60), outAt: d.outAt, mb: Math.round(Number(d.asset.size_bytes ?? 0) / 104857.6) / 10, from: d.asset.storage_target_id })),
+      firstReadToday: decision,
+      // Every published post with its video in main storage: when its last
+      // channel went out, and any channel not yet out (which holds it back).
+      waiting: await (async () => {
+        const { data: posts } = await admin.from("content_items").select("id, title, video_asset_id").eq("brand_id", brand.id).eq("status", "published").not("video_asset_id", "is", null).limit(500);
+        const list = (posts ?? []) as { id: string; title: string; video_asset_id: string }[];
+        if (!list.length) return [];
+        const { data: assets } = await admin.from("media_assets").select("id, storage_target_id, size_bytes").in("id", list.map((p) => p.video_asset_id));
+        const { data: targets } = await admin.from("storage_targets").select("id, provider").eq("brand_id", brand.id);
+        const s3 = new Set(((targets ?? []) as { id: string; provider: string }[]).filter((t) => t.provider !== "terabox").map((t) => t.id));
+        const onS3 = new Map(((assets ?? []) as { id: string; storage_target_id: string | null; size_bytes: number | null }[]).filter((a) => a.storage_target_id && s3.has(a.storage_target_id)).map((a) => [a.id, a]));
+        const { data: jobs } = await admin.from("publish_jobs").select("content_id, platform, status, published_at, updated_at").in("content_id", list.map((p) => p.id));
+        const rows = list.filter((p) => onS3.has(p.video_asset_id)).map((p) => {
+          const mine = ((jobs ?? []) as { content_id: string; platform: string; status: string; published_at: string | null; updated_at: string }[]).filter((j) => j.content_id === p.id);
+          const out = mine.filter((j) => j.status === "published").map((j) => j.published_at ?? j.updated_at).sort();
+          return { title: p.title.slice(0, 50), lastOut: out.at(-1) ?? null, mb: Math.round(Number(onS3.get(p.video_asset_id)?.size_bytes ?? 0) / 104857.6) / 10, notOut: mine.filter((j) => j.status !== "published" && j.status !== "canceled").map((j) => `${j.platform}:${j.status}`) };
+        });
+        return rows.sort((a, b) => String(a.lastOut).localeCompare(String(b.lastOut)));
+      })(),
+    });
+  }
+
+  // "?bucketcheck=<name>": whether the storage table's bucket rule accepts a
+  // name, without saving anything: the test row names a brand that does not
+  // exist, so it is always refused, by the bucket rule (checked first) when
+  // the name is not accepted, else by the missing brand.
+  const bucketName = params.get("bucketcheck");
+  if (bucketName) {
+    const { error } = await admin.from("storage_targets").insert({ brand_id: "00000000-0000-0000-0000-000000000000", name: "Bucket rule test", provider: "terabox", endpoint: "https://www.terabox.com", region: "auto", bucket: bucketName.slice(0, 200), capacity_bytes: 1, enabled: false, priority: 999 });
+    const message = error?.message ?? "saved (unexpected)";
+    return NextResponse.json({ bucket: bucketName, accepted: /foreign key/i.test(message), answer: message });
+  }
+
+  // "?igresults=1": the Instagram results to-do's "Check now" (saved likewise).
+  if (params.get("igresults") === "1") {
+    const { probeInstagramInsights } = await import("@/lib/social/results");
+    return NextResponse.json(await probeInstagramInsights(admin, brand.id));
+  }
+
+  // "?ytanalytics=1": the watch-time to-do's "Check now" (one small YouTube
+  // Analytics request; the answer is saved, so the to-do updates itself).
+  if (params.get("ytanalytics") === "1") {
+    const { probeYouTubeAnalytics } = await import("@/lib/social/results");
+    return NextResponse.json(await probeYouTubeAnalytics(admin, brand.id));
+  }
+
+  // "?reviewbrief=<post id>": the brief the app's reviewers are given for a
+  // post (its brand rules, voice, playbook and lessons), to review it by.
+  const reviewId = params.get("reviewbrief");
+  if (reviewId && /^[0-9a-f-]{36}$/i.test(reviewId)) {
+    const { loadBrief } = await import("@/lib/content/run");
+    const { briefText } = await import("@/lib/content/produce");
+    const loaded = await loadBrief(admin, reviewId);
+    if (!loaded) return NextResponse.json({ error: "Post not found" }, { status: 404 });
+    return NextResponse.json({ title: loaded.item.title, brief: briefText(loaded.brief) });
+  }
+
+  // "?play=<post id>": why a post's video does or does not play in the app:
+  // the video and light copy on record, whether their files are listed, and
+  // today's download budget decision for watching them.
+  const playId = params.get("play");
+  if (playId && /^[0-9a-f-]{36}$/i.test(playId)) {
+    const { data: post } = await admin.from("content_items").select("id, title, render_status, render_error, video_asset_id").eq("id", playId).eq("brand_id", brand.id).maybeSingle();
+    if (!post) return NextResponse.json({ error: "Post not found" }, { status: 404 });
+    const { previewOf } = await import("@/lib/media/system-media");
+    const { data: light } = await admin.from("media_assets").select("id").eq("brand_id", brand.id).contains("tags", [previewOf(playId)]).order("created_at", { ascending: false }).limit(1);
+    const ids = [(post as { video_asset_id: string | null }).video_asset_id, (light?.[0] as { id?: string } | undefined)?.id].filter((x): x is string => Boolean(x));
+    const { data: assets } = ids.length ? await admin.from("media_assets").select("id, name, size_bytes, storage_target_id, storage_path, created_at").in("id", ids) : { data: [] };
+    const { checkRead, budgetView } = await import("@/lib/storage/read-budget");
+    const decisions = await Promise.all(ids.map(async (id) => ({ id, preview: await checkRead(id, "preview") })));
+    return NextResponse.json({ post, lightCopy: (light?.[0] as { id?: string } | undefined)?.id ?? null, assets, decisions, budget: await budgetView(admin, brand.id) });
+  }
+
   // "?rebuild=<id>": build one post's video again from its voiceover, exactly
   // as the "rebuild" button on the post does.
   // ?aiusage=1: the last 30 days of AI calls, per day and per agent, with the
@@ -105,6 +266,45 @@ export async function GET(request: NextRequest) {
     });
   }
 
+  // ?etagtest=1: uploads a small test file to each S3-compatible storage,
+  // reads its size and fingerprint back (no download), compares the
+  // fingerprint with the file's MD5, then deletes it. Uploads and this check
+  // cost none of the daily free downloads.
+  if (params.get("etagtest") === "1") {
+    const { loadTargets, credentialsFor } = await import("@/lib/storage");
+    const { presignUpload, headObject, deleteObject } = await import("@/lib/storage/s3");
+    const { createHash, randomBytes } = await import("node:crypto");
+    const out: Record<string, unknown>[] = [];
+    for (const t of (await loadTargets(admin, brand.id)).filter((x) => ["backblaze_b2", "cloudflare_r2", "s3_compatible"].includes(x.provider) && x.enabled)) {
+      const creds = await credentialsFor(t);
+      const key = `system-check/etag-test-${Date.now()}.bin`;
+      const body = randomBytes(4096);
+      const md5 = createHash("md5").update(body).digest("hex");
+      const put = await fetch(await presignUpload(creds, key, "application/octet-stream"), { method: "PUT", headers: { "Content-Type": "application/octet-stream" }, body });
+      const putEtag = (put.headers.get("etag") ?? "").replace(/"/g, "").toLowerCase();
+      const head = put.ok ? await headObject(creds, key) : null;
+      await deleteObject(creds, key).catch(() => undefined);
+      out.push({ target: t.name, provider: t.provider, uploaded: put.ok, putEtag, putEtagIsMd5: putEtag === md5, headSize: head?.size ?? null, headEtag: head?.etag ?? null, md5 });
+    }
+    return NextResponse.json({ targets: out });
+  }
+
+  // ?footage=1: where the pictures of recent videos came from (scene credits
+  // by library), to see whether the stock video keys are being used.
+  if (params.get("footage") === "1") {
+    const { data: rows } = await admin.from("content_items").select("id, updated_at, scene_plan").not("video_asset_id", "is", null).order("updated_at", { ascending: false }).limit(60);
+    const by: Record<string, number> = {};
+    let scenes = 0;
+    for (const r of (rows ?? []) as { scene_plan: unknown }[]) {
+      for (const sc of (Array.isArray(r.scene_plan) ? r.scene_plan : []) as { credit?: unknown; picture?: unknown; visual?: { kind?: unknown } }[]) {
+        scenes++;
+        const credit = typeof sc.credit === "string" ? sc.credit : "";
+        const key = /pixabay/i.test(credit) ? (/^video/i.test(credit) ? "pixabay video" : "pixabay photo") : /pexels/i.test(credit) ? (/^video/i.test(credit) ? "pexels video" : "pexels photo") : /coverr/i.test(credit) ? "coverr video" : /openverse|wikimedia/i.test(credit) ? "free photo archive" : `no credit (${String(sc.picture ?? sc.visual?.kind ?? "other")})`;
+        by[key] = (by[key] ?? 0) + 1;
+      }
+    }
+    return NextResponse.json({ videos: (rows ?? []).length, scenes, by, keys: { pixabay: Boolean(process.env.PIXABAY_API_KEY), pexels: Boolean(process.env.PEXELS_API_KEY), coverr: Boolean(process.env.COVERR_API_KEY) } });
+  }
   if (params.get("aiusage") === "1") {
     const since = new Date(Date.now() - 30 * 86_400_000).toISOString();
     const { data: calls } = await admin.from("ai_calls").select("agent_key, provider_name, model_id, status, input_tokens, output_tokens, cost_usd, error, created_at").eq("brand_id", brand.id).gte("created_at", since).order("created_at", { ascending: false }).limit(20000);
@@ -785,7 +985,14 @@ export async function GET(request: NextRequest) {
       suggestions: needs.suggestions.length,
       channels: needs.channels.map((c) => c.title),
       knowledgeToConfirm: needs.knowledgeToConfirm,
+      knowledgeToRefresh: needs.knowledgeToRefresh,
       constitution: needs.constitution,
+      // Every other kind the menu's number counts.
+      setup: needs.setup.map((t) => (t as { title?: string }).title ?? JSON.stringify(t).slice(0, 80)),
+      collabs: needs.collabs.length,
+      offDates: needs.offDates.length,
+      rewrites: needs.rewrites.length,
+      scripts: needs.scripts,
     });
   }
 
@@ -966,7 +1173,7 @@ export async function GET(request: NextRequest) {
     if (params.get("go") === "1" && pick.length > 0) {
       for (const c of pick) await admin.from("content_items").update({ render_status: "voiced", render_error: null }).eq("id", c.id).eq("render_status", "ready");
       const { startRenderWorker } = await import("@/lib/worker-dispatch");
-      await startRenderWorker();
+      await startRenderWorker({ now: true });
     }
     return NextResponse.json({ posts: pick.length, started: params.get("go") === "1", titles: pick.map((c) => c.title) });
   }
@@ -1137,7 +1344,7 @@ export async function GET(request: NextRequest) {
     if (rows.length > 0) {
       await admin.from("content_items").update({ render_status: "voicing", render_error: WORKER_VOICE_NOTE }).in("id", rows.map((r) => r.id));
       const { startRenderWorker } = await import("@/lib/worker-dispatch");
-      await startRenderWorker();
+      await startRenderWorker({ now: true });
     }
     return NextResponse.json({ requeued: rows.length, titles: rows.map((r) => r.title) });
   }
@@ -1376,7 +1583,7 @@ export async function GET(request: NextRequest) {
       .select("id")
       .maybeSingle();
     if (!queued) return NextResponse.json({ error: "That post has no voiceover to build from, or is being worked on now." }, { status: 409 });
-    return NextResponse.json({ rebuilding: rebuildId, worker: await startRenderWorker() });
+    return NextResponse.json({ rebuilding: rebuildId, worker: await startRenderWorker({ now: true }) });
   }
 
   // "?refootage=<id>": edit a post's footage again, exactly as the button on

@@ -453,18 +453,30 @@ export async function runSystemCheck(admin: SupabaseClient, brand: Brand, opts: 
   return { brand: brand.name, ranAt: now.toISOString(), checks, proofs };
 }
 
-// When the "backup" branch was last written, asked of GitHub (the repository
-// is public; the dispatch token is used when there is one).
+// When the last nightly backup was saved, asked of GitHub. With the app's
+// GitHub token (Actions: read), the last successful run of the backup
+// workflow says so, whether the repository is public or private. Without a
+// token, the "backup" branch is read, which works only while it is public.
 export async function lastBackup(): Promise<{ at: string | null; known: boolean }> {
   const repo = process.env.GITHUB_REPO?.trim() || (process.env.VERCEL_GIT_REPO_OWNER && process.env.VERCEL_GIT_REPO_SLUG ? `${process.env.VERCEL_GIT_REPO_OWNER}/${process.env.VERCEL_GIT_REPO_SLUG}` : "");
   if (!/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repo)) return { at: null, known: false };
   const token = process.env.GITHUB_DISPATCH_TOKEN?.trim();
+  const headers = { Accept: "application/vnd.github+json", "User-Agent": "creator-engine", ...(token ? { Authorization: `Bearer ${token}` } : {}) };
+  if (token) {
+    try {
+      const res = await fetch(`https://api.github.com/repos/${repo}/actions/workflows/db-backup.yml/runs?status=success&per_page=1`, { headers, signal: AbortSignal.timeout(8_000) });
+      if (res.ok) {
+        const data = (await res.json()) as { workflow_runs?: { updated_at?: string }[] };
+        return { at: data.workflow_runs?.[0]?.updated_at ?? null, known: true };
+      }
+    } catch {
+      // Falls back to the branch below.
+    }
+  }
   try {
-    const res = await fetch(`https://api.github.com/repos/${repo}/branches/backup`, {
-      headers: { Accept: "application/vnd.github+json", "User-Agent": "creator-engine", ...(token ? { Authorization: `Bearer ${token}` } : {}) },
-      signal: AbortSignal.timeout(8_000),
-    });
-    if (res.status === 404) return { at: null, known: true };
+    const res = await fetch(`https://api.github.com/repos/${repo}/branches/backup`, { headers, signal: AbortSignal.timeout(8_000) });
+    // Without a token, a private repository also answers 404: unknown, not "no backup".
+    if (res.status === 404) return token ? { at: null, known: true } : { at: null, known: false };
     if (!res.ok) return { at: null, known: false };
     const data = (await res.json()) as { commit?: { commit?: { committer?: { date?: string } } } };
     return { at: data.commit?.commit?.committer?.date ?? null, known: true };

@@ -12,7 +12,7 @@ export type NavItem = { href: string; title: string };
 export type NavList = { key: string; name: string; items: NavItem[] };
 
 const item = (r: { id: string; title: string }): NavItem => ({ href: `/content/${r.id}`, title: r.title });
-const KEY = /^(nm-(schedule|approve|edit|building)|awaiting|undated|rejected|rejected-closed|month-\d{4}-\d{2}|campaign-[0-9a-f-]{36})$/;
+const KEY = /^(nm-(schedule|approve|edit|building)|awaiting|undated|rejected(-closed)?(-date)?|month-\d{4}-\d{2}|campaign-[0-9a-f-]{36})$/;
 
 export const navQuery = (from: string | null | undefined): string => (from && KEY.test(from) ? `?from=${from}` : "");
 
@@ -31,18 +31,25 @@ export async function navList(db: SupabaseClient, brand: { id: string; role: str
     const closed = await closedAmong(db, rows);
     return rows.filter((r) => !closed.has(r.id));
   };
-  if (from === "rejected" || from === "rejected-closed") {
-    const { data } = await posts().eq("status", "rejected").order("updated_at", { ascending: false }).limit(3000);
-    const rows = (data ?? []) as { id: string; title: string; status: string }[];
+  if (from.startsWith("rejected")) {
+    const byDate = from.endsWith("-date");
+    const closedList = from.startsWith("rejected-closed");
+    const { data } = await db.from("content_items").select("id, title, status, proposed_date").eq("brand_id", brand.id).eq("status", "rejected").order("updated_at", { ascending: false }).limit(3000);
+    const rows = (data ?? []) as { id: string; title: string; status: string; proposed_date: string | null }[];
     const { readCloseMarks } = await import("@/lib/content/closed");
     const { markedAt, splitRejected } = await import("@/lib/content/closed-core");
     const marks = await readCloseMarks(db, rows.map((r) => r.id));
     const split = splitRejected(rows, marks);
-    const list = from === "rejected" ? split.toReview : split.closed;
+    const list = closedList ? split.closed : split.toReview;
     const when = (r: { id: string }) => markedAt(marks.get(r.id), null) ?? "";
-    // The same order as the Rejected page: newest first (stable for older ones).
-    const ordered = list.map((r, i) => ({ r, i })).sort((a, b) => when(b.r).localeCompare(when(a.r)) || a.i - b.i).map(({ r }) => r);
-    return { key: from, name: from === "rejected" ? "Rejected · To review" : "Rejected · Closed", items: ordered.map(item) };
+    // The same order as the Rejected page: by posting date (soonest first, no
+    // date last), or newest rejected first.
+    const newest = (a: { r: { id: string }; i: number }, b: { r: { id: string }; i: number }) => when(b.r).localeCompare(when(a.r)) || a.i - b.i;
+    const ordered = list
+      .map((r, i) => ({ r, i }))
+      .sort((a, b) => (byDate ? (a.r.proposed_date ?? "9999-12-31").localeCompare(b.r.proposed_date ?? "9999-12-31") || newest(a, b) : newest(a, b)))
+      .map(({ r }) => r);
+    return { key: from, name: closedList ? "Rejected · Closed" : "Rejected · To review", items: ordered.map(item) };
   }
   if (from === "awaiting") {
     const { data } = await posts().eq("status", "ready_for_approval").order("proposed_date", { ascending: true, nullsFirst: false }).order("created_at", { ascending: false }).limit(400);

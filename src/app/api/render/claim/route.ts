@@ -1,3 +1,4 @@
+import { seriesLabel } from "@/lib/content/series";
 import { NextResponse, type NextRequest } from "next/server";
 import { cronAuthorized } from "@/lib/cron-auth";
 import { adminConfigured, createAdminClient } from "@/lib/supabase/admin";
@@ -161,7 +162,8 @@ export async function POST(request: NextRequest) {
   // cover that cannot be prepared never stops the video.
   let cover: RenderJob["cover"] = null;
   try {
-    let label = pillarName;
+    // A series episode carries its series and number ("AI IN 60 SECONDS · #4").
+    let label = seriesLabel(candidate.title ?? "") ?? pillarName;
     if (!label && candidate.pillar_id) {
       const { data: pillar } = await admin.from("content_pillars").select("name").eq("id", candidate.pillar_id).maybeSingle();
       label = typeof pillar?.name === "string" ? pillar.name : "";
@@ -174,6 +176,60 @@ export async function POST(request: NextRequest) {
     };
   } catch (error) {
     console.error(`cover upload for ${candidate.id}: ${error instanceof Error ? error.message : "failed"}`);
+  }
+
+  // A vertical video longer than an Instagram Story takes goes to the Story
+  // in parts: the worker cuts them and uploads them here.
+  let story: RenderJob["story"] = null;
+  if (candidate.format !== "long_video") {
+    try {
+      const { STORY_MAX_PARTS } = await import("@/lib/media/story-cuts");
+      const outputs = [];
+      for (let n = 1; n <= STORY_MAX_PARTS; n++) outputs.push(await prepareGeneratedUpload(admin, candidate.brand_id, `story-${candidate.id}-${n}.mp4`, "video/mp4"));
+      story = { outputs };
+    } catch (error) {
+      console.error(`story upload for ${candidate.id}: ${error instanceof Error ? error.message : "failed"}`);
+    }
+  }
+
+  // A long video also gets a vertical teaser for Instagram (the cover words
+  // as its title, or the post's title).
+  let teaser: RenderJob["teaser"] = null;
+  if (candidate.format === "long_video") {
+    try {
+      teaser = { title: (cover?.line || candidate.title || "").slice(0, 90), output: await prepareGeneratedUpload(admin, candidate.brand_id, `teaser-${candidate.id}.mp4`, "video/mp4") };
+    } catch (error) {
+      console.error(`teaser upload for ${candidate.id}: ${error instanceof Error ? error.message : "failed"}`);
+    }
+  }
+
+  // The identical second copies in the other storage account (when there is
+  // one), so the post can go out from whichever account has downloads left.
+  let mirror: RenderJob["mirror"] = null;
+  let teaserMirror: RenderJob["teaserMirror"] = null;
+  try {
+    const { prepareMirrorUpload } = await import("@/lib/storage");
+    mirror = await prepareMirrorUpload(admin, candidate.brand_id, `video-${candidate.id}.mp4`, "video/mp4", output.storage_target_id);
+    if (teaser) teaserMirror = await prepareMirrorUpload(admin, candidate.brand_id, `teaser-${candidate.id}.mp4`, "video/mp4", teaser.output.storage_target_id);
+  } catch (error) {
+    console.error(`second copy upload for ${candidate.id}: ${error instanceof Error ? error.message : "failed"}`);
+  }
+
+  // The light preview for watching in the app (saves the storage's downloads).
+  let preview: RenderJob["preview"] = null;
+  try {
+    preview = await prepareGeneratedUpload(admin, candidate.brand_id, `preview-${candidate.id}.mp4`, "video/mp4");
+  } catch (error) {
+    console.error(`preview upload for ${candidate.id}: ${error instanceof Error ? error.message : "failed"}`);
+  }
+
+  // The stock clip library: approved clips to reuse, and clips to leave out.
+  let clips: RenderJob["clips"] = null;
+  try {
+    const { clipsForRender } = await import("@/lib/media/clip-library");
+    clips = await clipsForRender(admin, candidate.brand_id, candidate.id);
+  } catch (error) {
+    console.error(`clip library for ${candidate.id}: ${error instanceof Error ? error.message : "failed"}`);
   }
 
   const job: RenderJob = {
@@ -208,6 +264,12 @@ export async function POST(request: NextRequest) {
     pictures: pictureMode(candidate.render_error),
     picturesWaited: picturesWaits(candidate.render_error),
     cover,
+    story,
+    teaser,
+    clips,
+    preview,
+    mirror,
+    teaserMirror,
     scenes: scenePlan.map((s, i) => {
       const slide = slides ? slides[i] : null;
       const at = slide ? null : mediaAt[i];

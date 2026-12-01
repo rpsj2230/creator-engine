@@ -132,7 +132,12 @@ jobs:
       - name: Report the minutes used
         if: always()
         continue-on-error: true
-        run: bash scripts/report-minutes.sh database-backup
+        # Written out here: when a secret is missing the run stops before the repository is checked out.
+        run: |
+          [ -n "${APP_URL:-}" ] && [ -n "${CRON_SECRET:-}" ] && [ -n "${START:-}" ] || exit 0
+          curl -fsS -m 20 -X POST -H "Authorization: Bearer ${CRON_SECRET}" -H "Content-Type: application/json" \
+            -d "{\"workflow\":\"database-backup\",\"seconds\":$(( $(date +%s) - START + 15 )),\"run\":\"${GITHUB_RUN_ID}\",\"attempt\":\"${GITHUB_RUN_ATTEMPT}\"}" \
+            "${APP_URL%/}/api/cron/usage" > /dev/null || true
         env:
           APP_URL: ${{ secrets.APP_URL }}
           CRON_SECRET: ${{ secrets.CRON_SECRET }}

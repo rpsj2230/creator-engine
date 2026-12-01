@@ -5,9 +5,11 @@ name: video-renderer
 # once their voiceover is ready. Uses the same two repository secrets as the
 # content worker: APP_URL and CRON_SECRET.
 #
-# Started only when there is work: by the app the moment a voiceover, video or
-# slide set is queued, and by the database timer's check every ten minutes (no
-# GitHub schedule, which would start empty runs and use GitHub minutes).
+# Started only when there is work, by the app (no GitHub schedule, which would
+# start empty runs and use GitHub minutes). To make the free monthly minutes
+# last, work is made in batches (src/lib/render-pacing-core.ts): at once for a
+# post due within 36 hours or when the owner asks, otherwise once 5 things are
+# waiting or the oldest has waited 4 hours, within a daily share of the month.
 on:
   workflow_dispatch:
     inputs:

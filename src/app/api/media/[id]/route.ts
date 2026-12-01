@@ -72,6 +72,17 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
     }
   }
 
+  // A video watched in the app is counted against the storage's free daily
+  // downloads, and paused when what is left is needed by today's scheduled
+  // posts (read-budget.ts). Pictures are small and not counted.
+  if (String(asset.mime_type ?? "").startsWith("video/")) {
+    const { checkRead, noteRead } = await import("@/lib/storage/read-budget");
+    const decision = await checkRead(id, "preview");
+    if (!decision.ok) {
+      return new NextResponse(`Preview paused to keep today's free downloads for your scheduled posts (${decision.reason}). It works again at 5:30 am India time.`, { status: 503, headers: { "Cache-Control": "no-store" } });
+    }
+    await noteRead(id, "preview");
+  }
   const url = await presignRead(await credentialsFor(row), asset.storage_path);
   return NextResponse.redirect(url, { status: 302, headers: { "Cache-Control": "private, max-age=3600" } });
 }

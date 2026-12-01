@@ -290,7 +290,7 @@ async function saveWords(formData: FormData): Promise<{ id: string; path: string
         await supabase.from("content_items").update({ render_status: "voiced", render_error: null }).eq("id", id);
         after(async () => {
           const { startRenderWorker } = await import("@/lib/worker-dispatch");
-          await startRenderWorker().catch(() => null);
+          await startRenderWorker({ now: true }).catch(() => null);
         });
         remade = ` The video and its cover are being rebuilt with the new ${coverChanged && input.title === current.title && input.hook === (current.hook ?? "") ? "cover words" : "title"}; the current video stays until the new one is ready.`;
       }
@@ -603,7 +603,7 @@ export async function buildWithoutPictures(formData: FormData) {
   const { error } = await supabase.from("content_items").update({ render_status: "voiced", render_error: NO_PICTURES_NOTE }).eq("id", id).eq("brand_id", brand.id);
   if (error) go(path, "error", error.message);
   const { startRenderWorker } = await import("@/lib/worker-dispatch");
-  await startRenderWorker();
+  await startRenderWorker({ now: true });
   revalidatePath(path);
   go(path, "notice", "The video is being built now with plain backgrounds. It appears here in a few minutes.");
 }
@@ -643,7 +643,7 @@ export async function renderVideoAction(formData: FormData) {
   if (error) go(path, "error", error.message);
   revalidatePath(path);
   const { startRenderWorker } = await import("@/lib/worker-dispatch");
-  const start = await startRenderWorker();
+  const start = await startRenderWorker({ now: true });
   go(path, "notice", start.started ? "Assembling the video now. It appears here in a few minutes and you are notified when it is ready." : "Queued for video assembly. You will be notified when the video is ready.");
 }
 
@@ -666,6 +666,33 @@ export async function recreateWithFeedback(formData: FormData) {
   await enqueue(supabase, brand.id, [id]);
   revalidatePath("/", "layout");
   go(path, "notice", "Thanks. It is being rewritten with your feedback, and re-voiced when ready. You will be notified.");
+}
+
+// "Rewrite with ChatGPT (no AI)": the owner's comment is kept with the post,
+// and the ChatGPT page opens with one prompt holding the current script and
+// the comment. The reply pasted back replaces the words (checked by the rules)
+// and the post waits for approval again. The app's AI does not touch it.
+export async function rewriteWithChatGpt(formData: FormData) {
+  const id = String(formData.get("id"));
+  const path = `/content/${id}`;
+  const note = String(formData.get("note") ?? "").trim();
+  if (note.length < 3) go(path, "error", "Write what you would like changed first.");
+  const brand = await getActiveBrand();
+  if (brand.role !== "owner") go(path, "error", "Only the brand owner can do this.");
+  const supabase = await createClient();
+  const { data } = await supabase.from("content_items").select("status").eq("id", id).eq("brand_id", brand.id).maybeSingle();
+  if (!data) go(path, "error", "Content not found.");
+  if (data.status === "published") go(path, "error", "Published content cannot be rewritten.");
+  if (data.status === "in_review") go(path, "error", "The AI is reviewing it right now; try again in a few minutes.");
+  // An approved post goes back to approval (its scheduled channel posts are cancelled; approving again schedules it again).
+  if (data.status === "approved") await sendBackForRewrite(supabase, brand.id, id);
+  await supabase.from("content_items").update({ revision_note: note.slice(0, 2000), render_status: "none" }).eq("id", id).eq("brand_id", brand.id);
+  // Kept for ChatGPT, so the app's writer does not write it meanwhile.
+  const user = await getUser();
+  const { claimPosts } = await import("@/lib/content/batch");
+  await claimPosts(supabase, brand.id, user.id, [id]);
+  revalidatePath("/", "layout");
+  redirect(data.status === "rejected" ? `/content/batch?fix=${id}` : `/content/batch?post=${id}&again=1`);
 }
 
 // Sets the background music for one post. An empty choice means "follow the
@@ -702,7 +729,7 @@ export async function renderSlidesAction(formData: FormData) {
   if (error) go(path, "error", error.code === "PGRST204" || /slides_/.test(error.message) ? "To create slide images, run migration 0025_slide_images.sql in Supabase first." : error.message);
   revalidatePath(path);
   const { startRenderWorker } = await import("@/lib/worker-dispatch");
-  const start = await startRenderWorker();
+  const start = await startRenderWorker({ now: true });
   go(path, "notice", start.started ? "Drawing the slide images now. They appear here in a few minutes and you are notified when they are ready." : "Slide images queued. They are drawn on the video worker's next run and you are notified when they are ready.");
 }
 

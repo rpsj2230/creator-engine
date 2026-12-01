@@ -55,14 +55,75 @@ function box(cx: number, cy: number, w: number, h: number, r: number): string {
   return `m ${x0 + k} ${y0} l ${x1 - k} ${y0} b ${x1} ${y0} ${x1} ${y0} ${x1} ${y0 + k} l ${x1} ${y1 - k} b ${x1} ${y1} ${x1} ${y1} ${x1 - k} ${y1} l ${x0 + k} ${y1} b ${x0} ${y1} ${x0} ${y1} ${x0} ${y1 - k} l ${x0} ${y0 + k} b ${x0} ${y0} ${x0} ${y0} ${x0 + k} ${y0}`;
 }
 
+// The same rounded box drawn the other way round: inside another box it
+// cuts a hole (shapes are filled where the windings do not cancel out).
+function boxReversed(cx: number, cy: number, w: number, h: number, r: number): string {
+  const x0 = Math.round(cx - w / 2);
+  const y0 = Math.round(cy - h / 2);
+  const x1 = x0 + Math.round(w);
+  const y1 = y0 + Math.round(h);
+  const k = Math.round(r);
+  return `m ${x0 + k} ${y0} b ${x0} ${y0} ${x0} ${y0} ${x0} ${y0 + k} l ${x0} ${y1 - k} b ${x0} ${y1} ${x0} ${y1} ${x0 + k} ${y1} l ${x1 - k} ${y1} b ${x1} ${y1} ${x1} ${y1} ${x1} ${y1 - k} l ${x1} ${y0 + k} b ${x1} ${y0} ${x1} ${y0} ${x1 - k} ${y0} l ${x0 + k} ${y0}`;
+}
+
 // A thin outline of a rounded box: the outer shape with the inner cut out.
 function outline(cx: number, cy: number, w: number, h: number, r: number, t: number): string {
-  return `${box(cx, cy, w, h, r)} ${box(cx, cy, w - 2 * t, h - 2 * t, Math.max(0, r - t))}`;
+  return `${box(cx, cy, w, h, r)} ${boxReversed(cx, cy, w - 2 * t, h - 2 * t, Math.max(0, r - t))}`;
 }
 
 function arrowDown(cx: number, y0: number, y1: number): string {
   const head = Math.min(30, (y1 - y0) * 0.5);
   return `m ${cx - 6} ${y0} l ${cx + 6} ${y0} l ${cx + 6} ${y1 - head} l ${cx + 24} ${y1 - head} l ${cx} ${y1} l ${cx - 24} ${y1 - head} l ${cx - 6} ${y1 - head}`;
+}
+
+// The moments a dot travels along a drawn arrow: one pass every 0.9 seconds
+// from when the arrow is drawn until the scene ends (at most 40 passes).
+export function flowPulses(from: number, end: number, every = 0.9, pass = 0.7): [number, number][] {
+  const out: [number, number][] = [];
+  for (let t = from; t + 0.2 < end && out.length < 40; t += every) out.push([Number(t.toFixed(2)), Number(Math.min(end, t + pass).toFixed(2))]);
+  return out;
+}
+
+// Code is drawn in DejaVu Sans Mono (installed with the worker's ffmpeg):
+// each character advances 0.602 of the font size.
+export const CODE_FONT = "DejaVu Sans Mono";
+const CODE_ADVANCE = 0.602;
+const CODE_KEYWORDS = new Set("def return for in if elif else while import from as with try except finally class pass break continue lambda yield and or not is None True False async await raise global".split(" "));
+
+// One line of code as caption text: braces escaped, a backslash drawn as a
+// look-alike (libass would read it as a command), the indentation kept as
+// hard spaces, and keywords, strings and comments coloured.
+export function codeText(line: string, colors: { accent: string; text: string }): string {
+  const STRING = "&HA1E3A6&";
+  const COMMENT = "&H9C847F&";
+  const esc = (t: string) => t.replace(/\\/g, "\u2216").replace(/\{/g, "\\{").replace(/\}/g, "\\}");
+  const indent = line.match(/^ */)?.[0].length ?? 0;
+  let out = "\\h".repeat(indent);
+  let rest = line.slice(indent);
+  const paint = (text: string, color: string) => (out += `{\\c${color}}${esc(text)}{\\c${colors.text}}`);
+  while (rest.length > 0) {
+    const comment = /^#.*/.exec(rest);
+    if (comment) {
+      paint(comment[0], COMMENT);
+      break;
+    }
+    const str = /^(f|r|b)?("([^"\\]|\\.)*"?|'([^'\\]|\\.)*'?)/.exec(rest);
+    if (str) {
+      paint(str[0], STRING);
+      rest = rest.slice(str[0].length);
+      continue;
+    }
+    const word = /^[A-Za-z_][A-Za-z0-9_]*/.exec(rest);
+    if (word) {
+      if (CODE_KEYWORDS.has(word[0])) paint(word[0], colors.accent);
+      else out += esc(word[0]);
+      rest = rest.slice(word[0].length);
+      continue;
+    }
+    out += esc(rest[0] === " " ? " " : rest[0]);
+    rest = rest.slice(1);
+  }
+  return out;
 }
 
 export function boardEvents(board: Board, opts: { start: number; end: number; frame: Frame; theme: BoardTheme; style?: string; cues?: (number | undefined)[] }): string[] {
@@ -164,21 +225,34 @@ export function boardEvents(board: Board, opts: { start: number; end: number; fr
       break;
     }
     case "flow": {
+      // Up to six boxes, one under another. Each arrow is drawn as the voice
+      // reaches the next box, then small dots keep travelling down it until
+      // the scene ends, like data flowing through the pipeline.
       const n = board.items.length;
-      const boxH = px(n >= 4 ? 130 : 150);
-      const gap = px(n >= 4 ? 70 : 90);
+      const boxH = px(n >= 5 ? 88 : n >= 4 ? 130 : 150);
+      const gap = px(n >= 5 ? 58 : n >= 4 ? 70 : 90);
+      const maxLabel = px(n >= 5 ? 58 : 78);
       const total = n * boxH + (n - 1) * gap;
       let y = Math.round(mid - total / 2);
       board.items.forEach((item, i) => {
         const t = cueOr(i, n);
         const label = item.toUpperCase();
-        const size = Math.min(px(78), fit(label, px(78), avail - px(120)));
+        const size = Math.min(maxLabel, fit(label, maxLabel, avail - px(120)));
         const w = Math.min(avail, displayWidth(label, size) + px(120));
         const cy = y + Math.round(boxH / 2);
         ev(1, t, `{${draw(i === n - 1 ? accent : "&H241A10&", i === n - 1 ? "&H00&" : "&H30&")}${fade}${pop}}${box(cx, cy, w, boxH, px(22))}{\\p0}`);
         if (i < n - 1) ev(1, t, `{${draw(accent)}${fade}${pop}}${outline(cx, cy, w, boxH, px(22), px(5))}{\\p0}`);
         ev(2, t, `{\\an5\\q2\\pos(${cx},${cy - px(4)})${fade}${pop}\\fn${DISPLAY_FONT}\\fs${size}\\fsp2\\b0\\c${i === n - 1 ? onAccent : white}\\bord0\\shad0}${assText(label)}`);
-        if (i < n - 1) ev(1, cueOr(i + 1, n) - 0.1, `{${draw(accent)}${fade}}${arrowDown(cx, y + boxH + px(10), y + boxH + gap - px(10))}{\\p0}`);
+        if (i < n - 1) {
+          const drawnAt = cueOr(i + 1, n) - 0.1;
+          const y0 = y + boxH + px(10);
+          const y1 = y + boxH + gap - px(10);
+          ev(1, drawnAt, `{${draw(accent)}${fade}}${arrowDown(cx, y0, y1)}{\\p0}`);
+          // Each arrow's dots start a little after the one above, so they read as one stream.
+          for (const [from, to] of flowPulses(drawnAt + 0.35 + (i % 3) * 0.3, opts.end)) {
+            out.push(`Dialogue: 3,${assTime(from)},${assTime(to)},${style},,0,0,0,,{\\an7\\move(0,${y0 - px(9)},0,${y1 - px(20)})\\p1\\bord0\\shad0\\c${white}\\fad(80,80)}${circle(cx, px(9), px(9))}{\\p0}`);
+          }
+        }
         y += boxH + gap;
       });
       break;
@@ -199,6 +273,70 @@ export function boardEvents(board: Board, opts: { start: number; end: number; fr
       // Small enough to sit in the gap between the two title boxes.
       ev(2, at(1, 3), `{\\an5\\q2\\pos(${cx},${ty})${fade}${pop}${big(Math.min(px(56), Math.round(px(80) * 0.7)), accent)}}VS`);
       side(rx, board.right.title, board.right.points, accent, onAccent, at(1, 3) + 0.2, [W - left - colW - px(10), left - px(10)]);
+      break;
+    }
+    case "table": {
+      // A header row in the accent colour, then each row sliding in as the
+      // voice reaches it; the first column (the row names) a little bolder.
+      const cols = board.columns.length;
+      const n = board.rows.length;
+      const colW = Math.floor(avail / cols);
+      const headH = px(104);
+      const rowH = px(n >= 4 ? 118 : 136);
+      const total = headH + px(14) + n * (rowH + px(12));
+      let y = Math.round(mid - total / 2);
+      const t0 = at(0, n + 1);
+      const colX = (j: number) => left + j * colW + Math.round(colW / 2);
+      ev(1, t0, `{${draw(accent)}${fade}${pop}}${box(cx, y + Math.round(headH / 2), avail, headH, px(18))}{\\p0}`);
+      board.columns.forEach((c, j) => {
+        if (!c) return;
+        const label = c.toUpperCase();
+        const size = Math.min(px(54), fit(label, px(54), colW - px(36)));
+        ev(2, t0, `{\\an5\\q2\\pos(${colX(j)},${y + Math.round(headH / 2) - px(3)})${fade}${pop}\\fn${DISPLAY_FONT}\\fs${size}\\fsp2\\b0\\c${onAccent}\\bord0\\shad0}${assText(label)}`);
+      });
+      y += headH + px(14);
+      board.rows.forEach((row, i) => {
+        const t = Math.max(t0 + 0.35, cueOr(i, n));
+        const cy = y + Math.round(rowH / 2);
+        ev(1, t, `{${draw("&H241A10&", "&H30&")}${fade}}${box(cx, cy, avail, rowH, px(16))}{\\p0}`);
+        ev(1, t, `{${draw(accent)}${fade}}${outline(cx, cy, avail, rowH, px(16), px(3))}{\\p0}`);
+        row.forEach((cell, j) => {
+          if (!cell) return;
+          const size = Math.min(px(j === 0 ? 50 : 46), fit(cell, px(j === 0 ? 50 : 46), colW - px(36)));
+          ev(2, t + 0.08 * j, `{\\an5\\q2\\pos(${colX(j)},${cy - px(2)})${fade}${pop}\\fn${DISPLAY_FONT}\\fs${size}\\fsp1\\b0\\c${j === 0 ? accent : white}\\bord0\\shad0}${assText(cell)}`);
+        });
+        y += rowH + px(12);
+      });
+      break;
+    }
+    case "code": {
+      // A dark editor window: a title bar with three dots and the piece's
+      // name, then the lines in a monospace font, each appearing as the voice
+      // gets to it, the newest marked by an accent bar at its left.
+      const lines = board.lines;
+      const n = lines.length;
+      const longest = Math.max(12, ...lines.map((l) => l.length));
+      const barH = px(78);
+      const pad = px(46);
+      const areaH = bottom - top;
+      const size = Math.max(px(26), Math.min(px(52), Math.floor((avail - 2 * pad) / (longest * CODE_ADVANCE)), Math.floor((areaH - barH - 2 * pad) / (n * 1.45))));
+      const lineH = Math.round(size * 1.45);
+      const panelH = barH + 2 * pad + n * lineH;
+      const y0 = Math.round(mid - panelH / 2);
+      const t0 = at(0, n + 1);
+      ev(1, t0, `{${draw("&H2E1E1E&", "&H10&")}${fade}}${box(cx, y0 + panelH / 2, avail, panelH, px(22))}{\\p0}`);
+      ev(1, t0, `{${draw(accent)}${fade}}${outline(cx, y0 + panelH / 2, avail, panelH, px(22), px(3))}{\\p0}`);
+      ["&H5F56FF&", "&H2EBDFF&", "&H3FC927&"].forEach((c, i) => ev(2, t0, `{${draw(c)}${fade}}${circle(left + px(44) + i * px(40), y0 + Math.round(barH / 2), px(12))}{\\p0}`));
+      if (board.title) ev(2, t0, `{\\an4\\q2\\pos(${left + px(170)},${y0 + Math.round(barH / 2)})${fade}\\fn${DISPLAY_FONT}\\fs${px(40)}\\fsp2\\b0\\c${accent}\\bord0\\shad0}${assText(board.title.toUpperCase())}`);
+      ev(1, t0, `{${draw("&HFFFFFF&", "&HE0&")}${fade}}${box(cx, y0 + barH, avail - px(6), px(2), 0)}{\\p0}`);
+      const times = lines.map((_, i) => Math.max(t0 + 0.3, cueOr(i, n)));
+      lines.forEach((line, i) => {
+        const y = y0 + barH + pad + i * lineH + Math.round(lineH / 2);
+        const x = left + pad;
+        ev(2, times[i], `{\\an4\\q2\\pos(${x},${y})${fade}\\fn${CODE_FONT}\\fs${size}\\b0\\c${white}\\bord0\\shad0}${codeText(line, { accent, text: white })}`, [x, left]);
+        const until = i < n - 1 ? times[i + 1] : opts.end;
+        out.push(`Dialogue: 1,${assTime(times[i])},${assTime(until)},${style},,0,0,0,,{${draw(accent)}\\fad(120,120)}${box(left + px(18), y, px(8), lineH - px(10), px(4))}{\\p0}`);
+      });
       break;
     }
     case "math": {

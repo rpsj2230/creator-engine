@@ -3,6 +3,7 @@ import { createAdminClient } from "@/lib/supabase/admin";
 import { runAgent } from "@/lib/ai/gateway";
 import { isRetryable, produceContent, type Brief, type CampaignBrief, type MediaItem } from "./produce";
 import { learn, type PastPost, type PastReview } from "./lessons";
+import { resultsBriefFor } from "@/lib/social/results";
 import { loadPlaybook } from "./playbook-load";
 import { matchMedia } from "./media-match";
 import { parseIdentity, voiceBrief } from "@/lib/brand-kit/identity";
@@ -10,6 +11,7 @@ import { narratorGender } from "@/lib/media/builtin-voices";
 import { categoryFor } from "./templates";
 import { askOwnerForDetails } from "./owner-questions";
 import { parsePersonalQuestionsMode, PERSONAL_QUESTIONS_ACTION } from "./owner-questions-core";
+import { seriesOf } from "./series";
 
 export type ProductionOutcome = { ok: boolean; message: string; retryable?: boolean };
 
@@ -144,6 +146,7 @@ export async function loadBrief(admin: ReturnType<typeof createAdminClient>, con
     media,
     styleExamples,
     lessons: history.lessons,
+    results: await resultsBriefFor(admin, item.brand_id),
     playbook,
     brandVoice: voiceBrief(identity) || undefined,
     avoidWords: [...identity.avoidWords, ...identity.wordSwaps.map((w) => w.from)],
@@ -251,7 +254,8 @@ export async function produceForItem(contentId: string, ownerId: string, opts: {
   };
   // A personal topic written as a general guide gets the writer's new title.
   const newTitle = result.draft.title?.trim();
-  if (newTitle && newTitle !== item.title) values.title = newTitle.slice(0, 200);
+  // A series episode keeps its title: its name and number are the series.
+  if (newTitle && newTitle !== item.title && !seriesOf(item.title)) values.title = newTitle.slice(0, 200);
   let { error } = await admin.from("content_items").update(values).eq("id", contentId);
   // The written_by column needs migration 0022; save the rest if it is not applied yet.
   if (error && (error.code === "PGRST204" || /written_by/.test(error.message))) {

@@ -1,3 +1,4 @@
+import { CAROUSEL_MAX_SLIDES } from "@/lib/campaigns/explainers";
 import type { Draft } from "./produce";
 
 // A deterministic, rule-based quality check that needs no AI at all. It catches
@@ -97,6 +98,7 @@ export const LINT_RULES: { rule: string; title: string; detail: string; severity
   { rule: "hook_long", title: "Keep the hook short", detail: "About 15 words at most.", severity: "warn" },
   { rule: "too_long", title: "Not longer than the format allows", detail: "Scripts over the target length are flagged for trimming.", severity: "warn" },
   { rule: "carousel_slides", title: "Carousels need at least 4 slides", detail: "Slides are separated by a line containing only ---.", severity: "warn" },
+  { rule: "carousel_too_many", title: "Carousels have at most 8 slides", detail: "A carousel finishes its point or concept within 8 slides; a longer one is blocked until it is tightened (pair steps or cut repeats).", severity: "block" },
   { rule: "cta_missing", title: "End with a call to action", detail: "Ask a question, or invite the viewer to save, share, comment or follow.", severity: "warn" },
   { rule: "hashtags_none", title: "Hashtags are required", detail: "Add 3 to 10 relevant hashtags.", severity: "warn" },
   { rule: "hashtags_few", title: "At least 3 hashtags", detail: "One or two hashtags are too few to help discovery.", severity: "warn" },
@@ -130,6 +132,7 @@ export function lintDraft(input: Draft, opts: LintOptions): LintResult {
   if (opts.format === "carousel") {
     const slides = script.split(/\n-{3,}\n|\n---\n/).map((s) => s.trim()).filter(Boolean);
     if (slides.length < 4) add("carousel_slides", "A carousel needs at least 4 slides separated by lines of ---.", "warn");
+    else if (slides.length > CAROUSEL_MAX_SLIDES) add("carousel_too_many", `This carousel has ${slides.length} slides; at most ${CAROUSEL_MAX_SLIDES}. Finish the concept within ${CAROUSEL_MAX_SLIDES} slides: pair steps or cut repeats.`, "block");
   }
 
   // Clichés / AI tells.

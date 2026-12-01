@@ -80,7 +80,8 @@ export const STORAGE_CAP_NOTE = "Waiting for storage: today's download allowance
 export const isStorageCapNote = (note: unknown): note is string => typeof note === "string" && note.startsWith(STORAGE_CAP_NOTE);
 // The storage's own words for it (Backblaze: "download bandwidth or
 // transaction (Class B) cap exceeded"), as passed on by the app.
-export const isStorageCapError = (text: unknown): boolean => typeof text === "string" && /cap exceeded|download cap reached|bandwidth or transaction/i.test(text);
+// Also the app's own download budget (read-budget.ts), which stops reads just before the cap.
+export const isStorageCapError = (text: unknown): boolean => typeof text === "string" && /cap exceeded|download cap reached|bandwidth or transaction|download budget/i.test(text);
 
 // Whether a post with this note can be handed to the worker now: one that
 // waits for the libraries after BUSY_RETRY_MS, one that waits for the

@@ -1,3 +1,4 @@
+import { EXPLAINER_METHOD, explainerFormatNote, explainerNotes } from "@/lib/campaigns/explainers";
 import type { GatewayResult } from "@/lib/ai/gateway";
 import { agreeWithNarrator, narratorNote } from "@/lib/media/hindi-gender";
 import {
@@ -14,6 +15,7 @@ import { lintDraft, lintFeedback, type LintResult } from "./lint";
 import { ownerInputNeeded, ownerPlaceholders, personalDetailsRule, promisesOwnStory, type PersonalQuestionsMode } from "./owner-questions-core";
 import { exemplarsFor, exemplarText, normalizeFormat, scaffoldText } from "./templates";
 import type { Playbook } from "./playbook";
+import { seriesOf, seriesWriteRule } from "./series";
 import { applyContest, hookContestPrompt, parseContest } from "./hook-contest";
 import { isTechnical } from "@/lib/media/visual-plan";
 
@@ -34,6 +36,8 @@ export type Brief = {
   // Lessons from the brand's own history (recurring review problems, the
   // owner's rejection reasons), so the same mistakes are not repeated.
   lessons?: string[];
+  // What this audience watches longest, from the published posts' results (results-core.ts).
+  results?: string;
   // The brand's own hook formulas, structures and examples, when it has edited
   // them; the built-in ones are used otherwise.
   playbook?: Pick<Playbook, "hooks" | "structures" | "examples">;
@@ -66,8 +70,7 @@ export type CampaignBrief = {
 // Technical posts are taught, not described: the structure good teachers and
 // the best explainer channels use. The video draws its numbers, steps and
 // comparisons on screen, so they are said plainly.
-export const TEACHING =
-  "Teach it like a good teacher, in this order: (1) the hook: the problem or a surprising fact; (2) why it matters to the viewer, in one line; (3) an everyday analogy (a kitchen, a library, a phone's contact list); (4) two or three short steps, with one concrete worked example; (5) the most common mistake people make; (6) a one-line recap they could repeat to a friend; then the call to action. Say numbers, steps and comparisons plainly (\"three steps\", \"A versus B\"), because they are drawn on screen as you say them. Use simple words; explain any technical term the first time.";
+export const TEACHING = EXPLAINER_METHOD;
 
 // How long and how structured each format should be, so even small models aim right.
 export function formatTarget(format: string): string {
@@ -77,7 +80,7 @@ export function formatTarget(format: string): string {
     case "long_video":
       return "A spoken script of 1,000 to 1,400 words (about 6 to 9 minutes) for a regular, landscape YouTube video (not a Short). Structure: the hook in the first 15 seconds (a question, a surprising fact or a result, no greeting), then one line on what the viewer will get; then 3 to 5 chapters, each starting on its own line as \"Chapter: <a short title>\" (these become the video's chapters on YouTube and its chapter cards), each with one concrete worked example, a real place or number with its date, or a common mistake; then a three-point recap; then the call to action (subscribe, and watch the related Short). Short spoken sentences, no lists read out as symbols, no filler, and a new point every few sentences so viewers stay to the end.";
     case "carousel":
-      return "6 to 8 slides. Each slide is one short point, written on its own line and separated by a line containing only ---. Slide one is the hook; the last slide is the call to action.";
+      return "6 to 8 slides, never more than 8: the whole point or concept finishes within them. Each slide is one short point, written on its own line and separated by a line containing only ---. Slide one is the hook; the last slide is the call to action. To show a process, write its 3 to 6 steps on one line joined by arrows (\"Load → Clean → Chunk → Embed → Store\"): that slide is drawn as a diagram.";
     case "image":
       return "One striking headline line, then a caption of two to three sentences.";
     case "text":
@@ -196,7 +199,7 @@ Pillar: ${brief.pillar}
 Format: ${brief.format}
 Language: ${brief.language}
 Today: ${brief.today ?? new Date().toISOString().slice(0, 10)}
-${narratorNote(brief.narrator, brief.language) ? `${narratorNote(brief.narrator, brief.language)}\n` : ""}Format target: ${formatTarget(fmt)}${isTechnical(brief.pillar, brief.title) && fmt !== "image" ? `\n${TEACHING}` : ""}
+${narratorNote(brief.narrator, brief.language) ? `${narratorNote(brief.narrator, brief.language)}\n` : ""}Format target: ${formatTarget(fmt)}${isTechnical(brief.pillar, brief.title) && fmt !== "image" ? `\n${[TEACHING, explainerFormatNote(fmt), explainerNotes(brief.title, brief.angle)].filter(Boolean).join("\n")}` : ""}
 ${brief.angle ? `Angle: ${brief.angle}\n` : ""}${campaign}Sources:
 ${sources}
 
@@ -204,7 +207,7 @@ ${media}
 
 ${scaffoldText(fmt, brief.title, brief.playbook)}
 
-${style}${lessons}${brief.brandVoice ? `\n\n${brief.brandVoice}` : ""}
+${style}${lessons}${brief.results ? `\n\n${brief.results}` : ""}${seriesWriteRule(brief.title) ? `\n\n${seriesWriteRule(brief.title)}` : ""}${brief.brandVoice ? `\n\n${brief.brandVoice}` : ""}
 
 Quality rules: use specific, verifiable details rather than generic phrases; never invent personal experiences, prices or statistics; avoid filler such as "in today's fast-paced world" or "unlock the power of"; every point must help the viewer act or understand something new.
 
@@ -389,7 +392,7 @@ export async function produceContent(brief: Brief, run: RunAgent, options: Produ
     }
 
     // A retitled post is reviewed under its new title, as the general post it now is.
-    if (draft.title && draft.title !== title) title = draft.title;
+    if (draft.title && draft.title !== title && !seriesOf(brief.title)) title = draft.title;
     const reviewShared = title === brief.title ? shared : briefText({ ...brief, title });
     // A general post is judged as one: the creator's own test or story is
     // deliberately not part of it, whatever the campaign brief says.

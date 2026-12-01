@@ -56,6 +56,8 @@ export function spokenScript(script: string): string {
       })
       .join("\n");
   }
+  // A flow written with arrows ("Load → Clean → Chunk") is read as "Load, then Clean, then Chunk".
+  script = script.replace(/\s*(?:→|->|⟶|➜|➔)\s*/g, ", then ");
   if (!/^\s*-{3,}\s*$/m.test(script)) return script;
   const close = (line: string) => (/[.!?।॥:]$/.test(line) ? line.replace(/:$/, ".") : `${line}${/[\u0900-\u097F]/.test(line) ? "।" : "."}`);
   return script

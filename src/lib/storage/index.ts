@@ -342,9 +342,26 @@ export async function prepareGeneratedUpload(
   const key = objectKey(brandId, name, mime, crypto.randomUUID());
   const targets = await loadTargets(supabase, brandId);
   const used = await usageByTarget(supabase, brandId);
-  const s3 = targets.find(
-    (t) => t.enabled && isS3Provider(t.provider) && Number(t.capacity_bytes) - (used.get(t.id) ?? 0) > 0,
-  );
+  const room = targets.filter((t) => t.enabled && isS3Provider(t.provider) && Number(t.capacity_bytes) - (used.get(t.id) ?? 0) > 0);
+  // Among the storages of the first priority with room: when there are
+  // several (two Backblaze accounts), the least loaded, so both fill up and
+  // are read evenly. A finished video counts the downloads already spoken for
+  // (read today, and videos waiting there to be published); other files, space.
+  const first = room.length ? Math.min(...room.map((t) => t.priority)) : 0;
+  const pool = room.filter((t) => t.priority === first);
+  let s3 = pool[0];
+  if (pool.length > 1) {
+    const { budgetForProvider, isFinishedVideoName, pickByLoad } = await import("./read-budget-core");
+    const finished = isFinishedVideoName(name);
+    const { readsToday, pendingByTarget } = await import("./read-budget");
+    const [reads, pending] = finished ? await Promise.all([readsToday(supabase, brandId), pendingByTarget(supabase, brandId)]) : [new Map<string, number>(), new Map<string, number>()];
+    const chosen = pickByLoad(
+      pool.map((t) => ({ id: t.id, capacityBytes: Number(t.capacity_bytes), usedBytes: used.get(t.id) ?? 0, dailyBudget: budgetForProvider(t.provider), readToday: reads.get(t.id) ?? 0, pendingBytes: pending.get(t.id) ?? 0 })),
+      0,
+      finished,
+    );
+    s3 = pool.find((t) => t.id === chosen?.id) ?? pool[0];
+  }
   if (s3) {
     const url = await presignUpload(await credentialsFor(s3), key, mime);
     return { method: "PUT", url, headers: { "Content-Type": mime }, storage_path: key, storage_target_id: s3.id };
@@ -358,6 +375,22 @@ export async function prepareGeneratedUpload(
     : `${base?.replace(/\/$/, "")}/storage/v1${data.signedUrl.startsWith("/") ? "" : "/"}${data.signedUrl}`;
   if (!base && !data.signedUrl.startsWith("http")) throw new Error("NEXT_PUBLIC_SUPABASE_URL is not set.");
   return { method: "PUT", url: signed, headers: { "Content-Type": mime, "x-upsert": "true" }, storage_path: key, storage_target_id: null };
+}
+
+// Where the identical second copy of a finished file goes: another enabled
+// S3-compatible storage (another Backblaze account) with room for it. Null
+// when there is no other one; then a single copy is kept, as before.
+export async function prepareMirrorUpload(supabase: SupabaseClient, brandId: string, name: string, mime: string, mainTargetId: string | null): Promise<GeneratedUploadTarget | null> {
+  if (!mainTargetId) return null;
+  const targets = await loadTargets(supabase, brandId);
+  const used = await usageByTarget(supabase, brandId);
+  const other = targets
+    .filter((t) => t.id !== mainTargetId && t.enabled && isS3Provider(t.provider) && Number(t.capacity_bytes) - (used.get(t.id) ?? 0) > 200 * 1024 * 1024)
+    .sort((a, b) => a.priority - b.priority || (used.get(a.id) ?? 0) / Number(a.capacity_bytes) - (used.get(b.id) ?? 0) / Number(b.capacity_bytes))[0];
+  if (!other) return null;
+  const key = objectKey(brandId, name, mime, crypto.randomUUID());
+  const url = await presignUpload(await credentialsFor(other), key, mime);
+  return { method: "PUT", url, headers: { "Content-Type": mime }, storage_path: key, storage_target_id: other.id };
 }
 
 // Records a media asset for a file a worker uploaded with prepareGeneratedUpload.

@@ -14,10 +14,11 @@ import { postsAwaitingAnswers } from "@/lib/content/owner-questions";
 import { Flash } from "@/components/flash";
 import { canEdit, getActiveBrand } from "@/lib/brand";
 import { FORMAT_LABEL, WRITTEN_BY_SHORT } from "@/lib/content/labels";
-import { postStage, STAGE_DOT, STAGE_LABEL, STAGE_ORDER, STAGE_TONE, type Stage } from "@/lib/content/stage";
+import { calendarOrder, postStage, STAGE_DOT, STAGE_LABEL, STAGE_ORDER, STAGE_TONE, type Stage } from "@/lib/content/stage";
 import { isSocialPlatform, PLATFORM_LABEL, postLinks, publishedAt, publishSummary, type PublishJobView } from "@/lib/social/core";
 import { dateInZone, monthInZone, parseSchedule, zoneLabel } from "@/lib/content/posting-schedule";
 import { AgendaPanel } from "@/components/agenda-panel";
+import { CalendarDnd, DragPost, DropDay } from "@/components/calendar-dnd";
 import { columnReady, tableReady } from "@/lib/guard";
 import { createClient } from "@/lib/supabase/server";
 import { campaignColor, type Campaign } from "@/lib/campaigns/types";
@@ -169,7 +170,7 @@ export default async function ContentPage({
   items = [...items, ...datedByPublishing.filter((item) => item.proposed_date.startsWith(`${month}-`))].sort((a, b) => (a.proposed_date ?? "").localeCompare(b.proposed_date ?? ""));
   // When each dated post goes out: published, scheduled, or the posting time
   // planned for it on its day (see post-time.ts).
-  const { dayTimes, timeText, byTime } = await import("@/lib/content/post-time");
+  const { dayTimes, timeText } = await import("@/lib/content/post-time");
   const timeOf = new Map<string, import("@/lib/content/post-time").PostTime>();
   {
     const days = new Map<string, Item[]>();
@@ -248,7 +249,7 @@ export default async function ContentPage({
 
   const row = (item: Item, selectable: boolean, from = "") => (
     <li key={item.id} className="card flex flex-wrap items-center gap-3" style={campaignBorder(item)}>
-      {selectable && <input type="checkbox" name="ids" value={item.id} aria-label={`Select ${item.title}`} />}
+      {selectable && <input type="checkbox" name="ids" value={item.id} data-stage={stageOf(item)} aria-label={`Select ${item.title}`} />}
       <div className="min-w-0 flex-1">
         <Link href={`/content/${item.id}${from ? `?from=${from}` : ""}`} className="font-semibold hover:underline">{item.title}</Link>
         <p className="hint mt-1">
@@ -588,7 +589,7 @@ export default async function ContentPage({
           ) : editable ? (
             <form>
               <input type="hidden" name="back" value={qs({})} />
-              <InPlaceBulkBar actions={brand.role === "owner" ? (stageKey === "ready_for_approval" || stageKey === "needs_revision" ? ["approve", "reject", "delete"] : ["reject", "delete"]) : ["delete"]} primary={brand.role === "owner" && (stageKey === "ready_for_approval" || stageKey === "needs_revision") ? "approve" : undefined} />
+              <InPlaceBulkBar actions={brand.role === "owner" ? ["approve", "schedule", "reject", "delete"] : ["delete"]} primary={brand.role === "owner" ? (stageKey === "ready_to_schedule" ? "schedule" : "approve") : undefined} />
               {editable && <GroupIntoCampaign campaigns={campaigns.filter((c) => !c.ends_on || c.ends_on >= todayThere).map((c) => ({ id: c.id, name: c.name }))} />}
               <ListNavScope name={`Posts · ${stageLabel ?? monthLabel}`} items={navItems(listItems)}>
                 <ul className="space-y-2">{slicePage(listItems, params.page).rows.map((item) => row(item, item.status !== "published", `month-${month}`))}</ul>
@@ -607,43 +608,54 @@ export default async function ContentPage({
             <div className="grid grid-cols-7 border-b border-border bg-surface-2 text-center text-xs font-semibold text-muted">
               {WEEKDAYS.map((d) => <div key={d} className="py-2">{d}</div>)}
             </div>
+            <CalendarDnd>
             <div className="grid grid-cols-7">
               {Array.from({ length: weeks * 7 }).map((_, cell) => {
                 const dayNum = cell - firstWeekday + 1;
                 const inMonth = dayNum >= 1 && dayNum <= lastDay;
-                const dayItems = inMonth ? byTime(byDay.get(dayNum) ?? [], timeOf) : [];
+                // Every post of the day: scheduled first, then approved, then the rest (each by time).
+                const dayItems = inMonth ? calendarOrder(byDay.get(dayNum) ?? [], stageOf, (i) => timeOf.get(i.id)?.at) : [];
                 const isToday = dayNum === todayNum;
-                const shown = isToday ? dayItems : dayItems.slice(0, 4);
                 const dayDate = `${month}-${String(dayNum).padStart(2, "0")}`;
                 return (
-                  <div key={cell} className={`min-h-24 border-b border-r border-border p-1.5 ${inMonth ? "" : "bg-surface-2/40"} ${cell % 7 === 6 ? "border-r-0" : ""}`}>
+                  <DropDay key={cell} date={dayDate} droppable={editable && inMonth && dayDate >= todayThere} className={`min-h-24 border-b border-r border-border p-1.5 ${inMonth ? "" : "bg-surface-2/40"} ${cell % 7 === 6 ? "border-r-0" : ""}`}>
                     {inMonth && (
                       <>
                         <div className={`mb-1 text-right text-xs ${isToday ? "font-bold text-accent" : "text-muted"}`}>
                           {isToday ? <span className="inline-flex h-5 w-5 items-center justify-center rounded-full bg-accent text-accent-text">{dayNum}</span> : dayNum}
                         </div>
                         <div className="space-y-1">
-                          {shown.map((item) => {
+                          {dayItems.map((item) => {
+                            // Published and rejected posts stay where they are; anything else can be dragged to another day.
+                            const movable = editable && item.status !== "published" && item.status !== "rejected";
                             return (
-                              <Link key={item.id} href={`/content/${item.id}?from=month-${month}`} title={`${timeLabel(item.id) ? `${timeLabel(item.id)} · ` : ""}${item.title} — ${STAGE_LABEL[stageOf(item)]}`} className="flex items-center gap-1 rounded bg-surface-2 px-1 py-0.5 text-[11px] leading-tight hover:bg-border" style={campaignBorder(item)}>
+                              <DragPost key={item.id} id={item.id} movable={movable} href={`/content/${item.id}?from=month-${month}`} title={`${timeLabel(item.id) ? `${timeLabel(item.id)} · ` : ""}${item.title} — ${STAGE_LABEL[stageOf(item)]}`} className="flex items-center gap-1 rounded bg-surface-2 px-1 py-0.5 text-[11px] leading-tight hover:bg-border" style={campaignBorder(item)}>
                                 <span className="h-2 w-2 shrink-0 rounded-full" style={{ backgroundColor: STAGE_DOT[stageOf(item)] ?? "#94a3b8" }} />
                                 <span className="truncate">{item.title}</span>
-                              </Link>
+                              </DragPost>
                             );
                           })}
-                          {dayItems.length > shown.length && <Link href={qs({ view: "list", day: dayDate })} className="block px-1 text-[11px] font-medium text-accent">+{dayItems.length - shown.length} more</Link>}
                         </div>
                       </>
                     )}
-                  </div>
+                  </DropDay>
                 );
               })}
             </div>
+            </CalendarDnd>
           </div>
-          <div className="mt-3 flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted">
+          <p className="mt-3 text-xs text-muted">
+            Each day lists every post: scheduled (and published) first, then approved, then the rest; each group by posting time.
+            {editable && " Drag a post to another day to move it (on a computer): your date is kept, a scheduled post is scheduled again for its new day, and its campaign's dates widen to include it when needed. On a phone, change the date on the post's page."}
+          </p>
+          <div className="mt-1 flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted">
             {STAGE_ORDER.filter((key) => key !== "reserve").map((key) => (
               <span key={key} className="flex items-center gap-1.5"><span className="h-2 w-2 rounded-full" style={{ backgroundColor: STAGE_DOT[key] }} />{STAGE_LABEL[key]}</span>
             ))}
+            <span className="flex items-center gap-1.5" title="Each campaign has its own colour, the same as in the campaign picker above. It says nothing about who wrote the post.">
+              <span className="h-3 w-1 rounded-sm" style={{ backgroundColor: campaigns[0] ? campaignColor(campaigns[0]) : "#14b8a6" }} />
+              Coloured edge: the post&apos;s campaign (no edge: a single post)
+            </span>
           </div>
         </section>
       )}

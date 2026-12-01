@@ -38,5 +38,29 @@ export async function GET(request: NextRequest) {
   const waiting = { voices, footage, videos, slides: slides.count ?? 0 };
   if (waiting.voices + waiting.footage + waiting.videos + waiting.slides === 0) return NextResponse.json({ waiting, started: false });
   const result = await startRenderWorker();
+  // GitHub refusing to start the video maker is told to the owner (Needs me
+  // and a push alert), and the alert goes once a run is started again.
+  try {
+    const { raiseAlert, clearAlert } = await import("@/lib/alerts-server");
+    const { ALERT_KEYS } = await import("@/lib/alerts");
+    const { data: brands } = await admin.from("brands").select("id");
+    for (const brand of (brands ?? []) as { id: string }[]) {
+      if (result.refused) {
+        const count = waiting.voices + waiting.videos + waiting.slides;
+        await raiseAlert(admin, brand.id, {
+          key: ALERT_KEYS.githubRefused,
+          title: `${ALERT_KEYS.githubRefused} GitHub refused to start the video maker (${count} waiting)`,
+          body: "GitHub says: “The job was not started because recent account payments have failed or your spending limit needs to be increased.” On a private repository this means the account's free Actions minutes for the month are used up (they are shared by all your private repositories). Fix: GitHub → Settings → Billing and plans → see the minutes used and when they renew; or make the repository public again (unlimited free minutes), or allow a small spending limit. Videos are made by themselves once GitHub starts the runs again.",
+          link: "/system-check",
+          severity: "warning",
+          everyHours: 12,
+        });
+      } else if (result.started && result.refused === false) {
+        await clearAlert(admin, brand.id, ALERT_KEYS.githubRefused);
+      }
+    }
+  } catch {
+    // The alert is a courtesy; the dispatch result stands.
+  }
   return NextResponse.json({ waiting, ...result });
 }

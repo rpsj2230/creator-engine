@@ -30,8 +30,8 @@ type Item = { href: string; label: string; icon: LucideIcon };
 const MAIN: Item[] = [
   { href: "/needs-me", label: "Needs me", icon: Inbox },
   { href: "/", label: "Dashboard", icon: LayoutDashboard },
-  { href: "/content", label: "Posts", icon: CalendarDays },
   { href: "/campaigns", label: "Campaigns", icon: Megaphone },
+  { href: "/content", label: "Posts", icon: CalendarDays },
   { href: "/content/reserve", label: "Reserve shelf", icon: Archive },
   { href: "/brain", label: "Brand Brain", icon: BrainCircuit },
 ];

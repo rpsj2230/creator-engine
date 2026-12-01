@@ -5,15 +5,16 @@ import { extractJson } from "@/lib/content/quality";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { buildStrategyPrompt, nextMonthWindow, parseIdeas, parseProposals, type GeneratedIdea, type Proposal, type StrategyContext } from "./strategy";
 import { parseTechTopics, TECH_NEWS_TOPICS, TECH_SOURCE_PREFIX, TECH_TOPICS_ACTION, techTopicsFor } from "./tech-track";
-import { parseSeasonalSetting, SEASONAL_ACTION, seasonalRule } from "./seasonal";
+import { festivalWindow, parseSeasonalSetting, SEASONAL_ACTION, seasonalRule } from "./seasonal";
 import { googleNewsFeedUrl } from "@/lib/research/feed";
+import { isTechnical } from "@/lib/media/visual-plan";
 
 const SIX_MONTHS_MS = 183 * 86_400_000;
 
 // Gathers everything the strategist should weigh: the approved constitution,
 // pillars, recent research, what has already been posted or planned, existing
 // campaigns, and the owner's media library.
-export async function gatherContext(admin: SupabaseClient, brandId: string, campaignId?: string): Promise<StrategyContext> {
+export async function gatherContext(admin: SupabaseClient, brandId: string, campaignId?: string, opts: { historyLimit?: number } = {}): Promise<StrategyContext> {
   const today = new Date().toISOString().slice(0, 10);
   const sixMonthsAgo = new Date(Date.now() - SIX_MONTHS_MS).toISOString();
 
@@ -34,7 +35,7 @@ export async function gatherContext(admin: SupabaseClient, brandId: string, camp
       .eq("brand_id", brandId)
       .gte("created_at", sixMonthsAgo)
       .order("created_at", { ascending: false })
-      .limit(80),
+      .limit(opts.historyLimit ?? 80),
     admin.from("campaigns").select("id, name, status, starts_on, ends_on").eq("brand_id", brandId).order("created_at", { ascending: false }).limit(30),
     admin.from("media_assets").select("id, kind, title, description, tags").eq("brand_id", brandId).order("created_at", { ascending: false }).limit(120),
   ]);
@@ -69,11 +70,35 @@ export async function gatherContext(admin: SupabaseClient, brandId: string, camp
   let seasonal = "";
   if (parseSeasonalSetting((seasonalRow?.[0] as { details?: unknown } | undefined)?.details ?? null).enabled) {
     const { liveEvents } = await import("./seasonal-server");
-    const { events } = await liveEvents(admin, brandId, today, 75).catch(() => ({ events: undefined }));
-    seasonal = seasonalRule(today, 75, events);
+    // The festivals of the month being planned (next month), and the first
+    // days after it, whose lead-up posts fall in the plan.
+    const plan = nextMonthWindow(today);
+    const window = festivalWindow(plan.start, plan.end);
+    const { events } = await liveEvents(admin, brandId, window.from, window.days).catch(() => ({ events: undefined }));
+    seasonal = seasonalRule(window.from, window.days, events, { from: plan.start, to: plan.end });
   }
 
+  // Concept explainers for a brand that teaches technology: the next few
+  // concepts no post has covered yet.
+  let explainers = "";
+  if (pillars.some((p) => isTechnical(p.name, ""))) {
+    const { data: allTitles } = await admin.from("content_items").select("title").eq("brand_id", brandId).neq("status", "rejected").limit(3000);
+    const { explainerRule, explainersFor } = await import("./explainers");
+    explainers = explainerRule(explainersFor(nextMonthWindow(today).start.slice(0, 7), ((allTitles ?? []) as { title: string }[]).map((r) => r.title)));
+  }
+
+  // Recurring series: their next episodes for next month (series.ts), and
+  // what the published posts' results say this audience watches.
+  const { SERIES, seriesPlanRule } = await import("@/lib/content/series");
+  const { data: episodeRows } = await admin.from("content_items").select("title").eq("brand_id", brandId).neq("status", "rejected").or(SERIES.map((s) => `title.ilike.${s.name.replace(/[,()]/g, "")} #*`).join(",")).limit(500);
+  const series = seriesPlanRule({ titles: ((episodeRows ?? []) as { title: string }[]).map((r) => r.title), days: 30, pillars: pillars.map((p) => p.name) });
+  const { resultsBriefFor } = await import("@/lib/social/results");
+  const results = await resultsBriefFor(admin, brandId);
+
   const ctx: StrategyContext = {
+    explainers,
+    series,
+    results,
     brandName: brandR.data?.name ?? "Brand",
     today,
     seasonal,

@@ -23,6 +23,7 @@ import {
   type ArchiveSettings,
   type FailureKind,
   type HealthEntry,
+  inArchiveNight,
 } from "./terabox-core";
 
 // The TeraBox archive: published videos move from the main storage to the
@@ -153,8 +154,12 @@ export async function moveDueVideos(admin: SupabaseClient, brandId: string, opts
     const from = byId.get(item.asset.storage_target_id);
     if (!from) continue;
     try {
+      // Archiving can wait: it yields to today's scheduled posts.
+      const { checkRead, noteRead } = await import("./read-budget");
+      if (!(await checkRead(item.asset.id, "background")).ok) break;
       const creds = await credentialsFor(from);
       const read = await fetch(await presignRead(creds, item.asset.storage_path), { signal: AbortSignal.timeout(120_000) });
+      await noteRead(item.asset.id, "background");
       if (!read.ok) throw new Error(`The video could not be read from ${from.name} (HTTP ${read.status}).`);
       const bytes = new Uint8Array(await read.arrayBuffer());
       const saved = await client.upload(archivePath(item.post, dateInZone(new Date(item.firstOut), zone)), bytes, opts.deadline - 10_000);
@@ -247,7 +252,10 @@ export async function archiveSweep(admin: SupabaseClient, deadline: number): Pro
     // A broken archive is only retried at the check interval, not every pass.
     if (health.state === "broken" && !due) continue;
     const settings = await readArchiveSettings(admin, brandId);
-    if (settings.afterDays) {
+    // Videos move once a night (1 to 5 am, the brand's time), not on every pass.
+    const { brandSchedule } = await import("@/lib/social/queue-publishing");
+    const zone = (await brandSchedule(admin, brandId, null)).timezone;
+    if (settings.afterDays && inArchiveNight(new Date(), zone)) {
       const r = await moveDueVideos(admin, brandId, { deadline, max: 10, afterDays: settings.afterDays });
       moved += r.moved;
       if (r.moved > 0 || r.failed > 0) continue;

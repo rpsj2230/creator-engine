@@ -5,6 +5,7 @@
 // caption file: no extra tools, no AI. Kalam (bundled) writes English and
 // Hindi. Pure: tested directly. Frames are 1080 wide (the app's vertical size).
 import { writeTimes } from "./board-timing";
+import { flowPulses } from "./boards";
 import type { Board } from "./visual-plan";
 
 export type WhiteboardTheme = { ink: string; accent: string; font: string; hindiFont: string };
@@ -71,6 +72,12 @@ function penParts(): { tip: string; body: string; cap: string } {
     body: `m ${rot(-17, 30)} l ${rot(17, 30)} l ${rot(17, 200)} l ${rot(-17, 200)}`,
     cap: `m ${rot(-18, 160)} l ${rot(18, 160)} l ${rot(18, 206)} l ${rot(-18, 206)}`,
   };
+}
+
+// A filled dot of radius r, drawn from (0,0) to (2r,2r).
+function dot(r: number): string {
+  const k = Math.round(r * 0.5523);
+  return `m 0 ${r} b 0 ${r - k} ${r - k} 0 ${r} 0 b ${r + k} 0 ${2 * r} ${r - k} ${2 * r} ${r} b ${2 * r} ${r + k} ${r + k} ${2 * r} ${r} ${2 * r} b ${r - k} ${2 * r} 0 ${r + k} 0 ${r}`;
 }
 
 export function whiteboardEvents(board: Board, opts: { start: number; end: number; theme: Theme; style?: string; cues?: (number | undefined)[] }): string[] {
@@ -184,20 +191,71 @@ export function whiteboardEvents(board: Board, opts: { start: number; end: numbe
       break;
     }
     case "flow": {
-      let y = 340;
+      // Up to six boxes; once an arrow is drawn, a dot keeps running down it
+      // until the scene ends, like data moving through the steps.
       const n = board.items.length;
+      const step = n >= 5 ? 240 : 270;
+      const half = n >= 5 ? 58 : 70;
+      let y = n >= 5 ? 300 : 340;
       const times = writeTimes(board.items.map((item) => item.length), opts.start, opts.end, { cues: board.items.map((_, i) => cues[i]), extra: board.items.map(() => 0.4) });
       board.items.forEach((item, i) => {
         const [t0, t1] = times[i];
-        const s = fit(item, 120, room - 120);
+        const s = fit(item, n >= 5 ? 100 : 120, room - 120);
         const tw = width(item, s);
         const bw = tw + 120;
         const x0 = Math.round((W - bw) / 2);
-        sketch(rect(x0, y - 70, x0 + bw, y + 70, 7), x0 - 6, y - 76, x0 + bw + 6, y + 76, t0, t0 + 0.35, i === n - 1 ? accent : ink);
+        sketch(rect(x0, y - half, x0 + bw, y + half, 7), x0 - 6, y - half - 6, x0 + bw + 6, y + half + 6, t0, t0 + 0.35, i === n - 1 ? accent : ink);
         write(item, (W - tw) / 2, y + 8, s, i === n - 1 ? accent : ink, t0 + 0.4, Math.max(t0 + 0.65, t1));
         // The arrow to the next box is drawn just before that box.
-        if (i < n - 1) sketch(arrow(W / 2, y + 80, y + 190), W / 2 - 26, y + 78, W / 2 + 26, y + 192, Math.max(t1, times[i + 1][0] - 0.25), times[i + 1][0], accent);
-        y += 270;
+        if (i < n - 1) {
+          const a0 = y + half + 10;
+          const a1 = y + step - half - 10;
+          const drawn = times[i + 1][0];
+          sketch(arrow(W / 2, a0, a1), W / 2 - 26, a0 - 2, W / 2 + 26, a1 + 2, Math.max(t1, drawn - 0.25), drawn, accent);
+          const r = 11;
+          for (const [p0, p1] of flowPulses(drawn + 0.35 + (i % 3) * 0.3, opts.end)) {
+            out.push(`Dialogue: 3,${t(p0)},${t(p1)},${style},,0,0,0,,{\\an7\\move(${Math.round(W / 2 - r)},${a0},${Math.round(W / 2 - r)},${a1 - 2 * r - 20})\\p1\\bord0\\shad0\\c${accent}\\fad(80,80)}${dot(r)}{\\p0}`);
+          }
+        }
+        y += step;
+      });
+      break;
+    }
+    case "table": {
+      // The grid is sketched, the headers written in the accent, then each
+      // row written as the voice reaches it.
+      const cols = board.columns.length;
+      const n = board.rows.length;
+      const x0 = 100;
+      const colW = Math.floor(room / cols);
+      const step = n >= 4 ? 170 : 200;
+      const top = 420;
+      const bottom = top + 70 + n * step;
+      const header = board.columns.filter(Boolean).join(" ");
+      const times = writeTimes([6, header.length, ...board.rows.map((r) => r.join(" ").length)], opts.start, opts.end, {
+        cues: [0, 0, ...board.rows.map((_, i) => cues[i])],
+        extra: [0, 0, ...board.rows.map(() => 0.3)],
+      });
+      const [g0, g1] = times[0];
+      const grid = [line(x0, top + 60, x0 + room, top + 60, 7), ...Array.from({ length: cols - 1 }, (_, j) => line(x0 + (j + 1) * colW, top - 60, x0 + (j + 1) * colW, bottom - 40, 5))].join(" ");
+      sketch(grid, x0 - 4, top - 64, x0 + room + 4, bottom - 36, g0, g1, ink);
+      const [h0, h1] = times[1];
+      board.columns.forEach((c, j) => {
+        if (!c) return;
+        const s = fit(c, 84, colW - 30);
+        write(c, x0 + j * colW + (colW - width(c, s)) / 2, top, s, accent, h0 + ((h1 - h0) * j) / cols, h0 + ((h1 - h0) * (j + 1)) / cols);
+      });
+      board.rows.forEach((row, i) => {
+        const [r0, r1] = times[i + 2];
+        const y = top + 60 + (i + 1) * step - step / 2 + 20;
+        const filled = row.filter(Boolean).length || 1;
+        let k = 0;
+        row.forEach((cell, j) => {
+          if (!cell) return;
+          const s = fit(cell, j === 0 ? 76 : 70, colW - 30);
+          write(cell, x0 + j * colW + (colW - width(cell, s)) / 2, y, s, j === 0 ? accent : ink, r0 + ((r1 - r0) * k) / filled, r0 + ((r1 - r0) * (k + 1)) / filled, j === 0);
+          k += 1;
+        });
       });
       break;
     }

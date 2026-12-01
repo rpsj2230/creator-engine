@@ -9,6 +9,7 @@ import { lintDraft } from "./lint";
 import { loadPlaybook } from "./playbook-load";
 import { exemplarsFor, exemplarText, normalizeFormat, scaffoldText } from "./templates";
 import { personalDetailsRule } from "./owner-questions-core";
+import { seriesOf } from "./series";
 import {
   BATCH_CLAIM_ACTION,
   batchGuide,
@@ -23,6 +24,7 @@ import {
   WRITING_MODE_ACTION,
   type BatchPost,
   type WritingMode,
+  rejectedNote,
 } from "./batch-core";
 
 export async function readWritingMode(db: SupabaseClient, brandId: string): Promise<WritingMode> {
@@ -71,6 +73,8 @@ type Row = {
   script: string | null;
   proposed_date: string | null;
   revision_note: string | null;
+  rejection_reason?: string | null;
+  quality_summary?: string | null;
   sources: { title: string; url: string; date: string | null }[] | null;
   campaign_id: string | null;
   content_pillars: { name: string } | { name: string }[] | null;
@@ -83,18 +87,20 @@ export async function postsToWrite(
   db: SupabaseClient,
   brand: { id: string },
   range: { from: string; to: string; undated: boolean },
-  opts: { limit?: number; formats?: string[]; languages?: string[]; except?: Set<string>; again?: boolean } = {},
+  opts: { limit?: number; formats?: string[]; languages?: string[]; except?: Set<string>; again?: boolean; fix?: string[] } = {},
 ): Promise<BatchPost[]> {
   // "again": also posts that have a script but are not approved yet, to get
   // their script once more (the new one replaces it; the old one stays as a version).
-  const statuses = opts.again ? ["draft", "ready_for_approval", "needs_revision"] : ["draft"];
-  const select = "id, title, format, language, status, script, proposed_date, revision_note, sources, campaign_id, content_pillars(name), ideas(angle, research_items(title, url, published_at))";
+  // "fix": these rejected posts, to be improved with their rejection reason
+  // and the reviewers' points (Rejected posts → Fix with ChatGPT).
+  const statuses = opts.fix ? ["rejected"] : opts.again ? ["draft", "ready_for_approval", "needs_revision"] : ["draft"];
+  const select = "id, title, format, language, status, script, proposed_date, revision_note, rejection_reason, quality_summary, sources, campaign_id, content_pillars(name), ideas(angle, research_items(title, url, published_at))";
   const [datedR, undatedR] = await Promise.all([
     db.from("content_items").select(select).eq("brand_id", brand.id).in("status", statuses).gte("proposed_date", range.from).lte("proposed_date", range.to).order("proposed_date").limit(500),
     range.undated ? db.from("content_items").select(select).eq("brand_id", brand.id).in("status", statuses).is("proposed_date", null).order("created_at").limit(200) : Promise.resolve({ data: [] }),
   ]);
   const rows = [...((datedR.data ?? []) as unknown as Row[]), ...((undatedR.data ?? []) as unknown as Row[])]
-    .filter((r) => opts.again || !(r.script ?? "").trim())
+    .filter((r) => (opts.fix ? opts.fix.includes(r.id) : opts.again || !(r.script ?? "").trim()))
     .filter((r) => !opts.except?.has(r.id))
     .filter((r) => !opts.formats || opts.formats.includes(r.format))
     .filter((r) => !opts.languages || opts.languages.includes(r.language))
@@ -123,9 +129,9 @@ export async function postsToWrite(
       sources: [...(r.sources ?? []), ...(research ? [{ title: research.title, url: research.url, date: research.published_at?.slice(0, 10) ?? null }] : [])],
       campaign: c ? { name: String(c.name ?? "Campaign"), objective: c.objective, audience: c.audience, brief: c.brief, keyPoints: c.key_points, examples: c.examples, avoid: c.avoid_notes, callToAction: c.call_to_action } : null,
       narrator: narratorGender(identity, r.language),
-      note: r.revision_note,
-      // Sent back with a note: ChatGPT revises the words it has now.
-      current: r.revision_note && (r.script ?? "").trim() ? r.script : null,
+      note: opts.fix ? [r.revision_note ? `The owner's comment: ${r.revision_note}` : "", rejectedNote(r.rejection_reason, r.quality_summary)].filter(Boolean).join(" ") : r.revision_note,
+      // Sent back with a note (or rejected, to fix): ChatGPT revises the words it has now.
+      current: (opts.fix || r.revision_note) && (r.script ?? "").trim() ? r.script : null,
     };
   });
 }
@@ -134,11 +140,13 @@ export async function postsToWrite(
 // structures for the formats in the batch, two style references.
 export async function guideFor(db: SupabaseClient, brand: { id: string; name: string }, posts: BatchPost[], opts: { knowledge: boolean; maxContext?: number }): Promise<string> {
   const focus = posts.map((p) => p.title).join(" \n ").slice(0, 2000);
-  const [context, playbook, { data: kit }, { data: approved }] = await Promise.all([
+  const resultsP = import("@/lib/social/results").then((m) => m.resultsBriefFor(db, brand.id)).catch(() => "");
+  const [context, playbook, { data: kit }, { data: approved }, results] = await Promise.all([
     loadBrandContext(db, brand.id, opts.knowledge, focus),
     loadPlaybook(db, brand.id),
     db.from("brand_kits").select("identity").eq("brand_id", brand.id).maybeSingle(),
     db.from("content_items").select("script, hook, caption, hashtags").eq("brand_id", brand.id).in("status", ["approved", "published"]).eq("format", "short_video").gte("quality_score", 85).order("approved_at", { ascending: false }).limit(2),
+    resultsP,
   ]);
   const identity = parseIdentity((kit as { identity?: unknown } | null)?.identity);
   const formats = [...new Set(posts.map((p) => normalizeFormat(p.format.replace("_", " "))))];
@@ -154,6 +162,7 @@ export async function guideFor(db: SupabaseClient, brand: { id: string; name: st
     // A batch cannot ask the owner questions: a post that would need their
     // own story is written as an honest general post.
     personalRule: personalDetailsRule("never"),
+    results,
   });
 }
 
@@ -182,16 +191,19 @@ export async function workerPrompts(db: SupabaseClient, brand: { id: string; nam
 
 export type ImportResult = { written: { id: string; title: string; status: string; score: number }[]; skipped: string[] };
 
-const WRITER_NOTE = { chat: "Written with ChatGPT (copy and paste)", worker: "Written by the open model on the GitHub worker" } as const;
+export const WRITER_NOTE = { chat: "Written with ChatGPT (copy and paste)", worker: "Written by the open model on the GitHub worker", session: "Written in the build session (Claude) from the post's brief" } as const;
 
 // Reads pasted answers and saves each post it recognises: words checked and
 // tidied by the rules, a version kept, ready for the owner's approval (or
 // under Fix and approve when the rules found problems).
-export async function importAnswers(db: SupabaseClient, brandId: string, text: string, by: "chat" | "worker", opts: { again?: boolean } = {}): Promise<ImportResult> {
+export async function importAnswers(db: SupabaseClient, brandId: string, text: string, by: keyof typeof WRITER_NOTE, opts: { again?: boolean; fix?: boolean; actorId?: string | null } = {}): Promise<ImportResult> {
+  // Records are saved as the signed-in owner when there is one: the database
+  // accepts records from a signed-in session only under their own name.
+  const actor = opts.actorId ? { actor_id: opts.actorId, actor_type: "user" as const } : { actor_type: "system" as const };
   const answers = parseAnswers(text);
   const result: ImportResult = { written: [], skipped: [] };
   if (answers.length === 0) return result;
-  const { data: rows } = await db.from("content_items").select("id, title, format, language, status, script, sources, idea_id, campaign_id, content_pillars(name)").eq("brand_id", brandId).in("status", ["draft", "needs_revision", "ready_for_approval"]).limit(2000);
+  const { data: rows } = await db.from("content_items").select("id, title, format, language, status, script, sources, idea_id, campaign_id, proposed_date, content_pillars(name)").eq("brand_id", brandId).in("status", opts.fix ? ["draft", "needs_revision", "ready_for_approval", "rejected"] : ["draft", "needs_revision", "ready_for_approval"]).limit(2000);
   // The owner's own photos and clips that fit each post are attached, as
   // the app's own writer does (matched by topic and tags, no AI); each is
   // used once in the video, stock footage and boards fill the other scenes.
@@ -203,7 +215,7 @@ export async function importAnswers(db: SupabaseClient, brandId: string, text: s
   const marks = (kitAssets ?? {}) as Record<string, string | null>;
   const { pickCampaignMedia } = await import("./media-match");
   const { categoryFor } = await import("./templates");
-  type ImportRow = { id: string; title: string; format: string; language: string; status: string; script: string | null; sources: unknown[] | null; idea_id: string | null; campaign_id: string | null; content_pillars: { name: string } | { name: string }[] | null };
+  type ImportRow = { id: string; title: string; format: string; language: string; status: string; script: string | null; sources: unknown[] | null; idea_id: string | null; campaign_id: string | null; proposed_date: string | null; content_pillars: { name: string } | { name: string }[] | null };
   // Media the owner attached to a campaign goes first in that campaign's posts.
   const answeredCodes = new Set(answers.map((a) => a.code));
   const campaignIds = [...new Set(((rows ?? []) as ImportRow[]).filter((r) => answeredCodes.has(postCode(r.id)) && r.campaign_id).map((r) => r.campaign_id as string))];
@@ -228,7 +240,8 @@ export async function importAnswers(db: SupabaseClient, brandId: string, text: s
   const avoidWords = [...identity.avoidWords, ...identity.wordSwaps.map((w) => w.from)];
   let others: { id: string; title: string; status: string; proposed_date: string | null; campaign_id: string | null }[] | undefined;
   const { VISUAL_PHRASES_ACTION, CLAIMS_ACTION } = await import("./batch-core");
-  for (const { code, draft: raw, visuals, checks } of answers) {
+  const { acceptCoverLine, coverLineKey, COVER_LINE_ACTION } = await import("@/lib/media/cover-line");
+  for (const { code, draft: raw, visuals, checks, cover, scenes, companion } of answers) {
     const matches = byCode.get(code) ?? [];
     if (matches.length !== 1) {
       result.skipped.push(`${code}: ${matches.length === 0 ? "no post waiting for words has this code (already written, or not in this brand)" : "two posts share this code"}`);
@@ -237,7 +250,7 @@ export async function importAnswers(db: SupabaseClient, brandId: string, text: s
     const post = matches[0];
     // Only a post still without a script is written, unless the owner asked
     // to get the scripts again (then any post not yet approved).
-    const rewritable = opts.again && (post.status === "ready_for_approval" || post.status === "needs_revision" || post.status === "draft");
+    const rewritable = (opts.again && (post.status === "ready_for_approval" || post.status === "needs_revision" || post.status === "draft")) || (opts.fix && post.status === "rejected");
     if (!rewritable && (post.status !== "draft" || (post.script ?? "").trim())) {
       result.skipped.push(`${code}: “${post.title.slice(0, 50)}” already has words`);
       continue;
@@ -247,13 +260,29 @@ export async function importAnswers(db: SupabaseClient, brandId: string, text: s
     const lint = lintDraft(draft, { format: normalizeFormat(post.format.replace("_", " ")), language: post.language, hasSources: (post.sources ?? []).length > 0 || Boolean(post.idea_id), avoidWords });
     const words = lint.fixed;
     const status = importStatus(lint.score, lint.blocking);
-    const title = words.title && words.title.length >= 4 ? words.title.slice(0, 200) : post.title;
+    // A series episode keeps its title: its name and number are the series.
+    const title = words.title && words.title.length >= 4 && !seriesOf(post.title) ? words.title.slice(0, 200) : post.title;
     const issues = lint.issues.map((i) => i.message);
     const summary = `${WRITER_NOTE[by]}; checked by the rules only (no AI review): ${lint.score}/100.${issues.length ? ` Points: ${issues.slice(0, 6).join("; ")}` : ""}`.slice(0, 1500);
     // Only a post still without words is written (another writer may have been quicker).
     const { data: saved, error } = await db
       .from("content_items")
-      .update({ status, title, hook: words.hook, script: words.script, caption: words.caption, hashtags: words.hashtags, quality_score: lint.score, quality_blocked: lint.blocking, quality_summary: summary, written_by: "ai", revision_note: null, review_attempts: 1 })
+      .update({
+        status,
+        title,
+        hook: words.hook,
+        script: words.script,
+        caption: words.caption,
+        hashtags: words.hashtags,
+        quality_score: lint.score,
+        quality_blocked: lint.blocking,
+        quality_summary: summary,
+        written_by: "ai",
+        revision_note: null,
+        review_attempts: 1,
+        // A rejected post fixed: not rejected any more; a date already past is cleared (it then waits on the reserve shelf, or gets a new date).
+        ...(post.status === "rejected" ? { rejection_reason: null, ...(post.proposed_date && post.proposed_date < new Date().toISOString().slice(0, 10) ? { proposed_date: null } : {}) } : {}),
+      })
       .eq("id", post.id)
       .eq("status", post.status)
       .select("id")
@@ -282,9 +311,28 @@ export async function importAnswers(db: SupabaseClient, brandId: string, text: s
     await db.from("generation_jobs").update({ status: "done", last_error: WRITER_NOTE[by], updated_at: new Date().toISOString() }).eq("content_id", post.id).in("status", ["queued", "waiting", "failed"]);
     result.written.push({ id: post.id, title, status, score: lint.score });
     // The search phrases for its video's scenes (used instead of an AI plan).
-    if (visuals.length > 0) await db.from("audit_logs").insert({ brand_id: brandId, actor_type: "system", action: VISUAL_PHRASES_ACTION, entity_type: "content_item", entity_id: post.id, details: { phrases: visuals, by } });
+    // The picture phrases and the scene plan written with the script: the video's
+    // scenes are planned from them, with no AI request.
+    if (visuals.length > 0 || scenes.length > 0) await db.from("audit_logs").insert({ brand_id: brandId, ...actor, action: VISUAL_PHRASES_ACTION, entity_type: "content_item", entity_id: post.id, details: { phrases: visuals, ...(scenes.length ? { scenes } : {}), by } });
+    // A course episode's build-along companion written with the script in a
+    // build session (steps, code, questions), checked like the app's own and
+    // kept against this script (course-companion-core.ts).
+    if (by === "session" && companion) {
+      const { courseEpisodeOf } = await import("./series");
+      const found = courseEpisodeOf(title);
+      if (found) {
+        const { COMPANION_ACTION, companionKey, parseCompanion } = await import("./course-companion-core");
+        const parsed = parseCompanion(JSON.stringify(companion), companionKey(words.script), found.lesson.practice.kind === "build");
+        if (parsed) await db.from("audit_logs").insert({ brand_id: brandId, ...actor, action: COMPANION_ACTION, entity_type: "content_item", entity_id: post.id, details: { ...parsed, model: WRITER_NOTE[by] } });
+        else result.skipped.push(`${code}: its build-along companion did not pass the checks (the script was saved)`);
+      }
+    }
     // What to check before approving (always saved, so an old list never stays with a new script).
-    await db.from("audit_logs").insert({ brand_id: brandId, actor_type: "system", action: CLAIMS_ACTION, entity_type: "content_item", entity_id: post.id, details: { checks, by } });
+    await db.from("audit_logs").insert({ brand_id: brandId, ...actor, action: CLAIMS_ACTION, entity_type: "content_item", entity_id: post.id, details: { checks, by } });
+    // The words for its cover, when they pass the same checks as the app's own
+    // (the owner's own cover words, if any, still win).
+    const coverLine = cover ? acceptCoverLine(cover, title) : null;
+    if (coverLine) await db.from("audit_logs").insert({ brand_id: brandId, ...actor, action: COVER_LINE_ACTION, entity_type: "content_item", entity_id: post.id, details: { line: coverLine, key: coverLineKey(title, words.hook), by: "ai" } });
     // A script that came back under a title like another post's is shown to
     // the owner under Possible repeats (checked by words, no AI).
     try {
@@ -303,7 +351,7 @@ export async function importAnswers(db: SupabaseClient, brandId: string, text: s
     await db.from("notifications").insert({
       brand_id: brandId,
       type: "approval",
-      title: `${result.written.length} post${result.written.length === 1 ? "" : "s"} written (${by === "chat" ? "with ChatGPT" : "GitHub worker"})`,
+      title: `${result.written.length} post${result.written.length === 1 ? "" : "s"} written (${by === "chat" ? "with ChatGPT" : by === "session" ? "in the build session" : "GitHub worker"})`,
       body: `${ready} ready for your approval${result.written.length - ready > 0 ? `, ${result.written.length - ready} under Fix and approve (the rules found points to check)` : ""}.`,
       link: "/needs-me",
     });
@@ -313,18 +361,43 @@ export async function importAnswers(db: SupabaseClient, brandId: string, text: s
 
 // What a chat app needs to plan a campaign: the brand (short form), its
 // pillars, and the posts it already has (so none is repeated).
-export async function planningContext(db: SupabaseClient, brand: { id: string; name: string }): Promise<{ context: string; pillars: { id: string; name: string }[]; recent: string[] }> {
-  const [context, { data: pillarRows }, { data: recentRows }] = await Promise.all([
+export async function planningContext(db: SupabaseClient, brand: { id: string; name: string }): Promise<{ context: string; pillars: { id: string; name: string }[]; recent: string[]; events: import("@/lib/campaigns/seasonal").PlanEvent[]; seriesTitles: string[] }> {
+  // The coming festivals and events (the owner's standing rule), for the
+  // prompt to keep those that fall in the campaign's dates.
+  const eventsP = (async () => {
+    const { SEASONAL_ACTION, parseSeasonalSetting } = await import("@/lib/campaigns/seasonal");
+    const { data: row } = await db.from("audit_logs").select("details").eq("brand_id", brand.id).eq("action", SEASONAL_ACTION).order("id", { ascending: false }).limit(1);
+    if (!parseSeasonalSetting((row?.[0] as { details?: unknown } | undefined)?.details ?? null).enabled) return [];
+    const { liveEvents } = await import("@/lib/campaigns/seasonal-server");
+    return (await liveEvents(db, brand.id, new Date().toISOString().slice(0, 10), 120)).events;
+  })().catch(() => []);
+  // Every series episode made or planned (not rejected), for the next numbers;
+  // and what the published posts' results say this audience watches.
+  const seriesP = (async () => {
+    const { SERIES } = await import("./series");
+    const { data } = await db.from("content_items").select("title").eq("brand_id", brand.id).neq("status", "rejected").or(SERIES.map((s) => `title.ilike.${s.name.replace(/[,()]/g, "")} #*`).join(",")).limit(500);
+    return ((data ?? []) as { title: string }[]).map((r) => r.title);
+  })().catch(() => [] as string[]);
+  const resultsP = (async () => {
+    const { resultsBriefFor } = await import("@/lib/social/results");
+    return resultsBriefFor(db, brand.id);
+  })().catch(() => "");
+  const [context, { data: pillarRows }, { data: recentRows }, events, seriesTitles, results] = await Promise.all([
     loadBrandContext(db, brand.id, false),
     db.from("content_pillars").select("id, name, status").eq("brand_id", brand.id).eq("status", "approved").order("sort_order"),
     // Only topics that go out (approved, scheduled or published): a draft or a
     // post not approved yet may never be published, so it does not block its topic.
     db.from("content_items").select("title").eq("brand_id", brand.id).in("status", ["approved", "published"]).order("created_at", { ascending: false }).limit(300),
+    eventsP,
+    seriesP,
+    resultsP,
   ]);
   return {
-    context: `You plan social media posts for ${brand.name}.\n\n${compactContext(context.text, 9_000)}`,
+    context: `You plan social media posts for ${brand.name}.\n\n${compactContext(context.text, 9_000)}${results ? `\n\n${results}` : ""}`,
     pillars: ((pillarRows ?? []) as { id: string; name: string }[]).map((p) => ({ id: p.id, name: p.name })),
     recent: ((recentRows ?? []) as { title: string }[]).map((r) => r.title),
+    events,
+    seriesTitles,
   };
 }
 

@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
+import { signInMove } from "@/lib/app-addresses-server";
 import type { NextRequest } from "next/server";
 import { getActiveBrand } from "@/lib/brand";
 import { createClient } from "@/lib/supabase/server";
@@ -13,6 +14,10 @@ export async function GET(request: NextRequest) {
   function fail(message: string): never {
     redirect(`/storage?error=${encodeURIComponent(message)}`);
   }
+  // Only the app's own addresses are registered with the service as return
+  // addresses: from anywhere else (a Vercel preview address), start there.
+  const move = await signInMove(request.nextUrl);
+  if (move) redirect(move);
 
   const brand = await getActiveBrand();
   if (brand.role !== "owner") fail("Only the brand owner can connect Box.");

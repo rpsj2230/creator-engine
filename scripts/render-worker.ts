@@ -8,6 +8,7 @@
  * Run with:  npx tsx scripts/render-worker.ts
  * Env:       APP_URL, CRON_SECRET, [RENDER_FONT], [RENDER_MAX_JOBS]
  */
+import { createHash } from "node:crypto";
 import { spawnSync } from "node:child_process";
 import { copyFileSync, existsSync, mkdtempSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -19,17 +20,21 @@ import { kokoroArgs, kokoroLangCode, kokoroVoiceFor, parseSceneSeconds } from ".
 import { isVoiceSpec, OWN_VOICE_SPEC, STANDARD_VOICE, voiceEngine, voiceLanguage } from "../src/lib/media/builtin-voices";
 import { generateImage, imagePrompt } from "../src/lib/media/image-gen";
 import { isPictureLimit, type ScenePicture } from "../src/lib/media/pictures";
-import { coverrVideoSearchUrl, downloadStock, isStockUrl, isStockVideoUrl, parseCoverrVideos, parsePexelsVideos, parsePixabayVideos, pexelsVideoSearchUrl, pixabayVideoSearchUrl, pickStock, pickStockVideo, searchStockDetailed, stockAvailable, stockQueries, stockReportLine, stockWasBusy, type StockOptions, type StockPhoto, type StockSearch, type StockVideo } from "../src/lib/media/stock";
+import { coverrDownloadUrl, coverrVideoSearchUrl, coverrVideoUrl, downloadStock, isStockUrl, isStockVideoUrl, parseCoverrVideos, parsePexelsVideos, parsePixabayVideos, pexelsVideoSearchUrl, pixabayVideoSearchUrl, pickStock, pickStockVideo, searchStockDetailed, stockAvailable, stockQueries, stockReportLine, stockWasBusy, type StockOptions, type StockPhoto, type StockSearch, type StockVideo } from "../src/lib/media/stock";
 import { withImageStyle } from "../src/lib/brand-kit/identity";
-import type { FootageJob, RenderJob, SlidesJob, VoiceJob } from "../src/lib/media/render-job";
+import type { FootageJob, RenderJob, SlidesJob, StoryJob, VoiceJob } from "../src/lib/media/render-job";
 import { canGhost, parseBbox, placeBlock, SLIDE_FRAME, SLIDE_SCALES, slideAlphaArgs, slideAss, slideMeasureArgs, slideRenderArgs } from "../src/lib/media/slides";
 import type { RenderSpec } from "../src/lib/media/render-spec";
-import { buildCaptions, captionsAss, chunkWords, parseSilences, type Silence } from "../src/lib/media/captions";
+import { buildCaptions, captionsAss, chunkWords, parseSilences, timeWords, type Silence } from "../src/lib/media/captions";
+import { PACE, previewArgs, punchIns, topicWords } from "../src/lib/media/pace";
+import { matchLibrary, type LibraryClip } from "../src/lib/media/clip-library-core";
 import { allowedVisuals, safePicturePrompt, safeQuery, visualTerms } from "../src/lib/media/visual-rules";
 import { COVER_FRAME, COVER_MAX_BYTES, coverArgs, coverAss, THUMBNAIL_FRAME, TITLE_CARD, titleCardEvent, withTitleCard, type CoverTheme } from "../src/lib/media/cover";
 import { boardEvents } from "../src/lib/media/boards";
 import { WHITEBOARD_PAPER, whiteboardEvents, whiteboardTheme } from "../src/lib/media/whiteboard";
 import { spanListBoards } from "../src/lib/media/board-timing";
+import { storyCuts, storyPartArgs } from "../src/lib/media/story-cuts";
+import { teaserArgs, teaserAss, teaserLength } from "../src/lib/media/teaser";
 import { dropCaptionsDuring, sceneWindows } from "../src/lib/media/video-style";
 import type { Board } from "../src/lib/media/visual-plan";
 import { clipArgs, clipsFor, cutsFor, editedWords, flagSentences, footageCutArgs, isTalk, keptScript, parseSceneTimes, settlePlan, toSentences, type Flag, type HeardWord } from "../src/lib/media/footage";
@@ -267,6 +272,30 @@ async function makeStockImage(dir: string, index: number, caption: string, used:
   return null;
 }
 
+// The stock clip library of the brand whose video is being made: clips from
+// its kept videos, offered first when they suit a scene's search.
+let LIBRARY: LibraryClip[] = [];
+
+// A library clip from Coverr has no lasting address (its link changes daily):
+// today's is asked for, through the app (which holds the key) or directly.
+async function freshClipUrl(clip: StockVideo): Promise<string> {
+  if (clip.url) return clip.url;
+  if (clip.source !== "coverr") return "";
+  try {
+    const res = await fetch(`${APP_URL}/api/render/stock?type=clip&id=${encodeURIComponent(clip.id)}`, { headers: { Authorization: `Bearer ${SECRET}` }, signal: AbortSignal.timeout(20_000) });
+    const url = res.ok ? (((await res.json().catch(() => null)) as { url?: string } | null)?.url ?? "") : "";
+    if (url) return url;
+    const direct = coverrVideoUrl(clip.id);
+    if (COVERR_KEY && direct) {
+      const own = await fetch(direct, { headers: { "x-api-key": COVERR_KEY }, signal: AbortSignal.timeout(20_000) });
+      if (own.ok) return parseCoverrVideos({ hits: [await own.json()] })[0]?.url ?? "";
+    }
+  } catch {
+    // The next clip is tried instead.
+  }
+  return "";
+}
+
 // Real stock footage for a scene (Pexels): the app searches with its key when
 // it has one, else the worker with its own. Never a clip already used in this
 // video; the smallest sharp vertical file is downloaded (at most 80 MB).
@@ -302,23 +331,43 @@ async function findStockVideos(query: string): Promise<StockVideo[]> {
   }
   const allowed = allowedVisuals(videos.filter((v) => isStockVideoUrl(v.url)), BLOCKED);
   console.log(`stock video search "${query}": ${videos.length} clip(s)${allowed.length < videos.length ? `, ${videos.length - allowed.length} left out by the visual rules` : ""}`);
-  return allowed;
+  // Clips from the library that suit this search come first (proven in a kept video).
+  const saved = allowedVisuals(matchLibrary(LIBRARY, query, new Set(), WIDE), BLOCKED);
+  if (saved.length > 0) console.log(`clip library: ${saved.length} saved clip(s) suit "${query}"`);
+  const savedIds = new Set(saved.map((v) => v.id));
+  return [...saved, ...allowed.filter((v) => !savedIds.has(v.id))];
 }
 
-async function makeStockVideo(dir: string, index: number, query: string, seconds: number, used: Set<string>): Promise<{ path: string; credit: string } | null> {
+// Coverr asks to be told when one of its clips is used (through the app,
+// which holds the key; directly when the worker has its own copy).
+async function tellCoverr(clipId: string): Promise<void> {
+  try {
+    const res = await fetch(`${APP_URL}/api/render/stock?type=track&id=${encodeURIComponent(clipId)}`, { headers: { Authorization: `Bearer ${SECRET}` }, signal: AbortSignal.timeout(15_000) });
+    const told = res.ok && ((await res.json().catch(() => null)) as { ok?: boolean } | null)?.ok === true;
+    const url = coverrDownloadUrl(clipId);
+    if (!told && COVERR_KEY && url) await fetch(url, { method: "PATCH", headers: { "x-api-key": COVERR_KEY }, signal: AbortSignal.timeout(15_000) });
+  } catch {
+    // Not telling Coverr never stops the video.
+  }
+}
+
+async function makeStockVideo(dir: string, index: number, query: string, seconds: number, used: Set<string>): Promise<{ path: string; credit: string; clip: StockVideo } | null> {
   if (!videoFound.has(shapeKey(query))) videoFound.set(shapeKey(query), await findStockVideos(query));
   for (let attempt = 0; attempt < 2; attempt++) {
     const clip = pickStockVideo(videoFound.get(shapeKey(query)) ?? [], used, seconds);
     if (!clip) return null;
     used.add(clip.id);
     try {
-      const res = await fetch(clip.url, { signal: AbortSignal.timeout(90_000) });
+      const url = await freshClipUrl(clip);
+      if (!url || !isStockVideoUrl(url)) throw new Error("no address for this clip today");
+      const res = await fetch(url, { signal: AbortSignal.timeout(90_000) });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const size = Number(res.headers.get("content-length") ?? 0);
       if (size > 80 * 1024 * 1024) throw new Error("clip too large");
       const path = join(dir, `scene${index}.mp4`);
       writeFileSync(path, Buffer.from(await res.arrayBuffer()));
-      return { path, credit: clip.credit };
+      if (clip.source === "coverr") await tellCoverr(clip.id);
+      return { path, credit: clip.credit, clip: { ...clip, url } };
     } catch (error) {
       console.error(`stock video scene ${index}: ${error instanceof Error ? error.message : "failed"}`);
     }
@@ -396,8 +445,8 @@ async function downloadAsset(id: string, dest: string): Promise<void> {
   }
 }
 
-async function fetchAsset(id: string, dest: string): Promise<void> {
-  let res = await fetch(`${APP_URL}/api/render/asset/${id}`, { headers: auth, redirect: "manual" });
+async function fetchAsset(id: string, dest: string, purpose: "render" | "background" = "render"): Promise<void> {
+  let res = await fetch(`${APP_URL}/api/render/asset/${id}${purpose === "background" ? "?for=background" : ""}`, { headers: auth, redirect: "manual" });
   const location = res.headers.get("location");
   if (res.status >= 300 && res.status < 400 && location) res = await fetch(location);
   if (!res.ok) {
@@ -537,7 +586,11 @@ async function renderJob(job: RenderJob): Promise<void> {
     const scenePictures: ScenePicture[] = [];
     // Who made each stock photograph, for the post's page.
     const sceneCredits: string[] = [];
-    const usedStock = new Set<string>();
+    // Clips blocked by the owner or used in the latest videos are never picked.
+    const usedStock = new Set<string>(job.clips?.avoid ?? []);
+    LIBRARY = job.clips?.library ?? [];
+    // Which stock clip each scene used, for the clip library.
+    const sceneClips: (Record<string, unknown> | null)[] = scenes.map(() => null);
     // Explainer boards, drawn into the caption file at their scenes' times.
     const boards: { index: number; board: Board; style: "whiteboard" | "dark" }[] = [];
     stockBusy = false;
@@ -605,6 +658,7 @@ async function renderJob(job: RenderJob): Promise<void> {
               kind = "footage";
               credit = clip.credit;
               isVideo = true;
+              sceneClips[i] = { ...clip.clip, query };
             }
           } catch (error) {
             console.error(`stock video scene ${i}: ${error instanceof Error ? error.message : "failed"}`);
@@ -712,6 +766,27 @@ async function renderJob(job: RenderJob): Promise<void> {
     // A video made of slides carries no running captions: every slide already
     // shows its words, and captions would be drawn over them.
     const allSlides = spec.scenes.length > 0 && spec.scenes.every((scene) => scene.fit === "contain");
+    // The pauses in the recorded voice: they time the captions and the punch-ins.
+    const silences = voiceSilences(audioPath);
+    const captionScenes = scenes.map((s) => ({ text: s.narration?.trim() || s.caption.replace(/\s+/g, " "), seconds: s.seconds }));
+    const sceneStartsAt = scenes.reduce<number[]>((acc, s, i) => [...acc, i === 0 ? 0 : acc[i - 1] + scenes[i - 1].seconds], []);
+
+    // Faster editing: footage and picture scenes cut into shorter shots, a
+    // punch-in as the voice says each key word, a soft whoosh at each scene
+    // change. Never on slides, boards or whiteboards.
+    if (!allSlides) {
+      spec.scenes.forEach((scene, i) => {
+        if (scene.mediaKind === "video" && scenePaths[i]) scene.mediaSeconds = probeSeconds(scenePaths[i] as string) || null;
+      });
+      const zoomable = (i: number) => Boolean(spec.scenes[i]?.mediaUrl) && spec.scenes[i]?.fit !== "contain" && !spec.scenes[i]?.bare && !boards.some((b) => b.index === i);
+      const words = timeWords(captionScenes, voiceSeconds > 0 ? VOICE_TAIL_SECONDS : 0, silences);
+      const topic = topicWords([...(job.cover?.keys ?? []), job.cover?.line ?? ""]);
+      const punches = punchIns(words, { sceneStarts: sceneStartsAt, sceneSeconds: scenes.map((s) => s.seconds), allowed: zoomable, topic, from: job.cover?.line ? TITLE_CARD.seconds + 0.2 : PACE.punchFrom });
+      // Shorter cuts open the clip once per shot: kept to Shorts and Reels, so
+      // a long video's single FFmpeg run does not open hundreds of inputs.
+      spec.pace = { cuts: job.frame.height > job.frame.width && spec.scenes.length <= 30, punchIns: punches, whoosh: true };
+      console.log(`render ${job.contentId}: faster editing with ${punches.length} punch-in(s) and ${Math.max(0, spec.scenes.length - 1)} scene change(s)`);
+    }
 
     // Captions that keep time with the voice: a few words at a time, each
     // appearing as it is spoken, large and outlined on a dark band.
@@ -746,9 +821,9 @@ async function renderJob(job: RenderJob): Promise<void> {
       withBoards(titleCard(withoutBoardCaptions(buildCaptions({
         width: job.frame.width,
         height: job.frame.height,
-        scenes: scenes.map((s) => ({ text: s.narration?.trim() || s.caption.replace(/\s+/g, " "), seconds: s.seconds })),
+        scenes: captionScenes,
         tail: voiceSeconds > 0 ? VOICE_TAIL_SECONDS : 0,
-        silences: voiceSilences(audioPath),
+        silences,
         textColor: job.colors.text,
         accentColor: job.colors.accent,
         font: CAPTION_FONT,
@@ -775,6 +850,13 @@ async function renderJob(job: RenderJob): Promise<void> {
     const bytes = readFileSync(outPath);
     const put = await putWithRetry(job.output.url, { method: job.output.method, headers: job.output.headers, body: bytes });
     if (!put.ok) throw new Error(`upload failed: HTTP ${put.status} ${(await put.text()).slice(0, 200)}`);
+    // The very same bytes go to the other storage account too (an upload
+    // costs no downloads), with the file's fingerprints, so the app can prove
+    // both stored copies are identical before it ever uses the second one.
+    // The storage answers each upload with its own fingerprint of the bytes
+    // it received (ETag): equal fingerprints prove the two copies identical.
+    const fingerprint = { ...fingerprintOf(bytes), etag: etagOf(put) };
+    const mirrored = job.mirror ? await uploadCopy(job.mirror, bytes, "video") : null;
 
     // The cover: drawn from the first picture, uploaded beside the video. A
     // cover that fails is only logged; the video is done either way.
@@ -805,6 +887,52 @@ async function renderJob(job: RenderJob): Promise<void> {
       }
     }
 
+    // Instagram Stories take at most 60 seconds: a longer vertical video is
+    // also cut into parts, where one scene ends and the next begins, for the
+    // Story. Parts that fail are only logged (the Story then shows the cover).
+    let story: { storage_path: string; storage_target_id: string | null; size: number; seconds: number }[] = [];
+    if (job.story?.outputs?.length && job.frame.height > job.frame.width) {
+      try {
+        const cuts = storyCuts(probeSeconds(outPath), sceneStarts);
+        if (cuts.length >= 2 && cuts.length <= job.story.outputs.length) {
+          for (const [i, [a, b]] of cuts.entries()) {
+            const partPath = join(dir, `story-${i + 1}.mp4`);
+            ffmpegOrThrow(storyPartArgs(outPath, a, b, partPath), `cutting Story part ${i + 1}`);
+            const target = job.story.outputs[i];
+            const put = await putWithRetry(target.url, { method: target.method, headers: target.headers, body: readFileSync(partPath) });
+            if (!put.ok) throw new Error(`Story part upload failed: HTTP ${put.status}`);
+            story.push({ storage_path: target.storage_path, storage_target_id: target.storage_target_id, size: statSync(partPath).size, seconds: Math.round((b - a) * 10) / 10 });
+          }
+        }
+      } catch (error) {
+        console.error(`story parts for ${job.contentId}: ${error instanceof Error ? error.message : "failed"}`);
+        story = [];
+      }
+    }
+
+    // A long (landscape) video's vertical teaser for Instagram: its opening,
+    // up to where a scene ends before 55 seconds.
+    let teaser: { storage_path: string; storage_target_id: string | null; size: number; seconds: number } | null = null;
+    if (job.teaser && job.frame.width > job.frame.height) {
+      try {
+        const sceneEnds = sceneStarts.map((start, i) => start + scenes[i].seconds);
+        teaser = await makeTeaser(outPath, sceneEnds, job.teaser.title, job.colors.accent, job.teaser.output, dir, job.teaserMirror ?? null);
+      } catch (error) {
+        console.error(`teaser for ${job.contentId}: ${error instanceof Error ? error.message : "failed"}`);
+      }
+    }
+
+    // A light copy for watching in the app (360p, about 3 MB for a Short),
+    // so reviewing videos costs little of the storage's free downloads.
+    let preview: { storage_path: string; storage_target_id: string | null; size: number } | null = null;
+    if (job.preview) {
+      try {
+        preview = await makePreview(outPath, job.preview, dir, job.frame.width > job.frame.height);
+      } catch (error) {
+        console.error(`preview for ${job.contentId}: ${error instanceof Error ? error.message : "failed"}`);
+      }
+    }
+
     const without = scenePictures.filter((p) => p === "none").length;
     await complete({
       contentId: job.contentId,
@@ -813,8 +941,14 @@ async function renderJob(job: RenderJob): Promise<void> {
       storage_target_id: job.output.storage_target_id,
       size: statSync(outPath).size,
       cover,
+      story,
+      teaser,
       scenePictures,
       sceneCredits,
+      sceneClips,
+      preview,
+      fingerprint,
+      mirror: mirrored,
       picturesProblem: without > 0 ? picturesProblem.slice(0, 300) : "",
       // What this worker can use, for the owner's to-do list in the app.
       capabilities: { stockVideoKey: Boolean(STOCK.pexelsKey || STOCK.pixabayKey || COVERR_KEY), aiPictures: imageGenReady(), aiPicturesUsedUp: Boolean(picturesUsedUp) },
@@ -1178,6 +1312,103 @@ async function runFootageJob(job: FootageJob): Promise<void> {
 }
 
 // ------------------------------------------------------------------ slides
+// Makes a long video's vertical Instagram teaser (teaser.ts) and uploads it.
+// The light preview: the finished video at 360 pixels on its short side,
+// about 0.45 Mbit/s, sound at 64 kbit/s.
+async function makePreview(videoPath: string, target: { url: string; method: string; headers: Record<string, string>; storage_path: string; storage_target_id: string | null }, dir: string, wide: boolean): Promise<{ storage_path: string; storage_target_id: string | null; size: number }> {
+  const previewPath = join(dir, "preview.mp4");
+  ffmpegOrThrow(previewArgs(videoPath, previewPath, wide), "making the light preview");
+  const put = await putWithRetry(target.url, { method: target.method, headers: target.headers, body: readFileSync(previewPath) });
+  if (!put.ok) throw new Error(`preview upload failed: HTTP ${put.status}`);
+  return { storage_path: target.storage_path, storage_target_id: target.storage_target_id, size: statSync(previewPath).size };
+}
+
+// A file's size and fingerprints (MD5, as the storage reports it, and SHA-256).
+function fingerprintOf(bytes: Buffer): { size: number; md5: string; sha256: string } {
+  return { size: bytes.length, md5: createHash("md5").update(bytes).digest("hex"), sha256: createHash("sha256").update(bytes).digest("hex") };
+}
+
+// The fingerprint a storage gives the bytes it received in an upload.
+const etagOf = (res: Response): string => (res.headers.get("etag") ?? "").replace(/"/g, "").toLowerCase();
+
+// Uploads the identical second copy; null (and the post simply keeps one
+// copy) when the upload fails.
+async function uploadCopy(target: { url: string; method: string; headers: Record<string, string>; storage_path: string; storage_target_id: string | null }, bytes: Buffer, what: string): Promise<{ storage_path: string; storage_target_id: string | null; size: number; etag: string } | null> {
+  try {
+    const put = await putWithRetry(target.url, { method: target.method, headers: target.headers, body: bytes });
+    if (!put.ok) throw new Error(`HTTP ${put.status}`);
+    return { storage_path: target.storage_path, storage_target_id: target.storage_target_id, size: bytes.length, etag: etagOf(put) };
+  } catch (error) {
+    console.error(`second copy of the ${what}: ${error instanceof Error ? error.message : "upload failed"}`);
+    return null;
+  }
+}
+
+async function makeTeaser(videoPath: string, sceneEnds: number[], title: string, accent: string, target: { url: string; method: string; headers: Record<string, string>; storage_path: string; storage_target_id: string | null }, dir: string, mirror: { url: string; method: string; headers: Record<string, string>; storage_path: string; storage_target_id: string | null } | null = null): Promise<{ storage_path: string; storage_target_id: string | null; size: number; seconds: number; fingerprint?: { size: number; md5: string; sha256: string; etag: string }; mirror?: { storage_path: string; storage_target_id: string | null; size: number; etag: string } | null }> {
+  const seconds = teaserLength(probeSeconds(videoPath), sceneEnds);
+  if (!(seconds > 0)) throw new Error("the video has no length");
+  const assPath = join(dir, "teaser.ass");
+  writeFileSync(assPath, teaserAss({ title, seconds, accent }));
+  const teaserPath = join(dir, "teaser.mp4");
+  ffmpegOrThrow(teaserArgs({ input: videoPath, assPath, fontsDir: existsSync(FONTS_DIR) ? FONTS_DIR : null, seconds, output: teaserPath }), "making the Instagram teaser");
+  const teaserBytes = readFileSync(teaserPath);
+  const put = await putWithRetry(target.url, { method: target.method, headers: target.headers, body: teaserBytes });
+  if (!put.ok) throw new Error(`teaser upload failed: HTTP ${put.status}`);
+  const copy = mirror ? await uploadCopy(mirror, teaserBytes, "teaser") : null;
+  return { storage_path: target.storage_path, storage_target_id: target.storage_target_id, size: teaserBytes.length, seconds, fingerprint: { ...fingerprintOf(teaserBytes), etag: etagOf(put) }, mirror: copy };
+}
+
+// Cuts an already-made video into its Instagram Story parts (see story-cuts.ts)
+// and uploads them, or makes a long video's Instagram teaser. Returns whether
+// anything was made.
+// A short-lived link to a stored file, for FFmpeg to read only the part it
+// needs (the storage counts only the bytes actually read). Null when the
+// storage cannot give one.
+async function assetLink(id: string): Promise<string | null> {
+  // A teaser reads about the first fifth of a long video.
+  const res = await fetch(`${APP_URL}/api/render/asset/${id}?for=background&portion=0.2`, { headers: auth, redirect: "manual" });
+  const location = res.headers.get("location");
+  return res.status >= 300 && res.status < 400 && location && /^https:\/\//.test(location) ? location : null;
+}
+
+async function runStoryJob(job: StoryJob): Promise<boolean> {
+  const dir = mkdtempSync(join(tmpdir(), "story-"));
+  try {
+    const video = join(dir, "video.mp4");
+    if (job.teaser) {
+      // The teaser is the video's first minute: FFmpeg reads just that much
+      // through a link (videos are saved with their index first), instead of
+      // the whole long video (hundreds of MB of the daily download allowance).
+      const link = await assetLink(job.videoAssetId);
+      if (!link) await fetchAsset(job.videoAssetId, video, "background");
+      const made = await makeTeaser(link ?? video, job.boundaries, job.teaser.title, job.teaser.accent, job.teaser.output, dir);
+      const res = await post("/api/render/story-complete", { contentId: job.contentId, teaser: made });
+      if (!res.ok) throw new Error(`story-complete failed: HTTP ${res.status}`);
+      return true;
+    }
+    await fetchAsset(job.videoAssetId, video, "background");
+    const cuts = storyCuts(probeSeconds(video), job.boundaries);
+    if (cuts.length < 2 || cuts.length > job.outputs.length) return false;
+    const story: { storage_path: string; storage_target_id: string | null; size: number; seconds: number }[] = [];
+    for (const [i, [a, b]] of cuts.entries()) {
+      const partPath = join(dir, `story-${i + 1}.mp4`);
+      ffmpegOrThrow(storyPartArgs(video, a, b, partPath), `cutting Story part ${i + 1}`);
+      const target = job.outputs[i];
+      const put = await putWithRetry(target.url, { method: target.method, headers: target.headers, body: readFileSync(partPath) });
+      if (!put.ok) throw new Error(`Story part upload failed: HTTP ${put.status}`);
+      story.push({ storage_path: target.storage_path, storage_target_id: target.storage_target_id, size: statSync(partPath).size, seconds: Math.round((b - a) * 10) / 10 });
+    }
+    const res = await post("/api/render/story-complete", { contentId: job.contentId, story });
+    if (!res.ok) throw new Error(`story-complete failed: HTTP ${res.status}`);
+    return true;
+  } catch (error) {
+    console.error(`story parts for ${job.contentId}: ${error instanceof Error ? error.message : "failed"}`);
+    return false;
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
 async function slidesClaim(): Promise<{ slidesJob?: SlidesJob; empty?: boolean; error?: string }> {
   const res = await fetch(`${APP_URL}/api/render/slides-claim`, { method: "POST", headers: auth });
   if (!res.ok) throw new Error(`slides-claim failed: HTTP ${res.status} ${(await res.text()).slice(0, 200)}`);
@@ -1339,6 +1570,23 @@ async function main(): Promise<void> {
     await runSlidesJob(result.slidesJob);
     slideSets++;
   }
+  // Instagram Story parts for videos made before videos carried them (only
+  // those going out within two days, a few per run).
+  let storyCutsMade = 0;
+  for (let i = 0; i < 3 && timeLeft(); i++) {
+    let result: { storyJob?: StoryJob; empty?: boolean; error?: string };
+    try {
+      const res = await fetch(`${APP_URL}/api/render/story-claim`, { method: "POST", headers: auth });
+      if (!res.ok) throw new Error(`story-claim failed: HTTP ${res.status} ${(await res.text()).slice(0, 200)}`);
+      result = (await res.json()) as { storyJob?: StoryJob; empty?: boolean; error?: string };
+    } catch (error) {
+      console.error(error instanceof Error ? error.message : "story-claim error");
+      break;
+    }
+    if (result.empty || !result.storyJob) break;
+    if (await runStoryJob(result.storyJob)) storyCutsMade++;
+  }
+  if (storyCutsMade > 0) console.log(`${storyCutsMade} video(s) cut into Instagram Story parts.`);
   console.log(`worker finished: ${voiced} voiced, ${rendered - videosWaitingForPictures} rendered, ${edited} footage edit(s), ${slideSets} slide set(s) drawn.${videosWaitingForPictures > 0 ? ` ${videosWaitingForPictures} video(s) waiting for the picture allowance to renew.` : ""}`);
   console.log(`storage reads: ${assetReads} file(s) downloaded, ${assetReuses} reused from this run's earlier downloads.`);
   rmSync(ASSET_CACHE_DIR, { recursive: true, force: true });

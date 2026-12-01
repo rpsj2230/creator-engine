@@ -12,6 +12,10 @@ export const TERABOX_UA = "terabox;1.37.0.7;PC;PC-Windows;10.0.22631;WindowsTera
 export const TERABOX_BASE = "https://www.terabox.com";
 export const CHUNK_BYTES = 4 * 1024 * 1024;
 export const ARCHIVE_FOLDER = "/Social Media archive";
+// The storage table's "bucket" for the TeraBox account. TeraBox has no
+// buckets (the folder above is fixed), but every storage row needs a name
+// the database accepts: letters, numbers, "-" and "_", 3 to 128 long.
+export const TERABOX_BUCKET = "terabox-archive";
 
 export const ARCHIVE_SETTINGS_ACTION = "storage.archive_settings";
 export const ARCHIVE_HEALTH_ACTION = "terabox.health";
@@ -23,6 +27,20 @@ export const DEFAULT_ARCHIVE_DAYS = 7;
 // a day; after a failure, once more an hour later, so one blip raises nothing
 // and a real problem is reported within the hour.
 export const CHECK_EVERY_HOURS = 24;
+
+// Moving happens once a night (the owner's choice), in the brand's own time
+// zone: from 1 am, with the passes until 5 am finishing what the first could
+// not (each pass moves up to 10 videos). "Move due videos now" works any time.
+export const ARCHIVE_NIGHT = { fromHour: 1, toHour: 5 } as const;
+export function inArchiveNight(at: Date, timeZone: string, night: { fromHour: number; toHour: number } = ARCHIVE_NIGHT): boolean {
+  let hour: number;
+  try {
+    hour = Number(new Intl.DateTimeFormat("en-GB", { timeZone, hour: "2-digit", hourCycle: "h23" }).format(at));
+  } catch {
+    hour = at.getUTCHours();
+  }
+  return hour >= night.fromHour && hour < night.toHour;
+}
 export const RECHECK_AFTER_FAILURE_HOURS = 1;
 
 export function isS3Provider(provider: string): boolean {
@@ -95,11 +113,25 @@ export class TeraboxError extends Error {
   }
 }
 
-export function classifyErrno(errno: number, where: string): TeraboxError {
+// `said`: TeraBox's own words for the error, when it gives any (kept short),
+// so an unexpected answer can be understood from the alert alone.
+export function classifyErrno(errno: number, where: string, said = ""): TeraboxError {
+  const note = said.trim() ? `: “${said.trim().replace(/\s+/g, " ").slice(0, 120)}”` : "";
   if (errno === -6) return new TeraboxError("login", `TeraBox no longer accepts the saved login (${where}, errno ${errno}).`);
   if (errno === 9000) return new TeraboxError("region", `TeraBox says it is not available from the app's server region (${where}).`);
   if (errno === -10) return new TeraboxError("full", `The TeraBox account is full (${where}, errno ${errno}).`);
-  return new TeraboxError("changed", `TeraBox answered in an unexpected way (${where}, errno ${errno}).`);
+  return new TeraboxError("changed", `TeraBox answered in an unexpected way (${where}, errno ${errno}${note}).`);
+}
+
+// The servers to send upload parts to, best first: the ones TeraBox names for
+// the account (asked at its own address and at the Japanese data address),
+// the account's regional data server, then the usual one. Each is a
+// *.terabox.com host; repeats are dropped.
+export function uploadHostCandidates(named: (string | null | undefined)[], base: string): string[] {
+  const ok = (h: string | null | undefined): h is string => Boolean(h && /^[a-z0-9.-]+\.terabox\.com$/i.test(h));
+  const prefix = /^https:\/\/([a-z0-9-]+)\.terabox\.com$/i.exec(base)?.[1];
+  const regional = prefix && prefix !== "www" ? `${prefix}-data.terabox.com` : null;
+  return [...new Set([...named, regional, "c-jp.terabox.com"].filter(ok).map((h) => h.toLowerCase()))];
 }
 
 export const KIND_TEXT: Record<FailureKind, { title: string; fix: string }> = {

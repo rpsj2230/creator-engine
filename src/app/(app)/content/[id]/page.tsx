@@ -1,8 +1,9 @@
 import type { Metadata } from "next";
+import { scriptStatsText } from "@/lib/content/script-stats";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { Download } from "lucide-react";
-import { answerOwnerQuestions, writeWithoutDetails, approveContent, fixSelectedWithAI, saveAndApproveContent, buildWithoutPictures, cancelPublish, deleteContent, generateContent, generateVoiceoverAction, markPublished, recreateWithFeedback, rejectContent, renderSlidesAction, renderVideoAction, reopenContent, saveContent, schedulePublish, setPostMusic, fillFromLibraryAction } from "@/app/content-actions";
+import { answerOwnerQuestions, writeWithoutDetails, approveContent, fixSelectedWithAI, saveAndApproveContent, buildWithoutPictures, cancelPublish, deleteContent, generateContent, generateVoiceoverAction, markPublished, recreateWithFeedback, rewriteWithChatGpt, rejectContent, renderSlidesAction, renderVideoAction, reopenContent, saveContent, schedulePublish, setPostMusic, fillFromLibraryAction } from "@/app/content-actions";
 import { hasSlides } from "@/lib/media/slides-queue";
 import { coverOf } from "@/lib/media/system-media";
 import { MUSIC_AUTO, MUSIC_NONE, MUSIC_TRACKS, resolveMusic } from "@/lib/media/music";
@@ -31,6 +32,9 @@ import { coverLineKey, savedCoverLine } from "@/lib/media/cover-line";
 import { coverLine } from "@/lib/media/cover";
 import { InPlaceForm } from "@/components/in-place-form";
 import { bringBackVideo } from "@/app/archive-actions";
+import { courseEpisodeOf, learnPath, seriesOf } from "@/lib/content/series";
+import { readCompanion } from "@/lib/content/course-companion";
+import { companionKey } from "@/lib/content/course-companion-core";
 import { setExtraSlides, setPostCampaign } from "@/app/new-post-actions";
 
 export const metadata: Metadata = { title: "Content" };
@@ -85,6 +89,11 @@ export default async function ContentItemPage({ params, searchParams }: { params
   const ownCover = coverRecord?.by === "owner" ? coverRecord.line : "";
   const autoCover = (coverRecord?.by === "ai" ? savedCoverLine(coverRecord, coverLineKey(item.title, item.hook)) : null) ?? coverLine(item.title ?? "", item.hook);
   const siblings = ((siblingsR.data ?? []) as { id: string; title: string }[]).map((r) => ({ href: `/content/${r.id}`, title: r.title }));
+  // A course episode's build-along page (steps, code, questions), written
+  // after its script: shown here so the owner can check it before approving.
+  const course = courseEpisodeOf(item.title);
+  const companion = course ? await readCompanion(supabase, id).catch(() => null) : null;
+  const companionCurrent = Boolean(companion && companion.key === companionKey(item.script));
   // The list this page was opened from (Needs me → Ready to schedule, a month
   // of posts, a campaign…): previous / next stay in it.
   const fromKey = (flash as { from?: unknown }).from;
@@ -108,7 +117,9 @@ export default async function ContentItemPage({ params, searchParams }: { params
   const editable = canEdit(brand.role) && item.status !== "published" && item.status !== "in_review";
   const isOwner = brand.role === "owner";
   // Something a channel can take: a finished video, one being made, or slide images.
-  const hasOutput = Boolean(item.video_asset_id) || ["voicing", "voiced", "rendering"].includes(String(item.render_status ?? "")) || (Array.isArray(item.slide_asset_ids) && item.slide_asset_ids.length > 0);
+  // A carousel or image post publishes its slide images only; any other post its video.
+  const slideImages = Array.isArray(item.slide_asset_ids) && item.slide_asset_ids.length > 0;
+  const hasOutput = ["carousel", "image"].includes(String(item.format)) ? slideImages : Boolean(item.video_asset_id) || ["voicing", "voiced", "rendering"].includes(String(item.render_status ?? "")) || slideImages;
   const approvable = ["draft", "ready_for_approval", "needs_revision"].includes(item.status) && !item.quality_blocked && (item.quality_score === null || item.quality_score >= 85);
   const publishedWhere = publishSummary(publishJobs);
   // A post with no channels of its own shows the brand's defaults ticked.
@@ -118,6 +129,13 @@ export default async function ContentItemPage({ params, searchParams }: { params
   const goingOut = publishingNow(publishJobs, new Date());
   // The cover drawn with the video (sent to each channel as its thumbnail).
   const coverId = (coverRows?.[0]?.id as string | undefined) ?? null;
+  // The light preview (about 3 MB) is what plays here; the full file only on
+  // request. Both count against the storage's free daily downloads, and are
+  // paused when what is left is needed by today's scheduled posts.
+  const { previewOf } = await import("@/lib/media/system-media");
+  const { data: previewRows } = item.video_asset_id ? await supabase.from("media_assets").select("id").eq("brand_id", brand.id).contains("tags", [previewOf(id)]).order("created_at", { ascending: false }).limit(1) : { data: [] };
+  const previewId = ((previewRows ?? [])[0] as { id?: string } | undefined)?.id ?? null;
+  const playCheck = item.video_asset_id ? await (await import("@/lib/storage/read-budget")).checkRead(previewId ?? (item.video_asset_id as string), "preview") : { ok: true };
   // A published video moved to the TeraBox archive: it still plays (streamed
   // from TeraBox); posting it again needs it back in the main storage.
   let archivedVideo: { broken: boolean } | null = null;
@@ -244,7 +262,9 @@ export default async function ContentItemPage({ params, searchParams }: { params
                 {!hasOutput && (
                   <span className="w-full rounded-lg border border-warn px-3 py-2 text-sm">
                     Nothing to publish yet:{" "}
-                    {item.render_status === "failed"
+                    {["carousel", "image"].includes(String(item.format))
+                      ? "the slide images are not ready yet: create them under Slide images below."
+                      : item.render_status === "failed"
                       ? `the video could not be made (${String(item.render_error ?? "no reason given").slice(0, 160)}). Press “Generate voiceover” below under Voice and video to try again.`
                       : ["voicing", "voiced", "rendering"].includes(String(item.render_status ?? ""))
                         ? "the voiceover and video are being made. This page shows them when ready."
@@ -419,7 +439,10 @@ export default async function ContentItemPage({ params, searchParams }: { params
           )}
           <div>
             <label className="label" htmlFor="script">Script</label>
-            <textarea className="input" id="script" name="script" rows={12} defaultValue={item.script} />
+            {item.script && item.format !== "carousel" && item.format !== "image" && (
+              <p className="hint mb-1">{[FORMAT_LABEL[String(item.format)] ?? "", scriptStatsText(item.script)].filter(Boolean).join(" · ")}</p>
+            )}
+            <textarea className="input" id="script" name="script" rows={item.format === "long_video" ? 30 : 12} defaultValue={item.script} />
           </div>
           <div>
             <label className="label" htmlFor="caption">Caption</label>
@@ -536,6 +559,59 @@ export default async function ContentItemPage({ params, searchParams }: { params
               </li>
             ))}
           </ul>
+        </section>
+      )}
+      {course && (
+        <section className="card mb-6">
+          <h2 className="mb-1 font-semibold">Build-along page</h2>
+          <p className="hint mb-2 text-sm">
+            Episode {course.index + 1} of {course.series.fullName ?? course.series.name}: {course.lesson.practice.kind === "build" ? "steps, complete code and questions" : "steps and questions"}. It goes public at{" "}
+            <span className="font-mono">{learnPath(course.series, seriesOf(item.title)?.episode)}</span> once the video is on YouTube, and the description links to it.
+          </p>
+          {course.lesson.terms.length > 0 && (
+            <details className="mb-3 text-sm">
+              <summary className="cursor-pointer font-medium">Key terms this episode explains ({course.lesson.terms.length})</summary>
+              <dl className="mt-2 space-y-1.5">
+                {course.lesson.terms.map((t) => (
+                  <div key={t.term}>
+                    <dt className="font-medium">{t.term}</dt>
+                    <dd className="text-muted">{t.meaning}</dd>
+                  </div>
+                ))}
+              </dl>
+            </details>
+          )}
+          {!companion ? (
+            <p className="text-sm text-muted">Being written from the script (within about 20 minutes of the script being ready).</p>
+          ) : (
+            <div className="space-y-3 text-sm">
+              {!companionCurrent && <p className="text-muted">The script has changed since this was written; a new version is on its way.</p>}
+              <p>By the end the viewer can {course.lesson.outcome}.</p>
+              <ol className="list-decimal space-y-1 pl-5">
+                {companion.steps.map((step, i) => (
+                  <li key={i}>{step}</li>
+                ))}
+              </ol>
+              {companion.code && (
+                <details>
+                  <summary className="cursor-pointer font-medium">The code ({companion.code.split("\n").length} lines{companion.needs.length ? `; installs ${companion.needs.join(", ")}` : ""})</summary>
+                  <pre className="mt-2 overflow-x-auto rounded-lg bg-[#1e1e2e] p-3 text-xs leading-relaxed text-[#cdd6f4]">
+                    <code>{companion.code}</code>
+                  </pre>
+                </details>
+              )}
+              <details>
+                <summary className="cursor-pointer font-medium">Self-check questions ({companion.questions.length})</summary>
+                <ol className="mt-2 list-decimal space-y-1 pl-5">
+                  {companion.questions.map((q, i) => (
+                    <li key={i}>
+                      {q.q} <span className="text-muted">Answer: {q.a}</span>
+                    </li>
+                  ))}
+                </ol>
+              </details>
+            </div>
+          )}
         </section>
       )}
       {referenceMedia.length > 0 && (
@@ -663,7 +739,15 @@ export default async function ContentItemPage({ params, searchParams }: { params
         </section>
       )}
 
-      {item.script && item.script.trim().length > 0 && (
+      {item.script && item.script.trim().length > 0 && ["carousel", "image"].includes(String(item.format)) && (
+        <p className="mb-6 rounded-lg border border-border px-3 py-2 text-sm">
+          {item.format === "carousel"
+            ? "This is a carousel: Instagram, Facebook and LinkedIn get its slide images as one post (up to 8 slides). No video is made from the slides, so YouTube, which takes videos only, is left out."
+            : "This is an image post: Instagram, Facebook and LinkedIn get the image. No video is made from it, so YouTube is left out."}
+        </p>
+      )}
+
+      {item.script && item.script.trim().length > 0 && !["carousel", "image"].includes(String(item.format)) && (
         <section className="card mb-6">
           <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
             <h2 className="font-semibold">Voice and video</h2>
@@ -720,14 +804,30 @@ export default async function ContentItemPage({ params, searchParams }: { params
           {/* The current video is always shown, also while a newer version is being made. */}
           {item.video_asset_id && (
             <div className="mb-3">
-              <video
-                controls
-                preload="none"
-                playsInline
-                className="mx-auto max-h-[70vh] w-auto rounded-lg border border-border bg-black"
-                src={`/api/media/${item.video_asset_id}`}
-                poster={coverId ? `/api/media/${coverId}` : undefined}
-              />
+              {playCheck.ok ? (
+                <video
+                  controls
+                  preload="none"
+                  playsInline
+                  className="mx-auto max-h-[70vh] w-auto rounded-lg border border-border bg-black"
+                  src={`/api/media/${previewId ?? item.video_asset_id}`}
+                  poster={coverId ? `/api/media/${coverId}` : undefined}
+                />
+              ) : (
+                <div className="rounded-lg border border-border p-3 text-sm">
+                  {coverId && (
+                    // eslint-disable-next-line @next/next/no-img-element
+                    <img src={`/api/media/${coverId}`} alt="The video's cover" className="mx-auto mb-2 max-h-[50vh] w-auto rounded-md" />
+                  )}
+                  <p className="hint">Playing is paused to keep today&apos;s free storage downloads for your scheduled posts ({playCheck.reason}). It works again at 5:30 am India time; the post still goes out as planned.</p>
+                </div>
+              )}
+              {playCheck.ok && previewId && (
+                <p className="hint mt-1 text-center text-xs">
+                  A light copy plays here to spare your storage&apos;s free downloads.{" "}
+                  <a href={`/api/media/${item.video_asset_id}`} target="_blank" rel="noreferrer" className="text-accent hover:underline">Full quality ↗</a>
+                </p>
+              )}
               {coverId && (
                 <div className="mt-3 flex flex-wrap items-start gap-3 rounded-lg border border-border p-3">
                   <a href={`/api/media/${coverId}`} target="_blank" rel="noreferrer" className="block w-24 shrink-0 overflow-hidden rounded-md border border-border">
@@ -751,8 +851,8 @@ export default async function ContentItemPage({ params, searchParams }: { params
               </p>
               {photoCredits.length > 0 && (
                 <p className="hint mt-2">
-                  Some scenes use free stock photographs: {photoCredits.slice(0, 8).join("; ")}
-                  {photoCredits.length > 8 ? "; and others" : ""}. They are free to use; crediting the photographers in your description is a courtesy, not a requirement.
+                  Some scenes use free stock photos and clips: {photoCredits.slice(0, 8).join("; ")}
+                  {photoCredits.length > 8 ? "; and others" : ""}. They are free to use; crediting them is a courtesy, except Coverr clips, whose credit the app adds to the caption itself.
                 </p>
               )}
               {missingPictures && (
@@ -765,19 +865,6 @@ export default async function ContentItemPage({ params, searchParams }: { params
             </div>
           )}
 
-          {item.format === "carousel" && (
-            <p className="mb-3 rounded-lg border border-border px-3 py-2 text-sm">
-              This is a carousel. It also gets a video made from its own slides: the voiceover is read slide by slide, and each slide is
-              shown whole while it is read. YouTube gets the video; Instagram, Facebook and LinkedIn get the carousel and the video as two
-              posts (change this in <Link href="/settings#channels" className="font-medium text-accent">Settings → Channels for every post</Link>).
-              If the slides were drawn before this was set up, press Generate voiceover again so the voice follows the slides.
-            </p>
-          )}
-          {item.format === "image" && (
-            <p className="mb-3 rounded-lg border border-border px-3 py-2 text-sm">
-              This is an image post: Instagram, Facebook and LinkedIn get the image. A video is optional; if you make one, it goes to YouTube.
-            </p>
-          )}
           {item.voiceover_asset_id ? (
             <div className="mb-3">
               <audio controls preload="none" className="w-full" src={`/api/media/${item.voiceover_asset_id}`} />
@@ -873,11 +960,21 @@ export default async function ContentItemPage({ params, searchParams }: { params
       {isOwner && item.status !== "published" && (
         <section className="card mb-6">
           <h2 className="mb-2 font-semibold">Not happy with it?</h2>
-          <p className="hint mb-3">Say what you want changed and the AI rewrites the whole post, then re-voices it. For a small wording fix, edit the script above instead.</p>
+          <p className="hint mb-3">
+            Say what you want changed, then choose who rewrites it. <span className="font-medium text-text">Recreate with this feedback</span>: the
+            app&apos;s AI rewrites the whole post and re-voices it. <span className="font-medium text-text">Rewrite with ChatGPT (no AI)</span>: opens one
+            prompt with the current script and your comment; copy it into ChatGPT and paste the reply back, and the post comes back for your approval.
+            For a small wording fix, edit the script above instead.
+          </p>
           <form action={recreateWithFeedback} className="space-y-2">
             <input type="hidden" name="id" value={id} />
-            <textarea className="input" name="note" rows={2} maxLength={2000} placeholder="e.g. Make the hook punchier, add a real Singapore rent figure, and end with a clearer call to action." required />
-            <button className="btn-secondary">Recreate with this feedback</button>
+            <textarea className="input" name="note" rows={3} maxLength={2000} placeholder="e.g. Make the hook punchier, add a real Singapore rent figure, and end with a clearer call to action." required />
+            <div className="flex flex-wrap gap-2">
+              <button className="btn-secondary">Recreate with this feedback</button>
+              <button className="btn-secondary" formAction={rewriteWithChatGpt} title="No AI from the app: a ready prompt for ChatGPT with the current script and your comment">
+                Rewrite with ChatGPT (no AI)
+              </button>
+            </div>
           </form>
         </section>
       )}

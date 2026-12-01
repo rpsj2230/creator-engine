@@ -37,7 +37,8 @@ export async function footageSource(admin: SupabaseClient, contentId: string): P
 export async function queueFootage(admin: SupabaseClient, contentId: string): Promise<void> {
   await admin.from("content_items").update({ render_status: "voicing", render_error: FOOTAGE_NOTE }).eq("id", contentId);
   const { startRenderWorker } = await import("@/lib/worker-dispatch");
-  await startRenderWorker();
+  // The owner asked for this short from their own footage: started at once.
+  await startRenderWorker({ now: true });
 }
 
 // Edits that were claimed but never finished (the run was cut short) go back

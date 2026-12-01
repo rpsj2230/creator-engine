@@ -30,6 +30,7 @@ const YT_SCOPES = [
   "https://www.googleapis.com/auth/youtube.upload",
   "https://www.googleapis.com/auth/youtube.readonly",
   "https://www.googleapis.com/auth/youtube.force-ssl", // needed to upload caption tracks
+  "https://www.googleapis.com/auth/yt-analytics.readonly", // how long viewers watch each video (learning from results)
 ];
 // The Facebook sign-in covers the Page. It covers the Page's Instagram
 // account too, unless Instagram is connected with its own login, in which
@@ -66,7 +67,13 @@ export const KIND_KEYS: Record<OAuthKind, [string, string]> = {
   instagram: ["INSTAGRAM_APP_ID", "INSTAGRAM_APP_SECRET"],
 };
 
-export function buildAuthUrl(kind: OAuthKind, redirectUri: string, state: string): string {
+// Reading Instagram results needs one more permission, which must first be
+// added to the Meta app (else the sign-in page refuses every permission), so
+// it is asked for only once the owner says it is there (see the to-do list).
+export const INSTAGRAM_INSIGHTS_SCOPE = "instagram_business_manage_insights";
+export const INSTAGRAM_VIA_PAGE_INSIGHTS_SCOPE = "instagram_manage_insights";
+
+export function buildAuthUrl(kind: OAuthKind, redirectUri: string, state: string, opts: { insights?: boolean } = {}): string {
   if (kind === "youtube") {
     const p = new URLSearchParams({
       client_id: process.env.GOOGLE_CLIENT_ID ?? "",
@@ -85,7 +92,7 @@ export function buildAuthUrl(kind: OAuthKind, redirectUri: string, state: string
       client_id: process.env.INSTAGRAM_APP_ID ?? "",
       redirect_uri: redirectUri,
       response_type: "code",
-      scope: INSTAGRAM_SCOPES.join(","),
+      scope: [...INSTAGRAM_SCOPES, ...(opts.insights ? [INSTAGRAM_INSIGHTS_SCOPE] : [])].join(","),
       state,
     });
     return `https://www.instagram.com/oauth/authorize?${p.toString()}`;
@@ -104,7 +111,7 @@ export function buildAuthUrl(kind: OAuthKind, redirectUri: string, state: string
     client_id: process.env.META_APP_ID ?? "",
     redirect_uri: redirectUri,
     response_type: "code",
-    scope: metaScopes().join(","),
+    scope: [...metaScopes(), ...(opts.insights && !instagramConfigured() ? [INSTAGRAM_VIA_PAGE_INSIGHTS_SCOPE] : [])].join(","),
     state,
   });
   return `https://www.facebook.com/${META_VERSION}/dialog/oauth?${p.toString()}`;
