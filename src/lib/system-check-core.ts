@@ -75,24 +75,25 @@ export function ago(iso: string | null | undefined, now: Date = new Date()): str
 }
 
 // ------------------------------------------------------------------ timer
-// The database timer calls the app every ten minutes. Two missed calls in a
-// row still count as working; more than that means it has stopped.
-export const TIMER_EVERY_MINUTES = 10;
-export const TIMER_STALE_MINUTES = 25;
+// The database timer checks every ten minutes and calls the app when there is
+// work, and at least every half hour (migration 0036). One missed half-hour
+// call still counts as working; more than that means it has stopped.
+export const TIMER_EVERY_MINUTES = 30;
+export const TIMER_STALE_MINUTES = 65;
 
 export function timerCheck(lastSeen: string | null, now: Date = new Date()): Pick<Check, "state" | "detail" | "fix"> {
   const minutes = minutesSince(lastSeen, now);
   if (minutes === null) {
     return {
       state: "attention",
-      detail: "The database timer has not called the app since this check was added. It calls every ten minutes, so look again in a quarter of an hour.",
+      detail: "The database timer has not called the app since this check was added. It calls at least every half hour, so look again in 30 minutes.",
       fix: "If it still has not called by then: in Supabase, run migration 0026_database_timer.sql and then the one-line statement that stores the app address and worker password.",
     };
   }
-  if (minutes <= TIMER_STALE_MINUTES) return { state: "ok", detail: `The database timer last called the app ${ago(lastSeen, now)}. It calls every ten minutes.` };
+  if (minutes <= TIMER_STALE_MINUTES) return { state: "ok", detail: `The database timer last called the app ${ago(lastSeen, now)}. It calls when there is work, and at least every half hour.` };
   return {
     state: "problem",
-    detail: `The database timer last called the app ${ago(lastSeen, now)}; it should call every ten minutes.`,
+    detail: `The database timer last called the app ${ago(lastSeen, now)}; it should call at least every half hour.`,
     fix: "In Supabase, run the one-line statement that stores the app address and worker password again (the password or address may have changed), and check that the project is not paused.",
   };
 }

@@ -1,4 +1,4 @@
-import Link from "next/link";
+import Link from "@/components/app-link";
 import { getActiveBrand, getUser } from "@/lib/brand";
 import { createClient } from "@/lib/supabase/server";
 import { readDashboard } from "@/lib/dashboard";

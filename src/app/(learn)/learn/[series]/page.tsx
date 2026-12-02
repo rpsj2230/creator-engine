@@ -1,5 +1,5 @@
 import type { Metadata } from "next";
-import Link from "next/link";
+import Link from "@/components/app-link";
 import { notFound } from "next/navigation";
 import { courseSeries, learnPath, publishedEpisodes } from "@/lib/content/course-public";
 import { episodeTitle } from "@/lib/content/series";

@@ -1,5 +1,5 @@
 import type { Metadata } from "next";
-import Link from "next/link";
+import Link from "@/components/app-link";
 import { getActiveBrand } from "@/lib/brand";
 import { createClient } from "@/lib/supabase/server";
 import { postStage, STAGE_LABEL, STAGE_TONE, type Stage } from "@/lib/content/stage";

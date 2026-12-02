@@ -1,5 +1,5 @@
 import type { Metadata } from "next";
-import Link from "next/link";
+import Link from "@/components/app-link";
 import { canEdit, getActiveBrand } from "@/lib/brand";
 import { createClient } from "@/lib/supabase/server";
 import { NewPostForm } from "@/components/new-post-form";

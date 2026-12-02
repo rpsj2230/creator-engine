@@ -1,5 +1,5 @@
 import type { Metadata } from "next";
-import Link from "next/link";
+import Link from "@/components/app-link";
 import { getActiveBrand } from "@/lib/brand";
 import { adminConfigured, createAdminClient } from "@/lib/supabase/admin";
 import { readConnections } from "@/lib/connections";

@@ -1,5 +1,5 @@
 import type { Metadata } from "next";
-import Link from "next/link";
+import Link from "@/components/app-link";
 import { getActiveBrand } from "@/lib/brand";
 import { loadDiscovery } from "@/lib/discovery";
 import { Flash, type FlashParams } from "@/components/flash";

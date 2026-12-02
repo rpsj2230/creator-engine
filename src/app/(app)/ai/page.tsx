@@ -1,5 +1,5 @@
 import type { Metadata } from "next";
-import Link from "next/link";
+import Link from "@/components/app-link";
 import { addProvider, saveAiSettings, testAllModels } from "@/app/ai-actions";
 import { AiNav } from "@/components/ai-nav";
 import { Flash, type FlashParams } from "@/components/flash";

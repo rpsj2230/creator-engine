@@ -1,5 +1,5 @@
 import type { Metadata } from "next";
-import Link from "next/link";
+import Link from "@/components/app-link";
 import { resetPlaybookItem, saveHook, saveStructure, togglePlaybookItem } from "@/app/playbook-actions";
 import { BrainNav } from "@/components/brain-nav";
 import { Flash, type FlashParams } from "@/components/flash";

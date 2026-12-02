@@ -1,6 +1,6 @@
 "use client";
 
-import Link from "next/link";
+import Link from "@/components/app-link";
 import { useRouter } from "next/navigation";
 import { useEffect, type ReactNode } from "react";
 
@@ -32,8 +32,8 @@ export function DetailNav({ current, items, name, query = "" }: { current: strin
   const nextHref = next ? `${next.href}${query}` : null;
 
   useEffect(() => {
-    if (prevHref) router.prefetch(prevHref);
-    if (nextHref) router.prefetch(nextHref);
+    // No preloading of the previous and next post: each one drew a whole page
+    // on the server whether or not it was opened (see app-link.tsx).
     const onKey = (e: KeyboardEvent) => {
       if (e.defaultPrevented || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey || typing(e.target)) return;
       if (e.key === "ArrowLeft" && prevHref) router.push(prevHref);

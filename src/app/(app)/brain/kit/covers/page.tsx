@@ -1,5 +1,5 @@
 import type { Metadata } from "next";
-import Link from "next/link";
+import Link from "@/components/app-link";
 import { keepCovers, saveCovers, saveProfiles, writeProfiles } from "@/app/brand-kit-actions";
 import { readAiTask } from "@/lib/ai-task";
 import { isRunning } from "@/lib/ai-task-core";

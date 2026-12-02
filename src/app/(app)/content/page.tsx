@@ -1,5 +1,5 @@
 import type { Metadata } from "next";
-import Link from "next/link";
+import Link from "@/components/app-link";
 import { ChevronLeft, ChevronRight, Download } from "lucide-react";
 import { approveContent, planMonthAction } from "@/app/content-actions";
 import { InPlaceBulkBar } from "@/components/in-place-bulk-bar";

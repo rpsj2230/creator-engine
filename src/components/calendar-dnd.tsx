@@ -1,6 +1,6 @@
 "use client";
 
-import Link from "next/link";
+import Link from "@/components/app-link";
 import { useRouter } from "next/navigation";
 import { createContext, useContext, useState, useTransition, type CSSProperties, type ReactNode } from "react";
 import { movePostToDay } from "@/app/calendar-actions";

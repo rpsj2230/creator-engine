@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
-import Link from "next/link";
+import Link from "@/components/app-link";
 import { FileText, Film, Images, Music, Play, Search, StickyNote, X } from "lucide-react";
 import { deleteAsset, makeShortFromFootage, updateAssetMeta } from "@/app/library-actions";
 import { AutoTagButton } from "@/components/auto-tag";

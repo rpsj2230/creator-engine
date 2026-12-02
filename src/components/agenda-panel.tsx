@@ -1,4 +1,4 @@
-import Link from "next/link";
+import Link from "@/components/app-link";
 import type { AgendaDay } from "@/lib/content/agenda";
 import { clock, timeText } from "@/lib/content/post-time";
 import { STAGE_LABEL, STAGE_TONE } from "@/lib/content/stage";

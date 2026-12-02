@@ -1,5 +1,5 @@
 import type { Metadata } from "next";
-import Link from "next/link";
+import Link from "@/components/app-link";
 import { createCampaign } from "@/app/campaign-actions";
 import { CampaignFields } from "@/components/campaign-form";
 import { Flash, type FlashParams } from "@/components/flash";

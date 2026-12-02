@@ -227,7 +227,7 @@ export async function runSystemCheck(admin: SupabaseClient, brand: Brand, opts: 
   const timerBeat = [lastBeat(beats, "worker", "database timer"), lastBeat(beats, "publish", "database timer"), lastBeat(beats, "dispatch", "database timer")]
     .filter((b): b is NonNullable<typeof b> => b !== null)
     .sort((a, b) => b.at.localeCompare(a.at))[0];
-  add({ id: "timer", stage: "background", label: "Database timer (every 10 minutes)", ...timerCheck(timerBeat?.at ?? null, now) });
+  add({ id: "timer", stage: "background", label: "Database timer (when there is work, at least every 30 minutes)", ...timerCheck(timerBeat?.at ?? null, now) });
 
   // GitHub minutes: what the video worker and the other GitHub Actions runs
   // use this month, against the budget (free without limit while the

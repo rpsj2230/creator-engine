@@ -1,4 +1,4 @@
-import Link from "next/link";
+import Link from "@/components/app-link";
 import { publicFacts } from "@/lib/public-site";
 
 // The free course pages anyone may open (no sign-in): plain, readable, and

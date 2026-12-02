@@ -1,5 +1,5 @@
 import type { Metadata } from "next";
-import Link from "next/link";
+import Link from "@/components/app-link";
 import { deleteEvergreen, writeEvergreenNow } from "@/app/evergreen-actions";
 import { BrainNav } from "@/components/brain-nav";
 import { Flash, type FlashParams } from "@/components/flash";

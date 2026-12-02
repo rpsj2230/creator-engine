@@ -1,17 +1,49 @@
 "use client";
 
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
+import { refreshDelays } from "@/lib/refresh-core";
 
-// While it is on the page, the page re-reads its data every few seconds, so
-// work finishing in the background shows up without pressing anything.
+// While it is on the page, the page re-reads its data, so work finishing in
+// the background shows up without pressing anything. Each re-read draws the
+// page on the server, so it slows down (every few seconds at first, then up
+// to once a minute) and stops after a while, with a button to look again: a
+// tab left open no longer reloads all day (refresh-core.ts).
 export function AutoRefresh({ seconds = 8 }: { seconds?: number }) {
   const router = useRouter();
+  const [stopped, setStopped] = useState(false);
+  const [round, setRound] = useState(0);
   useEffect(() => {
-    const timer = window.setInterval(() => {
-      if (document.visibilityState === "visible") router.refresh();
-    }, seconds * 1000);
-    return () => window.clearInterval(timer);
-  }, [router, seconds]);
-  return null;
+    if (stopped) return;
+    const delays = refreshDelays(seconds);
+    let i = 0;
+    let timer = 0;
+    const next = () => {
+      if (i >= delays.length) {
+        setStopped(true);
+        return;
+      }
+      timer = window.setTimeout(() => {
+        i += 1;
+        if (document.visibilityState === "visible") router.refresh();
+        next();
+      }, delays[i] * 1000);
+    };
+    next();
+    return () => window.clearTimeout(timer);
+  }, [router, seconds, stopped, round]);
+  if (!stopped) return null;
+  return (
+    <button
+      type="button"
+      className="btn-secondary ml-auto min-h-8 shrink-0 px-2.5 text-xs"
+      onClick={() => {
+        router.refresh();
+        setStopped(false);
+        setRound((r) => r + 1);
+      }}
+    >
+      Check again
+    </button>
+  );
 }

@@ -1,4 +1,4 @@
-import Link from "next/link";
+import Link from "@/components/app-link";
 import { ActionToaster } from "@/components/action-toast";
 import { cookies } from "next/headers";
 import { Bell, Plus } from "lucide-react";
