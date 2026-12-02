@@ -1,6 +1,6 @@
 "use client";
 
-import Link from "next/link";
+import Link from "@/components/app-link";
 import { useRouter } from "next/navigation";
 import { useState, useTransition } from "react";
 import { amendRow, approveRow, bringBackRejected, checkTodoRow, closeRejected, markTodoDoneRow, keepBothRow, rejectRow, remakeVideoRow, reserveRow, reviewRejectedAgain, rewriteRow, scheduleRow, skipTodoRow, addTodoRow, writeGeneralMany, type RowResult } from "@/app/row-actions";

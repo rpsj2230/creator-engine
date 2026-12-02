@@ -1,5 +1,5 @@
 import type { Metadata } from "next";
-import Link from "next/link";
+import Link from "@/components/app-link";
 import type { ReactNode } from "react";
 import { publicFacts } from "@/lib/public-site";
 import { POLICY_UPDATED } from "@/lib/public-site-core";

@@ -1,5 +1,5 @@
 import type { Metadata } from "next";
-import Link from "next/link";
+import Link from "@/components/app-link";
 import type { ReactNode } from "react";
 import { answerCommonQuestionsInPlace, approveContent, setCollabReminders, fixSelectedWithAI, scheduleSelected, writeManyWithoutDetails } from "@/app/content-actions";
 import { acceptProposal, rejectProposal } from "@/app/campaign-proposal-actions";

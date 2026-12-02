@@ -1,4 +1,4 @@
-import Link from "next/link";
+import Link from "@/components/app-link";
 import { pageHref, type Page } from "@/lib/paging";
 
 // "Previous · Page 2 of 5 (87) · Next" under a long list. Shown only when

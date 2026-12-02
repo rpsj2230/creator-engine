@@ -1,4 +1,4 @@
-import Link from "next/link";
+import Link from "@/components/app-link";
 import { coverFacts, readKeptCovers } from "@/lib/brand-kit/cover-data";
 import { coverStamp, keptCoversCurrent, type KeptCovers } from "@/lib/brand-kit/covers";
 import { adminConfigured, createAdminClient } from "@/lib/supabase/admin";

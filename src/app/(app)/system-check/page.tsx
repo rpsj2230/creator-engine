@@ -1,5 +1,5 @@
 import type { Metadata } from "next";
-import Link from "next/link";
+import Link from "@/components/app-link";
 import { checkVoiceEngines, runSelfTest } from "@/app/system-actions";
 import { Flash } from "@/components/flash";
 import { getActiveBrand } from "@/lib/brand";

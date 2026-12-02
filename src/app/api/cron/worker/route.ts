@@ -5,15 +5,30 @@ import { adminConfigured, createAdminClient } from "@/lib/supabase/admin";
 import { probeIfDue } from "@/lib/ai/probe";
 import { dueJobs, processQueue, WRITE_AT_ONCE } from "@/lib/content/queue";
 import { kickApp } from "@/lib/worker-dispatch";
+import { dueUpkeep, shouldContinue, type UpkeepTask } from "@/lib/upkeep-core";
+import { readUpkeep, saveUpkeep } from "@/lib/upkeep";
 
 export const maxDuration = 300;
 
-// Runs due generation jobs. Called every fifteen minutes by the scheduled workflow.
+// Runs due generation jobs, then the upkeep that is due (upkeep-core.ts: each
+// piece at its own interval, not on every call, to keep the computing time
+// small). Called by the database timer when writing is due, and every half
+// hour for upkeep. "?chain=n": a run that continues the writing at once.
 export async function GET(request: NextRequest) {
   if (!cronAuthorized(request)) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   if (!adminConfigured()) return NextResponse.json({ error: "SUPABASE_SECRET_KEY is not set" }, { status: 503 });
   await recordHeartbeat(createAdminClient(), "worker", request);
   const started = Date.now();
+  const chain = Math.max(0, Math.min(9, Number(request.nextUrl.searchParams.get("chain")) || 0));
+  // A chained run only writes; the upkeep waits for the timer's own runs.
+  const upkeepRecord = chain > 0 ? null : await readUpkeep(createAdminClient()).catch(() => null);
+  const due = upkeepRecord ? dueUpkeep(upkeepRecord.log, new Date()) : new Set<UpkeepTask>();
+  const ran: UpkeepTask[] = [];
+  const when = (task: UpkeepTask, cutoff: number): boolean => {
+    if (!due.has(task) || Date.now() >= started + cutoff) return false;
+    ran.push(task);
+    return true;
+  };
   // Twice a day every switched-on model is asked a one-word question first,
   // so the router knows which ones answer before it hands them real work.
   let probe = null;
@@ -34,7 +49,7 @@ export async function GET(request: NextRequest) {
   // a post approved straight from "Fix and approve", or whose voiceover or
   // video failed, is started again by itself (a few times at most).
   let built = null;
-  if (Date.now() < started + 240_000) {
+  if (when("media", 240_000)) {
     try {
       const { buildMissingMedia } = await import("@/lib/media/build-missing");
       built = await buildMissingMedia(createAdminClient(), { limit: 8 });
@@ -43,7 +58,7 @@ export async function GET(request: NextRequest) {
     }
   }
   let kept = 0;
-  if (Date.now() < started + 150_000) {
+  if (when("keeper", 150_000)) {
     try {
       const { keepAllSlots } = await import("@/lib/content/keeper");
       kept = await keepAllSlots(createAdminClient(), started + 230_000);
@@ -53,7 +68,7 @@ export async function GET(request: NextRequest) {
   }
   // Hindi versions of the best English posts, as many a week as Settings say.
   let hindi: string[] = [];
-  if (Date.now() < started + 200_000) {
+  if (when("hindi", 200_000)) {
     try {
       const { keepHindiVersions } = await import("@/lib/content/hindi-versions");
       hindi = await keepHindiVersions(createAdminClient());
@@ -63,7 +78,7 @@ export async function GET(request: NextRequest) {
   }
   // One long YouTube video a week: a deep dive on the best recent Short.
   let long: string[] = [];
-  if (Date.now() < started + 200_000) {
+  if (when("long", 200_000)) {
     try {
       const { keepLongVideos } = await import("@/lib/content/long-videos");
       long = await keepLongVideos(createAdminClient());
@@ -74,7 +89,7 @@ export async function GET(request: NextRequest) {
   // A launched course: its trailer, then each episode on its date, written
   // ahead for the owner to approve.
   let course: string[] = [];
-  if (Date.now() < started + 210_000) {
+  if (when("course", 210_000)) {
     try {
       const { keepCourses } = await import("@/lib/content/long-videos");
       course = await keepCourses(createAdminClient());
@@ -85,7 +100,7 @@ export async function GET(request: NextRequest) {
   // Each course episode's build-along page (steps, code, questions), once
   // it has a script, and again when the script changes.
   let companions = 0;
-  if (Date.now() < started + 200_000) {
+  if (when("companions", 200_000)) {
     try {
       const { keepCourseCompanions } = await import("@/lib/content/course-companion");
       companions = await keepCourseCompanions(createAdminClient(), started + 260_000);
@@ -94,7 +109,7 @@ export async function GET(request: NextRequest) {
     }
   }
   let suggested = null;
-  if (Date.now() < started + 190_000) {
+  if (when("questions", 190_000)) {
     try {
       const { fillMissingSuggestions } = await import("@/lib/content/owner-questions");
       suggested = await fillMissingSuggestions(createAdminClient(), { limit: 24, deadline: started + 250_000, atOnce: 4 });
@@ -132,7 +147,7 @@ export async function GET(request: NextRequest) {
   // alerts are pushed to the owner's devices.
   let alerts = 0;
   let pushed = 0;
-  if (Date.now() < started + 270_000) {
+  if (when("alerts", 270_000)) {
     try {
       const { sweepAlerts } = await import("@/lib/alerts-server");
       alerts = await sweepAlerts(createAdminClient(), started + 275_000);
@@ -144,7 +159,7 @@ export async function GET(request: NextRequest) {
   }
   // The automatic storage clean-up, for owners who switched it on (every 6 hours).
   let freed = 0;
-  if (Date.now() < started + 240_000) {
+  if (when("cleanup", 240_000)) {
     try {
       const { cleanupSweep } = await import("@/lib/storage/cleanup");
       freed = await cleanupSweep(createAdminClient(), started + 280_000);
@@ -155,7 +170,7 @@ export async function GET(request: NextRequest) {
   // The TeraBox archive: published videos due to move, and a health check
   // every few hours (an expired login raises an alert even with nothing to move).
   let archived = 0;
-  if (Date.now() < started + 230_000) {
+  if (when("archive", 230_000)) {
     try {
       const { archiveSweep } = await import("@/lib/storage/archive");
       archived = (await archiveSweep(createAdminClient(), started + 285_000)).moved;
@@ -163,10 +178,13 @@ export async function GET(request: NextRequest) {
       console.error(`archive: ${error instanceof Error ? error.message : "failed"}`);
     }
   }
+  if (upkeepRecord) await saveUpkeep(createAdminClient(), upkeepRecord, ran).catch(() => undefined);
+  // More posts due after real progress: the writing continues at once, for a
+  // few runs at most; anything else waits for the timer.
   let continued = false;
-  if (results.some((r) => r.outcome === "done" || r.outcome === "failed" || r.outcome.startsWith("waiting"))) {
+  if (results.some((r) => r.outcome === "done")) {
     const stillDue = await dueJobs(createAdminClient(), 1);
-    if (stillDue.length > 0) continued = await kickApp("/api/cron/worker");
+    if (shouldContinue(results.map((r) => r.outcome), stillDue.length, chain)) continued = await kickApp(`/api/cron/worker?chain=${chain + 1}`);
   }
-  return NextResponse.json({ ran_at: new Date().toISOString(), results, probe, suggested, kept, built, hindi, long, course, companions, alerts, pushed, freed, archived, continued });
+  return NextResponse.json({ ran_at: new Date().toISOString(), chain, upkeep: ran, results, probe, suggested, kept, built, hindi, long, course, companions, alerts, pushed, freed, archived, continued });
 }

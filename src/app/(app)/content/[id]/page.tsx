@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import { scriptStatsText } from "@/lib/content/script-stats";
-import Link from "next/link";
+import Link from "@/components/app-link";
 import { notFound } from "next/navigation";
 import { Download } from "lucide-react";
 import { answerOwnerQuestions, writeWithoutDetails, approveContent, fixSelectedWithAI, saveAndApproveContent, buildWithoutPictures, cancelPublish, deleteContent, generateContent, generateVoiceoverAction, markPublished, recreateWithFeedback, rewriteWithChatGpt, rejectContent, renderSlidesAction, renderVideoAction, reopenContent, saveContent, schedulePublish, setPostMusic, fillFromLibraryAction } from "@/app/content-actions";

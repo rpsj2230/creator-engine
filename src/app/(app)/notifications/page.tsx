@@ -1,5 +1,5 @@
 import type { Metadata } from "next";
-import Link from "next/link";
+import Link from "@/components/app-link";
 import { Pager } from "@/components/pager";
 import { pageOf } from "@/lib/paging";
 import { markNotificationsRead } from "@/app/actions";

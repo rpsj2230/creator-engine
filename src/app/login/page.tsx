@@ -1,5 +1,5 @@
 import type { Metadata } from "next";
-import Link from "next/link";
+import Link from "@/components/app-link";
 import { signIn, signUp } from "@/app/actions";
 import { Flash, type FlashParams } from "@/components/flash";
 import { signUpOpen } from "@/lib/first-run";

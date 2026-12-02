@@ -59,6 +59,6 @@ export function outsideSettings(a: AppAddresses): OutsideSetting[] {
     { where: "LinkedIn app → Auth (only if you use LinkedIn)", what: "Authorized redirect URLs", values: each("/api/social/linkedin/callback") },
     { where: "Box app → Configuration (only if you use Box storage)", what: "Redirect URIs", values: each("/api/box/callback") },
     { where: "GitHub → repository → Settings → Secrets and variables → Actions", what: "Secret APP_URL (the workers call it)", values: [backup], note: "Keep the backup address here: the workers then keep running when your own domain is down." },
-    { where: "Supabase → database timer (pg_cron)", what: "The address the timer calls every ten minutes", values: [backup], note: "Keep the backup address. It was stored with private.set_timer_secrets(address, worker password); nothing needs to change." },
+    { where: "Supabase → database timer (pg_cron)", what: "The address the timer calls (when there is work, at least every half hour)", values: [backup], note: "Keep the backup address. It was stored with private.set_timer_secrets(address, worker password); nothing needs to change." },
   ];
 }

@@ -117,7 +117,7 @@ export async function startVoiceCheck(): Promise<StartResult> {
 // domain does not), then the others. A call that is still running when we
 // stop waiting counts as made; one that cannot connect at all moves on to the
 // next address.
-export async function kickApp(path: "/api/cron/worker" | "/api/cron/publish" | `/api/cron/evergreen${string}`): Promise<boolean> {
+export async function kickApp(path: `/api/cron/worker${string}` | "/api/cron/publish" | `/api/cron/evergreen${string}`): Promise<boolean> {
   const secret = process.env.CRON_SECRET;
   if (!secret) return false;
   let bases = [appBase(process.env)].filter((b): b is string => Boolean(b));

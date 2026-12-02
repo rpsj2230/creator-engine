@@ -1,5 +1,5 @@
 import type { Metadata } from "next";
-import Link from "next/link";
+import Link from "@/components/app-link";
 import { Plus } from "lucide-react";
 import { Flash } from "@/components/flash";
 import { CampaignProposals } from "@/components/campaign-proposals";

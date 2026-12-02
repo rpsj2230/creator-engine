@@ -1,5 +1,5 @@
 import type { Metadata } from "next";
-import Link from "next/link";
+import Link from "@/components/app-link";
 import { headers } from "next/headers";
 import { checkCollaboratorsAction, saveAppUrl, saveKeeper, saveBackupUrl, saveCollaborators, savePersonalQuestions, saveHindiVersions, saveLongVideos, saveSeasonalEvents, saveWritingMode, saveVideoStyle, saveVectorMode, saveDefaultChannels, savePostingSchedule, savePublicPages, saveTechTopics, saveVoiceChoice, updateBrandSettings } from "@/app/settings-actions";
 import { readCollaborators } from "@/lib/social/collaborators-server";

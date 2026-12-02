@@ -1,5 +1,5 @@
 import type { Metadata } from "next";
-import Link from "next/link";
+import Link from "@/components/app-link";
 import type { ReactNode } from "react";
 import { getActiveBrand } from "@/lib/brand";
 import { OWNER_GUIDE_PARTS, OwnerGuide } from "@/components/guide/owner-guide";

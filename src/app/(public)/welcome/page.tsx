@@ -1,5 +1,5 @@
 import type { Metadata } from "next";
-import Link from "next/link";
+import Link from "@/components/app-link";
 import { publicFacts } from "@/lib/public-site";
 
 export const dynamic = "force-dynamic";

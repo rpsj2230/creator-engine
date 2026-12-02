@@ -1,4 +1,4 @@
-import Link from "next/link";
+import Link from "@/components/app-link";
 
 // Everything the brand knows lives under Brand Brain: its constitution, pillars,
 // verified personal knowledge, media, writing playbook, research, storage and history.

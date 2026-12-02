@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import { pillarOptions } from "@/lib/pillar-options";
-import Link from "next/link";
+import Link from "@/components/app-link";
 import { notFound } from "next/navigation";
 import { DetailNav, ListNavScope } from "@/components/detail-nav";
 import { PostPreview } from "@/components/post-preview";

@@ -1,4 +1,4 @@
-import Link from "next/link";
+import Link from "@/components/app-link";
 import { InPlaceForm } from "@/components/in-place-form";
 import { campaignDatesChoice } from "@/app/campaign-actions";
 import type { CampaignDates } from "@/lib/campaigns/calendar";

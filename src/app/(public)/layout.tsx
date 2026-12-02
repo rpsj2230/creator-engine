@@ -1,4 +1,4 @@
-import Link from "next/link";
+import Link from "@/components/app-link";
 import { publicFacts } from "@/lib/public-site";
 
 // Pages anyone can read without signing in: what the app is, its privacy

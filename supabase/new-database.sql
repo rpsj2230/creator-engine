@@ -2183,6 +2183,59 @@ end $$;
 alter type public.storage_provider add value if not exists 'terabox';
 
 
+-- ============================================================
+-- 0036_lighter_timer.sql
+-- ============================================================
+-- The database timer wakes the app only when there is something to do.
+--
+-- Vercel's free plan allows about four hours of computing a month for all of
+-- the owner's apps together (about eight minutes a day). Until now the timer
+-- called three of the app's routes every ten minutes (432 calls a day), most
+-- of them with nothing to do. From now on the database checks first:
+--
+--   worker    when a post's writing is due, and every half hour for upkeep
+--             (the app then runs each piece of upkeep only at its own interval)
+--   publish   when a post is due to go out, when Instagram Story parts are
+--             waiting, and once every three hours (results and sign-in checks)
+--   dispatch  once an hour, as a safety net (videos are started the moment
+--             they are queued; this only catches one that was missed)
+--
+-- Run once in Supabase → SQL Editor. Safe to run again: each job keeps its name
+-- and is replaced.
+
+select cron.schedule(
+  'creator-engine-worker',
+  '*/10 * * * *',
+  $job$
+  select private.call_app('/api/cron/worker')
+  where exists (
+          select 1 from public.generation_jobs
+          where status in ('queued', 'waiting') and next_attempt_at <= now()
+        )
+     or extract(minute from now())::int % 30 < 10
+  $job$
+);
+
+select cron.schedule(
+  'creator-engine-publish',
+  '3-59/10 * * * *',
+  $job$
+  select private.call_app('/api/cron/publish')
+  where exists (
+          select 1 from public.publish_jobs
+          where status = 'queued' and scheduled_at <= now()
+        )
+     or exists (
+          select 1 from public.audit_logs
+          where action = 'social.instagram_story_pending' and created_at > now() - interval '6 hours'
+        )
+     or (extract(hour from now())::int % 3 = 0 and extract(minute from now())::int < 10)
+  $job$
+);
+
+select cron.schedule('creator-engine-dispatch', '6 * * * *', $job$select private.call_app('/api/cron/dispatch')$job$);
+
+
 -- Which updates this database has (read by the database-update workflow).
 create table if not exists private.schema_migrations (name text primary key, applied_at timestamptz not null default now());
 revoke all on private.schema_migrations from public;
@@ -2221,5 +2274,6 @@ insert into private.schema_migrations (name) values
   ('0032_knowledge_vectors'),
   ('0033_long_video'),
   ('0034_owner_approves_as_is'),
-  ('0035_terabox_archive')
+  ('0035_terabox_archive'),
+  ('0036_lighter_timer')
 on conflict do nothing;

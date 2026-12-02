@@ -1,0 +1,81 @@
+name: publish-from-github
+
+# Publishes due posts straight from GitHub, with the app's own publishing code
+# (scripts/publish-direct.ts), without the app on Vercel: for when Vercel has
+# paused the app (its free allowance used up) or it is down. Free on a public
+# repository.
+#
+# Off until the repository variable PUBLISH_FROM_GITHUB is "on"
+# (Settings → Secrets and variables → Actions → Variables). It then looks
+# every ten minutes with one small request to Supabase, and installs and runs
+# the publisher only when a post (or an Instagram Story part) is due. A post
+# the app has already taken is never sent twice: each job is claimed first.
+#
+# Repository secrets it needs (the same values as in Vercel → Settings →
+# Environment Variables):
+#   SUPABASE_URL           the NEXT_PUBLIC_SUPABASE_URL value
+#   SUPABASE_SECRET_KEY
+#   GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET   (YouTube sign-in renewal)
+#   META_APP_ID, META_APP_SECRET             (Facebook and Instagram)
+#   APP_URL (already there for the workers: links in descriptions)
+on:
+  schedule:
+    - cron: "*/10 * * * *"
+  workflow_dispatch:
+
+concurrency:
+  group: publish-from-github
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    if: vars.PUBLISH_FROM_GITHUB == 'on'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      NEXT_PUBLIC_SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+      SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+      GOOGLE_CLIENT_ID: ${{ secrets.GOOGLE_CLIENT_ID }}
+      GOOGLE_CLIENT_SECRET: ${{ secrets.GOOGLE_CLIENT_SECRET }}
+      META_APP_ID: ${{ secrets.META_APP_ID }}
+      META_APP_SECRET: ${{ secrets.META_APP_SECRET }}
+      APP_URL: ${{ secrets.APP_URL }}
+    steps:
+      - name: Anything due?
+        id: due
+        run: |
+          if [ -z "$NEXT_PUBLIC_SUPABASE_URL" ] || [ -z "$SUPABASE_SECRET_KEY" ]; then
+            echo "::error::Add the SUPABASE_URL and SUPABASE_SECRET_KEY repository secrets (values from Vercel → Settings → Environment Variables)."
+            exit 1
+          fi
+          base="${NEXT_PUBLIC_SUPABASE_URL%/}/rest/v1"
+          now=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+          since=$(date -u -d '6 hours ago' +%Y-%m-%dT%H:%M:%SZ)
+          posts=$(curl -fsS -m 20 "$base/publish_jobs?select=id&status=eq.queued&scheduled_at=lte.$now&limit=1" -H "apikey: $SUPABASE_SECRET_KEY")
+          story=$(curl -fsS -m 20 "$base/audit_logs?select=id&action=eq.social.instagram_story_pending&created_at=gte.$since&limit=1" -H "apikey: $SUPABASE_SECRET_KEY")
+          if [ "$posts" != "[]" ] || [ "$story" != "[]" ]; then
+            echo "Something is due: publishing."
+            echo "go=yes" >> "$GITHUB_OUTPUT"
+          else
+            echo "Nothing is due."
+          fi
+
+      - if: steps.due.outputs.go == 'yes'
+        uses: actions/checkout@v4
+
+      - if: steps.due.outputs.go == 'yes'
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+
+      - if: steps.due.outputs.go == 'yes'
+        name: Install
+        run: npm ci --no-audit --no-fund
+
+      - if: steps.due.outputs.go == 'yes'
+        name: Publish the posts that are due
+        env:
+          # Lets the app's server-only modules load outside the app.
+          NODE_OPTIONS: --conditions=react-server
+        run: npx tsx scripts/publish-direct.ts
