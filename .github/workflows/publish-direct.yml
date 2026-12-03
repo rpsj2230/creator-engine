@@ -22,6 +22,11 @@ on:
   schedule:
     - cron: "*/10 * * * *"
   workflow_dispatch:
+    inputs:
+      schedule_approved_until:
+        description: "Also schedule every approved post without a posting time, dated from today up to this day (YYYY-MM-DD), on its own day"
+        required: false
+        default: ""
 
 concurrency:
   group: publish-from-github
@@ -43,6 +48,8 @@ jobs:
     steps:
       - name: Anything due?
         id: due
+        env:
+          UNTIL: ${{ github.event.inputs.schedule_approved_until }}
         run: |
           if [ -z "$NEXT_PUBLIC_SUPABASE_URL" ] || [ -z "$SUPABASE_SECRET_KEY" ]; then
             echo "::error::Add the SUPABASE_URL and SUPABASE_SECRET_KEY repository secrets (values from Vercel → Settings → Environment Variables)."
@@ -53,7 +60,14 @@ jobs:
           since=$(date -u -d '6 hours ago' +%Y-%m-%dT%H:%M:%SZ)
           posts=$(curl -fsS -m 20 "$base/publish_jobs?select=id&status=eq.queued&scheduled_at=lte.$now&limit=1" -H "apikey: $SUPABASE_SECRET_KEY")
           story=$(curl -fsS -m 20 "$base/audit_logs?select=id&action=eq.social.instagram_story_pending&created_at=gte.$since&limit=1" -H "apikey: $SUPABASE_SECRET_KEY")
-          if [ "$posts" != "[]" ] || [ "$story" != "[]" ]; then
+          if [ -n "$UNTIL" ] && ! printf '%s' "$UNTIL" | grep -Eq '^[0-9]{4}-[0-9]{2}-[0-9]{2}$'; then
+            echo "::error::schedule_approved_until must look like 2026-12-31."
+            exit 1
+          fi
+          if [ -n "$UNTIL" ]; then
+            echo "Scheduling approved posts up to $UNTIL."
+            echo "go=yes" >> "$GITHUB_OUTPUT"
+          elif [ "$posts" != "[]" ] || [ "$story" != "[]" ]; then
             echo "Something is due: publishing."
             echo "go=yes" >> "$GITHUB_OUTPUT"
           else
@@ -78,4 +92,5 @@ jobs:
         env:
           # Lets the app's server-only modules load outside the app.
           NODE_OPTIONS: --conditions=react-server
+          SCHEDULE_APPROVED_UNTIL: ${{ github.event.inputs.schedule_approved_until }}
         run: npx tsx scripts/publish-direct.ts

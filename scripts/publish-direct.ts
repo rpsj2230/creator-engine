@@ -5,13 +5,75 @@
 // while the app is paused (Vercel's free allowance used up) or down.
 //
 // Run by .github/workflows/publish-direct.yml. A job already taken by the app
-// (or by another run) is never sent twice: each one is claimed first.
+// (or by another run) is never sent twice: each one is claimed first. Posts
+// that were due more than two hours ago (while nothing could publish) first
+// move to the next free posting times, one each (publish-direct-core.ts).
 //
 //   NODE_OPTIONS=--conditions=react-server npx tsx scripts/publish-direct.ts
 //
 // The react-server condition lets the app's server-only modules load here.
 
 import { datePublishedPosts, processPublishQueue } from "../src/lib/social/publish";
+import { queuePublishing } from "../src/lib/social/queue-publishing";
+import { overduePosts, type QueuedJob } from "../src/lib/social/publish-direct-core";
+import { createAdminClient } from "../src/lib/supabase/admin";
+
+// Posts that were due while nothing could publish move to the next free
+// posting times, one each, instead of all going out at once.
+async function spreadOverdue(): Promise<string[]> {
+  const admin = createAdminClient();
+  const { data } = await admin.from("publish_jobs").select("content_id, brand_id, scheduled_at").eq("status", "queued").lte("scheduled_at", new Date().toISOString()).limit(500);
+  const moved: string[] = [];
+  for (const post of overduePosts((data ?? []) as QueuedJob[], new Date())) {
+    const result = await queuePublishing(admin, { id: post.brand_id }, post.content_id, "auto").catch((error) => ({ ok: false as const, message: String(error) }));
+    moved.push(`${post.content_id.slice(0, 8)} (due ${post.scheduled_at.slice(0, 16)}): ${result.message}`);
+  }
+  return moved;
+}
+
+// "Schedule the approved posts" (the owner's request while the app is down):
+// every approved post without a posting time, dated from today to `until`,
+// gets one on its own day, exactly as the app's Schedule button does
+// (queuePublishing, "date": the day kept, a free time on it).
+async function scheduleApproved(until: string): Promise<string[]> {
+  const admin = createAdminClient();
+  const today = new Date().toISOString().slice(0, 10);
+  const { data: posts } = await admin.from("content_items").select("id, brand_id, proposed_date").eq("status", "approved").gte("proposed_date", today).lte("proposed_date", until).order("proposed_date").limit(200);
+  const list = (posts ?? []) as { id: string; brand_id: string; proposed_date: string }[];
+  if (list.length === 0) return [];
+  const { data: jobs } = await admin.from("publish_jobs").select("content_id").in("content_id", list.map((p) => p.id)).in("status", ["queued", "publishing", "published"]);
+  const busy = new Set(((jobs ?? []) as { content_id: string }[]).map((j) => j.content_id));
+  const out: string[] = [];
+  for (const post of list.filter((p) => !busy.has(p.id))) {
+    const result = await queuePublishing(admin, { id: post.brand_id }, post.id, "date").catch((error) => ({ ok: false as const, message: String(error) }));
+    out.push(`${post.id.slice(0, 8)} (${post.proposed_date}): ${result.message}`);
+  }
+  return out;
+}
+
+// Two posts set for the very same minute: the later one in the list gets the
+// next free time on its day (the Schedule button's own rule for a taken time).
+async function separateClashes(): Promise<string[]> {
+  const admin = createAdminClient();
+  const { data } = await admin.from("publish_jobs").select("content_id, brand_id, scheduled_at").eq("status", "queued").gte("scheduled_at", new Date().toISOString()).order("scheduled_at").limit(1000);
+  const firstAt = new Map<string, string>();
+  const clashing: QueuedJob[] = [];
+  const seen = new Set<string>();
+  for (const job of (data ?? []) as QueuedJob[]) {
+    if (seen.has(job.content_id)) continue;
+    seen.add(job.content_id);
+    const key = `${job.brand_id}:${job.scheduled_at.slice(0, 16)}`;
+    const holder = firstAt.get(key);
+    if (holder && holder !== job.content_id) clashing.push(job);
+    else firstAt.set(key, job.content_id);
+  }
+  const out: string[] = [];
+  for (const job of clashing) {
+    const result = await queuePublishing(admin, { id: job.brand_id }, job.content_id, "date").catch((error) => ({ ok: false as const, message: String(error) }));
+    out.push(`${job.content_id.slice(0, 8)} (was ${job.scheduled_at.slice(0, 16)}): ${result.message}`);
+  }
+  return out;
+}
 
 async function main(): Promise<void> {
   const missing = ["NEXT_PUBLIC_SUPABASE_URL", "SUPABASE_SECRET_KEY"].filter((name) => !process.env[name]);
@@ -19,6 +81,15 @@ async function main(): Promise<void> {
     console.log(`Not set up: add ${missing.join(" and ")} as repository secrets. Nothing was published.`);
     return;
   }
+  const moved = await spreadOverdue();
+  for (const line of moved) console.log(`Moved to a new time: ${line}`);
+  const until = process.env.SCHEDULE_APPROVED_UNTIL ?? "";
+  if (/^\d{4}-\d{2}-\d{2}$/.test(until)) {
+    const scheduled = await scheduleApproved(until);
+    for (const line of scheduled) console.log(`Scheduled: ${line}`);
+    if (scheduled.length === 0) console.log(`No approved post without a posting time up to ${until}.`);
+  }
+  for (const line of await separateClashes()) console.log(`Moved off a taken time: ${line}`);
   const started = Date.now();
   let attempted = 0;
   let published = 0;
