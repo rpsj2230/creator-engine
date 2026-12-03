@@ -18,3 +18,18 @@ describe("publishing from GitHub while the app is paused", () => {
     expect(yml).toContain("npx tsx scripts/publish-direct.ts");
   });
 });
+
+describe("Supabase starts the GitHub publisher on time (migration 0037)", () => {
+  const sql = readFileSync("supabase/migrations/0037_github_publisher_trigger.sql", "utf8");
+  it("starts this very workflow, on main, only when a post or Story part is due", () => {
+    expect(sql).toContain("/actions/workflows/publish-direct.yml/dispatches");
+    expect(sql).toContain("jsonb_build_object('ref', 'main')");
+    expect(sql).toMatch(/publish_jobs[\s\S]*status = 'queued' and scheduled_at <= now\(\)/);
+    expect(sql).toContain("social.instagram_story_pending");
+  });
+  it("keeps the repository and token in the Vault and does nothing without them", () => {
+    expect(sql).toContain("vault.create_secret(trim(p_token), 'github_publisher_token'");
+    expect(sql).toMatch(/if v_repo is null or v_token is null then\s+return null;/);
+    expect(sql).toContain("revoke all on function private.start_github_publisher() from public, anon, authenticated;");
+  });
+});
