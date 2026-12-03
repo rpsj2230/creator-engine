@@ -5,13 +5,31 @@
 // while the app is paused (Vercel's free allowance used up) or down.
 //
 // Run by .github/workflows/publish-direct.yml. A job already taken by the app
-// (or by another run) is never sent twice: each one is claimed first.
+// (or by another run) is never sent twice: each one is claimed first. Posts
+// that were due more than two hours ago (while nothing could publish) first
+// move to the next free posting times, one each (publish-direct-core.ts).
 //
 //   NODE_OPTIONS=--conditions=react-server npx tsx scripts/publish-direct.ts
 //
 // The react-server condition lets the app's server-only modules load here.
 
 import { datePublishedPosts, processPublishQueue } from "../src/lib/social/publish";
+import { queuePublishing } from "../src/lib/social/queue-publishing";
+import { overduePosts, type QueuedJob } from "../src/lib/social/publish-direct-core";
+import { createAdminClient } from "../src/lib/supabase/admin";
+
+// Posts that were due while nothing could publish move to the next free
+// posting times, one each, instead of all going out at once.
+async function spreadOverdue(): Promise<string[]> {
+  const admin = createAdminClient();
+  const { data } = await admin.from("publish_jobs").select("content_id, brand_id, scheduled_at").eq("status", "queued").lte("scheduled_at", new Date().toISOString()).limit(500);
+  const moved: string[] = [];
+  for (const post of overduePosts((data ?? []) as QueuedJob[], new Date())) {
+    const result = await queuePublishing(admin, { id: post.brand_id }, post.content_id, "auto").catch((error) => ({ ok: false as const, message: String(error) }));
+    moved.push(`${post.content_id.slice(0, 8)} (due ${post.scheduled_at.slice(0, 16)}): ${result.message}`);
+  }
+  return moved;
+}
 
 async function main(): Promise<void> {
   const missing = ["NEXT_PUBLIC_SUPABASE_URL", "SUPABASE_SECRET_KEY"].filter((name) => !process.env[name]);
@@ -19,6 +37,8 @@ async function main(): Promise<void> {
     console.log(`Not set up: add ${missing.join(" and ")} as repository secrets. Nothing was published.`);
     return;
   }
+  const moved = await spreadOverdue();
+  for (const line of moved) console.log(`Moved to a new time: ${line}`);
   const started = Date.now();
   let attempted = 0;
   let published = 0;
