@@ -48,6 +48,8 @@ describe("the database timer wakes the app only when there is work (migration 00
     expect(sql).toMatch(/generation_jobs[\s\S]*status in \('queued', 'waiting'\) and next_attempt_at <= now\(\)/);
     expect(sql).toMatch(/publish_jobs[\s\S]*status = 'queued' and scheduled_at <= now\(\)/);
     expect(sql).toContain("social.instagram_story_pending");
+    // A Story whose parts are all posted no longer wakes anything.
+    expect(sql).toMatch(/not exists \([\s\S]*social\.instagram_story_done[\s\S]*d\.entity_id = p\.entity_id/);
     expect(sql).toContain("'6 * * * *'");
   });
 });

@@ -8,7 +8,7 @@
 --   worker    when a post's writing is due, and every half hour for upkeep
 --             (the app then runs each piece of upkeep only at its own interval)
 --   publish   when a post is due to go out, when Instagram Story parts are
---             waiting, and once every three hours (results and sign-in checks)
+--             still waiting (not yet posted), and once every three hours (results and sign-in checks)
 --   dispatch  once an hour, as a safety net (videos are started the moment
 --             they are queued; this only catches one that was missed)
 --
@@ -38,8 +38,12 @@ select cron.schedule(
           where status = 'queued' and scheduled_at <= now()
         )
      or exists (
-          select 1 from public.audit_logs
-          where action = 'social.instagram_story_pending' and created_at > now() - interval '6 hours'
+          select 1 from public.audit_logs p
+          where p.action = 'social.instagram_story_pending' and p.created_at > now() - interval '6 hours'
+            and not exists (
+              select 1 from public.audit_logs d
+              where d.action = 'social.instagram_story_done' and d.entity_id = p.entity_id and d.created_at >= p.created_at
+            )
         )
      or (extract(hour from now())::int % 3 = 0 and extract(minute from now())::int < 10)
   $job$

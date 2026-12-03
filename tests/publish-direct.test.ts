@@ -26,6 +26,8 @@ describe("Supabase starts the GitHub publisher on time (migration 0037)", () => 
     expect(sql).toContain("jsonb_build_object('ref', 'main')");
     expect(sql).toMatch(/publish_jobs[\s\S]*status = 'queued' and scheduled_at <= now\(\)/);
     expect(sql).toContain("social.instagram_story_pending");
+    // A Story whose parts are all posted no longer wakes anything.
+    expect(sql).toMatch(/not exists \([\s\S]*social\.instagram_story_done[\s\S]*d\.entity_id = p\.entity_id/);
   });
   it("keeps the repository and token in the Vault and does nothing without them", () => {
     expect(sql).toContain("vault.create_secret(trim(p_token), 'github_publisher_token'");

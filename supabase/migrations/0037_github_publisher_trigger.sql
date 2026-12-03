@@ -87,8 +87,12 @@ select cron.schedule(
           where status = 'queued' and scheduled_at <= now()
         )
      or exists (
-          select 1 from public.audit_logs
-          where action = 'social.instagram_story_pending' and created_at > now() - interval '6 hours'
+          select 1 from public.audit_logs p
+          where p.action = 'social.instagram_story_pending' and p.created_at > now() - interval '6 hours'
+            and not exists (
+              select 1 from public.audit_logs d
+              where d.action = 'social.instagram_story_done' and d.entity_id = p.entity_id and d.created_at >= p.created_at
+            )
         )
   $job$
 );
