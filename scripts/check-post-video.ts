@@ -9,6 +9,8 @@
 
 import { execFileSync } from "node:child_process";
 import { coverOf } from "../src/lib/media/system-media";
+import { collaboratorPlan, collaboratorsFor } from "../src/lib/social/collaborators";
+import { readCollaborators } from "../src/lib/social/collaborators-server";
 import { copiesOf } from "../src/lib/storage/mirror";
 import { signedAssetUrl } from "../src/lib/storage/fetch";
 import { createAdminClient } from "../src/lib/supabase/admin";
@@ -40,10 +42,14 @@ function probe(url: string): ProbeSummary | string {
 export async function checkPostVideo(contentId: string): Promise<string[]> {
   const admin = createAdminClient();
   const lines: string[] = [];
-  const { data: post } = await admin.from("content_items").select("id, format, status, render_status, video_asset_id, voice_seconds").eq("id", contentId).maybeSingle();
+  const { data: post } = await admin.from("content_items").select("id, brand_id, pillar_id, format, status, render_status, video_asset_id, voice_seconds").eq("id", contentId).maybeSingle();
   if (!post) return ["No post with that id."];
-  const p = post as { format: string; status: string; render_status: string | null; video_asset_id: string | null; voice_seconds: number | null };
+  const p = post as { brand_id: string; pillar_id: string | null; format: string; status: string; render_status: string | null; video_asset_id: string | null; voice_seconds: number | null };
   lines.push(`Post ${contentId.slice(0, 8)}: format ${p.format}, status ${p.status}, video ${p.render_status ?? "none"}, voice ${p.voice_seconds ?? "?"} s.`);
+  // Instagram collaborators invited with the Reel (how many, never who).
+  const { data: pillar } = p.pillar_id ? await admin.from("content_pillars").select("parent_id").eq("id", p.pillar_id).maybeSingle() : { data: null };
+  const plan = collaboratorPlan(collaboratorsFor(await readCollaborators(admin, p.brand_id), p.pillar_id, (pillar as { parent_id?: string | null } | null)?.parent_id ?? null));
+  lines.push(`  Instagram collaborators invited with the Reel: ${plan.instagram.length}.`);
   const { data: jobs } = await admin.from("publish_jobs").select("platform, status, attempts, updated_at").eq("content_id", contentId);
   for (const j of (jobs ?? []) as { platform: string; status: string; attempts: number; updated_at: string }[]) lines.push(`  ${j.platform}: ${j.status} (attempts ${j.attempts}, ${j.updated_at.slice(0, 16)} UTC)`);
   if (!p.video_asset_id) return [...lines, "The post has no video file."];
