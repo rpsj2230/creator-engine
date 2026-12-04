@@ -14,6 +14,11 @@ describe("publishing from GitHub while the app is paused", () => {
     // ffmpeg is installed only for the read-only video check, not for publishing.
     expect(yml).toContain("if: steps.due.outputs.go == 'yes' && github.event.inputs.check_post != ''");
   });
+  it("checks every typed value of a manual run before the script sees it, and never pastes one into the shell", () => {
+    for (const name of ["UNTIL", "REPORT", "CHECK", "RETRY"]) expect(yml).toContain(`if [ -n "$${name}" ] && ! printf '%s' "$${name}" | grep -E`);
+    const runBlocks = yml.split("\n").filter((line) => /^\s+(if \[|echo|base=|posts=|story=|now=|since=)/.test(line));
+    expect(runBlocks.some((line) => line.includes("${{"))).toBe(false);
+  });
   it("passes the keys the publishing code reads, and loads its server-only modules", () => {
     for (const name of ["NEXT_PUBLIC_SUPABASE_URL", "SUPABASE_SECRET_KEY", "GOOGLE_CLIENT_ID", "GOOGLE_CLIENT_SECRET", "META_APP_ID", "META_APP_SECRET", "APP_URL"]) expect(yml).toMatch(new RegExp(`\\n\\s+${name}: \\$\\{\\{ secrets\\.`));
     expect(yml).toContain("NODE_OPTIONS: --conditions=react-server");

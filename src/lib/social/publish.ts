@@ -19,6 +19,7 @@ import { instagramHost, instagramPermalink, inviteFacebookCollaborator, isInstag
 import { readInstagramStory } from "@/lib/content/default-channels-server";
 import { collaboratorPlan, collaboratorsFor, withLine } from "./collaborators";
 import { readCollaborators } from "./collaborators-server";
+import { processingRetryError, processingRetryIn } from "./publish-retry-core";
 import { coverOf } from "@/lib/media/system-media";
 import { completeStoryParts, storyOf, STORY_WHOLE_SECONDS } from "@/lib/media/story-cuts";
 import { removeStored } from "@/lib/storage";
@@ -29,7 +30,7 @@ import { parseIdentity, withBrandHashtags, withSignOff } from "@/lib/brand-kit/i
 
 type Admin = ReturnType<typeof createAdminClient>;
 
-type JobRow = { id: string; brand_id: string; content_id: string; platform: SocialPlatform; attempts: number; external_post_id?: string | null };
+type JobRow = { id: string; brand_id: string; content_id: string; platform: SocialPlatform; attempts: number; external_post_id?: string | null; error?: string | null };
 
 // A post whose video is still being made waits for it, so the video goes out
 // with the post rather than being left behind. It is looked at again every
@@ -590,7 +591,7 @@ export async function processPublishQueue(limit = 3, opts: { contentId?: string 
   await releaseInterrupted(admin);
   let query = admin
     .from("publish_jobs")
-    .select("id, brand_id, content_id, platform, attempts, external_post_id")
+    .select("id, brand_id, content_id, platform, attempts, external_post_id, error")
     .eq("status", "queued")
     .lte("scheduled_at", new Date().toISOString());
   // "Publish now" runs the publisher for one post only.
@@ -646,6 +647,14 @@ export async function processPublishQueue(limit = 3, opts: { contentId?: string 
         continue;
       }
       const message = error instanceof Error ? error.message : "Publish failed";
+      // Instagram failed to process a file it may well take on another try:
+      // once more in 15 minutes before it counts (publish-retry-core.ts).
+      const retryIn = processingRetryIn(job.platform, message, job.error);
+      if (retryIn !== null) {
+        await admin.from("publish_jobs").update({ status: "queued", scheduled_at: new Date(Date.now() + retryIn).toISOString(), error: processingRetryError(message) }).eq("id", job.id);
+        console.log(`${PLATFORM_LABEL[job.platform] ?? job.platform}: ${processingRetryError(message).slice(0, 200)}`);
+        continue;
+      }
       await admin.from("publish_jobs").update({ status: "failed", error: message.slice(0, 500) }).eq("id", job.id);
       await admin.from("notifications").insert({
         brand_id: job.brand_id,

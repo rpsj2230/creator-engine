@@ -106,6 +106,16 @@ async function main(): Promise<void> {
     return;
   }
   const runStarted = new Date().toISOString();
+  // "Send a post again now" from the Actions page (the app's Schedule button
+  // while the app is paused): only the channels that have not published it.
+  const retryPost = (process.env.RETRY_POST ?? "").trim().toLowerCase();
+  if (/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(retryPost)) {
+    const admin = createAdminClient();
+    const { data: post } = await admin.from("content_items").select("brand_id").eq("id", retryPost).maybeSingle();
+    const brandId = (post as { brand_id?: string } | null)?.brand_id;
+    const result = brandId ? await queuePublishing(admin, { id: brandId }, retryPost, "now").catch((error) => ({ ok: false as const, message: String(error) })) : { ok: false as const, message: "No post with that id." };
+    console.log(`Send again, post ${retryPost.slice(0, 8)}: ${result.message.split(" This page shows")[0]}`);
+  }
   const moved = await spreadOverdue();
   for (const line of moved) console.log(`Moved to a new time: ${line}`);
   const until = process.env.SCHEDULE_APPROVED_UNTIL ?? "";
