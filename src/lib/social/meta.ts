@@ -8,6 +8,14 @@ const GRAPH = `https://graph.facebook.com/${META_VERSION}`;
 export const IG_GRAPH = `https://graph.instagram.com/${META_VERSION}`;
 export const instagramHost = (login: string | undefined): string => (login === "instagram" ? IG_GRAPH : GRAPH);
 
+// Instagram's own words for a failed upload (its "status" field, e.g. "Error:
+// Media upload has failed with error code 2207026"), so the post's page and
+// the publisher's log say why, not just "ERROR".
+export const igReason = (status: string | undefined): string => {
+  const said = (status ?? "").replace(/\s+/g, " ").trim();
+  return said && !/^(error|expired)$/i.test(said) ? ` (${said.slice(0, 200)})` : "";
+};
+
 // Posts a video to a Facebook Page by handing Meta a public (signed) URL it
 // pulls from. Returns the post/video id.
 export async function publishFacebookVideo(opts: { pageId: string; pageToken: string; videoUrl: string; caption: string }): Promise<string> {
@@ -64,10 +72,10 @@ export async function publishInstagramReel(opts: {
   const deadline = Date.now() + (opts.timeoutMs ?? 4 * 60_000);
   for (;;) {
     await new Promise((r) => setTimeout(r, interval));
-    const st = await fetch(`${host}/${containerId}?fields=status_code&access_token=${encodeURIComponent(opts.token)}`);
-    const sj = (await st.json()) as { status_code?: string };
+    const st = await fetch(`${host}/${containerId}?fields=status_code,status&access_token=${encodeURIComponent(opts.token)}`);
+    const sj = (await st.json()) as { status_code?: string; status?: string };
     if (sj.status_code === "FINISHED") break;
-    if (sj.status_code === "ERROR" || sj.status_code === "EXPIRED") throw new Error(`Instagram processing ${sj.status_code}`);
+    if (sj.status_code === "ERROR" || sj.status_code === "EXPIRED") throw new Error(`Instagram processing ${sj.status_code}${igReason(sj.status)}`);
     if (Date.now() > deadline) throw new Error("Instagram processing timed out; it may still finish — check Instagram before retrying.");
   }
 
@@ -97,10 +105,10 @@ export async function publishInstagramStory(opts: { igUserId: string; token: str
   const interval = opts.pollMs ?? 5_000;
   const deadline = Date.now() + (opts.timeoutMs ?? 90_000);
   for (;;) {
-    const st = await fetch(`${host}/${cj.id}?fields=status_code&access_token=${encodeURIComponent(opts.token)}`);
-    const sj = (await st.json().catch(() => ({}))) as { status_code?: string };
+    const st = await fetch(`${host}/${cj.id}?fields=status_code,status&access_token=${encodeURIComponent(opts.token)}`);
+    const sj = (await st.json().catch(() => ({}))) as { status_code?: string; status?: string };
     if (sj.status_code === "FINISHED" || (!opts.videoUrl && !sj.status_code)) break;
-    if (sj.status_code === "ERROR" || sj.status_code === "EXPIRED") throw new Error(`Instagram story processing ${sj.status_code}`);
+    if (sj.status_code === "ERROR" || sj.status_code === "EXPIRED") throw new Error(`Instagram story processing ${sj.status_code}${igReason(sj.status)}`);
     if (Date.now() > deadline) throw new Error("Instagram was still processing the story; it was not shared.");
     await new Promise((r) => setTimeout(r, interval));
   }
@@ -159,10 +167,10 @@ async function waitForContainer(containerId: string, token: string, opts: { poll
   const interval = opts.pollMs ?? 3000;
   const deadline = Date.now() + (opts.timeoutMs ?? 90_000);
   for (;;) {
-    const st = await fetch(`${host}/${containerId}?fields=status_code&access_token=${encodeURIComponent(token)}`);
-    const sj = (await st.json()) as { status_code?: string };
+    const st = await fetch(`${host}/${containerId}?fields=status_code,status&access_token=${encodeURIComponent(token)}`);
+    const sj = (await st.json()) as { status_code?: string; status?: string };
     if (sj.status_code === "FINISHED") return;
-    if (sj.status_code === "ERROR" || sj.status_code === "EXPIRED") throw new Error(`Instagram processing ${sj.status_code}`);
+    if (sj.status_code === "ERROR" || sj.status_code === "EXPIRED") throw new Error(`Instagram processing ${sj.status_code}${igReason(sj.status)}`);
     if (Date.now() > deadline) throw new Error("Instagram processing timed out; it may still finish — check Instagram before retrying.");
     await new Promise((r) => setTimeout(r, interval));
   }

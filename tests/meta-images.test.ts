@@ -75,6 +75,11 @@ describe("publishInstagramImages", () => {
     await expect(publishInstagramImages({ ...base, imageUrls: ["https://x/1.jpg"] })).rejects.toThrow(/processing ERROR/);
     expect(calls.some((c) => c.url.endsWith("media_publish"))).toBe(false);
   });
+
+  it("says Instagram's own reason when processing fails", async () => {
+    fakeGraph((c) => (c.url.includes("fields=status_code") ? { status_code: "ERROR", status: "Error: Media upload has failed with error code 2207026" } : undefined));
+    await expect(publishInstagramImages({ ...base, imageUrls: ["https://x/1.jpg"] })).rejects.toThrow("Instagram processing ERROR (Error: Media upload has failed with error code 2207026)");
+  });
 });
 
 describe("publishFacebookPhotos", () => {

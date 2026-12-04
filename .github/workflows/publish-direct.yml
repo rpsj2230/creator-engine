@@ -31,6 +31,10 @@ on:
         description: "Only list the channels that could not be published in the last this many days, and why (publishes nothing)"
         required: false
         default: ""
+      check_post:
+        description: "Only check one post's video files against Instagram's requirements: the post's full id (publishes nothing)"
+        required: false
+        default: ""
 
 concurrency:
   group: publish-from-github
@@ -55,6 +59,7 @@ jobs:
         env:
           UNTIL: ${{ github.event.inputs.schedule_approved_until }}
           REPORT: ${{ github.event.inputs.report_failures_days }}
+          CHECK: ${{ github.event.inputs.check_post }}
         run: |
           if [ -z "$NEXT_PUBLIC_SUPABASE_URL" ] || [ -z "$SUPABASE_SECRET_KEY" ]; then
             echo "::error::Add the SUPABASE_URL and SUPABASE_SECRET_KEY repository secrets (values from Vercel → Settings → Environment Variables)."
@@ -73,7 +78,14 @@ jobs:
             echo "::error::report_failures_days must be a number of days, such as 2."
             exit 1
           fi
-          if [ -n "$REPORT" ]; then
+          if [ -n "$CHECK" ] && ! printf '%s' "$CHECK" | grep -Eqi '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'; then
+            echo "::error::check_post must be a post's full id."
+            exit 1
+          fi
+          if [ -n "$CHECK" ]; then
+            echo "Checking one post's video files."
+            echo "go=yes" >> "$GITHUB_OUTPUT"
+          elif [ -n "$REPORT" ]; then
             echo "Listing the channels that could not be published in the last $REPORT day(s)."
             echo "go=yes" >> "$GITHUB_OUTPUT"
           elif [ -n "$UNTIL" ]; then
@@ -99,6 +111,10 @@ jobs:
         name: Install
         run: npm ci --no-audit --no-fund
 
+      - if: steps.due.outputs.go == 'yes' && github.event.inputs.check_post != ''
+        name: Install ffprobe (for the video check)
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg >/dev/null
+
       - if: steps.due.outputs.go == 'yes'
         name: Publish the posts that are due
         env:
@@ -106,4 +122,5 @@ jobs:
           NODE_OPTIONS: --conditions=react-server
           SCHEDULE_APPROVED_UNTIL: ${{ github.event.inputs.schedule_approved_until }}
           REPORT_FAILURES_DAYS: ${{ github.event.inputs.report_failures_days }}
+          CHECK_POST: ${{ github.event.inputs.check_post }}
         run: npx tsx scripts/publish-direct.ts

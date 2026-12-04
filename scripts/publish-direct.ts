@@ -17,6 +17,7 @@ import { datePublishedPosts, processPublishQueue } from "../src/lib/social/publi
 import { queuePublishing } from "../src/lib/social/queue-publishing";
 import { failureLine, overduePosts, type FailedJob, type QueuedJob } from "../src/lib/social/publish-direct-core";
 import { createAdminClient } from "../src/lib/supabase/admin";
+import { checkPostVideo } from "./check-post-video";
 
 // Posts that were due while nothing could publish move to the next free
 // posting times, one each, instead of all going out at once.
@@ -87,6 +88,12 @@ async function main(): Promise<void> {
   const missing = ["NEXT_PUBLIC_SUPABASE_URL", "SUPABASE_SECRET_KEY"].filter((name) => !process.env[name]);
   if (missing.length > 0) {
     console.log(`Not set up: add ${missing.join(" and ")} as repository secrets. Nothing was published.`);
+    return;
+  }
+  // "Check a post's video" from the Actions page: read only, publish nothing.
+  const checkPost = (process.env.CHECK_POST ?? "").trim();
+  if (/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(checkPost)) {
+    for (const line of await checkPostVideo(checkPost.toLowerCase())) console.log(line);
     return;
   }
   // "Explain failures" from the Actions page: list, publish nothing.
