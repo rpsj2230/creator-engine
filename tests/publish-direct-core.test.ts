@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { overduePosts } from "@/lib/social/publish-direct-core";
+import { failureLine, overduePosts, redactReason } from "@/lib/social/publish-direct-core";
 
 const now = new Date("2026-12-03T04:00:00Z");
 const job = (content_id: string, scheduled_at: string) => ({ content_id, brand_id: "b", scheduled_at });
@@ -14,5 +14,21 @@ describe("posts missed while nothing could publish are spread, not sent at once"
   });
   it("ignores a job without a readable time", () => {
     expect(overduePosts([job("z", "not a date")], now)).toEqual([]);
+  });
+});
+
+describe("the log says which channel failed and why, without anything private", () => {
+  it("names the channel, the post's id start and the reason", () => {
+    expect(failureLine({ platform: "instagram", content_id: "801670a4-1111-2222", error: "Instagram processing ERROR", updated_at: "2026-12-04T14:31:40.123Z" })).toBe(
+      "Instagram, post 801670a4 (2026-12-04T14:31 UTC): Instagram processing ERROR",
+    );
+  });
+  it("removes web addresses and key-like strings", () => {
+    const said = redactReason("Instagram container failed: could not fetch https://f000.backblazeb2.com/file/x/y.mp4?Authorization=abc token EAAGm0PX4ZCpsBAKZBxyz1234567890abcdefghij");
+    expect(said).toBe("Instagram container failed: could not fetch [address] token [key]");
+  });
+  it("keeps it short and says so when nothing was recorded", () => {
+    expect(redactReason("x".repeat(20) + " " + "word ".repeat(200)).length).toBeLessThanOrEqual(300);
+    expect(redactReason(null)).toBe("No reason was recorded.");
   });
 });

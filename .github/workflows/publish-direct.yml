@@ -27,6 +27,10 @@ on:
         description: "Also schedule every approved post without a posting time, dated from today up to this day (YYYY-MM-DD), on its own day"
         required: false
         default: ""
+      report_failures_days:
+        description: "Only list the channels that could not be published in the last this many days, and why (publishes nothing)"
+        required: false
+        default: ""
 
 concurrency:
   group: publish-from-github
@@ -50,6 +54,7 @@ jobs:
         id: due
         env:
           UNTIL: ${{ github.event.inputs.schedule_approved_until }}
+          REPORT: ${{ github.event.inputs.report_failures_days }}
         run: |
           if [ -z "$NEXT_PUBLIC_SUPABASE_URL" ] || [ -z "$SUPABASE_SECRET_KEY" ]; then
             echo "::error::Add the SUPABASE_URL and SUPABASE_SECRET_KEY repository secrets (values from Vercel → Settings → Environment Variables)."
@@ -64,7 +69,14 @@ jobs:
             echo "::error::schedule_approved_until must look like 2026-12-31."
             exit 1
           fi
-          if [ -n "$UNTIL" ]; then
+          if [ -n "$REPORT" ] && ! printf '%s' "$REPORT" | grep -Eq '^[0-9]{1,2}$'; then
+            echo "::error::report_failures_days must be a number of days, such as 2."
+            exit 1
+          fi
+          if [ -n "$REPORT" ]; then
+            echo "Listing the channels that could not be published in the last $REPORT day(s)."
+            echo "go=yes" >> "$GITHUB_OUTPUT"
+          elif [ -n "$UNTIL" ]; then
             echo "Scheduling approved posts up to $UNTIL."
             echo "go=yes" >> "$GITHUB_OUTPUT"
           elif [ "$posts" != "[]" ] || [ "$story" != "[]" ]; then
@@ -93,4 +105,5 @@ jobs:
           # Lets the app's server-only modules load outside the app.
           NODE_OPTIONS: --conditions=react-server
           SCHEDULE_APPROVED_UNTIL: ${{ github.event.inputs.schedule_approved_until }}
+          REPORT_FAILURES_DAYS: ${{ github.event.inputs.report_failures_days }}
         run: npx tsx scripts/publish-direct.ts
