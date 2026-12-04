@@ -10,7 +10,9 @@ describe("publishing from GitHub while the app is paused", () => {
   it("installs and publishes only when a post or a Story part is due", () => {
     expect(yml).toContain("publish_jobs?select=id&status=eq.queued&scheduled_at=lte.");
     expect(yml).toContain("action=eq.social.instagram_story_pending");
-    expect((yml.match(/if: steps\.due\.outputs\.go == 'yes'/g) ?? []).length).toBe(4);
+    expect((yml.match(/if: steps\.due\.outputs\.go == 'yes'/g) ?? []).length).toBe(5);
+    // ffmpeg is installed only for the read-only video check, not for publishing.
+    expect(yml).toContain("if: steps.due.outputs.go == 'yes' && github.event.inputs.check_post != ''");
   });
   it("passes the keys the publishing code reads, and loads its server-only modules", () => {
     for (const name of ["NEXT_PUBLIC_SUPABASE_URL", "SUPABASE_SECRET_KEY", "GOOGLE_CLIENT_ID", "GOOGLE_CLIENT_SECRET", "META_APP_ID", "META_APP_SECRET", "APP_URL"]) expect(yml).toMatch(new RegExp(`\\n\\s+${name}: \\$\\{\\{ secrets\\.`));
