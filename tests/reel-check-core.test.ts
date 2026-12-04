@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { reelProblems, topLevelBoxes, type ProbeSummary } from "@/lib/social/reel-check-core";
+import { coverProblems, imageSize, reelProblems, topLevelBoxes, type ProbeSummary } from "@/lib/social/reel-check-core";
 
 const good: ProbeSummary = {
   container: "mov,mp4,m4a,3gp,3g2,mj2",
@@ -41,5 +41,21 @@ describe("reading the file's layout from its first bytes", () => {
   });
   it("stops at bytes that are not a box", () => {
     expect(topLevelBoxes(new Uint8Array([0, 0, 0, 1, 0, 0, 0, 0]))).toEqual([]);
+  });
+});
+
+describe("the Reel's cover image", () => {
+  it("reads a JPEG's size and accepts it", () => {
+    // SOI, APP0 (length 4), SOF0 with height 1920 and width 1080.
+    const jpeg = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x04, 0x00, 0x00, 0xff, 0xc0, 0x00, 0x11, 0x08, 0x07, 0x80, 0x04, 0x38, 0x03, 0, 0, 0, 0]);
+    const size = imageSize(jpeg);
+    expect(size).toEqual({ format: "JPEG", width: 1080, height: 1920 });
+    expect(coverProblems(size, 400_000)).toEqual([]);
+  });
+  it("flags a PNG, an unreadable file and a file over 8 MB", () => {
+    const png = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52, 0, 0, 4, 56, 0, 0, 7, 128, 8]);
+    expect(imageSize(png)).toEqual({ format: "PNG", width: 1080, height: 1920 });
+    expect(coverProblems(imageSize(png), 1000)).toEqual(["PNG, not JPEG"]);
+    expect(coverProblems(null, 9 * 1024 * 1024)).toEqual(["not a readable JPEG", "9.4 MB (8 MB at most)"]);
   });
 });

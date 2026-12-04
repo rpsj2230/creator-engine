@@ -32,7 +32,7 @@ on:
         required: false
         default: ""
       check_post:
-        description: "Only check one post's video files against Instagram's requirements: the post's full id (publishes nothing)"
+        description: "Only check posts' video and cover files against Instagram's requirements: up to three full post ids, separated by commas (publishes nothing)"
         required: false
         default: ""
 
@@ -78,8 +78,8 @@ jobs:
             echo "::error::report_failures_days must be a number of days, such as 2."
             exit 1
           fi
-          if [ -n "$CHECK" ] && ! printf '%s' "$CHECK" | grep -Eqi '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'; then
-            echo "::error::check_post must be a post's full id."
+          if [ -n "$CHECK" ] && ! printf '%s' "$CHECK" | grep -Eqi '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}(,[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}){0,2}$'; then
+            echo "::error::check_post must be a post's full id (or up to three, separated by commas, no spaces)."
             exit 1
           fi
           if [ -n "$CHECK" ]; then

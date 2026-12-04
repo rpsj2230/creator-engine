@@ -8,10 +8,11 @@
 // Run by .github/workflows/publish-direct.yml with the check_post input.
 
 import { execFileSync } from "node:child_process";
+import { coverOf } from "../src/lib/media/system-media";
 import { copiesOf } from "../src/lib/storage/mirror";
 import { signedAssetUrl } from "../src/lib/storage/fetch";
 import { createAdminClient } from "../src/lib/supabase/admin";
-import { reelProblems, topLevelBoxes, type ProbeSummary } from "../src/lib/social/reel-check-core";
+import { coverProblems, imageSize, reelProblems, topLevelBoxes, type ProbeSummary } from "../src/lib/social/reel-check-core";
 
 const HEAD_BYTES = 512 * 1024;
 
@@ -89,6 +90,33 @@ export async function checkPostVideo(contentId: string): Promise<string[]> {
     lines.push(`  ${summary.seconds.toFixed(1)} s, ${summary.video.codec} ${summary.video.profile} ${summary.video.pixFmt} ${summary.video.width}x${summary.video.height} at ${summary.video.fps} fps, ${(summary.bitRate / 1e6).toFixed(2)} Mbit/s; sound ${summary.audio ? `${summary.audio.codec} ${summary.audio.sampleRate} Hz ${summary.audio.channels} ch ${Math.round(summary.audio.bitRate / 1000)} kbit/s` : "none"}.`);
     const problems = reelProblems(summary, boxes);
     lines.push(problems.length === 0 ? "  Meets Instagram's Reel requirements." : `  Does not meet Instagram's Reel requirements: ${problems.join("; ")}.`);
+  }
+
+  // The cover Instagram is given with the Reel (cover_url): Instagram fetches
+  // it like the video, and a cover it cannot use fails the whole upload.
+  const { data: covers } = await admin.from("media_assets").select("id, mime_type, size_bytes, created_at").contains("tags", [coverOf(contentId)]).order("created_at", { ascending: false }).limit(3);
+  const coverRows = (covers ?? []) as { id: string; mime_type: string | null; size_bytes: number | null; created_at: string }[];
+  lines.push(coverRows.length === 0 ? "Cover: none recorded (the Reel goes without one)." : `Cover records: ${coverRows.length} (the newest is used).`);
+  const cover = coverRows[0];
+  if (cover) {
+    lines.push(`- newest cover: recorded ${cover.created_at.slice(0, 16)} UTC, type ${cover.mime_type ?? "none"}, ${cover.size_bytes ? `${(cover.size_bytes / 1e6).toFixed(2)} MB` : "size not recorded"}.`);
+    const url = await signedAssetUrl(admin, cover.id).catch(() => null);
+    if (!url) lines.push("  No address could be made for it.");
+    else {
+      try {
+        const res = await fetch(url, { signal: AbortSignal.timeout(30_000) });
+        const bytes = new Uint8Array(await res.arrayBuffer());
+        lines.push(`  Address answers HTTP ${res.status}, served as "${res.headers.get("content-type") ?? "no type"}", ${(bytes.length / 1e6).toFixed(2)} MB.`);
+        if (res.status < 400) {
+          const size = imageSize(bytes);
+          lines.push(`  Image: ${size ? `${size.format} ${size.width}x${size.height}` : "format not recognised"}.`);
+          const problems = coverProblems(size, bytes.length);
+          lines.push(problems.length === 0 ? "  Meets Instagram's cover requirements." : `  Does not meet Instagram's cover requirements: ${problems.join("; ")}.`);
+        } else lines.push(`  Storage says: ${new TextDecoder().decode(bytes).replace(/https?:\/\/\S+/g, "[address]").replace(/\s+/g, " ").slice(0, 200)}`);
+      } catch (error) {
+        lines.push(`  Opening it failed: ${error instanceof Error ? error.message : "no answer"}.`);
+      }
+    }
   }
   return lines;
 }

@@ -75,3 +75,39 @@ export function reelProblems(p: ProbeSummary, boxes: readonly Box[]): string[] {
   if (mdat >= 0 && (moov < 0 || moov > mdat)) out.push("the index (moov) is at the end of the file, not the start");
   return out;
 }
+
+// A cover image's format and size from its first bytes (JPEG or PNG).
+export function imageSize(bytes: Uint8Array): { format: "JPEG" | "PNG"; width: number; height: number } | null {
+  if (bytes.length > 24 && bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47) {
+    const w = ((bytes[16] << 24) >>> 0) + (bytes[17] << 16) + (bytes[18] << 8) + bytes[19];
+    const h = ((bytes[20] << 24) >>> 0) + (bytes[21] << 16) + (bytes[22] << 8) + bytes[23];
+    return { format: "PNG", width: w, height: h };
+  }
+  if (bytes.length < 4 || bytes[0] !== 0xff || bytes[1] !== 0xd8) return null;
+  let at = 2;
+  while (at + 9 < bytes.length) {
+    if (bytes[at] !== 0xff) {
+      at++;
+      continue;
+    }
+    const marker = bytes[at + 1];
+    const length = (bytes[at + 2] << 8) + bytes[at + 3];
+    // Start-of-frame markers (baseline, progressive, ...) carry the size.
+    if (marker >= 0xc0 && marker <= 0xcf && ![0xc4, 0xc8, 0xcc].includes(marker)) {
+      return { format: "JPEG", height: (bytes[at + 5] << 8) + bytes[at + 6], width: (bytes[at + 7] << 8) + bytes[at + 8] };
+    }
+    if (marker === 0xd8 || marker === 0x01 || (marker >= 0xd0 && marker <= 0xd7)) at += 2;
+    else at += 2 + length;
+  }
+  return null;
+}
+
+// Instagram's cover (cover_url) requirements: a JPEG of at most 8 MB.
+export function coverProblems(size: { format: string; width: number; height: number } | null, bytes: number): string[] {
+  const out: string[] = [];
+  if (!size) out.push("not a readable JPEG");
+  else if (size.format !== "JPEG") out.push(`${size.format}, not JPEG`);
+  if (bytes > 8 * 1024 * 1024) out.push(`${(bytes / 1e6).toFixed(1)} MB (8 MB at most)`);
+  if (bytes === 0) out.push("empty file");
+  return out;
+}

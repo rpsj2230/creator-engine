@@ -91,9 +91,10 @@ async function main(): Promise<void> {
     return;
   }
   // "Check a post's video" from the Actions page: read only, publish nothing.
-  const checkPost = (process.env.CHECK_POST ?? "").trim();
-  if (/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(checkPost)) {
-    for (const line of await checkPostVideo(checkPost.toLowerCase())) console.log(line);
+  // Up to three posts, separated by commas (one that went out, to compare).
+  const checkPosts = (process.env.CHECK_POST ?? "").split(",").map((id) => id.trim().toLowerCase()).filter((id) => /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(id)).slice(0, 3);
+  if (checkPosts.length > 0) {
+    for (const id of checkPosts) for (const line of [...(await checkPostVideo(id)), ""]) console.log(line);
     return;
   }
   // "Explain failures" from the Actions page: list, publish nothing.
