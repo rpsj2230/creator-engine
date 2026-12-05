@@ -27,6 +27,18 @@ on:
         description: "Also schedule every approved post without a posting time, dated from today up to this day (YYYY-MM-DD), on its own day"
         required: false
         default: ""
+      report_failures_days:
+        description: "Only list the channels that could not be published in the last this many days, and why (publishes nothing)"
+        required: false
+        default: ""
+      retry_post:
+        description: "Send a post again now to the channels that have not published it (a failed one): the post's full id"
+        required: false
+        default: ""
+      check_post:
+        description: "Only check posts' video and cover files against Instagram's requirements: up to three full post ids, separated by commas (publishes nothing)"
+        required: false
+        default: ""
 
 concurrency:
   group: publish-from-github
@@ -50,6 +62,9 @@ jobs:
         id: due
         env:
           UNTIL: ${{ github.event.inputs.schedule_approved_until }}
+          REPORT: ${{ github.event.inputs.report_failures_days }}
+          CHECK: ${{ github.event.inputs.check_post }}
+          RETRY: ${{ github.event.inputs.retry_post }}
         run: |
           if [ -z "$NEXT_PUBLIC_SUPABASE_URL" ] || [ -z "$SUPABASE_SECRET_KEY" ]; then
             echo "::error::Add the SUPABASE_URL and SUPABASE_SECRET_KEY repository secrets (values from Vercel → Settings → Environment Variables)."
@@ -64,7 +79,28 @@ jobs:
             echo "::error::schedule_approved_until must look like 2026-12-31."
             exit 1
           fi
-          if [ -n "$UNTIL" ]; then
+          if [ -n "$REPORT" ] && ! printf '%s' "$REPORT" | grep -Eq '^[0-9]{1,2}$'; then
+            echo "::error::report_failures_days must be a number of days, such as 2."
+            exit 1
+          fi
+          if [ -n "$CHECK" ] && ! printf '%s' "$CHECK" | grep -Eqi '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}(,[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}){0,2}$'; then
+            echo "::error::check_post must be a post's full id (or up to three, separated by commas, no spaces)."
+            exit 1
+          fi
+          if [ -n "$RETRY" ] && ! printf '%s' "$RETRY" | grep -Eqi '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'; then
+            echo "::error::retry_post must be a post's full id."
+            exit 1
+          fi
+          if [ -n "$CHECK" ]; then
+            echo "Checking one post's video files."
+            echo "go=yes" >> "$GITHUB_OUTPUT"
+          elif [ -n "$REPORT" ]; then
+            echo "Listing the channels that could not be published in the last $REPORT day(s)."
+            echo "go=yes" >> "$GITHUB_OUTPUT"
+          elif [ -n "$RETRY" ]; then
+            echo "Sending one post again to the channels that have not published it."
+            echo "go=yes" >> "$GITHUB_OUTPUT"
+          elif [ -n "$UNTIL" ]; then
             echo "Scheduling approved posts up to $UNTIL."
             echo "go=yes" >> "$GITHUB_OUTPUT"
           elif [ "$posts" != "[]" ] || [ "$story" != "[]" ]; then
@@ -87,10 +123,17 @@ jobs:
         name: Install
         run: npm ci --no-audit --no-fund
 
+      - if: steps.due.outputs.go == 'yes' && github.event.inputs.check_post != ''
+        name: Install ffprobe (for the video check)
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg >/dev/null
+
       - if: steps.due.outputs.go == 'yes'
         name: Publish the posts that are due
         env:
           # Lets the app's server-only modules load outside the app.
           NODE_OPTIONS: --conditions=react-server
           SCHEDULE_APPROVED_UNTIL: ${{ github.event.inputs.schedule_approved_until }}
+          REPORT_FAILURES_DAYS: ${{ github.event.inputs.report_failures_days }}
+          CHECK_POST: ${{ github.event.inputs.check_post }}
+          RETRY_POST: ${{ github.event.inputs.retry_post }}
         run: npx tsx scripts/publish-direct.ts

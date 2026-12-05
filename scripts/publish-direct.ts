@@ -15,8 +15,9 @@
 
 import { datePublishedPosts, processPublishQueue } from "../src/lib/social/publish";
 import { queuePublishing } from "../src/lib/social/queue-publishing";
-import { overduePosts, type QueuedJob } from "../src/lib/social/publish-direct-core";
+import { failureLine, overduePosts, type FailedJob, type QueuedJob } from "../src/lib/social/publish-direct-core";
 import { createAdminClient } from "../src/lib/supabase/admin";
+import { checkPostVideo } from "./check-post-video";
 
 // Posts that were due while nothing could publish move to the next free
 // posting times, one each, instead of all going out at once.
@@ -75,11 +76,45 @@ async function separateClashes(): Promise<string[]> {
   return out;
 }
 
+// The channels that could not be published since `since`, and why (the
+// reason the app also shows on the post's page), for the run's log.
+async function failuresSince(since: string): Promise<string[]> {
+  const admin = createAdminClient();
+  const { data } = await admin.from("publish_jobs").select("platform, content_id, error, updated_at").eq("status", "failed").gte("updated_at", since).order("updated_at").limit(50);
+  return ((data ?? []) as FailedJob[]).map(failureLine);
+}
+
 async function main(): Promise<void> {
   const missing = ["NEXT_PUBLIC_SUPABASE_URL", "SUPABASE_SECRET_KEY"].filter((name) => !process.env[name]);
   if (missing.length > 0) {
     console.log(`Not set up: add ${missing.join(" and ")} as repository secrets. Nothing was published.`);
     return;
+  }
+  // "Check a post's video" from the Actions page: read only, publish nothing.
+  // Up to three posts, separated by commas (one that went out, to compare).
+  const checkPosts = (process.env.CHECK_POST ?? "").split(",").map((id) => id.trim().toLowerCase()).filter((id) => /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(id)).slice(0, 3);
+  if (checkPosts.length > 0) {
+    for (const id of checkPosts) for (const line of [...(await checkPostVideo(id)), ""]) console.log(line);
+    return;
+  }
+  // "Explain failures" from the Actions page: list, publish nothing.
+  const reportDays = Number(process.env.REPORT_FAILURES_DAYS ?? "");
+  if (Number.isInteger(reportDays) && reportDays > 0) {
+    const lines = await failuresSince(new Date(Date.now() - Math.min(reportDays, 30) * 86_400_000).toISOString());
+    for (const line of lines) console.log(`Could not publish: ${line}`);
+    console.log(lines.length === 0 ? `No channel failed in the last ${reportDays} day(s).` : `${lines.length} failed channel(s) in the last ${reportDays} day(s). Nothing was published by this run.`);
+    return;
+  }
+  const runStarted = new Date().toISOString();
+  // "Send a post again now" from the Actions page (the app's Schedule button
+  // while the app is paused): only the channels that have not published it.
+  const retryPost = (process.env.RETRY_POST ?? "").trim().toLowerCase();
+  if (/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(retryPost)) {
+    const admin = createAdminClient();
+    const { data: post } = await admin.from("content_items").select("brand_id").eq("id", retryPost).maybeSingle();
+    const brandId = (post as { brand_id?: string } | null)?.brand_id;
+    const result = brandId ? await queuePublishing(admin, { id: brandId }, retryPost, "now").catch((error) => ({ ok: false as const, message: String(error) })) : { ok: false as const, message: "No post with that id." };
+    console.log(`Send again, post ${retryPost.slice(0, 8)}: ${result.message.split(" This page shows")[0]}`);
   }
   const moved = await spreadOverdue();
   for (const line of moved) console.log(`Moved to a new time: ${line}`);
@@ -102,6 +137,7 @@ async function main(): Promise<void> {
     failed += r.failed;
     if (r.attempted === 0) break;
   }
+  if (failed > 0) for (const line of await failuresSince(runStarted).catch(() => [] as string[])) console.log(`::error::Could not publish: ${line}`);
   const dated = await datePublishedPosts().catch(() => 0);
   console.log(`Publishing from GitHub: ${published} published, ${failed} failed, ${attempted} attempted${dated ? `, ${dated} dated` : ""}.`);
   if (failed > 0) process.exitCode = 1;
