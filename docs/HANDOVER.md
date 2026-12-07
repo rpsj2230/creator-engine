@@ -1,0 +1,290 @@
+# Handover: the Social Media app (repository `creator-engine`)
+
+Last updated: 7 December 2026. Written for a new Claude Code session, in any
+Claude account, that continues work for the owner. Read all of it before
+changing anything. Update it at the end of any session that changes the state
+described here (section 3 and 4 above all).
+
+## 0. Start here
+
+1. **This repository is public.** Never commit keys, tokens, passwords, email
+   addresses, personal details or the titles of unpublished posts. GitHub
+   Actions logs are public too: scripts print a post's id (first 8
+   characters), never its title.
+2. Read `AGENTS.md`: this is Next.js 16, which differs from older versions.
+   Read the guide in `node_modules/next/dist/docs/` before writing app code.
+3. Install and check: `npm ci`, then `npm test` (149 test files, 1,470 tests,
+   all passing at handover), `npm run typecheck`, `npm run lint` (6 errors
+   and 5 warnings at handover, all older than this note and left alone on
+   purpose; do not "fix" them unasked).
+4. Secrets are not in this repository. When a command needs one (for example
+   `CRON_SECRET` to call the app's `/api/cron/*` routes), ask the owner; it is
+   in Vercel → project → Settings → Environment Variables. Use it only inside
+   the command; never write it to a file, a commit or a log.
+5. Database: use a Supabase connector if the session has one. Otherwise write
+   the SQL, ask the owner to run it in Supabase → SQL Editor, and ask for the
+   result.
+6. GitHub: `gh` works for this repository (runs, logs, workflow dispatch).
+   Repository secrets are added by the owner, not by Claude.
+7. More detail: `README.md` (architecture), `SETUP_CHECKLIST.md` (the owner's
+   setup), `docs/BACKUP.md`, `docs/clients/` (client deployments).
+
+## 1. What the app is
+
+A Next.js app (named "Social Media" in its interface; "Creator Engine" in
+older text) that runs the owner's YouTube, Facebook and Instagram brand,
+**The NRI Techie** (LinkedIn is supported but optional). It:
+
+- keeps a Brand Brain (approved constitution, pillars, personal facts);
+- plans posts (14-day rolling plan, campaigns, reserve shelf, evergreen bank);
+- writes them with AI agents (writer, critic, fact-checker, brand editor;
+  85/100 or more to be approved), or with ChatGPT batches the owner pastes in;
+- voices them, renders videos with FFmpeg on GitHub Actions (`render.yml`),
+  makes covers, slides and Instagram Story parts;
+- publishes on schedule and learns from results.
+
+The owner approves everything. The database itself refuses approval below 85
+and when the words change after approval (migrations `0005`, `0034`).
+
+Posting times are in the brand's time zone, **India (IST, Asia/Kolkata)**.
+The owner reads times in IST; Singapore time is sometimes useful too.
+
+## 2. Where things run
+
+| Part | What | Notes |
+|---|---|---|
+| Vercel (Hobby plan) | The app, project `creator-engine`, region Mumbai `bom1` | Hobby allows about 4 hours of Active CPU a month for all the owner's projects together. Exceeding it pauses the app for the rest of the month. |
+| Supabase (Mumbai) | Postgres with row-level security, Auth, Vault (all keys and tokens), `pg_cron` and `pg_net` timers | Migrations in `supabase/migrations`, applied in order by the owner (SQL Editor). Latest: `0037`. |
+| GitHub Actions | `render.yml` (videos), `worker.yml`, `local-writer.yml`, `evergreen.yml`, `publish.yml`, `publish-direct.yml` (publishing without Vercel), `db-backup.yml` / `db-restore.yml`, `template-sync.yml` and `push-to-client.yml` (client copies) | Free while the repository is public. |
+| Backblaze B2 (two accounts) | Finished videos, covers, voiceovers | 1 GB of free downloads a day per account. Each finished video has a copy in both; publishing reads from whichever has allowance left; the extra copy is deleted once the post is out everywhere. |
+| TeraBox (unofficial API) | Archive of published videos older than 7 days | Moves only at night, 1 to 5 am brand time. Runs inside the app, so not while Vercel is paused. |
+| YouTube, Meta (Facebook + Instagram), LinkedIn | Publishing and results | Sign-ins stored in Supabase Vault. |
+
+The app has two addresses: the owner's own domain (main) and the Vercel
+address (backup). Machines use the Vercel address first. See README, "The
+app's addresses", and `src/lib/app-addresses.ts`. Sign-ins (OAuth) always
+start from a registered address (`signInOrigin`), never a preview address.
+
+## 3. State on 7 December 2026
+
+- **Vercel is paused** because the Hobby Active CPU allowance ran out in
+  early December (4 h 9 min of 4 h). It unpauses on about **31 December 2026,
+  15:30 Singapore time (13:00 IST)**. While paused, the app's pages, in-app
+  buttons, AI writing, the app's own background work and the TeraBox archive
+  do not run. The last deployment that was built is `957a230`. Everything on
+  `main` after it, including the CPU savings, is **not deployed yet**.
+- **Publishing still works without Vercel.** The GitHub workflow
+  `publish-from-github` (`.github/workflows/publish-direct.yml`, repository
+  variable `PUBLISH_FROM_GITHUB` = `on`) publishes with the app's own code.
+  The Supabase timer from migration `0037` starts it the moment a post is due.
+  Checked on 3 and 4 December: posts went out on all three channels.
+- **Everything approved is scheduled through 31 December.** This was done on
+  3 December at the owner's request, each post on its own day.
+- **AI Decoded: From Zero to Agents** (long-video course, 30 episodes plus a
+  trailer; source in `src/lib/content/course-ai-decoded.ts`, series rules in
+  `series.ts` and `long-videos.ts`). The trailer went out on 3 December. After
+  that, one episode every other day, from episode 1 on 13 December to
+  episode 30 on 9 February 2027, all in one campaign. Scheduled so far (IST):
+
+  | Episode | Date | Time (IST) |
+  |---|---|---|
+  | 1 | 13 Dec | 11:00 pm |
+  | 2 | 15 Dec | 8:30 am |
+  | 3 | 17 Dec | 11:30 am |
+  | 4 | 19 Dec | 11:00 pm |
+  | 5 | 21 Dec | 8:30 am |
+  | 6 | 23 Dec | 8:30 am |
+  | 8 | 27 Dec | 11:00 pm |
+  | 9 | 29 Dec | 1:00 pm |
+  | 10 | 31 Dec | 8:30 am |
+
+  Episode 7 (25 Dec) was not in that scheduling run's output: check its state
+  (approved? video ready?) and tell the owner. Episodes 11 to 30 still need
+  the owner's approval and scheduling for January and February.
+- **Instagram, 4 December:** the 8:00 pm Reel failed once on Instagram's side
+  ("processing ERROR"; the video, cover and address were all checked and
+  fine). It was sent again at the owner's request and went out. Since then
+  such failures are retried once automatically after 15 minutes.
+- No database connector was connected in the last session: the owner ran all
+  SQL by hand.
+
+## 4. Open items
+
+### Before 31 December
+- The deep dive dated **9 December, "Five things to do in your first week
+  abroad"**, is not written. The app could not write it while paused. Ask the
+  owner whether to write it in the session, move it, or drop it.
+- **Optional, for the owner:**
+  - Turn on the nightly encrypted database backup: add the `SUPABASE_DB_URL`
+    and `BACKUP_PASSPHRASE` repository secrets, then run `database-backup`.
+    See `docs/BACKUP.md`; the app's To-do page has the steps.
+  - Point the own domain's DNS at Vercel: a CNAME to `cname.vercel-dns.com`,
+    or an A record to `76.76.21.21`.
+
+### On 31 December 2026, after the unpause (about 15:30 Singapore, 13:00 IST)
+The previous session scheduled a reminder for this in the old Claude account.
+If it did not run, do these steps:
+1. Check that the Vercel project `creator-engine` is live (not paused).
+2. Deploy the latest `main`: Vercel → Deployments → Redeploy, or push an empty
+   commit. Confirm the deployment is Ready and built from the newest `main`
+   commit. It must include `971f9b9` (the CPU savings) and everything after it.
+3. Check that migration `0036` (the lighter database timer) has been run:
+   ```sql
+   select jobname, schedule from cron.job order by jobname;
+   ```
+   Expected: `creator-engine-worker` `*/10 * * * *`,
+   `creator-engine-publish` `3-59/10 * * * *`,
+   `creator-engine-dispatch` `6 * * * *`,
+   `creator-engine-github-publisher` `*/5 * * * *`.
+   The worker and publish jobs' commands should include a `where exists`
+   check. If not, ask the owner to run
+   `supabase/migrations/0036_lighter_timer.sql`.
+4. Remind the owner to:
+   - keep `PUBLISH_FROM_GITHUB` on. Both publishing paths can run side by
+     side without posting twice, and uploading from GitHub saves Vercel CPU;
+   - finish the backup secrets and the DNS above, if not done;
+   - approve AI Decoded episodes 11 to 30.
+5. Watch Vercel usage through January (Usage → Fluid Active CPU). Upgrading
+   Vercel is the owner's decision, not Claude's.
+
+### Work left open by earlier sessions
+The state of these is uncertain. Read `git log`, check the code, and ask the
+owner whether each is still wanted before continuing.
+- **Cover words:** an AI-written cover line of 6 words or fewer, a smarter
+  fallback, owner editing, and re-rendering covers that were cut off.
+- **Local writer:** an open model on the GitHub worker writes post batches
+  with no key and no limit (`local-writer.yml`).
+- **Whiteboard pointers:** one at a time, at a readable speed, written as the
+  voice says them; then re-render the current videos.
+- **TeraBox archive:** connected, moves nightly. Watch its first runs once
+  Vercel is back (System check, Needs me).
+- Possibly move the 11:00 pm slots of long videos to an earlier time (ask
+  the owner).
+
+## 5. How publishing works
+
+- **Flow:** approve the words → the video or slides are made → Ready to
+  schedule → Schedule. Scheduling writes one `publish_jobs` row per channel.
+  A row goes `queued` → `publishing` → `published` | `failed` | `canceled`.
+  A job is claimed (`queued` → `publishing`) before anything is sent, so two
+  runs never send the same post twice. Rescheduling sends only the channels
+  that have not yet published the post (`src/lib/social/queue-publishing.ts`).
+- **App path (Vercel):** Supabase `pg_cron` calls the app's
+  `/api/cron/worker`, `/publish` and `/dispatch` routes through
+  `private.call_app`, with the app address and `CRON_SECRET` held in Vault,
+  only when something is due (migration `0036`). The app then runs each piece
+  of upkeep at its own interval (`src/lib/upkeep-core.ts`).
+- **GitHub path (works while Vercel is down):** the Supabase job
+  `creator-engine-github-publisher` (migration `0037`) starts
+  `publish-direct.yml` through GitHub's API whenever a post is due or Story
+  parts are waiting. It uses a fine-grained token stored in Vault, set with
+  `private.set_github_publisher(repo, token)`. The workflow's own 10-minute
+  schedule is only a backup, because GitHub's schedules can run hours late.
+  The script `scripts/publish-direct.ts`:
+  - moves posts more than 2 hours overdue to the next free posting times;
+  - separates two posts set for the same minute;
+  - publishes in up to 5 rounds of 3;
+  - logs any failure with its channel, the post id's first 8 characters and
+    the reason.
+- **Manual runs** (Actions → publish-from-github → Run workflow):
+
+  | Input | Does |
+  |---|---|
+  | `retry_post` (a post's full id) | Sends the post now to the channels that have not published it. **Publishes publicly: only at the owner's request.** |
+  | `schedule_approved_until` (YYYY-MM-DD) | Schedules every approved, unscheduled post dated from today up to that day, each on its own day. **Only at the owner's request.** |
+  | `report_failures_days` (a number) | Lists the channels that failed in the last N days, with reasons. Publishes nothing. |
+  | `check_post` (up to 3 full ids, comma-separated) | Checks each post's video and cover files against Instagram's requirements, as Instagram fetches them, and counts its Instagram collaborators. Publishes nothing. |
+
+- **Instagram:**
+  - Each Reel is also shared to the Story: the whole video if it is 60
+    seconds or less; otherwise in parts, cut at scene boundaries and posted
+    in order by a later run; if there are no parts, the cover.
+  - Collaborators are chosen per pillar. If Instagram refuses them when the
+    container is created, the post goes out with them mentioned in the
+    caption instead.
+  - A processing error, expiry or time-out gets one automatic retry 15
+    minutes later (`src/lib/social/publish-retry-core.ts`). An unprocessed
+    container is never published, so this cannot post twice.
+  - Errors now include Instagram's own reason (its `status` field).
+- **Long videos:** the full 16:9 video goes to YouTube. A vertical teaser
+  goes to Instagram and Facebook, pointing to the YouTube video.
+
+## 6. Limits that shaped the design
+
+- **Vercel Active CPU** is the scarcest resource:
+  - the timer wakes the app only when work is due;
+  - each piece of upkeep runs at its own interval;
+  - the worker chains at most 3 runs;
+  - link prefetching is off (`src/components/app-link.tsx`; use it instead
+    of `next/link`);
+  - auto-refresh slows down and then stops (`src/lib/refresh-core.ts`).
+  - Group commits into few pushes.
+- **Backblaze downloads:** a ledger of reads (`src/lib/storage/read-budget*`)
+  keeps enough for the day's scheduled posts. Light preview copies of about
+  3 MB are used for watching videos in the app.
+- **AI cost:** paid models run only within a budget the owner sets. The
+  order in which models are tried is the owner's (model routing in the app).
+- **GitHub minutes** are free while the repository is public. If it becomes
+  private, keep within about 1,000 minutes a month (see `template-sync.yml`).
+
+## 7. Diagnostics
+
+- **Publishing runs:**
+  - list: `gh run list -R rpsj2230/creator-engine --workflow publish-direct.yml`
+  - log: `gh run view <id> -R rpsj2230/creator-engine --log`
+  - or the `report_failures_days` and `check_post` inputs above.
+- **System check (needs Vercel live):**
+  `GET <app>/api/cron/system-check` with the header
+  `Authorization: Bearer <CRON_SECRET>`, or the System check page in the app.
+  - It has many switches, and **several of them change data** (rewrite,
+    rerender, respread, merge and others). Read the route
+    (`src/app/api/cron/system-check/route.ts`) before using any switch.
+  - Read-only checks used recently: `?courseplan=1`, `?archiveplan=1`,
+    `?igresults=1`, `?ytanalytics=1`, `?bucketcheck=<bucket>`.
+
+## 8. Working rules (the owner's preferences)
+
+- **Answers:** formal, concise and in plain language. Say what was done and
+  what was verified. Show times in IST.
+- **Publishing:** never publish or schedule posts on Claude's own initiative.
+  Do it only when the owner asks, and confirm before any other action that
+  is public or hard to reverse.
+- **Owner's decisions, never Claude's:**
+  - turning on paid AI or setting its budget;
+  - changing privacy settings;
+  - upgrading Vercel or any other paid plan;
+  - adding repository secrets;
+  - merging or deleting personal facts (never automatic).
+- **Git:**
+  - push to `main` in few, grouped pushes (Vercel Hobby limits);
+  - no pull requests unless asked;
+  - no AI model names in commits, code or documents.
+- **Data safety:**
+  - never push unencrypted backups or tokens;
+  - test with `npm test`, `npm run typecheck` and lint before pushing; add
+    tests for new logic (pure `*-core.ts` modules are tested directly in
+    `tests/`).
+- **Clients:**
+  - code flows main → `client-template` branch → clients, never back;
+  - the owner's own data and notes never reach the template or clients;
+  - a new owner-only file must be listed in `template/exclude.txt`. This file
+    and `CLAUDE.md` are listed there.
+  - `scripts/build-template.sh` fails if the owner's names or addresses leak.
+- **Interface:** the owner prefers no extra app screens for one-off jobs. Use
+  a workflow input or a session task instead.
+- **Third-party content:** do not copy it wholesale (scripts, images,
+  articles). Stock media is used under its licence, with credits.
+- **Updates:** keep this file up to date for the next session.
+
+## 9. Key files
+
+| Area | Files |
+|---|---|
+| Publishing | `src/lib/social/publish.ts`, `queue-publishing.ts`, `meta.ts`, `youtube.ts`, `publish-retry-core.ts`, `publish-direct-core.ts`, `scripts/publish-direct.ts`, `scripts/check-post-video.ts` |
+| Timers | `supabase/migrations/0026_database_timer.sql`, `0036_lighter_timer.sql`, `0037_github_publisher_trigger.sql`, `src/lib/upkeep*.ts`, `src/app/api/cron/*` |
+| Writing and quality | `src/lib/ai/*` (gateway, routing), `src/lib/content/produce.ts`, `quality.ts`, `series.ts`, `long-videos.ts`, `course-ai-decoded.ts` |
+| Video | `scripts/render-worker.ts`, `src/lib/media/*` (ffmpeg, teaser, story cuts, footage, covers) |
+| Storage | `src/lib/storage/*` (pool, B2 via S3, mirror copies, read budget, TeraBox, archive, clean-up) |
+| Owner's to-dos | `src/lib/owner-todos-core.ts` (items, "Mark as done", "Check now") |
+| Bulk actions | `src/lib/content/bulk-core.ts`, `src/components/in-place-bulk-bar.tsx`, `src/app/row-actions.ts` |
+| Clients | `template/`, `scripts/build-template.sh`, `docs/clients/` |

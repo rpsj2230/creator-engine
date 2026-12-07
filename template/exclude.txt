@@ -22,3 +22,6 @@ scripts/push-to-client.sh
 scripts/save-template-branch.sh
 # Settings for the AI coding tool used to work on this code (not part of the app).
 .claude
+# The owner's handover notes for that tool (their installation's state and plans).
+CLAUDE.md
+docs/HANDOVER.md
