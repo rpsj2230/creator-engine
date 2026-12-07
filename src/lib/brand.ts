@@ -3,15 +3,18 @@ import { cache } from "react";
 import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
 import { createClient } from "@/lib/supabase/server";
+import { noteCpu } from "@/lib/cpu-guard";
 import type { Brand, MemberRole } from "@/lib/types";
 
 export const ACTIVE_BRAND_COOKIE = "active_brand";
 
 // The signed-in person: their id and email, read from the verified sign-in
 // token (checked against the project's signing keys, no call to the sign-in
-// service). Once per request.
+// service). Once per request. Every page and button passes here, so the
+// request's computing time is counted for the CPU guard (cpu-guard.ts).
 export type AppUser = { id: string; email: string | null };
 export const getUser = cache(async (): Promise<AppUser> => {
+  noteCpu();
   const supabase = await createClient();
   const { data } = await supabase.auth.getClaims();
   const claims = data?.claims;

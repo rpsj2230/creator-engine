@@ -4,6 +4,10 @@ import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { refreshDelays } from "@/lib/refresh-core";
 
+// In the CPU guard's slow mode (the banner at the top says so) pages do not
+// re-read themselves: each re-read uses Vercel's computing allowance.
+const slowMode = (): boolean => Number(document.querySelector("[data-cpu-stage]")?.getAttribute("data-cpu-stage") ?? 0) >= 2;
+
 // While it is on the page, the page re-reads its data, so work finishing in
 // the background shows up without pressing anything. Each re-read draws the
 // page on the server, so it slows down (every few seconds at first, then up
@@ -19,7 +23,7 @@ export function AutoRefresh({ seconds = 8 }: { seconds?: number }) {
     let i = 0;
     let timer = 0;
     const next = () => {
-      if (i >= delays.length) {
+      if (i >= delays.length || slowMode()) {
         setStopped(true);
         return;
       }

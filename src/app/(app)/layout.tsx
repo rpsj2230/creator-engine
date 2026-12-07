@@ -11,6 +11,7 @@ import { BusyIndicator } from "@/components/busy-indicator";
 import { needsMeCounts } from "@/lib/needs-me";
 import { ALERT_FILTER } from "@/lib/alerts";
 import { AppBadge } from "@/components/app-badge";
+import { CpuGuardBanner } from "@/components/cpu-guard-banner";
 import { cache, Suspense } from "react";
 
 type ActiveBrand = { id: string; role: string; timezone?: string | null };
@@ -141,7 +142,12 @@ export default async function AppLayout({ children }: { children: React.ReactNod
         <BusyIndicator />
         <ActionToaster />
         <main className="flex-1 px-4 py-6 md:px-8">
-          <div className="mx-auto max-w-5xl">{children}</div>
+          <div className="mx-auto max-w-5xl">
+            <Suspense fallback={null}>
+              <CpuGuardBanner zone={active.timezone || "Asia/Kolkata"} />
+            </Suspense>
+            {children}
+          </div>
         </main>
       </div>
     </div>
