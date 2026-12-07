@@ -54,7 +54,7 @@ The owner reads times in IST; Singapore time is sometimes useful too.
 | Part | What | Notes |
 |---|---|---|
 | Vercel (Hobby plan) | The app, project `creator-engine`, region Mumbai `bom1` | Hobby allows about 4 hours of Active CPU a month for all the owner's projects together. Exceeding it pauses the app for the rest of the month. The app's CPU guard (section 6) slows and then stops background work from 70% and 80%, so the pages stay up. |
-| Supabase (Mumbai) | Postgres with row-level security, Auth, Vault (all keys and tokens), `pg_cron` and `pg_net` timers | Migrations in `supabase/migrations`, applied in order by the owner (SQL Editor). Latest: `0038` (the CPU guard; not yet run at handover). |
+| Supabase (Mumbai) | Postgres with row-level security, Auth, Vault (all keys and tokens), `pg_cron` and `pg_net` timers | Migrations in `supabase/migrations`, applied in order by the owner (SQL Editor). Latest: `0038` (the CPU guard, run on 7 December). |
 | GitHub Actions | `render.yml` (videos), `worker.yml`, `local-writer.yml`, `evergreen.yml`, `publish.yml`, `publish-direct.yml` (publishing without Vercel), `db-backup.yml` / `db-restore.yml`, `template-sync.yml` and `push-to-client.yml` (client copies), `vercel-usage.yml` (tells the CPU guard Vercel's figure, or shows where it stands) | Free while the repository is public. |
 | Backblaze B2 (two accounts) | Finished videos, covers, voiceovers | 1 GB of free downloads a day per account. Each finished video has a copy in both; publishing reads from whichever has allowance left; the extra copy is deleted once the post is out everywhere. |
 | TeraBox (unofficial API) | Archive of published videos older than 7 days | Moves only at night, 1 to 5 am brand time. Runs inside the app, so not while Vercel is paused. |
@@ -75,8 +75,11 @@ start from a registered address (`signInOrigin`), never a preview address.
   `main` after it, including the CPU savings, is **not deployed yet**.
 - **CPU guard, built on 7 December, not deployed yet** (section 6). It keeps
   the app inside Vercel's allowance: background work slows from 70% and stops
-  from 80%, so the pages stay up and posts still go out. It needs migration
-  `0038` in the database; until then the app behaves as before.
+  from 80%, so the pages stay up and posts still go out. Migration `0038` was
+  run on 7 December, and `vercel-usage` recorded Vercel's figure (4 h 9 min)
+  and the reset (31 December, 1:00 pm IST). Until then the guard shows "pages
+  only", which changes nothing while Vercel is paused; the new month starts
+  at "normal".
 - **Publishing still works without Vercel.** The GitHub workflow
   `publish-from-github` (`.github/workflows/publish-direct.yml`, repository
   variable `PUBLISH_FROM_GITHUB` = `on`) publishes with the app's own code.
@@ -115,11 +118,6 @@ start from a registered address (`signInOrigin`), never a preview address.
 ## 4. Open items
 
 ### Before 31 December
-- **The owner runs `supabase/migrations/0038_cpu_guard.sql`** in Supabase →
-  SQL Editor. Then run `vercel-usage` (Actions → vercel-usage → Run workflow,
-  or `gh workflow run vercel-usage.yml -R rpsj2230/creator-engine -f used="4h 9m" -f cycle_ends="2026-12-31 13:00"`)
-  so the guard knows Vercel's figure and the day the month resets. Safe to run
-  while Vercel is paused; it publishes nothing.
 - The deep dive dated **9 December, "Five things to do in your first week
   abroad"**, is not written. The app could not write it while paused. Ask the
   owner whether to write it in the session, move it, or drop it.
@@ -273,9 +271,12 @@ owner whether each is still wanted before continuing.
   - list: `gh run list -R rpsj2230/creator-engine --workflow publish-direct.yml`
   - log: `gh run view <id> -R rpsj2230/creator-engine --log`
   - or the `report_failures_days` and `check_post` inputs above.
-- **CPU guard:** `gh workflow run vercel-usage.yml -R rpsj2230/creator-engine`
-  (nothing typed) prints this month's use, the app's own count, the last
-  reading, the reset time and the stage. Publishes and changes nothing.
+- **CPU guard:** run `vercel-usage` with nothing typed (Actions → vercel-usage,
+  or `gh api -X POST repos/rpsj2230/creator-engine/actions/workflows/vercel-usage.yml/dispatches -f ref=main`;
+  `gh workflow run` needs GraphQL, which Claude Code sessions cannot use).
+  It prints this month's use, the app's own count, the last reading, the
+  reset time and the stage. Publishes and changes nothing. With inputs:
+  `-f 'inputs[used]=1h 25m' -f 'inputs[cycle_ends]=2027-01-31 13:00'`.
 - **System check (needs Vercel live):**
   `GET <app>/api/cron/system-check` with the header
   `Authorization: Bearer <CRON_SECRET>`, or the System check page in the app.
