@@ -7,6 +7,8 @@ import { dueJobs, processQueue, WRITE_AT_ONCE } from "@/lib/content/queue";
 import { kickApp } from "@/lib/worker-dispatch";
 import { dueUpkeep, shouldContinue, type UpkeepTask } from "@/lib/upkeep-core";
 import { readUpkeep, saveUpkeep } from "@/lib/upkeep";
+import { cpuStage } from "@/lib/cpu-guard";
+import { backgroundWritingAllowed, CPU_STAGE, upkeepFactor } from "@/lib/cpu-guard-core";
 
 export const maxDuration = 300;
 
@@ -14,33 +16,44 @@ export const maxDuration = 300;
 // piece at its own interval, not on every call, to keep the computing time
 // small). Called by the database timer when writing is due, and every half
 // hour for upkeep. "?chain=n": a run that continues the writing at once.
+// In the CPU guard's slow mode (70% of Vercel's monthly allowance) the upkeep
+// runs three times less often, and the writing, the other AI work and the
+// TeraBox archive wait; from 80% the timer does not call this route at all.
 export async function GET(request: NextRequest) {
   if (!cronAuthorized(request)) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   if (!adminConfigured()) return NextResponse.json({ error: "SUPABASE_SECRET_KEY is not set" }, { status: 503 });
   await recordHeartbeat(createAdminClient(), "worker", request);
   const started = Date.now();
   const chain = Math.max(0, Math.min(9, Number(request.nextUrl.searchParams.get("chain")) || 0));
+  const stage = await cpuStage();
+  // Writing the owner has just asked for goes ahead in slow mode; planned
+  // background writing waits.
+  const asked = request.nextUrl.searchParams.get("asked") === "1";
+  const writing = backgroundWritingAllowed(stage) || (asked && stage < CPU_STAGE.stop);
   // A chained run only writes; the upkeep waits for the timer's own runs.
   const upkeepRecord = chain > 0 ? null : await readUpkeep(createAdminClient()).catch(() => null);
-  const due = upkeepRecord ? dueUpkeep(upkeepRecord.log, new Date()) : new Set<UpkeepTask>();
+  const due = upkeepRecord ? dueUpkeep(upkeepRecord.log, new Date(), undefined, upkeepFactor(stage)) : new Set<UpkeepTask>();
   const ran: UpkeepTask[] = [];
   const when = (task: UpkeepTask, cutoff: number): boolean => {
     if (!due.has(task) || Date.now() >= started + cutoff) return false;
     ran.push(task);
     return true;
   };
+  // AI work and the archive wait in slow mode (not marked as run, so they
+  // run once the month resets).
+  const whenWriting = (task: UpkeepTask, cutoff: number): boolean => backgroundWritingAllowed(stage) && when(task, cutoff);
   // Twice a day every switched-on model is asked a one-word question first,
   // so the router knows which ones answer before it hands them real work.
   let probe = null;
   try {
-    probe = await probeIfDue(createAdminClient());
+    if (backgroundWritingAllowed(stage)) probe = await probeIfDue(createAdminClient());
   } catch {
     // Only a refresh of what the router knows; the work goes on without it.
   }
   // The job is cut off at 300 seconds; work under way must be saved before then.
   // Several posts at once; when posts are still due afterwards, the next run
   // starts straight away instead of waiting for the timer.
-  const results = await processQueue(WRITE_AT_ONCE * 3, started + 255_000, { atOnce: WRITE_AT_ONCE });
+  const results = writing ? await processQueue(WRITE_AT_ONCE * 3, started + 255_000, { atOnce: WRITE_AT_ONCE }) : [];
   // Time left over drafts suggested answers for the owner's open questions,
   // so they can review and confirm instead of typing from scratch.
   // Never an empty posting time: plan ahead, stock the reserve shelf, fill
@@ -68,7 +81,7 @@ export async function GET(request: NextRequest) {
   }
   // Hindi versions of the best English posts, as many a week as Settings say.
   let hindi: string[] = [];
-  if (when("hindi", 200_000)) {
+  if (whenWriting("hindi", 200_000)) {
     try {
       const { keepHindiVersions } = await import("@/lib/content/hindi-versions");
       hindi = await keepHindiVersions(createAdminClient());
@@ -78,7 +91,7 @@ export async function GET(request: NextRequest) {
   }
   // One long YouTube video a week: a deep dive on the best recent Short.
   let long: string[] = [];
-  if (when("long", 200_000)) {
+  if (whenWriting("long", 200_000)) {
     try {
       const { keepLongVideos } = await import("@/lib/content/long-videos");
       long = await keepLongVideos(createAdminClient());
@@ -89,7 +102,7 @@ export async function GET(request: NextRequest) {
   // A launched course: its trailer, then each episode on its date, written
   // ahead for the owner to approve.
   let course: string[] = [];
-  if (when("course", 210_000)) {
+  if (whenWriting("course", 210_000)) {
     try {
       const { keepCourses } = await import("@/lib/content/long-videos");
       course = await keepCourses(createAdminClient());
@@ -100,7 +113,7 @@ export async function GET(request: NextRequest) {
   // Each course episode's build-along page (steps, code, questions), once
   // it has a script, and again when the script changes.
   let companions = 0;
-  if (when("companions", 200_000)) {
+  if (whenWriting("companions", 200_000)) {
     try {
       const { keepCourseCompanions } = await import("@/lib/content/course-companion");
       companions = await keepCourseCompanions(createAdminClient(), started + 260_000);
@@ -109,7 +122,7 @@ export async function GET(request: NextRequest) {
     }
   }
   let suggested = null;
-  if (when("questions", 190_000)) {
+  if (whenWriting("questions", 190_000)) {
     try {
       const { fillMissingSuggestions } = await import("@/lib/content/owner-questions");
       suggested = await fillMissingSuggestions(createAdminClient(), { limit: 24, deadline: started + 250_000, atOnce: 4 });
@@ -170,7 +183,7 @@ export async function GET(request: NextRequest) {
   // The TeraBox archive: published videos due to move, and a health check
   // every few hours (an expired login raises an alert even with nothing to move).
   let archived = 0;
-  if (when("archive", 230_000)) {
+  if (whenWriting("archive", 230_000)) {
     try {
       const { archiveSweep } = await import("@/lib/storage/archive");
       archived = (await archiveSweep(createAdminClient(), started + 285_000)).moved;
@@ -186,5 +199,5 @@ export async function GET(request: NextRequest) {
     const stillDue = await dueJobs(createAdminClient(), 1);
     if (shouldContinue(results.map((r) => r.outcome), stillDue.length, chain)) continued = await kickApp(`/api/cron/worker?chain=${chain + 1}`);
   }
-  return NextResponse.json({ ran_at: new Date().toISOString(), chain, upkeep: ran, results, probe, suggested, kept, built, hindi, long, course, companions, alerts, pushed, freed, archived, continued });
+  return NextResponse.json({ ran_at: new Date().toISOString(), chain, cpu_stage: stage, upkeep: ran, results, probe, suggested, kept, built, hindi, long, course, companions, alerts, pushed, freed, archived, continued });
 }

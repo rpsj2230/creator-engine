@@ -33,9 +33,10 @@ export async function enqueue(supabase: SupabaseClient, brandId: string, content
     })),
     { onConflict: "content_id" },
   );
-  // Start on it now rather than at the next timer tick.
+  // Start on it now rather than at the next timer tick ("asked": the owner
+  // started it, so it is written even in the CPU guard's slow mode).
   const { kickApp } = await import("@/lib/worker-dispatch");
-  await kickApp("/api/cron/worker");
+  await kickApp("/api/cron/worker?asked=1");
 }
 
 // Works through due jobs. Quota or provider trouble re-queues the job; a content

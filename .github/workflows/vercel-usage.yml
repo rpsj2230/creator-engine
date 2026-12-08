@@ -1,0 +1,74 @@
+# The app's CPU guard keeps it inside Vercel's monthly computing allowance
+# (src/lib/cpu-guard-core.ts). The app counts its own use; this tells the
+# guard what Vercel's Usage page shows (Usage → Fluid Active CPU), and when
+# the month resets, so it can use whichever figure is higher. Run with nothing
+# typed to see where the guard stands. Needs migration 0038 in the database
+# and the SUPABASE_URL and SUPABASE_SECRET_KEY repository secrets.
+name: vercel-usage
+
+on:
+  workflow_dispatch:
+    inputs:
+      used:
+        description: "Fluid Active CPU used this month, as Vercel's Usage page shows it (for example 1h 25m)"
+        required: false
+        default: ""
+      cycle_ends:
+        description: "When this month's allowance resets: YYYY-MM-DD, or YYYY-MM-DD HH:MM in India time"
+        required: false
+        default: ""
+      allowance:
+        description: "Only if your Vercel plan changes: the month's allowance (for example 4h)"
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+
+concurrency:
+  group: vercel-usage
+  cancel-in-progress: false
+
+jobs:
+  guard:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      NEXT_PUBLIC_SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+      SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+    steps:
+      - name: Check the typed values
+        env:
+          USED: ${{ github.event.inputs.used }}
+          ENDS: ${{ github.event.inputs.cycle_ends }}
+          ALLOWANCE: ${{ github.event.inputs.allowance }}
+        run: |
+          if [ -n "$USED" ] && ! printf '%s' "$USED" | grep -Eqi '^[0-9][0-9 .hmrsinoute]{0,30}$'; then
+            echo "::error::used must look like 1h 25m, 45m or 2.5h."
+            exit 1
+          fi
+          if [ -n "$ENDS" ] && ! printf '%s' "$ENDS" | grep -Eq '^[0-9]{4}-[0-9]{2}-[0-9]{2}( [0-9]{1,2}:[0-9]{2})?$'; then
+            echo "::error::cycle_ends must be YYYY-MM-DD or YYYY-MM-DD HH:MM."
+            exit 1
+          fi
+          if [ -n "$ALLOWANCE" ] && ! printf '%s' "$ALLOWANCE" | grep -Eqi '^[0-9][0-9 .hmrsinoute]{0,30}$'; then
+            echo "::error::allowance must look like 4h."
+            exit 1
+          fi
+
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+
+      - name: Install
+        run: npm ci --no-audit --no-fund
+
+      - name: Tell the guard, or show where it stands
+        env:
+          CPU_USED: ${{ github.event.inputs.used }}
+          CPU_CYCLE_ENDS: ${{ github.event.inputs.cycle_ends }}
+          CPU_ALLOWANCE: ${{ github.event.inputs.allowance }}
+        run: npx tsx scripts/vercel-usage.ts

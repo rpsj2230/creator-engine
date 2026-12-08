@@ -29,12 +29,14 @@ export type UpkeepTask = keyof typeof UPKEEP_EVERY_MINUTES;
 export type UpkeepLog = Partial<Record<UpkeepTask, string>>;
 
 // The tasks due now: never run, or last run at least their interval ago (a
-// minute's slack, so a timer that fires a little early still counts).
-export function dueUpkeep(last: UpkeepLog, now: Date, tasks: readonly UpkeepTask[] = Object.keys(UPKEEP_EVERY_MINUTES) as UpkeepTask[]): Set<UpkeepTask> {
+// minute's slack, so a timer that fires a little early still counts). In the
+// CPU guard's slow mode every interval is `factor` times longer.
+export function dueUpkeep(last: UpkeepLog, now: Date, tasks: readonly UpkeepTask[] = Object.keys(UPKEEP_EVERY_MINUTES) as UpkeepTask[], factor = 1): Set<UpkeepTask> {
   const due = new Set<UpkeepTask>();
+  const stretch = Math.max(1, factor);
   for (const task of tasks) {
     const at = Date.parse(last[task] ?? "");
-    if (!Number.isFinite(at) || now.getTime() - at >= (UPKEEP_EVERY_MINUTES[task] - 1) * 60_000) due.add(task);
+    if (!Number.isFinite(at) || now.getTime() - at >= (UPKEEP_EVERY_MINUTES[task] * stretch - 1) * 60_000) due.add(task);
   }
   return due;
 }

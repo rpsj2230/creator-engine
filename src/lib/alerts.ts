@@ -40,6 +40,7 @@ export const ALERT_KEYS = {
   githubMinutes: "GitHub minutes running low:",
   githubRefused: "Videos are not being made:",
   backup: "Backup missing:",
+  cpu: "Vercel allowance:",
 } as const;
 
 // Posts due today or tomorrow (in the brand's time zone) not approved yet.
