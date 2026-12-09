@@ -128,12 +128,16 @@ start from a registered address (`signInOrigin`), never a preview address.
   repository (it is public). Because the app is paused, the owner was given
   `supabase/one-off/presenter-from-storage.sql` on 9 December: they upload
   the recording and clips in Supabase → Storage and run it, which saves the
-  presenter in the database straight away (section 10). On 9 December they
-  uploaded 19 files (clips, photos, voice recordings) to a "Presenter"
-  folder; whether it is the brand's folder, and whether they ran the file
-  again, is not known: check with the query in section 4, step 5. The owner
-  also has a private record of the presenter (settings, samples), sent in
-  the session, not in the repository.
+  presenter in the database straight away (section 10). **Done on 9
+  December:** the owner's folder holds 2 voice recordings, 7 clips and 7
+  photos; the presenter is on with the defaults, the voice is the larger
+  recording ("Voice 2"), and 7 looks wait to be prepared (up to 6 at once,
+  about 2.5 hours in all, once the app is live). Three other files (a test
+  video made in the session, a clip run through a third-party remover, and
+  an unnamed clip) were left out on purpose; do not add them as looks
+  without asking the owner. The owner also has a private record of the
+  presenter (settings, samples), sent in the session, not in the
+  repository.
 
 ## 4. Open items
 
