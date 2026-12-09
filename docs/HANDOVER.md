@@ -13,7 +13,7 @@ described here (section 3 and 4 above all).
    characters), never its title.
 2. Read `AGENTS.md`: this is Next.js 16, which differs from older versions.
    Read the guide in `node_modules/next/dist/docs/` before writing app code.
-3. Install and check: `npm ci`, then `npm test` (152 test files, 1,569 tests,
+3. Install and check: `npm ci`, then `npm test` (153 test files, 1,575 tests,
    all passing at handover), `npm run typecheck`, `npm run lint` (6 errors
    and 5 warnings at handover, all older than this note and left alone on
    purpose; do not "fix" them unasked).
@@ -28,7 +28,8 @@ described here (section 3 and 4 above all).
    Repository secrets are added by the owner, not by Claude.
 7. More detail: `SETUP_CHECKLIST.md` (the owner's setup), `docs/BACKUP.md`,
    `docs/clients/` (client deployments). The owner emptied `README.md` on
-   GitHub on 9 December (commit `6bc60e8`); leave it empty unless they ask.
+   GitHub on 9 December (commit `6bc60e8`) on purpose, as the repository is
+   public for good; leave it empty unless they ask.
    The architecture notes it held can still be read with
    `git show cb9d81a:README.md`.
 
@@ -127,16 +128,21 @@ start from a registered address (`signInOrigin`), never a preview address.
   repository (it is public). Because the app is paused, the owner was given
   `supabase/one-off/presenter-from-storage.sql` on 9 December: they upload
   the recording and clips in Supabase → Storage and run it, which saves the
-  presenter in the database straight away (section 10). Whether they have
-  done so is not known: check with the query in section 4, step 5.
+  presenter in the database straight away (section 10). On 9 December they
+  uploaded 19 files (clips, photos, voice recordings) to a "Presenter"
+  folder; whether it is the brand's folder, and whether they ran the file
+  again, is not known: check with the query in section 4, step 5. The owner
+  also has a private record of the presenter (settings, samples), sent in
+  the session, not in the repository.
 
 ## 4. Open items
 
 ### Before 31 December
-- The deep dive dated **9 December, "Five things to do in your first week
-  abroad"**, is not written. The app could not write it while paused. Ask the
-  owner whether to write it in the session, move it, or drop it (asked again
-  on 9 December; no answer yet).
+- The unwritten deep dive dated 9 December is **dropped** at the owner's
+  request (9 December). They were given SQL, not in the repository, that
+  rejects and closes it and stops its writing job. If it still shows on the
+  calendar after the unpause, reject and close it in the app (Posts →
+  Rejected).
 - **Optional, for the owner:**
   - Turn on the nightly encrypted database backup: add the `SUPABASE_DB_URL`
     and `BACKUP_PASSPHRASE` repository secrets, then run `database-backup`.
@@ -187,7 +193,10 @@ If it did not run, do these steps:
    look, and switch it on. For long videos, a landscape clip (or a vertical
    one filmed from further away) gives the best 16:9 close-up. Videos made
    before it was on keep the narrator unless their voiceover is regenerated:
-   ask the owner which (for example AI Decoded episodes 1 to 10).
+   ask the owner which (for example AI Decoded episodes 1 to 10). Within a
+   few hours of the unpause, the worker's upkeep (`inbox` in its reply)
+   moves the files from the Supabase folder to Backblaze and empties it;
+   files the SQL file did not add stay there (tell the owner).
 6. Remind the owner to:
    - keep `PUBLISH_FROM_GITHUB` on. Both publishing paths can run side by
      side without posting twice, and uploading from GitHub saves Vercel CPU;
@@ -373,7 +382,7 @@ owner whether each is still wanted before continuing.
 | Owner's to-dos | `src/lib/owner-todos-core.ts` (items, "Mark as done", "Check now") |
 | Bulk actions | `src/lib/content/bulk-core.ts`, `src/components/in-place-bulk-bar.tsx`, `src/app/row-actions.ts` |
 | CPU guard | `src/lib/cpu-guard-core.ts` (stages, pure, tested), `cpu-guard.ts`, `cpu-meter.ts`, `src/proxy.ts`, `src/components/cpu-guard-banner.tsx`, `supabase/migrations/0038_cpu_guard.sql`, `scripts/vercel-usage.ts`, `.github/workflows/vercel-usage.yml` |
-| Presenter | `src/lib/media/presenter-core.ts` (rules, pure, tested), `presenter.ts`, `presenter-lipsync.ts` (parts, safety net), `src/app/presenter-actions.ts`, `src/components/presenter-settings.tsx`, `src/app/api/render/presenter-waiting`, `presenter-claim`, `presenter-part-complete`, `presenter-complete`, `.github/workflows/presenter.yml`, `scripts/presenter-worker.ts`, `scripts/presenter/*` (set-up, lip-sync, sharpening, cut-out, cloned voice), `scripts/render-worker.ts` (cloned voice, `joinPresenterParts`, covers), `src/lib/media/cover.ts` (covers with the owner), `supabase/migrations/0039_presenter_choice.sql`, `0040_presenter_lipsync.sql`, `supabase/one-off/presenter-from-storage.sql` (set-up without the app) |
+| Presenter | `src/lib/media/presenter-core.ts` (rules, pure, tested), `presenter.ts`, `presenter-lipsync.ts` (parts, safety net), `src/app/presenter-actions.ts`, `src/components/presenter-settings.tsx`, `src/app/api/render/presenter-waiting`, `presenter-claim`, `presenter-part-complete`, `presenter-complete`, `.github/workflows/presenter.yml`, `scripts/presenter-worker.ts`, `scripts/presenter/*` (set-up, lip-sync, sharpening, cut-out, cloned voice), `scripts/render-worker.ts` (cloned voice, `joinPresenterParts`, covers), `src/lib/media/cover.ts` (covers with the owner), `supabase/migrations/0039_presenter_choice.sql`, `0040_presenter_lipsync.sql`, `supabase/one-off/presenter-from-storage.sql` (set-up without the app), `src/lib/storage/presenter-inbox-core.ts` and `presenter-inbox.ts` (emptying its folder once the app runs) |
 | Clients | `template/`, `scripts/build-template.sh`, `docs/clients/` |
 
 ## 10. The owner as presenter
@@ -418,16 +427,23 @@ at the owner's request; not deployed yet (Vercel is paused).
     can be paused, prepared again or removed. Videos take the look used
     longest ago.
 - **Without the app** (`supabase/one-off/presenter-from-storage.sql`, run by
-  the owner in the SQL Editor): the owner uploads one voice recording and
-  their clips to the private Storage bucket `media`, folder
-  `<brand id>/presenter`. The file adds them to the Media library (clips
-  tagged `presenter`, both marked as uploaded by the owner so the clean-up
-  keeps them) and saves `identity.presenter`: on, the owner's confirmation,
-  the defaults above, the largest recording as the voice and each clip as a
-  waiting look (its file name is the look's name; "blur" in the name
-  blurs the background). It can be run again: it never deletes, keeps looks
-  already saved and choices changed later in Settings. The looks are
-  prepared once the app runs.
+  the owner in the SQL Editor): a drop folder for while the app is down. The
+  owner uploads one voice recording, their clips and any photos to the
+  private Storage bucket `media`, folder `<brand id>/presenter` (any case).
+  The file adds them to the Media library (clips and photos tagged
+  `presenter`, all marked as uploaded by the owner so the clean-up keeps
+  them) and saves `identity.presenter`: on, the owner's confirmation, the
+  defaults above, the largest recording as the voice and the clips as
+  waiting looks, 12 at most (its file name is the look's name; "blur" in
+  the name blurs the background). Its result lists files put anywhere else
+  (`files_in_wrong_place`), to be moved in Storage. It can be run again: it
+  never deletes, keeps looks already saved and choices changed later in
+  Settings. Once the app runs, the looks are prepared, and the worker's
+  upkeep (`inbox`, every 3 hours; `src/lib/storage/presenter-inbox*.ts`)
+  copies each file in the folder to Backblaze and points its record there,
+  then removes the Supabase original on a later run, after every link to it
+  has expired. Records keep their ids, so the settings need no change.
+  Without Backblaze connected, the files stay and work from Supabase.
 - **Per post:** the post page has "Follow Settings / Show me / Do not show
   me" (`content_items.presenter`, migration `0039`). After a change,
   Regenerate voiceover so the voice matches. Videos made before the presenter

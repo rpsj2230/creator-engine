@@ -180,6 +180,19 @@ export async function GET(request: NextRequest) {
       console.error(`clean-up: ${error instanceof Error ? error.message : "failed"}`);
     }
   }
+  // The presenter's drop folder in Supabase Storage (files the owner put
+  // there while the app was down): moved to the brand's usual storage, and
+  // the folder emptied on a later run.
+  let inbox = null;
+  if (when("inbox", 240_000)) {
+    try {
+      const { presenterInboxSweep } = await import("@/lib/storage/presenter-inbox");
+      inbox = await presenterInboxSweep(createAdminClient(), started + 270_000);
+      for (const line of inbox.failed) console.error(`presenter folder: ${line}`);
+    } catch (error) {
+      console.error(`presenter folder: ${error instanceof Error ? error.message : "failed"}`);
+    }
+  }
   // The TeraBox archive: published videos due to move, and a health check
   // every few hours (an expired login raises an alert even with nothing to move).
   let archived = 0;
@@ -199,5 +212,5 @@ export async function GET(request: NextRequest) {
     const stillDue = await dueJobs(createAdminClient(), 1);
     if (shouldContinue(results.map((r) => r.outcome), stillDue.length, chain)) continued = await kickApp(`/api/cron/worker?chain=${chain + 1}`);
   }
-  return NextResponse.json({ ran_at: new Date().toISOString(), chain, cpu_stage: stage, upkeep: ran, results, probe, suggested, kept, built, hindi, long, course, companions, alerts, pushed, freed, archived, continued });
+  return NextResponse.json({ ran_at: new Date().toISOString(), chain, cpu_stage: stage, upkeep: ran, results, probe, suggested, kept, built, hindi, long, course, companions, alerts, pushed, freed, inbox, archived, continued });
 }
