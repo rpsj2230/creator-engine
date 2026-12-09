@@ -18,7 +18,7 @@ import { ensureVisualPlan } from "@/lib/media/visual-plan-server";
 import { placeMedia, type SceneVisual } from "@/lib/media/visual-plan";
 import { boardStyleFor, parseVideoStyle, VIDEO_STYLE_ACTION } from "@/lib/media/video-style";
 import { stockQueries } from "@/lib/media/stock";
-import { CLONED_VOICE_TAG, coverShowsOwner, pickLook, showsPresenter } from "@/lib/media/presenter-core";
+import { CLONED_VOICE_TAG, coverShowsOwner, pickLook, showsPresenter, type PresenterChoice } from "@/lib/media/presenter-core";
 import { assetHasTag, postPresenterChoice } from "@/lib/media/presenter";
 import { failLipsync, LIPSYNC_GIVE_UP_HOURS, lipsyncFor, presenterForRender, startLipsync, type LipsyncRow } from "@/lib/media/presenter-lipsync";
 
@@ -67,12 +67,17 @@ export async function POST(request: NextRequest) {
   // its lip-sync is, in parts by the presenter workflow; until then the post
   // goes back to waiting (and the queue passes over it). A lip-sync not yet
   // started (a voiceover recorded before) is started now.
+  // The same test decides whether the cover may show the owner (below), so a
+  // video voiced before the presenter keeps its usual cover when made again.
   let lipsync: LipsyncRow | null = null;
+  let ownersVoice = false;
+  let choice: PresenterChoice = null;
   try {
-    const choice = await postPresenterChoice(admin, candidate.id);
+    choice = await postPresenterChoice(admin, candidate.id);
     const language = (candidate as { language?: string | null }).language ?? null;
-    if (candidate.voiceover_asset_id && showsPresenter(identity.presenter, { format: candidate.format, language, choice }) && (await assetHasTag(admin, candidate.voiceover_asset_id, CLONED_VOICE_TAG))) {
-      lipsync = (await lipsyncFor(admin, candidate.id, candidate.voiceover_asset_id)) ?? (await startLipsync(admin, candidate, identity.presenter));
+    ownersVoice = Boolean(identity.presenter.enabled && candidate.voiceover_asset_id) && (await assetHasTag(admin, candidate.voiceover_asset_id as string, CLONED_VOICE_TAG));
+    if (ownersVoice && showsPresenter(identity.presenter, { format: candidate.format, language, choice })) {
+      lipsync = (await lipsyncFor(admin, candidate.id, candidate.voiceover_asset_id as string)) ?? (await startLipsync(admin, candidate, identity.presenter));
       if (lipsync?.status === "working") {
         if (Date.parse(lipsync.created_at) < Date.now() - LIPSYNC_GIVE_UP_HOURS * 3_600_000) {
           await failLipsync(admin, lipsync, `The lip-sync was not finished within ${LIPSYNC_GIVE_UP_HOURS} hours; the video is made without you.`);
@@ -271,7 +276,7 @@ export async function POST(request: NextRequest) {
   // About half the covers show the owner, cut out beside the words (in the
   // outfit of this video when it shows them).
   const coverLook = presenter ? (identity.presenter.looks.find((l) => l.id === presenter?.lookId) ?? null) : pickLook(identity.presenter);
-  const coverPerson = cover && coverLook?.cutoutAssetId && coverShowsOwner(identity.presenter, candidate.id, coverLook) ? { cutoutAssetId: coverLook.cutoutAssetId } : null;
+  const coverPerson = cover && coverLook?.cutoutAssetId && coverShowsOwner(identity.presenter, candidate.id, coverLook, { ownersVoice, choice }) ? { cutoutAssetId: coverLook.cutoutAssetId } : null;
 
   const job: RenderJob = {
     contentId: candidate.id,

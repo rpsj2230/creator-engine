@@ -13,7 +13,7 @@ described here (section 3 and 4 above all).
    characters), never its title.
 2. Read `AGENTS.md`: this is Next.js 16, which differs from older versions.
    Read the guide in `node_modules/next/dist/docs/` before writing app code.
-3. Install and check: `npm ci`, then `npm test` (153 test files, 1,575 tests,
+3. Install and check: `npm ci`, then `npm test` (153 test files, 1,576 tests,
    all passing at handover), `npm run typecheck`, `npm run lint` (6 errors
    and 5 warnings at handover, all older than this note and left alone on
    purpose; do not "fix" them unasked).
@@ -135,16 +135,25 @@ start from a registered address (`signInOrigin`), never a preview address.
   about 2.5 hours in all, once the app is live). Three other files (a test
   video made in the session, a clip run through a third-party remover, and
   an unnamed clip) were left out on purpose; do not add them as looks
-  without asking the owner. The owner also has a private record of the
+  without asking the owner; the owner deleted the loose copies at the
+  bucket's top level. The owner also has a private record of the
   presenter (settings, samples), sent in the session, not in the
   repository.
+- **The owner's decision on videos already made (9 December):** they stay
+  as they are, with the narrator's voice and their usual cover. The
+  presenter is only for videos made from now on. Do not regenerate the
+  voiceover of, or remake, any video made before the presenter (the
+  December posts, AI Decoded episodes 1 to 10) unless the owner asks. A
+  remake keeps the narrator anyway (its voiceover is kept), and since 9
+  December its cover does not change either: the owner is shown on a cover
+  only when the video is in their cloned voice (`coverShowsOwner`).
 
 ## 4. Open items
 
 ### Before 31 December
 - The unwritten deep dive dated 9 December is **dropped** at the owner's
-  request (9 December). They were given SQL, not in the repository, that
-  rejects and closes it and stops its writing job. If it still shows on the
+  request (9 December). They ran SQL, not in the repository, that rejects
+  and closes it and stops its writing job. If it still shows on the
   calendar after the unpause, reject and close it in the app (Posts →
   Rejected).
 - **Optional, for the owner:**
@@ -196,8 +205,8 @@ If it did not run, do these steps:
    watermark in the Media library, tick the confirmation, add each clip as a
    look, and switch it on. For long videos, a landscape clip (or a vertical
    one filmed from further away) gives the best 16:9 close-up. Videos made
-   before it was on keep the narrator unless their voiceover is regenerated:
-   ask the owner which (for example AI Decoded episodes 1 to 10). Within a
+   before it was on keep the narrator and their cover: the owner decided on
+   9 December not to remake them (section 3). Within a
    few hours of the unpause, the worker's upkeep (`inbox` in its reply)
    moves the files from the Supabase folder to Backblaze and empties it;
    files the SQL file did not add stay there (tell the owner).
@@ -402,7 +411,8 @@ at the owner's request; not deployed yet (Vercel is paused).
   show the owner cut out, head and shoulders with a soft shadow, beside the
   words (the style of the thumbnail the owner sent; the owner found a white
   outline and a cut-off hand unnatural on a photo, so neither is used), the
-  rest are the usual covers. The outline is traced by a portrait model
+  rest are the usual covers. Only a video in the owner's cloned voice can
+  have such a cover, and "Do not show me" on a post rules it out too. The outline is traced by a portrait model
   (BiRefNet, MIT, run on the worker; the owner found MediaPipe's own outline
   too soft at the sides), so ears, jaw and hair have crisp edges and a door
   edge beside the head is left out.

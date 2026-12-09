@@ -316,26 +316,35 @@ describe("pickLook for a long video", () => {
 
 describe("coverShowsOwner", () => {
   const ids = Array.from({ length: 400 }, (_, i) => id(10_000 + i * 7919));
+  const voiced = { ownersVoice: true, choice: null };
 
   it("shows the owner on about half the covers, the same answer every time for a post", () => {
     const p = settings();
-    const shown = ids.filter((c) => coverShowsOwner(p, c, look(1))).length;
+    const shown = ids.filter((c) => coverShowsOwner(p, c, look(1), voiced)).length;
     expect(shown).toBeGreaterThan(150);
     expect(shown).toBeLessThan(250);
-    for (const c of ids.slice(0, 20)) expect(coverShowsOwner(p, c, look(1))).toBe(coverShowsOwner(p, c, look(1)));
+    for (const c of ids.slice(0, 20)) expect(coverShowsOwner(p, c, look(1), voiced)).toBe(coverShowsOwner(p, c, look(1), voiced));
   });
 
   it("on every cover or none, as chosen", () => {
-    expect(ids.every((c) => coverShowsOwner(settings({ covers: "all" }), c, look(1)))).toBe(true);
-    expect(ids.some((c) => coverShowsOwner(settings({ covers: "none" }), c, look(1)))).toBe(false);
+    expect(ids.every((c) => coverShowsOwner(settings({ covers: "all" }), c, look(1), voiced))).toBe(true);
+    expect(ids.some((c) => coverShowsOwner(settings({ covers: "none" }), c, look(1), voiced))).toBe(false);
   });
 
   it("needs the look's cut-out, the switch and the owner's word", () => {
     const all = settings({ covers: "all" });
-    expect(coverShowsOwner(all, ids[0], look(1, { cutoutAssetId: null }))).toBe(false);
-    expect(coverShowsOwner(all, ids[0], null)).toBe(false);
-    expect(coverShowsOwner({ ...all, enabled: false }, ids[0], look(1))).toBe(false);
-    expect(coverShowsOwner({ ...all, consent: false }, ids[0], look(1))).toBe(false);
+    expect(coverShowsOwner(all, ids[0], look(1, { cutoutAssetId: null }), voiced)).toBe(false);
+    expect(coverShowsOwner(all, ids[0], null, voiced)).toBe(false);
+    expect(coverShowsOwner({ ...all, enabled: false }, ids[0], look(1), voiced)).toBe(false);
+    expect(coverShowsOwner({ ...all, consent: false }, ids[0], look(1), voiced)).toBe(false);
+  });
+
+  it("leaves videos voiced before the presenter, and posts set to Do not show me, with their usual cover", () => {
+    const all = settings({ covers: "all" });
+    expect(coverShowsOwner(all, ids[0], look(1), { ownersVoice: false, choice: null })).toBe(false);
+    expect(coverShowsOwner(all, ids[0], look(1), { ownersVoice: false, choice: "on" })).toBe(false);
+    expect(coverShowsOwner(all, ids[0], look(1), { ownersVoice: true, choice: "off" })).toBe(false);
+    expect(coverShowsOwner(all, ids[0], look(1), { ownersVoice: true, choice: "on" })).toBe(true);
   });
 });
 

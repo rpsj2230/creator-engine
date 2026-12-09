@@ -231,9 +231,13 @@ export function pickLook(p: PresenterSettings, opts: { wide?: boolean } = {}): P
 
 // Does this post's cover show the owner (cut out, beside the words)? About
 // half the covers when the owner chose a mix: decided by the post's id, so
-// the same post always gets the same kind of cover.
-export function coverShowsOwner(p: PresenterSettings, contentId: string, look: PresenterLook | null): boolean {
+// the same post always gets the same kind of cover. Only a video voiced in the
+// owner's cloned voice qualifies: a video made before the presenter keeps its
+// narrator and, if it is ever made again, its usual cover too (the owner's
+// decision, 9 December 2026). "Do not show me" on the post covers the cover.
+export function coverShowsOwner(p: PresenterSettings, contentId: string, look: PresenterLook | null, post: { ownersVoice: boolean; choice: PresenterChoice }): boolean {
   if (!p.enabled || !p.consent || !look?.cutoutAssetId) return false;
+  if (!post.ownersVoice || post.choice === "off") return false;
   if (p.covers === "none") return false;
   if (p.covers === "all") return true;
   let h = 2166136261;
