@@ -464,7 +464,7 @@ GitHub worker, on the CPU, with open models fetched at fixed versions by
 `scripts/presenter/setup.sh` only when presenter work is waiting: MuseTalk
 (lip-sync, MIT), Real-ESRGAN (sharpening, BSD) and Chatterbox (voice cloning,
 MIT). A look is prepared once (`presenter.py prepare`); each video is
-lip-synced to its voiceover (`presenter.py lipsync`, about 2.5 s a frame) and
+lip-synced to its voiceover (`presenter.py lipsync`, about 3 s a frame on 4 CPU cores) and
 laid on by FFmpeg (`src/lib/media/ffmpeg.ts`). If the cloned voice or the
 lip-sync fails, the video is made with the brand's narrator or without the
 presenter, and the owner is told. Version 1 covers English short videos only.

@@ -162,7 +162,7 @@ If it did not run, do these steps:
    (SQL Editor), then to set up the presenter in Settings → Presenter
    (section 10): upload a voice recording and clips without any third
    party's watermark, tick the confirmation, add each clip as a look, and
-   switch it on. Each look takes up to about 50 minutes to prepare.
+   switch it on. Each look takes up to about 45 minutes to prepare.
 6. Remind the owner to:
    - keep `PUBLISH_FROM_GITHUB` on. Both publishing paths can run side by
      side without posting twice, and uploading from GitHub saves Vercel CPU;
@@ -405,8 +405,13 @@ Built on 9 December 2026; not deployed yet (Vercel is paused).
   - Looks: prepared last in a run, up to 2 a run (`presenter.py prepare`:
     face found, frames sharpened, face data saved as an `.npz` file in the
     Media library, tagged `presenter`).
-- **Timings measured on a CPU like GitHub's:** lip-sync about 2.5 s a frame,
-  so about 60 to 75 minutes for a 60-second short; preparing a look about
-  10 to 13 s a frame (up to about 50 minutes for the 8 seconds used). The job timeout is
-  210 minutes; the worker stops lip-sync by minute 185. A presenter video
-  holds the single render run for about an hour, so other videos wait.
+- **Timings measured on 9 December (4-core CPU, as on GitHub's runner):**
+  a 29.5-second sample took 47 minutes to lip-sync (885 frames, about
+  3.2 s a frame including sharpening the hook's full-screen frames), so a
+  60-second short takes about 90 to 100 minutes; preparing a look took
+  33 minutes for a 4.9-second clip (about 10 s a frame, so up to about
+  45 minutes for the 8 seconds used); composing the video took 37 seconds.
+  The job timeout is 210 minutes; the worker takes no new job after 50
+  minutes and stops lip-sync by minute 185, so a run usually makes one
+  presenter video. It holds the single render run for up to about 1 hour
+  40 minutes, so other videos wait.
