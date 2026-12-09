@@ -2,6 +2,9 @@
 """The owner's presenter, on the CPU: a look is prepared once, then lip-synced
 to each video's voice.
 
+  check --root R
+      Imports every module the other two use (run by setup.sh).
+
   prepare --root R --source clip.mp4 --hd look.mp4 --data look.npz [--blur] [--max-seconds 8]
       Turns a clip of the owner into a sharp 1080x1920 look at 30 frames a
       second: cut to 9:16 around the face, sharpened with Real-ESRGAN (sr.py),
@@ -422,6 +425,25 @@ def lipsync(args):
     }))
 
 
+def check(args):
+    """Imports everything prepare and lipsync use, so the set-up step finds a
+    missing package before a video needs it."""
+    setup_torch(args.root)
+    import diffusers  # noqa: F401
+    import librosa  # noqa: F401
+    import mediapipe  # noqa: F401
+    from facexlib.alignment import init_alignment_model, landmark_98_to_68  # noqa: F401
+    from facexlib.detection import init_detection_model  # noqa: F401
+    from transformers import WhisperModel  # noqa: F401
+    from musetalk.models.unet import PositionalEncoding, UNet  # noqa: F401
+    from musetalk.models.vae import VAE  # noqa: F401
+    from musetalk.utils.audio_processor import AudioProcessor  # noqa: F401
+    from musetalk.utils.blending import get_image_blending, get_image_prepare_material  # noqa: F401
+    from musetalk.utils.face_parsing import FaceParsing  # noqa: F401
+    from sr import load_sr, sr_image  # noqa: F401
+    print(json.dumps({"ok": True}))
+
+
 def main():
     parser = argparse.ArgumentParser()
     sub = parser.add_subparsers(dest="command", required=True)
@@ -440,9 +462,13 @@ def main():
     s.add_argument("--out", required=True)
     s.add_argument("--seconds", type=float, default=0.0)
     s.add_argument("--sharpen-until", type=float, default=0.0)
+    c = sub.add_parser("check")
+    c.add_argument("--root", required=True)
     args = parser.parse_args()
     args.root = os.path.abspath(args.root)
-    if args.command == "prepare":
+    if args.command == "check":
+        check(args)
+    elif args.command == "prepare":
         prepare(args)
     else:
         lipsync(args)

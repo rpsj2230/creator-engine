@@ -4,6 +4,9 @@
 # by setup.sh without their declared dependencies (they would add the desktop
 # OpenCV build); what they need is listed here.
 numpy==1.23.5
+# librosa 0.9 reads its data files through pkg_resources (part of setuptools),
+# which uv's fresh environments do not include.
+setuptools==75.3.0
 diffusers==0.30.3
 transformers==4.44.2
 tokenizers==0.19.1

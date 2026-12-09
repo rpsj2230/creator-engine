@@ -52,7 +52,9 @@ for part in "$@"; do
         git -C "$ROOT/musetalk" checkout -q FETCH_HEAD
       fi
       python3 "$HERE/models.py" --root "$ROOT" lipsync
-      TORCH_FORCE_WEIGHTS_ONLY_LOAD=1 "$PY" -c "import torch, diffusers, facexlib, mediapipe, cv2; print('lip-sync ready: torch', torch.__version__)"
+      # Every module prepare and lipsync import, not only the main ones.
+      "$PY" "$HERE/presenter.py" check --root "$ROOT"
+      echo "lip-sync ready"
       touch "$ROOT/.ready-lipsync"
       ;;
     voice)
