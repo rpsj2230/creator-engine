@@ -47,7 +47,8 @@ export type VoiceJob = {
   // The voice the owner chose in Settings for this post's language. Optional
   // so a worker and server on different versions agree.
   // `cloneAssetId` is the owner's recording, when their own voice was chosen.
-  voice?: { spec: string; lang: string; speed: number; cloneAssetId?: string | null };
+  // `fallback` is the voice used when the owner's cloned voice cannot record.
+  voice?: { spec: string; lang: string; speed: number; cloneAssetId?: string | null; fallback?: { spec: string; lang: string; speed: number; cloneAssetId?: string | null } | null };
   // The parts read one by one, so each scene's length is known (a carousel
   // is read slide by slide). Without it the worker splits the script itself.
   parts?: string[];
@@ -105,7 +106,36 @@ export type RenderJob = {
   // a long video's teaser) in another storage account (mirror-core.ts).
   mirror?: RenderOutputTarget | null;
   teaserMirror?: RenderOutputTarget | null;
+  // The owner as presenter (presenter-core.ts): the prepared look to lip-sync
+  // to the voice, full screen for the hook and in a circle after it. Only
+  // given when the voice is the owner's cloned voice. Optional so a worker
+  // and server on different versions agree.
+  presenter?: RenderPresenter | null;
   output: RenderOutputTarget;
+};
+
+export type RenderPresenter = {
+  lookId: string;
+  // The worker's files for the look: the sharp 9:16 clip and its face data.
+  hdAssetId: string;
+  dataAssetId: string;
+  // Where the circle sits after the hook, in pixels of the frame.
+  circle: { x: number; y: number; d: number; ring: number };
+  // The ring's colour (the brand's accent).
+  ring: string;
+};
+
+// A job to prepare one of the owner's looks (presenter-core.ts): the worker
+// downloads the clip, sharpens it to 1080x1920, finds the face in every frame
+// and uploads the clip and the face data to the two outputs.
+export type PresenterLookJob = {
+  brandId: string;
+  lookId: string;
+  sourceAssetId: string;
+  // Soften the background (a clip with something private behind).
+  blur: boolean;
+  hdOutput: RenderOutputTarget;
+  dataOutput: RenderOutputTarget;
 };
 
 // A job to draw the slide images of a carousel or image post. The worker draws

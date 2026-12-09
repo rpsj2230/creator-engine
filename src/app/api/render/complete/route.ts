@@ -5,6 +5,7 @@ import { adminConfigured, createAdminClient } from "@/lib/supabase/admin";
 import { isScenePicture, isStorageCapError, missingPicturesLine, picturesNote, STORAGE_CAP_NOTE, waitNote } from "@/lib/media/pictures";
 import { COVER_TAG, coverOf, VIDEO_TAG } from "@/lib/media/system-media";
 import { registerGeneratedAsset, removeStored } from "@/lib/storage";
+import { lookTag } from "@/lib/media/presenter-core";
 
 export const maxDuration = 60;
 
@@ -43,6 +44,9 @@ type CompleteBody = {
   // in another storage account (mirror-core.ts).
   fingerprint?: { size?: number; md5?: string; sha256?: string; etag?: string } | null;
   mirror?: { storage_path?: string; storage_target_id?: string | null; size?: number; etag?: string } | null;
+  // The owner as presenter: the look the video used, or why it was made
+  // without the presenter (the lip-sync could not be made).
+  presenter?: { lookId?: string | null; problem?: string | null } | null;
 };
 
 // The worker reports the outcome of a render here. On success it registers the
@@ -120,7 +124,18 @@ export async function POST(request: NextRequest) {
 
   // Mark it as the system's own work, so it is never offered as a clip for
   // another post or asked for a description.
-  await admin.from("media_assets").update({ tags: [VIDEO_TAG], description: `The finished video for “${String(item.title).slice(0, 150)}”.` }).eq("id", assetId);
+  // A presenter video also records which look (outfit) it used.
+  const lookId = typeof body.presenter?.lookId === "string" && /^[0-9a-f-]{36}$/i.test(body.presenter.lookId) ? body.presenter.lookId : null;
+  await admin.from("media_assets").update({ tags: lookId ? [VIDEO_TAG, lookTag(lookId)] : [VIDEO_TAG], description: `The finished video for “${String(item.title).slice(0, 150)}”.` }).eq("id", assetId);
+  if (body.presenter?.problem) {
+    await admin.from("notifications").insert({
+      brand_id: item.brand_id,
+      type: "video",
+      title: "Video made without you as presenter",
+      body: `The lip-sync could not be made (${String(body.presenter.problem).slice(0, 200)}), so this video has the usual pictures only. Ask for a new video to try again.`,
+      link: `/content/${body.contentId}`,
+    });
+  }
 
   // The identical second copy in the other storage account: kept only once
   // both stored copies are proven identical to the file the worker made.

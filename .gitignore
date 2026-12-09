@@ -40,3 +40,7 @@ yarn-error.log*
 *.tsbuildinfo
 next-env.d.ts
 !.env.example
+
+# Presenter models and Python caches (render worker)
+__pycache__/
+/.presenter/

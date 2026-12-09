@@ -18,6 +18,8 @@ import { ensureVisualPlan } from "@/lib/media/visual-plan-server";
 import { placeMedia, type SceneVisual } from "@/lib/media/visual-plan";
 import { boardStyleFor, parseVideoStyle, VIDEO_STYLE_ACTION } from "@/lib/media/video-style";
 import { stockQueries } from "@/lib/media/stock";
+import { circleLayout, CLONED_VOICE_TAG, pickLook, showsPresenter, withLookChange } from "@/lib/media/presenter-core";
+import { assetHasTag, postPresenterChoice, updatePresenter } from "@/lib/media/presenter";
 
 // Long videos plan many scenes in one request, so the claim may take minutes.
 export const maxDuration = 300;
@@ -232,6 +234,29 @@ export async function POST(request: NextRequest) {
     console.error(`clip library for ${candidate.id}: ${error instanceof Error ? error.message : "failed"}`);
   }
 
+  // The owner as presenter: only when the voice really is the owner's
+  // cloned voice (its file is marked) and the post qualifies. The outfit used
+  // longest ago is taken, so the same one does not appear twice in a row.
+  let presenter: RenderJob["presenter"] = null;
+  try {
+    const choice = await postPresenterChoice(admin, candidate.id);
+    if (showsPresenter(identity.presenter, { format: candidate.format, language: candidate.language, choice }) && (await assetHasTag(admin, candidate.voiceover_asset_id, CLONED_VOICE_TAG))) {
+      const look = pickLook(identity.presenter);
+      if (look?.hdAssetId && look.dataAssetId) {
+        presenter = {
+          lookId: look.id,
+          hdAssetId: look.hdAssetId,
+          dataAssetId: look.dataAssetId,
+          circle: circleLayout(FRAME_SIZES.vertical, identity.presenter.corner),
+          ring: kit?.accent_color ?? "#38bdf8",
+        };
+        await updatePresenter(admin, candidate.brand_id, (p) => withLookChange(p, look.id, { lastUsedAt: new Date().toISOString() }));
+      }
+    }
+  } catch (error) {
+    console.error(`presenter for ${candidate.id}: ${error instanceof Error ? error.message : "failed"}`);
+  }
+
   const job: RenderJob = {
     contentId: candidate.id,
     brandId: candidate.brand_id,
@@ -270,6 +295,7 @@ export async function POST(request: NextRequest) {
     preview,
     mirror,
     teaserMirror,
+    presenter,
     scenes: scenePlan.map((s, i) => {
       const slide = slides ? slides[i] : null;
       const at = slide ? null : mediaAt[i];

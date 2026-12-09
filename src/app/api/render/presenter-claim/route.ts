@@ -1,0 +1,59 @@
+import { NextResponse, type NextRequest } from "next/server";
+import { cronAuthorized } from "@/lib/cron-auth";
+import { adminConfigured, createAdminClient } from "@/lib/supabase/admin";
+import { parseIdentity } from "@/lib/brand-kit/identity";
+import { prepareGeneratedUpload } from "@/lib/storage";
+import { LOOK_MAX_TRIES, nextLookToPrepare, withLookChange } from "@/lib/media/presenter-core";
+import { updatePresenter } from "@/lib/media/presenter";
+import type { PresenterLookJob } from "@/lib/media/render-job";
+
+export const maxDuration = 60;
+
+// Claims one of the owner's looks (an uploaded clip of them) that waits to be
+// prepared for the presenter. The worker sharpens it, finds the face in every
+// frame, uploads the two files and reports to presenter-complete.
+export async function POST(request: NextRequest) {
+  if (!cronAuthorized(request)) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  if (!adminConfigured()) return NextResponse.json({ error: "SUPABASE_SECRET_KEY is not set" }, { status: 503 });
+  const admin = createAdminClient();
+
+  const { data: kits } = await admin.from("brand_kits").select("brand_id, identity");
+  for (const kit of (kits ?? []) as { brand_id: string; identity?: unknown }[]) {
+    const look = nextLookToPrepare(parseIdentity(kit.identity).presenter);
+    if (!look) continue;
+
+    // Claimed only if it is still waiting (or still stuck) when saved, so two
+    // workers never take the same look.
+    let claimed = false;
+    const now = new Date();
+    await updatePresenter(admin, kit.brand_id, (p) => {
+      claimed = nextLookToPrepare(p, now)?.id === look.id;
+      return claimed ? withLookChange(p, look.id, { status: "preparing", claimedAt: now.toISOString(), tries: look.tries + 1, error: null }) : p;
+    });
+    if (!claimed) continue;
+
+    // The clip must still be there and be a video of this brand.
+    const { data: source } = await admin.from("media_assets").select("id, kind").eq("id", look.id).eq("brand_id", kit.brand_id).maybeSingle();
+    if (!source || source.kind !== "video") {
+      await updatePresenter(admin, kit.brand_id, (p) => withLookChange(p, look.id, { status: "failed", tries: LOOK_MAX_TRIES, error: "The clip is no longer in the Media library." }));
+      continue;
+    }
+
+    try {
+      const job: PresenterLookJob = {
+        brandId: kit.brand_id,
+        lookId: look.id,
+        sourceAssetId: look.id,
+        blur: look.blur,
+        hdOutput: await prepareGeneratedUpload(admin, kit.brand_id, `presenter-look-${look.id}.mp4`, "video/mp4"),
+        dataOutput: await prepareGeneratedUpload(admin, kit.brand_id, `presenter-face-${look.id}.npz`, "application/octet-stream"),
+      };
+      return NextResponse.json({ lookJob: job });
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "Could not prepare the upload destination.";
+      await updatePresenter(admin, kit.brand_id, (p) => withLookChange(p, look.id, { status: "waiting", error: message.slice(0, 300) }));
+      return NextResponse.json({ error: message }, { status: 200 });
+    }
+  }
+  return NextResponse.json({ empty: true });
+}

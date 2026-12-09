@@ -1,0 +1,23 @@
+# The cloned voice (Chatterbox Turbo, MIT) for the presenter (Python 3.10).
+# PyTorch's CPU build (torch 2.6.0, torchaudio 2.6.0) is installed first, from
+# PyTorch's own index, and Chatterbox and its watermarker at fixed commits
+# without their declared dependencies, by setup.sh. Chatterbox declares a web
+# interface and Chinese and Japanese text tools it does not need for English.
+numpy==1.26.4
+librosa==0.11.0
+transformers==5.2.0
+tokenizers==0.22.2
+huggingface-hub==1.33.0
+diffusers==0.29.0
+safetensors==0.5.3
+s3tokenizer==0.3.0
+onnx==1.17.0
+conformer==0.3.2
+einops==0.8.0
+pyloudnorm==0.1.1
+omegaconf==2.3.0
+pydub==0.25.1
+pyyaml==6.0.2
+soundfile==0.12.1
+scipy==1.14.1
+tqdm==4.66.5

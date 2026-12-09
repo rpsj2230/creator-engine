@@ -2660,6 +2660,25 @@ insert into public.cpu_guard (id) values (true) on conflict (id) do nothing;
 notify pgrst, 'reload schema';
 
 
+-- ============================================================
+-- 0039_presenter_choice.sql
+-- ============================================================
+-- The owner as presenter: a post's own choice, whatever Settings say.
+-- Null follows Settings → Presenter; 'on' shows the owner in this post's
+-- video, 'off' leaves them out. The presenter's settings, looks and voice
+-- live in the Brand Kit's identity document (no table needed).
+alter table public.content_items
+  add column if not exists presenter text;
+
+do $$
+begin
+  if not exists (select 1 from pg_constraint where conname = 'content_items_presenter_check') then
+    alter table public.content_items
+      add constraint content_items_presenter_check check (presenter is null or presenter in ('on', 'off'));
+  end if;
+end $$;
+
+
 -- Which updates this database has (read by the database-update workflow).
 create table if not exists private.schema_migrations (name text primary key, applied_at timestamptz not null default now());
 revoke all on private.schema_migrations from public;
@@ -2701,5 +2720,6 @@ insert into private.schema_migrations (name) values
   ('0035_terabox_archive'),
   ('0036_lighter_timer'),
   ('0037_github_publisher_trigger'),
-  ('0038_cpu_guard')
+  ('0038_cpu_guard'),
+  ('0039_presenter_choice')
 on conflict do nothing;

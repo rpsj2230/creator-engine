@@ -4,6 +4,8 @@ import { adminConfigured, createAdminClient } from "@/lib/supabase/admin";
 import { isClaimedNote, isNetworkFailure, voiceTries, WORKER_VOICE_FAILED, WORKER_VOICE_NOTE } from "@/lib/media/voice-note";
 import { registerGeneratedAsset } from "@/lib/storage";
 import { totalSeconds, voiceScenes } from "@/lib/media/scenes";
+import { CLONED_VOICE_TAG } from "@/lib/media/presenter-core";
+import { tagAsset } from "@/lib/media/presenter";
 
 export const maxDuration = 60;
 
@@ -17,6 +19,8 @@ type Body = {
   seconds?: number;
   // How long each scene came out when the voice was recorded scene by scene.
   sceneSeconds?: number[] | null;
+  // Which voice recorded it ("clone" for the owner's cloned voice).
+  engine?: string;
   error?: string;
 };
 
@@ -83,6 +87,11 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ error: message }, { status: 200 });
   }
 
+  // The owner's cloned voice is marked on the file, so the video is given
+  // the presenter only when the voice really is the owner's.
+  const cloned = body.engine === "clone";
+  if (cloned) await tagAsset(admin, assetId, CLONED_VOICE_TAG);
+
   // When the worker recorded scene by scene, the scenes take their real
   // lengths, so pictures and captions follow the voice exactly. Otherwise the
   // estimate stands and is fitted to the recording when the video is built.
@@ -98,7 +107,7 @@ export async function POST(request: NextRequest) {
     brand_id: item.brand_id,
     type: "voice",
     title: "Voiceover ready to review",
-    body: `About ${Math.round(seconds)} seconds, recorded with the built-in voice. It will now be assembled into a video.`,
+    body: `About ${Math.round(seconds)} seconds, recorded ${cloned ? "in your cloned voice" : "with the built-in voice"}. It will now be assembled into a video.`,
     link: `/content/${body.contentId}`,
   });
   return NextResponse.json({ ok: true, assetId });

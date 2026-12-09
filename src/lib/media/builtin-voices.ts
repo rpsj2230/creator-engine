@@ -33,9 +33,11 @@ export type BuiltInVoice = {
 // Which engine records a voice. "pocket:name" is the second engine (Pocket
 // TTS, English only); "indus:name" is the Hindi and Hinglish voice built on
 // the same engine (Indus Pocket TTS); anything else is the built-in engine
-// (Kokoro).
-export type VoiceEngine = "kokoro" | "pocket" | "indus" | "edge";
-export const voiceEngine = (spec: string): VoiceEngine => (spec.startsWith("pocket:") ? "pocket" : spec.startsWith("indus:") ? "indus" : spec.startsWith("edge:") ? "edge" : "kokoro");
+// (Kokoro). "clone:own" is the owner's cloned voice for presenter videos,
+// recorded with the presenter's own engine (presenter-core.ts).
+export type VoiceEngine = "kokoro" | "pocket" | "indus" | "edge" | "clone";
+export const voiceEngine = (spec: string): VoiceEngine =>
+  spec.startsWith("pocket:") ? "pocket" : spec.startsWith("indus:") ? "indus" : spec.startsWith("edge:") ? "edge" : spec.startsWith("clone:") ? "clone" : "kokoro";
 // Both of these run on the same package, which the worker installs on demand.
 // Microsoft voices need only a small package, installed with the built-in voice.
 export const needsSecondEngine = (spec: string): boolean => voiceEngine(spec) === "pocket" || voiceEngine(spec) === "indus";
@@ -133,7 +135,7 @@ export const voiceSampleText = (voice: BuiltInVoice): string => agreeWithNarrato
 
 // A safe voice description for the script's command line.
 export const isVoiceSpec = (spec: string): boolean =>
-  /^(pocket|indus):[a-z][a-z_]{1,30}$/.test(spec) ||
+  /^(pocket|indus|clone):[a-z][a-z_]{1,30}$/.test(spec) ||
   /^edge:[a-z]{2}-[A-Z]{2}-[A-Za-z]{2,40}Neural$/.test(spec) || /^[a-z]{2}_[a-z0-9]+(:(0?\.\d+|1(\.0+)?))?(\+[a-z]{2}_[a-z0-9]+(:(0?\.\d+|1(\.0+)?))?)*$/.test(spec);
 
 // How fast the voice reads, kept within what still sounds natural.

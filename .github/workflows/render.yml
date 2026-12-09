@@ -29,8 +29,11 @@ jobs:
     # hold a run for 25 minutes. 24.04 ships FFmpeg 6.1, the version every
     # render in this project was verified against.
     runs-on: ubuntu-24.04
-    # Long YouTube videos (6 to 9 minutes, many scenes) take longer to build.
-    timeout-minutes: 90
+    # Long YouTube videos (6 to 9 minutes, many scenes) take longer to build,
+    # and a video with the owner as presenter takes about an hour on its own
+    # (lip-sync, a few seconds a frame). The worker starts no new job after
+    # 50 minutes and stops lip-sync by 185, so a run ends well inside this.
+    timeout-minutes: 210
     steps:
       - run: echo "START=$(date +%s)" >> "$GITHUB_ENV"
       - uses: actions/checkout@v4
@@ -97,6 +100,7 @@ jobs:
           f=$(echo "$reply" | python3 -c "import sys, json; print(int(json.load(sys.stdin).get('footage', 0)))" 2>/dev/null || echo 0)
           k=$(echo "$reply" | python3 -c "import sys, json; print(int(json.load(sys.stdin).get('pocket', 0)))" 2>/dev/null || echo 0)
           i=$(echo "$reply" | python3 -c "import sys, json; print(int(json.load(sys.stdin).get('indus', 0)))" 2>/dev/null || echo 0)
+          p=$(echo "$reply" | python3 -c "import sys, json; print(int(json.load(sys.stdin).get('presenter', 0)))" 2>/dev/null || echo 0)
           # A manual check installs every voice engine, whatever is waiting.
           if [ "${{ inputs.check_voices }}" = "true" ]; then n=1; k=1; i=1; fi
           # Footage may be narrated, so it needs a voice as well.
@@ -105,11 +109,13 @@ jobs:
           echo "footage=${f:-0}" >> "$GITHUB_OUTPUT"
           echo "pocket=${k:-0}" >> "$GITHUB_OUTPUT"
           echo "indus=${i:-0}" >> "$GITHUB_OUTPUT"
+          echo "presenter=${p:-0}" >> "$GITHUB_OUTPUT"
           echo "engines=${e:-0}" >> "$GITHUB_OUTPUT"
           echo "Voiceovers waiting for the built-in voice: ${n:-0}"
           echo "Posts waiting to be edited from footage: ${f:-0}"
           echo "Work that needs the second engine (Pocket TTS): ${k:-0}"
           echo "Of that, for the Hindi and Hinglish voice (Indus): ${i:-0}"
+          echo "Work for the presenter (cloned voice, looks, lip-sync): ${p:-0}"
       - name: Set up Python (for the built-in voice and footage editing)
         if: ${{ steps.voice.outputs.waiting != '0' || steps.voice.outputs.footage != '0' || steps.voice.outputs.pocket != '0' }}
         uses: actions/setup-python@v5
@@ -225,6 +231,24 @@ jobs:
           HF_TOKEN: ${{ secrets.HF_TOKEN }}
           INDUS_DIR: ${{ github.workspace }}/.indus
         run: python3 scripts/check_voices.py
+      # The owner as presenter (scripts/presenter): lip-sync (MuseTalk, MIT),
+      # sharpening (Real-ESRGAN, BSD) and the cloned voice (Chatterbox, MIT),
+      # all open source, on the CPU. About 7 GB of model files at fixed
+      # versions, each checked against a checksum, downloaded only when
+      # presenter work is waiting (not cached: too large for the cache). The
+      # owner's clips and voice are never stored here: they are downloaded by
+      # the worker into temporary folders and removed after each job.
+      - name: Make room for the presenter
+        if: ${{ steps.voice.outputs.presenter != '0' }}
+        continue-on-error: true
+        run: |
+          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
+          df -h / | tail -1
+      - name: Set up the presenter
+        if: ${{ steps.voice.outputs.presenter != '0' }}
+        continue-on-error: true
+        timeout-minutes: 30
+        run: bash scripts/presenter/setup.sh "${{ github.workspace }}/.presenter" lipsync voice
       - name: Render pending videos
         env:
           APP_URL: ${{ secrets.APP_URL }}
@@ -241,6 +265,7 @@ jobs:
           POCKET_HF_HOME: ${{ github.workspace }}/.hf-pocket
           INDUS_DIR: ${{ github.workspace }}/.indus
           HF_TOKEN: ${{ secrets.HF_TOKEN }}
+          PRESENTER_ROOT: ${{ steps.voice.outputs.presenter != '0' && format('{0}/.presenter', github.workspace) || '' }}
           PIPER_VOICE_EN: ${{ github.workspace }}/piper-voices/en.onnx
           PIPER_VOICE_HI: ${{ github.workspace }}/piper-voices/hi.onnx
           FOOTAGE_ENABLED: ${{ steps.voice.outputs.footage != '0' && '1' || '' }}

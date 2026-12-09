@@ -29,6 +29,9 @@ type Frame = { width: number; height: number };
 export const BOARD_AREA = { top: 0.13, bottom: 0.565 } as const;
 // On a landscape frame: most of the height, above captions near the bottom.
 export const LANDSCAPE_BOARD_AREA = { top: 0.12, bottom: 0.74 } as const;
+// With the owner as presenter: a little higher and smaller, so the owner's
+// circle fits between the board and the captions (see circleLayout).
+export const PRESENTER_BOARD_AREA = { top: 0.13, bottom: 0.44 } as const;
 const SIDE = 90;
 
 export function assTime(seconds: number): string {
@@ -126,14 +129,16 @@ export function codeText(line: string, colors: { accent: string; text: string })
   return out;
 }
 
-export function boardEvents(board: Board, opts: { start: number; end: number; frame: Frame; theme: BoardTheme; style?: string; cues?: (number | undefined)[] }): string[] {
+export function boardEvents(board: Board, opts: { start: number; end: number; frame: Frame; theme: BoardTheme; style?: string; cues?: (number | undefined)[]; area?: { top: number; bottom: number } }): string[] {
   const { width: W, height: H } = opts.frame;
   // Laid out for the vertical frame; on a landscape frame (a long YouTube
   // video) the same board is scaled to the height and centred, with a wider
   // text area, above the captions near the bottom.
   const landscape = W > H;
-  const area = landscape ? LANDSCAPE_BOARD_AREA : BOARD_AREA;
-  const k = landscape ? (H * (area.bottom - area.top)) / (1920 * (BOARD_AREA.bottom - BOARD_AREA.top)) : W / 1080;
+  // A smaller area (a presenter video) shrinks the whole board to fit it.
+  const area = landscape ? LANDSCAPE_BOARD_AREA : (opts.area ?? BOARD_AREA);
+  const normal = BOARD_AREA.bottom - BOARD_AREA.top;
+  const k = landscape ? (H * (area.bottom - area.top)) / (1920 * normal) : (W / 1080) * Math.min(1, (area.bottom - area.top) / normal);
   const px = (n: number) => Math.round(n * k);
   const style = opts.style ?? "Cap";
   const accent = assColor(opts.theme.accent);

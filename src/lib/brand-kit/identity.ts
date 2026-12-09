@@ -14,6 +14,7 @@
 // Pure and tested. Anything missing or malformed reads as "not set".
 
 import { isBuiltInVoice } from "@/lib/media/builtin-voices";
+import { DEFAULT_PRESENTER, parsePresenter, type PresenterSettings } from "@/lib/media/presenter-core";
 export type SocialProfiles = { youtube: string; instagram: string; facebook: string; linkedin: string; x: string; whatsapp: string; website: string };
 
 export type BrandIdentity = {
@@ -50,6 +51,9 @@ export type BrandIdentity = {
   // The owner's recording of their own voice (a media asset id), used when
   // "My own voice" is chosen.
   ownVoiceAssetId: string | null;
+  // The owner as presenter: their looks (outfits), their cloned voice and
+  // which videos show them (see media/presenter-core).
+  presenter: PresenterSettings;
   // Profiles and legal.
   profiles: SocialProfiles;
   copyrightLine: string;
@@ -116,6 +120,7 @@ export const EMPTY_IDENTITY: BrandIdentity = {
   builtInVoice: "",
   builtInVoiceHindi: "",
   ownVoiceAssetId: null,
+  presenter: DEFAULT_PRESENTER,
   profiles: EMPTY_PROFILES,
   copyrightLine: "",
   disclaimer: "",
@@ -180,6 +185,7 @@ export function parseIdentity(raw: unknown): BrandIdentity {
     builtInVoice: isBuiltInVoice(r.builtInVoice, "English") ? r.builtInVoice : "",
     builtInVoiceHindi: isBuiltInVoice(r.builtInVoiceHindi, "Hindi") ? r.builtInVoiceHindi : "",
     ownVoiceAssetId: id(r.ownVoiceAssetId),
+    presenter: parsePresenter(r.presenter),
     profiles: {
       youtube: text(p.youtube, 120),
       instagram: text(p.instagram, 120),

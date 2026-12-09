@@ -45,7 +45,7 @@ export function engineFor(voice: BuiltInVoice): EngineKey {
   return voice.language === "Hindi" ? "kokoro_hi" : "kokoro_en";
 }
 
-const ENGINE_NAME = { kokoro: "the built-in engine", pocket: "the second engine, Pocket TTS", indus: "Indus Pocket TTS", edge: "Microsoft Read Aloud, with the built-in voice if it cannot record" } as const;
+const ENGINE_NAME = { kokoro: "the built-in engine", pocket: "the second engine, Pocket TTS", indus: "Indus Pocket TTS", edge: "Microsoft Read Aloud, with the built-in voice if it cannot record", clone: "your cloned voice, for presenter videos" } as const;
 
 type Choices = { builtInVoice?: string | null; builtInVoiceHindi?: string | null; ownVoiceAssetId?: string | null };
 type VoiceCheck = Omit<Check, "stage">;
