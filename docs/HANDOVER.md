@@ -26,8 +26,11 @@ described here (section 3 and 4 above all).
    result.
 6. GitHub: `gh` works for this repository (runs, logs, workflow dispatch).
    Repository secrets are added by the owner, not by Claude.
-7. More detail: `README.md` (architecture), `SETUP_CHECKLIST.md` (the owner's
-   setup), `docs/BACKUP.md`, `docs/clients/` (client deployments).
+7. More detail: `SETUP_CHECKLIST.md` (the owner's setup), `docs/BACKUP.md`,
+   `docs/clients/` (client deployments). The owner emptied `README.md` on
+   GitHub on 9 December (commit `6bc60e8`); leave it empty unless they ask.
+   The architecture notes it held can still be read with
+   `git show cb9d81a:README.md`.
 
 ## 1. What the app is
 
@@ -54,15 +57,16 @@ The owner reads times in IST; Singapore time is sometimes useful too.
 | Part | What | Notes |
 |---|---|---|
 | Vercel (Hobby plan) | The app, project `creator-engine`, region Mumbai `bom1` | Hobby allows about 4 hours of Active CPU a month for all the owner's projects together. Exceeding it pauses the app for the rest of the month. The app's CPU guard (section 6) slows and then stops background work from 70% and 80%, so the pages stay up. |
-| Supabase (Mumbai) | Postgres with row-level security, Auth, Vault (all keys and tokens), `pg_cron` and `pg_net` timers | Migrations in `supabase/migrations`, applied in order by the owner (SQL Editor). Latest: `0040` (the presenter's lip-sync parts) and `0039` (the presenter's per-post choice), both written on 9 December and **not run yet**; `0038` (the CPU guard) was run on 7 December. |
+| Supabase (Mumbai) | Postgres with row-level security, Auth, Vault (all keys and tokens), `pg_cron` and `pg_net` timers | Migrations in `supabase/migrations`, applied in order by the owner (SQL Editor). Latest: `0040` (the presenter's lip-sync parts) and `0039` (the presenter's per-post choice), both run by the owner on 9 December. |
 | GitHub Actions | `render.yml` (videos), `presenter.yml` (the owner as presenter: looks and lip-sync, up to 6 jobs side by side), `worker.yml`, `local-writer.yml`, `evergreen.yml`, `publish.yml`, `publish-direct.yml` (publishing without Vercel), `db-backup.yml` / `db-restore.yml`, `template-sync.yml` and `push-to-client.yml` (client copies), `vercel-usage.yml` (tells the CPU guard Vercel's figure, or shows where it stands) | Free while the repository is public. |
 | Backblaze B2 (two accounts) | Finished videos, covers, voiceovers | 1 GB of free downloads a day per account. Each finished video has a copy in both; publishing reads from whichever has allowance left; the extra copy is deleted once the post is out everywhere. |
 | TeraBox (unofficial API) | Archive of published videos older than 7 days | Moves only at night, 1 to 5 am brand time. Runs inside the app, so not while Vercel is paused. |
 | YouTube, Meta (Facebook + Instagram), LinkedIn | Publishing and results | Sign-ins stored in Supabase Vault. |
 
 The app has two addresses: the owner's own domain (main) and the Vercel
-address (backup). Machines use the Vercel address first. See README, "The
-app's addresses", and `src/lib/app-addresses.ts`. Sign-ins (OAuth) always
+address (backup). Machines use the Vercel address first. See
+`src/lib/app-addresses.ts` (and "The app's addresses" in the old README,
+above). Sign-ins (OAuth) always
 start from a registered address (`signInOrigin`), never a preview address.
 
 ## 3. State on 9 December 2026
@@ -118,10 +122,10 @@ start from a registered address (`signInOrigin`), never a preview address.
   yet** (section 10). Short and long videos can show the owner (full screen
   for the hook, then in a circle) speaking in their cloned voice, and about
   half the covers show them cut out beside the words. It is off until the
-  owner sets it up in Settings → Presenter. Migrations `0039` and `0040` must
-  be run first. The owner sent two voice recordings on 9 December; they are
-  not in the repository (it is public) and must be uploaded by the owner in
-  the Media library after the unpause.
+  owner sets it up in Settings → Presenter. Migrations `0039` and `0040`
+  were run on 9 December. The owner sent two voice recordings on 9 December;
+  they are not in the repository (it is public) and must be uploaded by the
+  owner in the Media library after the unpause.
 
 ## 4. Open items
 
@@ -162,14 +166,14 @@ If it did not run, do these steps:
    owner to run it. If Vercel reset at a different time than 13:00 IST, run it
    again with `cycle_ends` set to the next reset, for example
    `2027-01-31 13:00`, and `used` set to Vercel's figure.
-5. Ask the owner to run `supabase/migrations/0039_presenter_choice.sql`, then
-   `0040_presenter_lipsync.sql` (SQL Editor), then to set up the presenter in
-   Settings → Presenter (section 10): upload their voice recording (they sent
-   two on 9 December; 20 to 30 seconds of clear speech) and clips without any
-   third party's watermark in the Media library, tick the confirmation, add
-   each clip as a look, and switch it on. Each look takes about an hour and a
-   quarter to prepare. For long videos, a landscape clip (or a vertical one
-   filmed from further away) gives the best 16:9 close-up.
+5. Ask the owner to set up the presenter in Settings → Presenter (section
+   10; migrations `0039` and `0040` were run on 9 December): upload their
+   voice recording (they sent two on 9 December; 20 to 30 seconds of clear
+   speech) and clips without any third party's watermark in the Media
+   library, tick the confirmation, add each clip as a look, and switch it
+   on. Each look takes about an hour and a quarter to prepare. For long
+   videos, a landscape clip (or a vertical one filmed from further away)
+   gives the best 16:9 close-up.
 6. Remind the owner to:
    - keep `PUBLISH_FROM_GITHUB` on. Both publishing paths can run side by
      side without posting twice, and uploading from GitHub saves Vercel CPU;
@@ -368,8 +372,13 @@ at the owner's request; not deployed yet (Vercel is paused).
   video; 1 to 2 minutes of a long one, ending at a scene or chapter break),
   then in a circle with a ring in the brand's accent colour to the end. The
   outfit changes from video to video. Covers mix both styles: about half
-  show the owner cut out with a white outline beside the words (as in the
-  thumbnail the owner sent), the rest are the usual covers.
+  show the owner cut out, head and shoulders with a soft shadow, beside the
+  words (the style of the thumbnail the owner sent; the owner found a white
+  outline and a cut-off hand unnatural on a photo, so neither is used), the
+  rest are the usual covers. The outline is traced by a portrait model
+  (BiRefNet, MIT, run on the worker; the owner found MediaPipe's own outline
+  too soft at the sides), so ears, jaw and hair have crisp edges and a door
+  edge beside the head is left out.
 - **Settings → Presenter** (owner only, stored in the Brand Kit's
   `identity.presenter`):
   - the switch, and the owner's confirmation that the clips and recording
@@ -412,7 +421,9 @@ at the owner's request; not deployed yet (Vercel is paused).
     video waits until every part is done.
   - The presenter workflow (`presenter.yml`) asks `presenter-waiting`, then
     starts up to 6 jobs side by side. Each runs `scripts/presenter/setup.sh`
-    (MuseTalk, Real-ESRGAN, MediaPipe at fixed versions, checked by checksum)
+    (MuseTalk, Real-ESRGAN, MediaPipe at fixed versions, checked by checksum;
+    the 1 GB portrait model for cut-outs is fetched only by a job that
+    prepares a look, which needs about 8 GB of memory for it)
     and `scripts/presenter-worker.ts`, which takes parts first, then looks,
     from `presenter-claim`, makes them with `presenter.py lipsync` or
     `prepare`, stores them in the brand's storage and reports them

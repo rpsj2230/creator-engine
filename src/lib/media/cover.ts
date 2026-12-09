@@ -337,15 +337,17 @@ const assHeader = (font: string, width: number, height: number, margin: number) 
 ];
 
 // The owner beside the words (about half the covers of presenter videos,
-// Settings → Presenter): cut out of one of their looks, with a white outline.
+// Settings → Presenter): cut out of one of their looks, with a soft shadow
+// behind them (a white outline looked like a sticker on a real photo).
 // On a landscape thumbnail they stand on the right and the words fill the
 // left; on a vertical cover the words sit above them and their face stays
 // inside the middle square every crop shows. Shares of the frame.
 export const COVER_PERSON = {
   wide: { box: { width: 0.46, height: 0.97 }, words: { left: 0.035, right: 0.58, top: 0.1, bottom: 0.9 } },
   tall: { box: { width: 1, height: 0.6 }, words: { top: COVER_SAFE.top - 30, bottom: 800 } },
-  // The outline, as a share of the frame's shorter side.
-  outline: 0.008,
+  // The shadow: how far it spreads (a share of the frame's shorter side) and
+  // how dark it is at its darkest.
+  shadow: { spread: 0.014, opacity: 0.6 },
 } as const;
 
 // Where the owner goes on a cover of this frame: the box their cut-out is
@@ -353,16 +355,16 @@ export const COVER_PERSON = {
 // The cut-out (presenter.py cut_out) ends where the body is cut, and has a
 // clear margin only on the sides that are not cut; it sits on the bottom
 // edge, against the right edge of a thumbnail, so every cut runs along an
-// edge of the cover and the outline shows only around the head and shoulders.
-export function coverPersonPlacement(frame: CoverFrame): { boxW: number; boxH: number; outline: number; x: string; y: string } {
+// edge of the cover and no cut shows: the head and shoulders stand free.
+export function coverPersonPlacement(frame: CoverFrame): { boxW: number; boxH: number; shadow: number; x: string; y: string } {
   const even = (n: number) => Math.round(n / 2) * 2;
-  const outline = Math.max(4, Math.round(Math.min(frame.width, frame.height) * COVER_PERSON.outline));
+  const shadow = Math.max(4, Math.round(Math.min(frame.width, frame.height) * COVER_PERSON.shadow.spread));
   if (isWide(frame)) {
     const p = COVER_PERSON.wide;
-    return { boxW: even(frame.width * p.box.width), boxH: even(frame.height * p.box.height), outline, x: "W-w", y: "H-h" };
+    return { boxW: even(frame.width * p.box.width), boxH: even(frame.height * p.box.height), shadow, x: "W-w", y: "H-h" };
   }
   const p = COVER_PERSON.tall;
-  return { boxW: even(frame.width * p.box.width), boxH: even(frame.height * p.box.height), outline, x: "(W-w)/2", y: "H-h" };
+  return { boxW: even(frame.width * p.box.width), boxH: even(frame.height * p.box.height), shadow, x: "(W-w)/2", y: "H-h" };
 }
 
 // The whole ASS document for a cover: the words centred in the safe square
@@ -467,16 +469,12 @@ export function coverArgs(opts: {
     const index = next++;
     args.push("-i", opts.person.path);
     const p = coverPersonPlacement({ width: W, height: H });
-    const o = p.outline;
-    // The outline: the cut-out's shape grown by a few pixels, in white, into
-    // its clear margins (none along a cut, so no outline there).
+    // The shadow: the cut-out's shape in black, softened, under it. It
+    // spreads into the cut-out's clear margins (none along a cut).
     steps.push(
       `[${index}:v]format=rgba,scale=${p.boxW}:${p.boxH}:force_original_aspect_ratio=decrease:flags=lanczos,setsar=1,split=2[pc][pe]`,
-      `[pe]split=2[pw][pa]`,
-      `[pa]alphaextract,${Array.from({ length: o }, () => "dilation").join(",")}[pm]`,
-      `[pw]lutrgb=r=255:g=255:b=255[pwh]`,
-      `[pwh][pm]alphamerge[po]`,
-      `[${last}][po]overlay=${p.x}:${p.y}:format=auto[pol]`,
+      `[pe]format=yuva444p,lutyuv=y=16:u=128:v=128:a=val*${COVER_PERSON.shadow.opacity},gblur=sigma=${(p.shadow / 2).toFixed(1)}:planes=8[ps]`,
+      `[${last}][ps]overlay=${p.x}:${p.y}:format=auto[pol]`,
       `[pol][pc]overlay=${p.x}:${p.y}:format=auto,format=yuv420p[pp]`,
     );
     last = "pp";

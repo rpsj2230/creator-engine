@@ -13,7 +13,8 @@ to each video's voice.
       encodes each face crop and builds the mask that blends a new mouth in.
       With --wide-hd/--wide-data, the same for a 16:9 close-up at 1920x1080
       (for long videos); with --cutout, the owner cut out of one lively frame
-      as a PNG with a clear background (for covers). The extras are optional:
+      as a PNG with a clear background (for covers; the portrait model is
+      fetched the first time it is needed). The extras are optional:
       if one fails, the result line says so and the look itself still counts.
       Slow (about 10 s a frame), so it runs once per look.
 
@@ -53,6 +54,10 @@ EXTRA_MARGIN = 10  # MuseTalk 1.5: room below the chin
 BATCH = int(os.environ.get("PRESENTER_BATCH", "8"))
 DENOISE = 0.2  # Real-ESRGAN mix: a little smoothing, most of the texture kept
 TEXTURE = 0.2  # share of the plain upscale mixed back, for natural skin
+# The portrait cut-out model (models.py "cutout"): 1024x1024, ImageNet colours.
+CUTOUT_SIZE = 1024
+CUTOUT_MEAN = np.array([0.485, 0.456, 0.406], np.float32)
+CUTOUT_STD = np.array([0.229, 0.224, 0.225], np.float32)
 
 
 def log(message):
@@ -322,26 +327,54 @@ def lively_frame(points):
     return int(np.argmax(score))
 
 
-def cut_out(frame, path, landmarks=None):
-    """The owner in one frame, head and shoulders, with a clear background (PNG).
+def segment(segmenter, picture):
+    """The person mask (0 to 1), at the picture's size: MediaPipe's quick,
+    coarse look, used to find where the head and shoulders are."""
+    h, w = picture.shape[:2]
+    mask = segmenter.process(cv2.cvtColor(picture, cv2.COLOR_BGR2RGB)).segmentation_mask.astype(np.float32)
+    return cv2.resize(mask, (w, h), interpolation=cv2.INTER_LINEAR)
 
-    Clean-up: only the part joined to the face is kept, and thin pieces of the
-    background stuck to it (a door edge, a lamp) are cut away. The picture
-    ends at the bottom where the frame first cuts the body at a side, so the
-    cover never shows a straight cut down an arm; the bottom itself sits on
-    the cover's bottom edge. A clear margin is left on every other side, where
-    the cover draws its white outline (none along a cut)."""
-    import mediapipe as mp
 
-    with mp.solutions.selfie_segmentation.SelfieSegmentation(model_selection=0) as segmenter:
-        mask = segmenter.process(cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)).segmentation_mask.astype(np.float32)
-    h, w = frame.shape[:2]
-    mask = cv2.resize(mask, (w, h), interpolation=cv2.INTER_LINEAR)
-    # Only what the model is sure of: an object beside the head (a door edge,
-    # a switch) is usually less certain than the person.
-    solid = (mask > 0.75).astype(np.uint8)
-    k = max(3, int(round(min(w, h) * 0.025)) | 1)
-    solid = cv2.morphologyEx(solid, cv2.MORPH_OPEN, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (k, k)))
+def cutout_model(root):
+    """The portrait model's file, fetched (and checked) the first time a look
+    needs it, so jobs that only lip-sync never download its 1 GB."""
+    import models  # beside this file; standard library only
+
+    rel, url, expected = models.FILES["cutout"][0]
+    path = os.path.join(root, rel)
+    models.fetch(path, url, expected)
+    return path
+
+
+def portrait_mask(root, picture):
+    """The person in a picture (0 to 1), at the picture's size, traced by the
+    portrait model (BiRefNet, MIT): an outline that follows the ears, the jaw
+    and the hair, and leaves out a door edge or a lamp right beside the head.
+    About 20 seconds and 8 GB of memory on a 4-core runner."""
+    import onnxruntime as ort
+
+    options = ort.SessionOptions()
+    options.intra_op_num_threads = int(os.environ.get("PRESENTER_THREADS", str(os.cpu_count() or 4)))
+    options.enable_cpu_mem_arena = False  # a lower peak of memory
+    options.enable_mem_pattern = False
+    session = ort.InferenceSession(cutout_model(root), options, providers=["CPUExecutionProvider"])
+    h, w = picture.shape[:2]
+    rgb = cv2.resize(cv2.cvtColor(picture, cv2.COLOR_BGR2RGB), (CUTOUT_SIZE, CUTOUT_SIZE), interpolation=cv2.INTER_LINEAR)
+    x = ((rgb.astype(np.float32) / 255.0 - CUTOUT_MEAN) / CUTOUT_STD).transpose(2, 0, 1)[None]
+    logits = session.run(None, {session.get_inputs()[0].name: np.ascontiguousarray(x)})[0][0, 0]
+    del session
+    mask = 1.0 / (1.0 + np.exp(-np.clip(logits, -40, 40)))
+    return np.clip(cv2.resize(mask.astype(np.float32), (w, h), interpolation=cv2.INTER_CUBIC), 0, 1)
+
+
+def keep_person(mask, landmarks, threshold, opening=True):
+    """Only the part of the mask joined to the face. With opening, thin pieces
+    of the background stuck to it are cut away too (for the coarse mask)."""
+    h, w = mask.shape
+    solid = (mask > threshold).astype(np.uint8)
+    if opening:
+        k = max(3, int(round(min(w, h) * 0.025)) | 1)
+        solid = cv2.morphologyEx(solid, cv2.MORPH_OPEN, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (k, k)))
     count, labels, stats, _ = cv2.connectedComponentsWithStats(solid, 8)
     if count <= 1:
         raise SystemExit("presenter: no person found for the cut-out")
@@ -350,19 +383,36 @@ def cut_out(frame, path, landmarks=None):
         nx, ny = (int(round(v)) for v in landmarks[30])
         if 0 <= nx < w and 0 <= ny < h and labels[ny, nx] > 0:
             keep = int(labels[ny, nx])
-    solid = (labels == keep).astype(np.float32)
-    # A firm edge, pulled in by a pixel or two so no background halo shows.
-    alpha = np.clip((mask - 0.5) / 0.25, 0, 1) * cv2.GaussianBlur(solid, (0, 0), 1.0)
-    alpha = cv2.erode(alpha, np.ones((3, 3), np.uint8), iterations=1)
-    alpha = cv2.GaussianBlur(alpha, (0, 0), 1.2)
-    if float(alpha.mean()) < 0.05:
+    return (labels == keep).astype(np.float32)
+
+
+def cut_out(frame, path, landmarks, root):
+    """The owner in one frame, head and shoulders, with a clear background (PNG).
+
+    MediaPipe's quick look finds the head and shoulders; the portrait model
+    then traces the outline in that part alone, at full detail. Only the part
+    joined to the face is kept (a stray patch of background goes), and the
+    colours along the edge are taken from just inside it, so no light rim of
+    the old background shows on the cover's darker background.
+
+    The picture ends at the bottom where the frame first cuts the body at a
+    side, so the cover never shows a straight cut down an arm; the bottom
+    itself sits on the cover's bottom edge. A clear margin is left on every
+    other side, where the cover's soft shadow spreads (none along a cut)."""
+    import mediapipe as mp
+
+    h, w = frame.shape[:2]
+    with mp.solutions.selfie_segmentation.SelfieSegmentation(model_selection=0) as segmenter:
+        whole = segment(segmenter, frame)
+    rough = keep_person(whole, landmarks, 0.75) * whole
+    if float(rough.mean()) < 0.02:
         raise SystemExit("presenter: no person found for the cut-out")
-    rows = np.where(alpha.max(axis=1) > 0.05)[0]
+    rows = np.where(rough.max(axis=1) > 0.5)[0]
     top, bottom = int(rows.min()), int(rows.max()) + 1
     # Where the frame first cuts the body at a side, within limits: at least
     # the shoulders, at most about two faces below the chin.
     edge = 3
-    touching = np.where((alpha[:, :edge].max(axis=1) > 0.5) | (alpha[:, -edge:].max(axis=1) > 0.5))[0]
+    touching = np.where((rough[:, :edge].max(axis=1) > 0.5) | (rough[:, -edge:].max(axis=1) > 0.5))[0]
     touching = touching[touching > top]
     cut = int(touching.min()) if touching.size else bottom
     if landmarks is not None:
@@ -371,11 +421,33 @@ def cut_out(frame, path, landmarks=None):
         face = max(1.0, chin - brow)
         cut = int(np.clip(cut, chin + 0.9 * face, chin + 2.4 * face))
     cut = max(top + 1, min(cut, bottom))
+    # The outline, traced in the head and shoulders with room above the hair.
+    y0 = max(0, top - int(round((cut - top) * 0.08)))
+    mask = np.zeros((h, w), np.float32)
+    mask[y0:cut] = portrait_mask(root, frame[y0:cut])
+    # Only what is joined to the face (with its soft rim and loose hair); a
+    # faint haze left by the model is cleared.
+    solid = keep_person(mask, landmarks, 0.5, opening=False)
+    reach = max(3, int(round(min(w, h) * 0.01)))
+    near = cv2.dilate(solid, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * reach + 1, 2 * reach + 1)))
+    alpha = np.clip((mask - 0.03) / 0.94, 0, 1) * cv2.GaussianBlur(near, (0, 0), reach / 2)
+    if float(alpha.mean()) < 0.02:
+        raise SystemExit("presenter: no person found for the cut-out")
+    # The edge's colours from just inside it.
+    inner = (alpha > 0.97).astype(np.float32)
+    sigma = max(2.0, min(w, h) * 0.004)
+    weight = cv2.GaussianBlur(inner, (0, 0), sigma)
+    spread = cv2.GaussianBlur(frame.astype(np.float32) * inner[..., None], (0, 0), sigma) / np.maximum(weight, 1e-3)[..., None]
+    rim = ((alpha < 0.97) & (weight > 0.02))[..., None]
+    colour = np.clip(np.where(rim, spread, frame.astype(np.float32)), 0, 255).astype(np.uint8)
+
+    rows = np.where(alpha.max(axis=1) > 0.05)[0]
+    top = int(rows.min())
     part = alpha[top:cut]
     cols = np.where(part.max(axis=0) > 0.05)[0]
     x1, x2 = int(cols.min()), int(cols.max()) + 1
-    rgba = np.dstack([frame, np.round(alpha * 255).astype(np.uint8)])[top:cut, x1:x2]
-    # A clear margin for the outline: on top, and on each side the frame does
+    rgba = np.dstack([colour, np.round(alpha * 255).astype(np.uint8)])[top:cut, x1:x2]
+    # A clear margin for the shadow: on top, and on each side the frame does
     # not cut. The bottom is the cut, flush with the cover's edge.
     margin = max(8, int(round(min(w, h) * 0.04)))
     left = 0 if (part[:, :edge].max() > 0.5 and x1 == 0) else margin
@@ -449,16 +521,21 @@ def prepare(args):
         "sharpen_seconds": round(sharpen_s, 1),
     }
 
-    # The owner cut out of one lively frame, for covers.
+    # The owner cut out of one lively frame, for covers. The look's frames are
+    # let go first: the portrait model needs about 8 GB of memory.
+    still = None
     if args.cutout:
+        pick = lively_frame(points)
+        still = (pick, hd[pick].copy(), points[pick])
+    del hd, points
+    if still is not None:
         try:
-            pick = lively_frame(points)
-            result["cutout"] = cut_out(hd[pick], os.path.abspath(args.cutout), points[pick])
-            log(f"cut-out: frame {pick}")
+            result["cutout"] = cut_out(still[1], os.path.abspath(args.cutout), still[2], args.root)
+            log(f"cut-out: frame {still[0]}")
         except (Exception, SystemExit) as error:  # noqa: BLE001 - an extra; the look still counts
             result["cutout_error"] = str(error).replace("presenter: ", "")[:200]
             log(f"cut-out failed: {result['cutout_error']}")
-    del hd, points
+        del still
 
     # The 16:9 close-up for long videos: the same clip, cut around the face.
     if args.wide_hd and args.wide_data:
@@ -646,6 +723,7 @@ def check(args):
     import diffusers  # noqa: F401
     import librosa  # noqa: F401
     import mediapipe  # noqa: F401
+    import onnxruntime  # noqa: F401
     from facexlib.alignment import init_alignment_model, landmark_98_to_68  # noqa: F401
     from facexlib.detection import init_detection_model  # noqa: F401
     from transformers import WhisperModel  # noqa: F401

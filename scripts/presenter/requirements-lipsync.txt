@@ -27,3 +27,5 @@ absl-py==2.1.0
 attrs==24.2.0
 flatbuffers==24.3.25
 protobuf==4.25.5
+# The portrait cut-out for covers (BiRefNet, run with ONNX Runtime).
+onnxruntime==1.20.1

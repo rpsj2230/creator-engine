@@ -193,7 +193,7 @@ describe("a cover with the owner beside the words", () => {
     expect(coverAss("पहले साल की 3 आदतें", theme, { person: true })).toBe(coverAss("पहले साल की 3 आदतें", theme));
   });
 
-  it("lays the owner, outlined in white, under the words and the watermark", () => {
+  it("lays the owner, with a soft shadow, under the words and the watermark", () => {
     const args = coverArgs({
       picture: { path: "/t/p.jpg", kind: "image" },
       assPath: "/t/c.ass",
@@ -207,15 +207,17 @@ describe("a cover with the owner beside the words", () => {
     // The owner is the second input, the watermark the third.
     expect(args.join(" ")).toContain("-i /t/p.jpg -i /t/person.png -i /t/wm.png");
     expect(graph).toContain("[1:v]format=rgba,scale=588:698:force_original_aspect_ratio=decrease");
-    // No padding: the outline grows only into the cut-out's own clear
+    // No padding: the shadow spreads only into the cut-out's own clear
     // margins, so none runs along a cut.
     expect(graph).not.toContain("pad=");
     expect(graph).toContain("[2:v]scale=");
-    // The outline: the cut-out's shape grown pixel by pixel, in white, under it.
-    const outline = coverPersonPlacement(THUMBNAIL_FRAME).outline;
-    expect(graph.match(/dilation/g)?.length).toBe(outline);
-    expect(graph).toContain("lutrgb=r=255:g=255:b=255");
-    expect(graph.indexOf("[po]overlay")).toBeLessThan(graph.indexOf("[pc]overlay"));
+    // The shadow: the cut-out's shape in black, softened, under it; no
+    // white outline (it looked like a sticker on a photo).
+    const spread = coverPersonPlacement(THUMBNAIL_FRAME).shadow;
+    expect(graph).toContain(`a=val*${COVER_PERSON.shadow.opacity}`);
+    expect(graph).toContain(`gblur=sigma=${(spread / 2).toFixed(1)}:planes=8`);
+    expect(graph).not.toContain("dilation");
+    expect(graph.indexOf("[ps]overlay")).toBeLessThan(graph.indexOf("[pc]overlay"));
     // The words go on after the owner, so they are never covered.
     expect(graph.indexOf("ass=/t/c.ass")).toBeGreaterThan(graph.indexOf("[pc]overlay"));
   });

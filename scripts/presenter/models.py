@@ -10,10 +10,13 @@ Usage:
   python3 models.py --root <dir> lipsync    # lip-sync, sharpening, face finding
   python3 models.py --root <dir> voice      # the cloned voice
   python3 models.py --root <dir> lipsync voice
+  python3 models.py --root <dir> cutout     # the portrait cut-out for covers
+                                            # (presenter.py fetches it itself
+                                            # when a look is prepared)
 
 Licences: MuseTalk (MIT), sd-vae-ft-mse (MIT), Whisper (MIT), face-parsing
 BiSeNet (MIT), ResNet-18 (BSD-3-Clause), facexlib (MIT), Real-ESRGAN
-(BSD-3-Clause), Chatterbox Turbo (MIT).
+(BSD-3-Clause), Chatterbox Turbo (MIT), BiRefNet portrait (MIT).
 """
 import argparse
 import hashlib
@@ -30,6 +33,7 @@ BISENET = f"{HF}/ManyOtherFunctions/face-parse-bisent/resolve/0073b233a5a3c4b137
 FACEXLIB = "https://github.com/xinntao/facexlib/releases/download/v0.1.0"
 ESRGAN = "https://github.com/xinntao/Real-ESRGAN/releases/download/v0.2.5.0"
 CHATTERBOX = f"{HF}/ResembleAI/chatterbox-turbo/resolve/749d1c1a46eb10492095d68fbcf55691ccf137cd"
+BIREFNET = f"{HF}/onnx-community/BiRefNet-portrait-ONNX/resolve/dd7167f6a8b54ff7efc29a4c988938d79866464f"
 
 # (path under the root, address, SHA-256)
 FILES = {
@@ -59,6 +63,10 @@ FILES = {
         ("chatterbox-turbo/special_tokens_map.json", f"{CHATTERBOX}/special_tokens_map.json", "92ba8063bf40aa163eadebbfe0de07c2aebe44cf0d4a9e8726580b0781fd2640"),
         ("chatterbox-turbo/tokenizer_config.json", f"{CHATTERBOX}/tokenizer_config.json", "bca16a2ac1ddbd78b8d6228f0031884cc74b6ea54b967d6f6d2ebae9ccde23e6"),
         ("chatterbox-turbo/vocab.json", f"{CHATTERBOX}/vocab.json", "f6bd25a65e4e63ca31360e9fb11c7e4f9a391a78385d640acd814092dd6eee4f"),
+    ],
+    # About 1 GB, so only a job that prepares a look fetches it.
+    "cutout": [
+        ("birefnet/portrait.onnx", f"{BIREFNET}/onnx/model.onnx", "1ba1c8ff5a7bbfadc8d8d13fb11d7be793f91f23d9d466549e37a854f6668f99"),
     ],
 }
 
