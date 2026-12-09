@@ -449,28 +449,57 @@ of the owner for approval, with its script and a summary of what was done.
 
 ## The owner as presenter
 
-**Settings → Presenter** lets a short video show the brand's owner, lip-synced
-to the script in their cloned voice: full screen for the hook, then in a
-circle with a ring in the brand's accent colour, in a lower corner between
-the boards (drawn a little higher and smaller in these videos) and the
-captions. It is off until the owner
-switches it on, confirms the clips and recording are theirs, chooses a voice
-recording and adds at least one look (a clip of them in one outfit). Videos
-rotate through the looks. Each post can follow Settings, or be switched on or
-off on its own (`content_items.presenter`, migration `0039`).
+**Settings → Presenter** lets videos show the brand's owner, lip-synced to the
+script in their cloned voice: full screen for the hook (3 to 5 seconds of a
+short video; 1 to 2 minutes of a long one, ending at a scene or chapter
+break), then in a circle with a ring in the brand's accent colour in a lower
+corner to the end. In short videos the circle sits between the boards (drawn
+a little higher and smaller) and the captions; in long videos it sits in the
+lower corner of the 16:9 frame, clear of the boards. It is off until the
+owner switches it on, confirms the clips and recording are theirs, chooses a
+voice recording and adds at least one look (a clip of them in one outfit).
 
-The rules are in `src/lib/media/presenter-core.ts`. The work runs on the
-GitHub worker, on the CPU, with open models fetched at fixed versions by
-`scripts/presenter/setup.sh` only when presenter work is waiting: MuseTalk
-(lip-sync, MIT), Real-ESRGAN (sharpening, BSD) and Chatterbox (voice cloning,
-MIT). A look is prepared once (`presenter.py prepare`); each video is
-lip-synced to its voiceover (`presenter.py lipsync`, about 3 s a frame on 4 CPU cores) and
-laid on by FFmpeg (`src/lib/media/ffmpeg.ts`). If the cloned voice or the
-lip-sync fails, the video is made with the brand's narrator or without the
-presenter, and the owner is told. Version 1 covers English short videos only.
+- **Which videos:** every English video, short and long (the default); short
+  videos only; or only posts switched on one by one. Each post can also follow
+  Settings, or be switched on or off on its own (`content_items.presenter`,
+  migration `0039`). A long video's Instagram teaser is cut from its opening,
+  so it shows the owner too. Carousels and Hindi or Hinglish posts keep the
+  usual pictures.
+- **Cloned voice:** in every English video (the default), or only in videos
+  that show the owner. If cloning fails, the brand's narrator reads it.
+- **Looks:** up to 12; videos take the one used longest ago. A look is
+  prepared once (`presenter.py prepare`, about an hour and a quarter): the
+  9:16 look, a 16:9 close-up for long videos and a cut-out of the owner for
+  covers.
+- **Covers:** about half the covers of presenter videos (a stable choice per
+  post), every one, or none show the owner cut out with a white outline,
+  beside the words on a thumbnail and below them on a vertical cover
+  (`src/lib/media/cover.ts`).
 
-The owner's clips and recordings stay in the brand's own storage; the worker
-downloads them into temporary folders and removes them after each job.
+The rules are in `src/lib/media/presenter-core.ts`. The work runs on GitHub
+Actions, on the CPU, with open models fetched at fixed versions by
+`scripts/presenter/setup.sh`: MuseTalk (lip-sync, MIT), Real-ESRGAN
+(sharpening, BSD), Chatterbox (voice cloning, MIT) and MediaPipe (cut-out,
+Apache-2.0).
+
+- The render worker (`render.yml`) records the cloned voice.
+- Lip-sync takes about 3 seconds a frame, so it is split into parts of at
+  most 900 frames (`presenter_lipsync`, `presenter_lipsync_parts`, migration
+  `0040`). The presenter workflow (`presenter.yml`) runs up to six jobs side
+  by side; each takes the next part or look from the app
+  (`/api/render/presenter-claim`), makes it with `scripts/presenter-worker.ts`
+  and reports it (`presenter-part-complete`, `presenter-complete`). A short
+  video takes about an hour and a quarter of computer time, a long one ten hours
+  or more, spread over the jobs.
+- When every part is done, the render worker joins them and FFmpeg lays them
+  on (`src/lib/media/ffmpeg.ts`). If the lip-sync fails, the video is made
+  without the presenter and the owner is told.
+- The app starts the workflow when work is queued; the hourly dispatcher
+  starts it again if work waits and no run is going (at most every 3 hours).
+
+The owner's clips and recordings stay in the brand's own storage; the
+workers download them into temporary folders and remove them after each job.
+They are never kept in GitHub's caches, artifacts or logs.
 
 ## Voice engines
 

@@ -4,8 +4,14 @@ import {
   circleLayout,
   cleanLabel,
   DEFAULT_PRESENTER,
+  coverShowsOwner,
+  FULL_TAIL_SECONDS,
   hookSeconds,
-  HOOK_MAX_SECONDS,
+  LIPSYNC_FPS,
+  LIPSYNC_WORKERS,
+  lipsyncPlan,
+  lipsyncWorkers,
+  LONG_HOOK,
   LOOK_MAX_TRIES,
   LOOK_STUCK_MINUTES,
   lookTag,
@@ -15,12 +21,15 @@ import {
   parseChoice,
   parsePresenter,
   pickLook,
+  PART_FRAMES,
+  presenterBoardArea,
   PRESENTER_CORNERS,
   presenterNote,
   presenterReady,
   readyLooks,
   redoLook,
   removeLook,
+  SHORT_HOOK,
   showsPresenter,
   usesClonedVoice,
   withLookChange,
@@ -40,6 +49,9 @@ const look = (n: number, over: Partial<PresenterLook> = {}): PresenterLook => ({
   status: "ready",
   hdAssetId: id(100 + n),
   dataAssetId: id(200 + n),
+  wideHdAssetId: id(300 + n),
+  wideDataAssetId: id(400 + n),
+  cutoutAssetId: id(500 + n),
   error: null,
   claimedAt: null,
   tries: 1,
@@ -59,6 +71,7 @@ const settings = (over: Partial<PresenterSettings> = {}): PresenterSettings => (
 });
 
 const short = { format: "short_video", language: "English" };
+const long = { format: "long_video", language: "English" };
 
 describe("parsePresenter", () => {
   it("falls back to the defaults for anything that is not an object", () => {
@@ -68,13 +81,27 @@ describe("parsePresenter", () => {
   });
 
   it("keeps valid values and replaces invalid ones", () => {
-    const p = parsePresenter({ enabled: true, consent: "yes", scope: "everything", voiceScope: "all", corner: "lower_right", voiceAssetId: "not-a-uuid" });
+    const p = parsePresenter({ enabled: true, consent: "yes", scope: "everything", voiceScope: "presenter", corner: "lower_right", covers: "most", voiceAssetId: "not-a-uuid" });
     expect(p.enabled).toBe(true);
     expect(p.consent).toBe(false);
-    expect(p.scope).toBe("shorts");
-    expect(p.voiceScope).toBe("all");
+    expect(p.scope).toBe("all");
+    expect(p.voiceScope).toBe("presenter");
     expect(p.corner).toBe("lower_right");
+    expect(p.covers).toBe("half");
     expect(p.voiceAssetId).toBeNull();
+    expect(parsePresenter({ scope: "shorts", covers: "none" })).toMatchObject({ scope: "shorts", covers: "none" });
+  });
+
+  it("shows the owner in every video, in their voice, on about half the covers by default", () => {
+    expect(DEFAULT_PRESENTER).toMatchObject({ scope: "all", voiceScope: "all", covers: "half" });
+  });
+
+  it("keeps a look's 16:9 close-up only with both of its files", () => {
+    const half = parsePresenter({ looks: [{ ...look(1), wideDataAssetId: null }] }).looks[0];
+    expect(half.wideHdAssetId).toBeNull();
+    expect(half.wideDataAssetId).toBeNull();
+    expect(half.status).toBe("ready");
+    expect(parsePresenter({ looks: [{ ...look(1), cutoutAssetId: "x" }] }).looks[0].cutoutAssetId).toBeNull();
   });
 
   it("drops broken and repeated looks and keeps at most the limit", () => {
@@ -132,14 +159,28 @@ describe("readiness", () => {
 });
 
 describe("showsPresenter", () => {
-  it("shows the owner in English short videos by default", () => {
+  it("shows the owner in English short and long videos by default", () => {
     expect(showsPresenter(settings(), short)).toBe(true);
     expect(showsPresenter(settings(), { format: null, language: null })).toBe(true);
+    expect(showsPresenter(settings(), long)).toBe(true);
   });
 
-  it("never in long videos, carousels or Hindi and Hinglish posts", () => {
-    expect(showsPresenter(settings(), { format: "long_video", language: "English" })).toBe(false);
+  it("in short videos only, when the owner chose that (a post can still ask)", () => {
+    expect(showsPresenter(settings({ scope: "shorts" }), short)).toBe(true);
+    expect(showsPresenter(settings({ scope: "shorts" }), long)).toBe(false);
+    expect(showsPresenter(settings({ scope: "shorts" }), { ...long, choice: "on" })).toBe(true);
+  });
+
+  it("needs a look with its 16:9 close-up for a long video", () => {
+    const old = settings({ looks: [look(1, { wideHdAssetId: null, wideDataAssetId: null })] });
+    expect(showsPresenter(old, short)).toBe(true);
+    expect(showsPresenter(old, long)).toBe(false);
+    expect(showsPresenter(old, { ...long, choice: "on" })).toBe(false);
+  });
+
+  it("never in carousels or Hindi and Hinglish posts", () => {
     expect(showsPresenter(settings(), { format: "carousel", language: "English" })).toBe(false);
+    expect(showsPresenter(settings(), { format: "long_video", language: "Hindi" })).toBe(false);
     expect(showsPresenter(settings(), { format: "short_video", language: "Hindi" })).toBe(false);
     expect(showsPresenter(settings(), { format: "short_video", language: "Hinglish" })).toBe(false);
   });
@@ -161,8 +202,9 @@ describe("usesClonedVoice", () => {
   });
 
   it("is not used elsewhere unless the owner chose every English video", () => {
-    expect(usesClonedVoice(settings(), { format: "long_video", language: "English" })).toBe(false);
-    expect(usesClonedVoice(settings({ voiceScope: "all" }), { format: "long_video", language: "English" })).toBe(true);
+    expect(usesClonedVoice(settings({ voiceScope: "presenter", scope: "shorts" }), long)).toBe(false);
+    expect(usesClonedVoice(settings({ voiceScope: "presenter" }), { ...short, choice: "off" })).toBe(false);
+    expect(usesClonedVoice(settings({ voiceScope: "all", scope: "shorts" }), long)).toBe(true);
     expect(usesClonedVoice(settings({ voiceScope: "all" }), { ...short, choice: "off" })).toBe(true);
     expect(usesClonedVoice(settings({ voiceScope: "all" }), { format: "carousel", language: "English" })).toBe(false);
     expect(usesClonedVoice(settings({ voiceScope: "all" }), { format: "long_video", language: "Hindi" })).toBe(false);
@@ -170,7 +212,7 @@ describe("usesClonedVoice", () => {
 
   it("is used for every English video even before a look is ready, when chosen", () => {
     expect(usesClonedVoice(settings({ voiceScope: "all", looks: [] }), short)).toBe(true);
-    expect(usesClonedVoice(settings({ looks: [] }), short)).toBe(false);
+    expect(usesClonedVoice(settings({ voiceScope: "presenter", looks: [] }), short)).toBe(false);
   });
 
   it("needs the switch, the owner's word and a recording", () => {
@@ -263,6 +305,40 @@ describe("changes to looks", () => {
   });
 });
 
+describe("pickLook for a long video", () => {
+  it("takes only looks with their 16:9 close-up", () => {
+    const p = settings({ looks: [look(1, { wideHdAssetId: null, wideDataAssetId: null }), look(2, { lastUsedAt: "2026-12-05T00:00:00Z" })] });
+    expect(pickLook(p)?.id).toBe(id(1));
+    expect(pickLook(p, { wide: true })?.id).toBe(id(2));
+    expect(pickLook(settings({ looks: [look(1, { wideHdAssetId: null, wideDataAssetId: null })] }), { wide: true })).toBeNull();
+  });
+});
+
+describe("coverShowsOwner", () => {
+  const ids = Array.from({ length: 400 }, (_, i) => id(10_000 + i * 7919));
+
+  it("shows the owner on about half the covers, the same answer every time for a post", () => {
+    const p = settings();
+    const shown = ids.filter((c) => coverShowsOwner(p, c, look(1))).length;
+    expect(shown).toBeGreaterThan(150);
+    expect(shown).toBeLessThan(250);
+    for (const c of ids.slice(0, 20)) expect(coverShowsOwner(p, c, look(1))).toBe(coverShowsOwner(p, c, look(1)));
+  });
+
+  it("on every cover or none, as chosen", () => {
+    expect(ids.every((c) => coverShowsOwner(settings({ covers: "all" }), c, look(1)))).toBe(true);
+    expect(ids.some((c) => coverShowsOwner(settings({ covers: "none" }), c, look(1)))).toBe(false);
+  });
+
+  it("needs the look's cut-out, the switch and the owner's word", () => {
+    const all = settings({ covers: "all" });
+    expect(coverShowsOwner(all, ids[0], look(1, { cutoutAssetId: null }))).toBe(false);
+    expect(coverShowsOwner(all, ids[0], null)).toBe(false);
+    expect(coverShowsOwner({ ...all, enabled: false }, ids[0], look(1))).toBe(false);
+    expect(coverShowsOwner({ ...all, consent: false }, ids[0], look(1))).toBe(false);
+  });
+});
+
 describe("circleLayout", () => {
   const frame = { width: 1080, height: 1920 };
 
@@ -294,22 +370,93 @@ describe("circleLayout", () => {
     expect(DEFAULT_PRESENTER.corner).toBe("lower_left");
     expect(parsePresenter({ corner: "top_left" }).corner).toBe("lower_left");
   });
+
+  it("in a landscape frame, sits in its own column beside the board, above the captions", () => {
+    const wide = { width: 1920, height: 1080 };
+    for (const corner of PRESENTER_CORNERS) {
+      const c = circleLayout(wide, corner);
+      const area = presenterBoardArea(wide, corner);
+      expect(c.d).toBe(280);
+      expect(c.x - c.ring).toBeGreaterThanOrEqual(0);
+      expect(c.x + c.d + c.ring).toBeLessThanOrEqual(wide.width);
+      // Clear of the board's part of the width.
+      if (corner === "lower_right") expect(c.x - c.ring).toBeGreaterThan(wide.width * (area.right ?? 1));
+      else expect(c.x + c.d + c.ring).toBeLessThan(wide.width * (area.left ?? 0));
+      // Landscape captions sit on one line, their foot 8% from the bottom.
+      expect(c.y + c.d + c.ring).toBeLessThan(1080 * 0.84);
+    }
+  });
 });
 
 describe("hookSeconds", () => {
-  it("is the opening scene", () => {
+  it("ends a short video's hook where a scene ends between 3 and 5 seconds, nearest 4", () => {
     expect(hookSeconds([3.4, 5, 6])).toBe(3.4);
-  });
-
-  it("takes the next scene too when the opening is very short", () => {
     expect(hookSeconds([1.5, 3, 6])).toBe(4.5);
-    expect(hookSeconds([1.5, 7, 6])).toBe(1.5);
+    expect(hookSeconds([2, 1.6, 1.5, 9])).toBe(3.6);
+    expect(hookSeconds([2, 1.2, 1.5, 9])).toBe(4.7);
+    expect(hookSeconds([1, 1, 1, 1, 1, 9])).toBe(4);
   });
 
-  it("never runs past the limit or below zero", () => {
-    expect(hookSeconds([12, 4])).toBe(HOOK_MAX_SECONDS);
+  it("stays within 3 to 5 seconds when no scene ends inside", () => {
+    expect(hookSeconds([12, 4, 9])).toBe(SHORT_HOOK.max);
+    expect(hookSeconds([1.5, 1, 9, 9])).toBe(SHORT_HOOK.min);
+    expect(hookSeconds([9])).toBe(SHORT_HOOK.max);
+  });
+
+  it("runs 1 to 2 minutes in a long video, preferring the start of a chapter", () => {
+    const scenes = Array.from({ length: 40 }, () => 12);
+    // Scene ends every 12 s: 60, 72, ... 120. Without chapters, nearest 90 s (the earlier of a tie).
+    expect(hookSeconds(scenes, { long: true })).toBe(84);
+    const chapters = scenes.map((_, i) => i === 6 || i === 9);
+    expect(hookSeconds(scenes, { long: true, chapters })).toBe(72);
+    // A chapter before a minute does not count.
+    expect(hookSeconds(scenes, { long: true, chapters: scenes.map((_, i) => i === 3) })).toBe(84);
+    expect(hookSeconds([200, 200], { long: true })).toBe(LONG_HOOK.max);
+  });
+
+  it("leaves time for the circle, and is nothing without scenes", () => {
+    expect(hookSeconds([2, 2])).toBeLessThanOrEqual(2.4);
     expect(hookSeconds([])).toBe(0);
     expect(hookSeconds([0, 4])).toBe(0);
+  });
+});
+
+describe("lipsyncPlan", () => {
+  const vertical = { width: 1080, height: 1920 };
+  const wide = { width: 1920, height: 1080 };
+
+  it("plans a short video: the hook full screen, then the circle in parts", () => {
+    const plan = lipsyncPlan({ sceneSeconds: [3.8, 6, 7, 8, 9, 10, 11], frame: vertical, corner: "lower_left" });
+    expect(plan.wide).toBe(false);
+    expect(plan.hook).toBe(3.8);
+    expect(plan.circle).toBe(324);
+    expect(plan.seconds).toBe(55.8);
+    const full = plan.parts.filter((p) => p.kind === "full");
+    const circle = plan.parts.filter((p) => p.kind === "circle");
+    expect(full).toEqual([{ part: 0, kind: "full", fps: LIPSYNC_FPS.full, start: 0, end: Math.ceil((3.8 + FULL_TAIL_SECONDS) * 30) }]);
+    expect(circle[0].start).toBe(Math.floor(3.8 * LIPSYNC_FPS.circle));
+    expect(circle[circle.length - 1].end).toBe(Math.ceil(55.8 * LIPSYNC_FPS.circle));
+    expect(plan.parts.map((p) => p.part)).toEqual(plan.parts.map((_, i) => i));
+  });
+
+  it("covers every frame once, in parts of at most the part size", () => {
+    const plan = lipsyncPlan({ sceneSeconds: Array.from({ length: 50 }, () => 10), frame: wide, corner: "lower_right" });
+    expect(plan.wide).toBe(true);
+    expect(plan.circle).toBe(280);
+    for (const kind of ["full", "circle"] as const) {
+      const parts = plan.parts.filter((p) => p.kind === kind);
+      parts.forEach((p, i) => {
+        expect(p.end - p.start).toBeLessThanOrEqual(PART_FRAMES);
+        if (i > 0) expect(p.start).toBe(parts[i - 1].end);
+      });
+    }
+    expect(plan.hook).toBeGreaterThanOrEqual(60);
+    expect(plan.hook).toBeLessThanOrEqual(120);
+    // An 8-minute video: 15 or so parts of about 45 minutes' work each.
+    expect(plan.parts.length).toBeGreaterThan(10);
+    expect(lipsyncWorkers(plan.parts.length)).toBe(LIPSYNC_WORKERS);
+    expect(lipsyncWorkers(2)).toBe(2);
+    expect(lipsyncWorkers(0)).toBe(0);
   });
 });
 
@@ -319,7 +466,10 @@ describe("presenterNote", () => {
     expect(presenterNote(settings({ consent: false }), short)).toMatch(/confirmation/);
     expect(presenterNote(settings({ voiceAssetId: null }), short)).toMatch(/recording/);
     expect(presenterNote(settings({ looks: [] }), short)).toMatch(/no look/);
-    expect(presenterNote(settings(), { format: "long_video", language: "English" })).toMatch(/short videos only/);
+    expect(presenterNote(settings(), { format: "carousel", language: "English" })).toMatch(/short and long videos only/);
+    expect(presenterNote(settings({ scope: "shorts" }), long)).toMatch(/short videos only/);
+    expect(presenterNote(settings({ looks: [look(1, { wideHdAssetId: null, wideDataAssetId: null })] }), long)).toMatch(/16:9/);
+    expect(presenterNote(settings(), long)).toBeNull();
     expect(presenterNote(settings(), { format: "short_video", language: "Hindi" })).toMatch(/English only/);
     expect(presenterNote(settings(), { ...short, choice: "off" })).toMatch(/switched off/);
     expect(presenterNote(settings({ scope: "chosen" }), short)).toMatch(/not switched on/);
@@ -358,6 +508,34 @@ describe("boards in a presenter video", () => {
       const small = boardEvents(board, { start: 0, end: 6, frame, theme, area: PRESENTER_BOARD_AREA });
       expect(Math.max(...sizes(small)), board.type).toBeLessThan(Math.max(...sizes(normal)));
       expect(boardEvents(board, { start: 0, end: 6, frame, theme, area: BOARD_AREA })).toEqual(normal);
+    }
+  });
+
+  it("in a landscape video, keeps every board out of the circle's column", () => {
+    const wide = { width: 1920, height: 1080 };
+    // Every horizontal position: of each text, and of each point of each drawn shape.
+    const xs = (events: string[]) =>
+      events.flatMap((e) => {
+        if (!e.includes("\\p1")) return [...e.matchAll(/\\pos\((\d+),\d+\)/g)].map((m) => Number(m[1]));
+        const path = e.slice(e.indexOf("}") + 1).replace(/\{[^}]*\}/g, " ");
+        const numbers = path.split(/\s+/).filter((t) => /^-?\d+(\.\d+)?$/.test(t)).map(Number);
+        return numbers.filter((_, i) => i % 2 === 0);
+      });
+    for (const corner of PRESENTER_CORNERS) {
+      const circle = circleLayout(wide, corner);
+      for (const board of boards) {
+        const events = boardEvents(board, { start: 0, end: 6, frame: wide, theme, area: presenterBoardArea(wide, corner) });
+        const placed = xs(events);
+        if (corner === "lower_right") expect(Math.max(...placed), board.type).toBeLessThan(circle.x - circle.ring);
+        else expect(Math.min(...placed), board.type).toBeGreaterThan(circle.x + circle.d + circle.ring);
+      }
+    }
+  });
+
+  it("draws landscape boards as before when the whole width is free", () => {
+    const wide = { width: 1920, height: 1080 };
+    for (const board of boards) {
+      expect(boardEvents(board, { start: 0, end: 6, frame: wide, theme, area: { top: 0.13, bottom: 0.44, left: 0, right: 1 } })).toEqual(boardEvents(board, { start: 0, end: 6, frame: wide, theme }));
     }
   });
 });

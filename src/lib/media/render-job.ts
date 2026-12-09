@@ -106,28 +106,39 @@ export type RenderJob = {
   // a long video's teaser) in another storage account (mirror-core.ts).
   mirror?: RenderOutputTarget | null;
   teaserMirror?: RenderOutputTarget | null;
-  // The owner as presenter (presenter-core.ts): the prepared look to lip-sync
-  // to the voice, full screen for the hook and in a circle after it. Only
-  // given when the voice is the owner's cloned voice. Optional so a worker
+  // The owner as presenter (presenter-core.ts): the finished lip-sync, full
+  // screen for the hook and in a circle after it. Only given when the voice
+  // is the owner's cloned voice and every part is made. Optional so a worker
   // and server on different versions agree.
   presenter?: RenderPresenter | null;
+  // The owner cut out (a PNG with a clear background), for a cover that shows
+  // them beside its words (about half the covers, Settings → Presenter).
+  coverPerson?: { cutoutAssetId: string } | null;
   output: RenderOutputTarget;
 };
 
 export type RenderPresenter = {
+  // The lip-sync's parts are removed once the video is made.
+  lipsyncId: string;
   lookId: string;
-  // The worker's files for the look: the sharp 9:16 clip and its face data.
-  hdAssetId: string;
-  dataAssetId: string;
+  // How long the owner is full screen at the start.
+  hookSeconds: number;
   // Where the circle sits after the hook, in pixels of the frame.
   circle: { x: number; y: number; d: number; ring: number };
   // The ring's colour (the brand's accent).
   ring: string;
+  // Where boards go so the circle stays clear (presenterBoardArea).
+  boardArea: { top: number; bottom: number; left?: number; right?: number };
+  // The lip-synced parts, in order: "full" (the whole frame, for the hook)
+  // and "circle" (the face only, at the circle's size). Frames [start, end)
+  // at fps, counted from the start of the video.
+  parts: { kind: "full" | "circle"; assetId: string; fps: number; start: number; end: number }[];
 };
 
 // A job to prepare one of the owner's looks (presenter-core.ts): the worker
-// downloads the clip, sharpens it to 1080x1920, finds the face in every frame
-// and uploads the clip and the face data to the two outputs.
+// downloads the clip, sharpens it to 1080x1920 (and a 16:9 close-up at
+// 1920x1080), finds the face in every frame, cuts the owner out of one frame
+// for covers, and uploads each file to its output.
 export type PresenterLookJob = {
   brandId: string;
   lookId: string;
@@ -136,6 +147,35 @@ export type PresenterLookJob = {
   blur: boolean;
   hdOutput: RenderOutputTarget;
   dataOutput: RenderOutputTarget;
+  // Optional so a worker and server on different versions agree.
+  wideHdOutput?: RenderOutputTarget | null;
+  wideDataOutput?: RenderOutputTarget | null;
+  cutoutOutput?: RenderOutputTarget | null;
+};
+
+// A job to make one part of a video's lip-sync (presenter-lipsync.ts): the
+// look's frames [start, end) at fps, lip-synced to the voice, either whole
+// ("full", the hook) or cut to the face at circleSize pixels ("circle").
+export type PresenterPartJob = {
+  lipsyncId: string;
+  brandId: string;
+  contentId: string;
+  part: number;
+  kind: "full" | "circle";
+  fps: number;
+  start: number;
+  end: number;
+  // The last circle part runs on to the end of the recorded voice.
+  last: boolean;
+  wide: boolean;
+  seconds: number;
+  circleSize: number;
+  lookId: string;
+  // The look's files for this part (the 16:9 close-up for a long video's hook).
+  hdAssetId: string;
+  dataAssetId: string;
+  voiceAssetId: string;
+  output: RenderOutputTarget;
 };
 
 // A job to draw the slide images of a carousel or image post. The worker draws

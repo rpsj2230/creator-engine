@@ -13,7 +13,7 @@ described here (section 3 and 4 above all).
    characters), never its title.
 2. Read `AGENTS.md`: this is Next.js 16, which differs from older versions.
    Read the guide in `node_modules/next/dist/docs/` before writing app code.
-3. Install and check: `npm ci`, then `npm test` (152 test files, 1,547 tests,
+3. Install and check: `npm ci`, then `npm test` (152 test files, 1,569 tests,
    all passing at handover), `npm run typecheck`, `npm run lint` (6 errors
    and 5 warnings at handover, all older than this note and left alone on
    purpose; do not "fix" them unasked).
@@ -54,8 +54,8 @@ The owner reads times in IST; Singapore time is sometimes useful too.
 | Part | What | Notes |
 |---|---|---|
 | Vercel (Hobby plan) | The app, project `creator-engine`, region Mumbai `bom1` | Hobby allows about 4 hours of Active CPU a month for all the owner's projects together. Exceeding it pauses the app for the rest of the month. The app's CPU guard (section 6) slows and then stops background work from 70% and 80%, so the pages stay up. |
-| Supabase (Mumbai) | Postgres with row-level security, Auth, Vault (all keys and tokens), `pg_cron` and `pg_net` timers | Migrations in `supabase/migrations`, applied in order by the owner (SQL Editor). Latest: `0039` (the presenter's per-post choice, written on 9 December, **not run yet**); `0038` (the CPU guard) was run on 7 December. |
-| GitHub Actions | `render.yml` (videos), `worker.yml`, `local-writer.yml`, `evergreen.yml`, `publish.yml`, `publish-direct.yml` (publishing without Vercel), `db-backup.yml` / `db-restore.yml`, `template-sync.yml` and `push-to-client.yml` (client copies), `vercel-usage.yml` (tells the CPU guard Vercel's figure, or shows where it stands) | Free while the repository is public. |
+| Supabase (Mumbai) | Postgres with row-level security, Auth, Vault (all keys and tokens), `pg_cron` and `pg_net` timers | Migrations in `supabase/migrations`, applied in order by the owner (SQL Editor). Latest: `0040` (the presenter's lip-sync parts) and `0039` (the presenter's per-post choice), both written on 9 December and **not run yet**; `0038` (the CPU guard) was run on 7 December. |
+| GitHub Actions | `render.yml` (videos), `presenter.yml` (the owner as presenter: looks and lip-sync, up to 6 jobs side by side), `worker.yml`, `local-writer.yml`, `evergreen.yml`, `publish.yml`, `publish-direct.yml` (publishing without Vercel), `db-backup.yml` / `db-restore.yml`, `template-sync.yml` and `push-to-client.yml` (client copies), `vercel-usage.yml` (tells the CPU guard Vercel's figure, or shows where it stands) | Free while the repository is public. |
 | Backblaze B2 (two accounts) | Finished videos, covers, voiceovers | 1 GB of free downloads a day per account. Each finished video has a copy in both; publishing reads from whichever has allowance left; the extra copy is deleted once the post is out everywhere. |
 | TeraBox (unofficial API) | Archive of published videos older than 7 days | Moves only at night, 1 to 5 am brand time. Runs inside the app, so not while Vercel is paused. |
 | YouTube, Meta (Facebook + Instagram), LinkedIn | Publishing and results | Sign-ins stored in Supabase Vault. |
@@ -114,10 +114,14 @@ start from a registered address (`signInOrigin`), never a preview address.
   such failures are retried once automatically after 15 minutes.
 - No database connector was connected in the last session: the owner ran all
   SQL by hand.
-- **The owner as presenter, built on 9 December, not deployed yet**
-  (section 10). Short videos can show the owner (full screen for the hook,
-  then in a circle) speaking in their cloned voice. It is off until the owner
-  sets it up in Settings → Presenter. Migration `0039` must be run first.
+- **The owner as presenter, version 2, built on 9 December, not deployed
+  yet** (section 10). Short and long videos can show the owner (full screen
+  for the hook, then in a circle) speaking in their cloned voice, and about
+  half the covers show them cut out beside the words. It is off until the
+  owner sets it up in Settings → Presenter. Migrations `0039` and `0040` must
+  be run first. The owner sent two voice recordings on 9 December; they are
+  not in the repository (it is public) and must be uploaded by the owner in
+  the Media library after the unpause.
 
 ## 4. Open items
 
@@ -158,11 +162,14 @@ If it did not run, do these steps:
    owner to run it. If Vercel reset at a different time than 13:00 IST, run it
    again with `cycle_ends` set to the next reset, for example
    `2027-01-31 13:00`, and `used` set to Vercel's figure.
-5. Ask the owner to run `supabase/migrations/0039_presenter_choice.sql`
-   (SQL Editor), then to set up the presenter in Settings → Presenter
-   (section 10): upload a voice recording and clips without any third
-   party's watermark, tick the confirmation, add each clip as a look, and
-   switch it on. Each look takes up to about 45 minutes to prepare.
+5. Ask the owner to run `supabase/migrations/0039_presenter_choice.sql`, then
+   `0040_presenter_lipsync.sql` (SQL Editor), then to set up the presenter in
+   Settings → Presenter (section 10): upload their voice recording (they sent
+   two on 9 December; 20 to 30 seconds of clear speech) and clips without any
+   third party's watermark in the Media library, tick the confirmation, add
+   each clip as a look, and switch it on. Each look takes about an hour and a
+   quarter to prepare. For long videos, a landscape clip (or a vertical one
+   filmed from further away) gives the best 16:9 close-up.
 6. Remind the owner to:
    - keep `PUBLISH_FROM_GITHUB` on. Both publishing paths can run side by
      side without posting twice, and uploading from GitHub saves Vercel CPU;
@@ -348,70 +355,86 @@ owner whether each is still wanted before continuing.
 | Owner's to-dos | `src/lib/owner-todos-core.ts` (items, "Mark as done", "Check now") |
 | Bulk actions | `src/lib/content/bulk-core.ts`, `src/components/in-place-bulk-bar.tsx`, `src/app/row-actions.ts` |
 | CPU guard | `src/lib/cpu-guard-core.ts` (stages, pure, tested), `cpu-guard.ts`, `cpu-meter.ts`, `src/proxy.ts`, `src/components/cpu-guard-banner.tsx`, `supabase/migrations/0038_cpu_guard.sql`, `scripts/vercel-usage.ts`, `.github/workflows/vercel-usage.yml` |
-| Presenter | `src/lib/media/presenter-core.ts` (rules, pure, tested), `presenter.ts`, `src/app/presenter-actions.ts`, `src/components/presenter-settings.tsx`, `src/app/api/render/presenter-claim`, `presenter-complete`, `scripts/presenter/*` (set-up, lip-sync, sharpening, cloned voice), `scripts/render-worker.ts` (`runPresenter`, `runLookJob`), `supabase/migrations/0039_presenter_choice.sql` |
+| Presenter | `src/lib/media/presenter-core.ts` (rules, pure, tested), `presenter.ts`, `presenter-lipsync.ts` (parts, safety net), `src/app/presenter-actions.ts`, `src/components/presenter-settings.tsx`, `src/app/api/render/presenter-waiting`, `presenter-claim`, `presenter-part-complete`, `presenter-complete`, `.github/workflows/presenter.yml`, `scripts/presenter-worker.ts`, `scripts/presenter/*` (set-up, lip-sync, sharpening, cut-out, cloned voice), `scripts/render-worker.ts` (cloned voice, `joinPresenterParts`, covers), `src/lib/media/cover.ts` (covers with the owner), `supabase/migrations/0039_presenter_choice.sql`, `0040_presenter_lipsync.sql` |
 | Clients | `template/`, `scripts/build-template.sh`, `docs/clients/` |
 
 ## 10. The owner as presenter
 
-Built on 9 December 2026; not deployed yet (Vercel is paused).
+Version 1 built on 9 December 2026 and replaced the same day by version 2,
+at the owner's request; not deployed yet (Vercel is paused).
 
-- **What it does:** a short video can show the owner, lip-synced to the
-  script in their cloned voice: full screen for the hook (the opening
-  scene, at most 8 seconds), then in a circle with a ring in the brand's
-  accent colour for the rest. The outfit changes from video to video.
+- **What it does:** a video shows the owner, lip-synced to the script in
+  their cloned voice: full screen for the hook (3 to 5 seconds of a short
+  video; 1 to 2 minutes of a long one, ending at a scene or chapter break),
+  then in a circle with a ring in the brand's accent colour to the end. The
+  outfit changes from video to video. Covers mix both styles: about half
+  show the owner cut out with a white outline beside the words (as in the
+  thumbnail the owner sent), the rest are the usual covers.
 - **Settings → Presenter** (owner only, stored in the Brand Kit's
   `identity.presenter`):
   - the switch, and the owner's confirmation that the clips and recording
     are theirs (both needed before anything is prepared);
   - the voice recording (an audio file in the Media library: 20 to 30
     seconds of clear speech, no music);
-  - which videos show the owner: every short video (the default), or only
-    posts switched on one by one;
-  - where the cloned voice is used: only in presenter videos (the default),
-    or in every English video;
-  - the side of the circle: lower left (the default) or lower right (where
-    Instagram and Facebook put their buttons). It sits between the board and
-    the captions; in presenter videos the boards are drawn a little higher
-    and smaller (`PRESENTER_BOARD_AREA`), board scenes use the dark board
-    rather than the whiteboard (which fills the frame), and the opening title
-    card and any board on the hook are left out, so nothing covers the
-    owner's face;
+  - which videos show the owner: every English video, short and long (the
+    default); short videos only; or only posts switched on one by one;
+  - where the cloned voice is used: every English video (the default), or
+    only presenter videos;
+  - covers: about half (the default; a stable choice per post), all or none;
+  - the side of the circle: lower left (the default) or lower right. In
+    short videos it sits between the boards and the captions; the boards are
+    drawn a little higher and smaller (`PRESENTER_BOARD_AREA`), board scenes
+    use the dark board, and the opening title card and any board on the hook
+    are left out. In long videos it sits in the lower corner of the 16:9
+    frame, clear of the boards;
   - **looks:** up to 12 clips of the owner (one outfit each, face to camera,
     talking, 8 to 30 seconds; only the first 8 seconds are used, played
-    forwards and back). Each is prepared once by the worker; the
-    option "Blur the background" is for busy backgrounds. Looks can be
-    paused, prepared again or removed. Videos take the look used longest ago.
+    forwards and back). Each is prepared once: the 9:16 look, a 16:9
+    close-up for long videos (`wideHdAssetId`) and a cut-out for covers
+    (`cutoutAssetId`). "Blur the background" is for busy backgrounds. Looks
+    can be paused, prepared again or removed. Videos take the look used
+    longest ago.
 - **Per post:** the post page has "Follow Settings / Show me / Do not show
   me" (`content_items.presenter`, migration `0039`). After a change,
-  Regenerate voiceover so the voice matches.
-- **Limits of version 1:** English short videos only. No presenter in long
-  videos (it would take hours an episode on the free worker), teasers (cut
-  from the long video, which keeps the narrator), carousels, or Hindi and
-  Hinglish posts.
-- **How it runs (GitHub worker, `render.yml`, free, CPU only):**
-  - `voice-waiting` reports presenter work; only then does the workflow free
-    disk space and run `scripts/presenter/setup.sh` (about 7 GB of open models
-    at fixed versions, checked by checksum: MuseTalk lip-sync, Real-ESRGAN
-    sharpening, Chatterbox voice cloning; all MIT or BSD licensed). Each
-    part that installs correctly leaves a `.ready-*` file the worker checks.
-  - Voice: a post in the cloned voice is voiced by `scripts/presenter/voice.py`
-    and tagged `cloned-voice`. If cloning fails, the brand's narrator reads it
-    and the video is made without the presenter.
-  - Video: the claim adds the look only when the voiceover is tagged
-    `cloned-voice`. The worker lip-syncs the look to the voice
-    (`presenter.py lipsync`, sharpening the hook frames) and FFmpeg lays it
-    on (`src/lib/media/ffmpeg.ts`). If lip-sync fails, the video is made
-    without the presenter and the owner gets a notification.
-  - Looks: prepared last in a run, up to 2 a run (`presenter.py prepare`:
-    face found, frames sharpened, face data saved as an `.npz` file in the
-    Media library, tagged `presenter`).
+  Regenerate voiceover so the voice matches. Videos made before the presenter
+  was switched on keep the narrator unless their voiceover is regenerated.
+- **Not covered:** carousels, and Hindi and Hinglish posts. A long video's
+  Instagram teaser is cut from its opening, so it shows the owner too.
+- **How it runs (GitHub Actions, free, CPU only):**
+  - Voice: the render worker (`render.yml`) sets up Chatterbox only when a
+    voiceover in the cloned voice waits, voices the post with
+    `scripts/presenter/voice.py` and tags it `cloned-voice`. If cloning
+    fails, the brand's narrator reads it and the video has no presenter.
+  - Lip-sync: when such a video is claimed, the app plans it
+    (`lipsyncPlan`): a full-screen part at 30 frames a second over the hook,
+    then circle parts at 25 a second, each at most 900 frames
+    (`presenter_lipsync`, `presenter_lipsync_parts`, migration `0040`). The
+    video waits until every part is done.
+  - The presenter workflow (`presenter.yml`) asks `presenter-waiting`, then
+    starts up to 6 jobs side by side. Each runs `scripts/presenter/setup.sh`
+    (MuseTalk, Real-ESRGAN, MediaPipe at fixed versions, checked by checksum)
+    and `scripts/presenter-worker.ts`, which takes parts first, then looks,
+    from `presenter-claim`, makes them with `presenter.py lipsync` or
+    `prepare`, stores them in the brand's storage and reports them
+    (`presenter-part-complete`, `presenter-complete`). A job takes no new
+    work after about 4 hours, stops lip-sync by about 5 hours, and is ended
+    by GitHub at 5.5 hours.
+  - A part that fails is tried up to 3 times; a part left unfinished for
+    2.5 hours is taken again. A lip-sync not finished in 30 hours, or with a
+    part that used up its tries, is given up: the video is made without the
+    presenter and the owner is told. A download refused for the day's
+    storage allowance puts the work back without counting a try.
+  - The app starts the workflow when work is queued. The hourly dispatcher
+    (`/api/cron/dispatch`) starts it again when parts or looks wait and no
+    run is going, at most every 3 hours (`presenterRunHold`).
+  - The render worker downloads the finished parts, joins them and lays
+    them on with FFmpeg (`src/lib/media/ffmpeg.ts`), and draws the cover
+    with the cut-out (`src/lib/media/cover.ts`).
 - **Timings measured on 9 December (4-core CPU, as on GitHub's runner):**
-  a 29.5-second sample took 47 minutes to lip-sync (885 frames, about
-  3.2 s a frame including sharpening the hook's full-screen frames), so a
-  60-second short takes about 90 to 100 minutes; preparing a look took
-  33 minutes for a 4.9-second clip (about 10 s a frame, so up to about
-  45 minutes for the 8 seconds used); composing the video took 37 seconds.
-  The job timeout is 210 minutes; the worker takes no new job after 50
-  minutes and stops lip-sync by minute 185, so a run usually makes one
-  presenter video. It holds the single render run for up to about 1 hour
-  40 minutes, so other videos wait.
+  lip-sync about 3 seconds a frame; preparing a look about 11.5 seconds a
+  frame for the 9:16 look plus the 16:9 close-up and cut-out (about an hour
+  and a quarter for the 8 seconds used). A 60-second short is about 1,500
+  frames in 3 parts (about 1 hour 15 minutes of computer time, finished in
+  about an hour once the jobs start); an 8-minute long video about 12,500
+  frames in 14 parts (about 10 hours, about 3 hours over 6 jobs). Composing
+  the video takes under a minute.

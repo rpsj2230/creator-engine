@@ -6,19 +6,30 @@ to each video's voice.
       Imports every module the other two use (run by setup.sh).
 
   prepare --root R --source clip.mp4 --hd look.mp4 --data look.npz [--blur] [--max-seconds 8]
+          [--wide-hd wide.mp4 --wide-data wide.npz] [--cutout person.png]
       Turns a clip of the owner into a sharp 1080x1920 look at 30 frames a
       second: cut to 9:16 around the face, sharpened with Real-ESRGAN (sr.py),
       the background optionally softened. Then finds the face in every frame,
       encodes each face crop and builds the mask that blends a new mouth in.
+      With --wide-hd/--wide-data, the same for a 16:9 close-up at 1920x1080
+      (for long videos); with --cutout, the owner cut out of one lively frame
+      as a PNG with a clear background (for covers). The extras are optional:
+      if one fails, the result line says so and the look itself still counts.
       Slow (about 10 s a frame), so it runs once per look.
 
-  lipsync --root R --hd look.mp4 --data look.npz --voice voice.mp3 --out talk.mp4
-          [--seconds S] [--sharpen-until S]
+  lipsync --root R --hd look.mp4 --data look.npz --voice voice.mp3 --out part.mp4
+          --start F --end F --fps N --kind full|circle [--circle-size D]
+          [--seconds S] [--until-voice]
       Moves the look's lips to the voice with MuseTalk 1.5 (one UNet step per
-      frame). The clip plays forwards then backwards, so any length fits. The
-      video is padded with silence to --seconds, so the mouth rests at the end.
-      Frames before --sharpen-until (the full-screen hook) get the new mouth
-      sharpened too. Writes video only; the render adds the sound.
+      frame), for frames F to F (end not included) at N frames a second,
+      counted from the start of the voice: one part of a video, so several
+      jobs can share a long one. The clip plays forwards then backwards, by
+      time, so parts join without a jump. The voice is padded with silence to
+      S seconds, so the mouth rests at the end; with --until-voice the part
+      runs to the end of the (padded) voice. "full" writes whole frames with
+      the new mouth sharpened like the look (the full-screen hook); "circle"
+      writes only the square around the head, at D x D (the corner circle).
+      Writes video only; the render adds the sound.
 
 Both print a JSON line last, for the worker. R is the folder models.py
 filled; the MuseTalk code is checked out in R/musetalk. Weight files are
@@ -93,9 +104,9 @@ def read_frames(path):
     return frames
 
 
-def encoder(path, width, height, crf, preset="medium"):
+def encoder(path, width, height, crf, preset="medium", fps=FPS):
     return subprocess.Popen(
-        ["ffmpeg", "-y", "-v", "error", "-f", "rawvideo", "-pix_fmt", "bgr24", "-s", f"{width}x{height}", "-r", str(FPS),
+        ["ffmpeg", "-y", "-v", "error", "-f", "rawvideo", "-pix_fmt", "bgr24", "-s", f"{width}x{height}", "-r", str(fps),
          "-i", "-", "-an", "-c:v", "libx264", "-preset", preset, "-crf", str(crf), "-pix_fmt", "yuv420p",
          "-movflags", "+faststart", path],
         stdin=subprocess.PIPE)
@@ -188,16 +199,22 @@ def circle_box(points, width, height):
     return [x, y, side]
 
 
-def nine_by_sixteen(width, height, face):
-    """The largest 9:16 window, centred on the face (cut from a wider or taller clip)."""
+def window(width, height, face, aspect, face_at, head=None):
+    """The largest window of the given shape (width / height), around the face.
+    When it is cut from a taller picture, the face sits face_at of the way down,
+    or lower when that keeps the top of the head in; the chin always stays in
+    (head: the top of the head and the bottom of the chin, with room)."""
     cx, cy = face
-    if width * 16 > height * 9:  # wider than 9:16: full height
-        cw = int(round(height * 9 / 16 / 2)) * 2
+    if width > height * aspect:  # wider than the window: full height
+        cw = int(round(height * aspect / 2)) * 2
         x = int(round(min(max(0, cx - cw / 2), width - cw)))
         return cw, height, x, 0
-    ch = int(round(width * 16 / 9 / 2)) * 2
-    y = int(round(min(max(0, cy - ch * 0.38), height - ch)))
-    return width, min(ch, height), 0, y
+    ch = min(height, int(round(width / aspect / 2)) * 2)
+    y = cy - ch * face_at
+    if head is not None:
+        y = max(min(y, head[0]), head[1] - ch)
+    y = int(round(min(max(0, y), height - ch)))
+    return width, ch, 0, y
 
 
 def softener():
@@ -222,71 +239,48 @@ def softener():
     return soften
 
 
-def prepare(args):
-    source, hd_path, data_path = (os.path.abspath(p) for p in (args.source, args.hd, args.data))
-    torch = setup_torch(args.root)
-    from musetalk.models.vae import VAE
-    from musetalk.utils.blending import get_image_prepare_material
-    from musetalk.utils.face_parsing import FaceParsing
-    from sr import load_sr, sr_image
-
-    started = time.time()
-    width, height, _, duration = probe(source)
-    if duration <= 0.5:
-        raise SystemExit("presenter: the clip is too short (under half a second)")
-    detector, aligner = face_models(args.root)
-
-    # Where the face is, from a few frames spread over the clip.
-    cap = cv2.VideoCapture(source)
-    total = int(cap.get(cv2.CAP_PROP_FRAME_COUNT)) or 1
-    centres = []
-    for k in range(5):
-        cap.set(cv2.CAP_PROP_POS_FRAMES, int(k * total / 5))
-        ok, frame = cap.read()
-        box = find_face(detector, frame) if ok else None
-        if box is not None:
-            centres.append(((box[0] + box[2]) / 2, (box[1] + box[3]) / 2))
-    cap.release()
-    if not centres:
-        raise SystemExit("presenter: no face found in the clip")
-    cw, ch, cx, cy = nine_by_sixteen(width, height, np.median(np.array(centres), axis=0))
-
-    # The 9:16 window at 30 frames a second, nearly lossless, as the source of the look.
-    work = hd_path + ".crop.mp4"
-    seconds = min(duration, args.max_seconds)
+def cut_window(source, seconds, cw, ch, cx, cy, work):
+    """The window of the clip at 30 frames a second, nearly lossless."""
     subprocess.run(["ffmpeg", "-y", "-v", "error", "-i", source, "-t", f"{seconds:.3f}", "-an",
                     "-vf", f"crop={cw}:{ch}:{cx}:{cy},fps={FPS}", "-c:v", "libx264", "-crf", "8", "-preset", "fast", work],
                    check=True)
     frames = read_frames(work)
     os.remove(work)
-    log(f"look: {len(frames)} frames, {cw}x{ch} cut from {width}x{height}")
+    return frames
 
-    net = load_sr(os.path.join(args.root, "esrgan", "realesr-general-x4v3.pth"), DENOISE) if ch < HEIGHT else None
-    soften = softener() if args.blur else None
-    enc = encoder(hd_path, WIDTH, HEIGHT, crf=12, preset="slow")
+
+def build_look(torch, models, frames, hd_path, data_path, width, height, soften, what):
+    """Sharpens the frames to width x height, writes the look's video, then
+    its face data (mouth boxes, face latents, blend masks, the head's square).
+    Returns the sharp frames, the face points and the head's square."""
+    from musetalk.utils.blending import get_image_prepare_material
+    from sr import sr_image
+
+    small = frames[0].shape[0] < height
+    net = models["sr"]() if small else None
+    enc = encoder(hd_path, width, height, crf=12, preset="slow")
     hd = []
     t0 = time.time()
     for i, frame in enumerate(frames):
-        plain = cv2.resize(frame, (WIDTH, HEIGHT), interpolation=cv2.INTER_LANCZOS4 if ch < HEIGHT else cv2.INTER_AREA)
+        plain = cv2.resize(frame, (width, height), interpolation=cv2.INTER_LANCZOS4 if small else cv2.INTER_AREA)
         if net is not None:
-            sharp = cv2.resize(sr_image(net, frame), (WIDTH, HEIGHT), interpolation=cv2.INTER_AREA)
+            sharp = cv2.resize(sr_image(net, frame), (width, height), interpolation=cv2.INTER_AREA)
             plain = cv2.addWeighted(sharp, 1 - TEXTURE, plain, TEXTURE, 0)
         if soften is not None:
             plain = soften(plain)
         enc.stdin.write(np.ascontiguousarray(plain).tobytes())
         hd.append(plain)
         if i % 20 == 0:
-            log(f"  sharpened {i}/{len(frames)} ({(time.time() - t0) / (i + 1):.1f} s a frame)")
+            log(f"  {what}: sharpened {i}/{len(frames)} ({(time.time() - t0) / (i + 1):.1f} s a frame)")
     enc.stdin.close()
     if enc.wait() != 0:
-        raise SystemExit("presenter: could not write the look")
+        raise SystemExit(f"presenter: could not write the {what}")
     sharpen_s = time.time() - t0
-    del frames
 
+    detector, aligner = models["faces"]
     points = smooth(landmarks_68(detector, aligner, hd), 5)
-    boxes = np.round(smooth(mouth_boxes(points, HEIGHT), 3)).astype(np.int32)
-    vae = VAE(model_path="./models/sd-vae", resized_img=256)
-    parser = FaceParsing(left_cheek_width=90, right_cheek_width=90)
+    boxes = np.round(smooth(mouth_boxes(points, height), 3)).astype(np.int32)
+    vae, parser = models["vae"](), models["parser"]()
     latents, masks, crops = [], [], []
     for i, (frame, (x1, y1, x2, y2)) in enumerate(zip(hd, boxes)):
         face = cv2.resize(frame[y1:y2, x1:x2], (256, 256), interpolation=cv2.INTER_LANCZOS4)
@@ -297,7 +291,8 @@ def prepare(args):
         masks.append(np.asarray(mask, dtype=np.uint8))
         crops.append([int(v) for v in crop])
         if i % 60 == 0:
-            log(f"  encoded {i}/{len(hd)}")
+            log(f"  {what}: encoded {i}/{len(hd)}")
+    head = circle_box(points, width, height)
     shapes = np.array([m.shape for m in masks], dtype=np.int32)
     np.savez_compressed(
         data_path,
@@ -308,15 +303,178 @@ def prepare(args):
         latents=np.concatenate(latents),
         mask_shapes=shapes,
         masks=np.concatenate([m.reshape(-1) for m in masks]),
-        circle=np.array(circle_box(points, WIDTH, HEIGHT), dtype=np.int32),
+        circle=np.array(head, dtype=np.int32),
     )
-    print(json.dumps({
+    return hd, points, head, sharpen_s
+
+
+def lively_frame(points):
+    """The frame for a cover: eyes open and the widest mouth (a smile or a
+    word, rather than a blink or a pause)."""
+    def eye_open(lm, a, b):
+        eye = lm[a:b]
+        return (np.linalg.norm(eye[1] - eye[5]) + np.linalg.norm(eye[2] - eye[4])) / (2 * np.linalg.norm(eye[0] - eye[3]) + 1e-6)
+
+    jaw = np.array([np.linalg.norm(lm[16] - lm[0]) + 1e-6 for lm in points])
+    eyes = np.array([(eye_open(lm, 36, 42) + eye_open(lm, 42, 48)) / 2 for lm in points])
+    mouth = np.array([np.linalg.norm(lm[54] - lm[48]) for lm in points]) / jaw
+    score = mouth + np.where(eyes >= 0.85 * np.median(eyes), 0.0, -1.0)
+    return int(np.argmax(score))
+
+
+def cut_out(frame, path, landmarks=None):
+    """The owner in one frame, head and shoulders, with a clear background (PNG).
+
+    Clean-up: only the part joined to the face is kept, and thin pieces of the
+    background stuck to it (a door edge, a lamp) are cut away. The picture
+    ends at the bottom where the frame first cuts the body at a side, so the
+    cover never shows a straight cut down an arm; the bottom itself sits on
+    the cover's bottom edge. A clear margin is left on every other side, where
+    the cover draws its white outline (none along a cut)."""
+    import mediapipe as mp
+
+    with mp.solutions.selfie_segmentation.SelfieSegmentation(model_selection=0) as segmenter:
+        mask = segmenter.process(cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)).segmentation_mask.astype(np.float32)
+    h, w = frame.shape[:2]
+    mask = cv2.resize(mask, (w, h), interpolation=cv2.INTER_LINEAR)
+    # Only what the model is sure of: an object beside the head (a door edge,
+    # a switch) is usually less certain than the person.
+    solid = (mask > 0.75).astype(np.uint8)
+    k = max(3, int(round(min(w, h) * 0.025)) | 1)
+    solid = cv2.morphologyEx(solid, cv2.MORPH_OPEN, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (k, k)))
+    count, labels, stats, _ = cv2.connectedComponentsWithStats(solid, 8)
+    if count <= 1:
+        raise SystemExit("presenter: no person found for the cut-out")
+    keep = 1 + int(np.argmax(stats[1:, cv2.CC_STAT_AREA]))
+    if landmarks is not None:
+        nx, ny = (int(round(v)) for v in landmarks[30])
+        if 0 <= nx < w and 0 <= ny < h and labels[ny, nx] > 0:
+            keep = int(labels[ny, nx])
+    solid = (labels == keep).astype(np.float32)
+    # A firm edge, pulled in by a pixel or two so no background halo shows.
+    alpha = np.clip((mask - 0.5) / 0.25, 0, 1) * cv2.GaussianBlur(solid, (0, 0), 1.0)
+    alpha = cv2.erode(alpha, np.ones((3, 3), np.uint8), iterations=1)
+    alpha = cv2.GaussianBlur(alpha, (0, 0), 1.2)
+    if float(alpha.mean()) < 0.05:
+        raise SystemExit("presenter: no person found for the cut-out")
+    rows = np.where(alpha.max(axis=1) > 0.05)[0]
+    top, bottom = int(rows.min()), int(rows.max()) + 1
+    # Where the frame first cuts the body at a side, within limits: at least
+    # the shoulders, at most about two faces below the chin.
+    edge = 3
+    touching = np.where((alpha[:, :edge].max(axis=1) > 0.5) | (alpha[:, -edge:].max(axis=1) > 0.5))[0]
+    touching = touching[touching > top]
+    cut = int(touching.min()) if touching.size else bottom
+    if landmarks is not None:
+        brow = float(min(landmarks[19][1], landmarks[24][1]))
+        chin = float(landmarks[8][1])
+        face = max(1.0, chin - brow)
+        cut = int(np.clip(cut, chin + 0.9 * face, chin + 2.4 * face))
+    cut = max(top + 1, min(cut, bottom))
+    part = alpha[top:cut]
+    cols = np.where(part.max(axis=0) > 0.05)[0]
+    x1, x2 = int(cols.min()), int(cols.max()) + 1
+    rgba = np.dstack([frame, np.round(alpha * 255).astype(np.uint8)])[top:cut, x1:x2]
+    # A clear margin for the outline: on top, and on each side the frame does
+    # not cut. The bottom is the cut, flush with the cover's edge.
+    margin = max(8, int(round(min(w, h) * 0.04)))
+    left = 0 if (part[:, :edge].max() > 0.5 and x1 == 0) else margin
+    right = 0 if (part[:, -edge:].max() > 0.5 and x2 == w) else margin
+    rgba = np.pad(rgba, ((0 if top == 0 else margin, 0), (left, right), (0, 0)))
+    if not cv2.imwrite(path, rgba, [cv2.IMWRITE_PNG_COMPRESSION, 9]):
+        raise SystemExit("presenter: could not write the cut-out")
+    return [int(rgba.shape[1]), int(rgba.shape[0])]
+
+
+def prepare(args):
+    source, hd_path, data_path = (os.path.abspath(p) for p in (args.source, args.hd, args.data))
+    torch = setup_torch(args.root)
+    from musetalk.models.vae import VAE
+    from musetalk.utils.face_parsing import FaceParsing
+    from sr import load_sr
+
+    started = time.time()
+    width, height, _, duration = probe(source)
+    if duration <= 0.5:
+        raise SystemExit("presenter: the clip is too short (under half a second)")
+    detector, aligner = face_models(args.root)
+    cache = {}
+
+    def once(key, make):
+        def get():
+            if key not in cache:
+                cache[key] = make()
+            return cache[key]
+        return get
+
+    models = {
+        "faces": (detector, aligner),
+        "sr": once("sr", lambda: load_sr(os.path.join(args.root, "esrgan", "realesr-general-x4v3.pth"), DENOISE)),
+        "vae": once("vae", lambda: VAE(model_path="./models/sd-vae", resized_img=256)),
+        "parser": once("parser", lambda: FaceParsing(left_cheek_width=90, right_cheek_width=90)),
+    }
+
+    # Where the face is, from a few frames spread over the clip.
+    cap = cv2.VideoCapture(source)
+    total = int(cap.get(cv2.CAP_PROP_FRAME_COUNT)) or 1
+    centres, heads = [], []
+    for k in range(5):
+        cap.set(cv2.CAP_PROP_POS_FRAMES, int(k * total / 5))
+        ok, frame = cap.read()
+        box = find_face(detector, frame) if ok else None
+        if box is not None:
+            centres.append(((box[0] + box[2]) / 2, (box[1] + box[3]) / 2))
+            # The top of the head with a little room (hair rises about half a
+            # face above the face's box), and the chin with a little room.
+            face = box[3] - box[1]
+            heads.append((box[1] - 0.5 * face, box[3] + 0.12 * face))
+    cap.release()
+    if not centres:
+        raise SystemExit("presenter: no face found in the clip")
+    centre = np.median(np.array(centres), axis=0)
+    head = tuple(float(v) for v in np.median(np.array(heads), axis=0))
+    seconds = min(duration, args.max_seconds)
+    soften = softener() if args.blur else None
+
+    # The look: 9:16 around the face, sharpened to 1080x1920.
+    cw, ch, cx, cy = window(width, height, centre, 9 / 16, 0.38, head)
+    frames = cut_window(source, seconds, cw, ch, cx, cy, hd_path + ".crop.mp4")
+    log(f"look: {len(frames)} frames, {cw}x{ch} cut from {width}x{height}")
+    hd, points, head, sharpen_s = build_look(torch, models, frames, hd_path, data_path, WIDTH, HEIGHT, soften, "look")
+    del frames
+    result = {
         "frames": len(hd),
         "seconds": round(len(hd) / FPS, 3),
-        "circle": circle_box(points, WIDTH, HEIGHT),
+        "circle": head,
         "sharpen_seconds": round(sharpen_s, 1),
-        "total_seconds": round(time.time() - started, 1),
-    }))
+    }
+
+    # The owner cut out of one lively frame, for covers.
+    if args.cutout:
+        try:
+            pick = lively_frame(points)
+            result["cutout"] = cut_out(hd[pick], os.path.abspath(args.cutout), points[pick])
+            log(f"cut-out: frame {pick}")
+        except (Exception, SystemExit) as error:  # noqa: BLE001 - an extra; the look still counts
+            result["cutout_error"] = str(error).replace("presenter: ", "")[:200]
+            log(f"cut-out failed: {result['cutout_error']}")
+    del hd, points
+
+    # The 16:9 close-up for long videos: the same clip, cut around the face.
+    if args.wide_hd and args.wide_data:
+        try:
+            soften = softener() if args.blur else None
+            ww, wh, wx, wy = window(width, height, centre, 16 / 9, 0.48, head)
+            frames = cut_window(source, seconds, ww, wh, wx, wy, os.path.abspath(args.wide_hd) + ".crop.mp4")
+            log(f"wide look: {len(frames)} frames, {ww}x{wh} cut from {width}x{height}")
+            build_look(torch, models, frames, os.path.abspath(args.wide_hd), os.path.abspath(args.wide_data), HEIGHT, WIDTH, soften, "wide look")
+            result["wide"] = [ww, wh]
+        except (Exception, SystemExit) as error:  # noqa: BLE001 - an extra; the look still counts
+            result["wide_error"] = str(error).replace("presenter: ", "")[:200]
+            log(f"wide look failed: {result['wide_error']}")
+
+    result["total_seconds"] = round(time.time() - started, 1)
+    print(json.dumps(result))
 
 
 def load_data(path):
@@ -339,6 +497,42 @@ def load_data(path):
     }
 
 
+AUDIO_FPS = 50  # Whisper's feature frames a second
+AUDIO_LEFT = AUDIO_RIGHT = 2  # MuseTalk 1.5: frames of sound either side of each picture frame
+
+
+def encode_voice(torch, audio, whisper, wav, fps):
+    """The whole voice through Whisper's encoder, padded as MuseTalk pads it,
+    so every part hears the same features at its edges as the frames next to
+    it. Returns the features and the number of frames the voice spans."""
+    features, samples = audio.get_audio_feature(wav)
+    layers = []
+    with torch.no_grad():
+        for feature in features:
+            layers.append(torch.stack(whisper.encoder(feature.to(torch.float32), output_hidden_states=True).hidden_states, dim=2))
+    feats = torch.cat(layers, dim=1)[:, : int(np.floor(samples / 16000 * AUDIO_FPS))]
+    pad = int(np.ceil(AUDIO_FPS / fps))
+    feats = torch.cat([torch.zeros_like(feats[:, : pad * AUDIO_LEFT]), feats, torch.zeros_like(feats[:, : pad * 3 * AUDIO_RIGHT])], 1)
+    return feats, int(np.floor(samples / 16000 * fps))
+
+
+def voice_chunks(torch, feats, fps, start, end):
+    """MuseTalk's audio prompt for frames start..end (end not included) at fps."""
+    per_frame = 2 * (AUDIO_LEFT + AUDIO_RIGHT + 1)
+    step = AUDIO_FPS / fps
+    clips = []
+    for i in range(start, end):
+        at = int(np.floor(i * step))
+        clip = feats[:, at: at + per_frame]
+        if clip.shape[1] < per_frame:  # past the end: silence
+            clip = torch.cat([clip, torch.zeros_like(feats[:, : per_frame - clip.shape[1]])], 1)
+        clips.append(clip)
+    if not clips:
+        return None
+    prompts = torch.cat(clips, dim=0)  # frames, 10, layers, 384
+    return prompts.reshape(prompts.shape[0], -1, prompts.shape[-1])
+
+
 def lipsync(args):
     hd_path, data_path, voice, out = (os.path.abspath(p) for p in (args.hd, args.data, args.voice, args.out))
     torch = setup_torch(args.root)
@@ -350,6 +544,11 @@ def lipsync(args):
     from musetalk.utils.blending import get_image_blending
 
     started = time.time()
+    fps = args.fps
+    if fps <= 0 or args.start < 0 or (args.end <= args.start and not args.until_voice):
+        raise SystemExit("presenter: the part's frames are not valid")
+    if args.kind == "circle" and args.circle_size < 16:
+        raise SystemExit("presenter: the circle's size is missing")
     look = load_data(data_path)
     frames = read_frames(hd_path)
     if len(frames) != len(look["boxes"]):
@@ -366,59 +565,74 @@ def lipsync(args):
     positions = PositionalEncoding(d_model=384)
     audio = AudioProcessor(feature_extractor_path="./models/whisper")
     whisper = WhisperModel.from_pretrained("./models/whisper").eval()
-    features, samples = audio.get_audio_feature(wav)
-    with torch.no_grad():
-        chunks = audio.get_whisper_chunk(features, "cpu", torch.float32, whisper, samples, fps=look["fps"],
-                                         audio_padding_length_left=2, audio_padding_length_right=2)
+    feats, voice_frames = encode_voice(torch, audio, whisper, wav, fps)
     os.remove(wav)
+    # The last part runs to the end of the voice, whatever its length.
+    end = max(args.end, voice_frames) if args.until_voice else args.end
+    chunks = voice_chunks(torch, feats, fps, args.start, end)
+    del feats
+    if chunks is None:
+        raise SystemExit("presenter: the part has no frames")
     count = len(chunks)
-    log(f"lip-sync: {count} frames to make ({count / look['fps']:.1f} s)")
+    log(f"lip-sync: frames {args.start}-{end} at {fps} a second ({count} to make, {args.kind})")
 
     sharpen = None
-    if args.sharpen_until > 0:
+    if args.kind == "full":
         from sr import load_sr, sr_image
 
         net = load_sr(os.path.join(args.root, "esrgan", "realesr-general-x4v3.pth"), DENOISE)
         sharpen = lambda face: sr_image(net, face)  # noqa: E731
 
+    # The clip forwards then backwards, by time from the start of the video,
+    # so parts at different frame rates join without a jump.
     order = list(range(len(frames))) + list(range(len(frames) - 1, -1, -1))
+    look_fps = look["fps"]
     latents = torch.from_numpy(look["latents"])
     height, width = frames[0].shape[:2]
-    enc = encoder(out, width, height, crf=14)
+    cx, cy, side = look["circle"]
+    if args.kind == "circle":
+        side = max(16, min(side, width - cx, height - cy))
+        enc = encoder(out, args.circle_size, args.circle_size, crf=16, fps=fps)
+    else:
+        enc = encoder(out, width, height, crf=14, fps=fps)
     step = torch.tensor([0])
     t_model = t_paste = 0.0
-    for start in range(0, count, BATCH):
-        index = [order[i % len(order)] for i in range(start, min(start + BATCH, count))]
+    for at in range(0, count, BATCH):
+        frame_numbers = range(args.start + at, args.start + min(at + BATCH, count))
+        index = [order[int(np.floor(n / fps * look_fps + 1e-6)) % len(order)] for n in frame_numbers]
         ta = time.time()
         with torch.no_grad():
-            sound = positions(chunks[start:start + len(index)])
+            sound = positions(chunks[at:at + len(index)])
             predicted = unet.model(latents[index], step, encoder_hidden_states=sound).sample
             faces = vae.decode_latents(predicted)
         tb = time.time()
         for k, fi in enumerate(index):
             x1, y1, x2, y2 = (int(v) for v in look["boxes"][fi])
             face = cv2.resize(faces[k], (x2 - x1, y2 - y1), interpolation=cv2.INTER_LANCZOS4)
-            if sharpen is not None and (start + k) / look["fps"] < args.sharpen_until:
+            if sharpen is not None:
                 # The mouth is drawn at 256 px: on full-screen frames it is
                 # sharpened like the look, so it matches the rest of the face.
                 big = cv2.resize(sharpen(faces[k]), (x2 - x1, y2 - y1), interpolation=cv2.INTER_AREA)
                 face = cv2.addWeighted(big, 1 - TEXTURE, face, TEXTURE, 0)
             frame = get_image_blending(frames[fi], face, [x1, y1, x2, y2], look["masks"][fi],
                                        [int(v) for v in look["crop_boxes"][fi]])
+            if args.kind == "circle":
+                frame = cv2.resize(frame[cy:cy + side, cx:cx + side], (args.circle_size, args.circle_size), interpolation=cv2.INTER_AREA)
             enc.stdin.write(np.ascontiguousarray(frame).tobytes())
         t_model += tb - ta
         t_paste += time.time() - tb
-        done = start + len(index)
-        if (start // BATCH) % 25 == 0:
+        done = at + len(index)
+        if (at // BATCH) % 25 == 0:
             log(f"  {done}/{count} frames, {(time.time() - started) / done:.2f} s a frame")
     enc.stdin.close()
     if enc.wait() != 0:
         raise SystemExit("presenter: could not write the lip-synced video")
     print(json.dumps({
         "frames": count,
-        "fps": look["fps"],
-        "seconds": round(count / look["fps"], 3),
-        "circle": look["circle"],
+        "start": args.start,
+        "end": args.start + count,
+        "fps": fps,
+        "seconds": round(count / fps, 3),
         "model_seconds": round(t_model, 1),
         "paste_seconds": round(t_paste, 1),
         "total_seconds": round(time.time() - started, 1),
@@ -452,6 +666,9 @@ def main():
     p.add_argument("--source", required=True)
     p.add_argument("--hd", required=True)
     p.add_argument("--data", required=True)
+    p.add_argument("--wide-hd", default="")
+    p.add_argument("--wide-data", default="")
+    p.add_argument("--cutout", default="")
     p.add_argument("--blur", action="store_true")
     p.add_argument("--max-seconds", type=float, default=8.0)
     s = sub.add_parser("lipsync")
@@ -460,8 +677,13 @@ def main():
     s.add_argument("--data", required=True)
     s.add_argument("--voice", required=True)
     s.add_argument("--out", required=True)
+    s.add_argument("--start", type=int, required=True)
+    s.add_argument("--end", type=int, required=True)
+    s.add_argument("--fps", type=int, required=True)
+    s.add_argument("--kind", choices=["full", "circle"], required=True)
+    s.add_argument("--circle-size", type=int, default=0)
     s.add_argument("--seconds", type=float, default=0.0)
-    s.add_argument("--sharpen-until", type=float, default=0.0)
+    s.add_argument("--until-voice", action="store_true")
     c = sub.add_parser("check")
     c.add_argument("--root", required=True)
     args = parser.parse_args()

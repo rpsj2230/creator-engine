@@ -274,50 +274,62 @@ describe("a carousel's video", () => {
 });
 
 describe("the owner as presenter", () => {
-  const presenter = { hookSeconds: 3, circle: { x: 54, y: 230, d: 368, ring: 6 }, ring: "#38bdf8", crop: { x: 0, y: 120, side: 720 } };
+  const presenter = { hookSeconds: 3, circleStart: 2.96, circle: { x: 54, y: 230, d: 324, ring: 6 }, ring: "#38bdf8" };
   const graphOf = (args: string[]) => args[args.indexOf("-filter_complex") + 1];
+  const both = { presenterHookPath: "/t/hook.mp4", presenterCirclePath: "/t/circle.mp4" };
 
   it("fills the frame for the hook, then sits in a ringed circle", () => {
-    const args = buildFfmpegArgs(baseSpec({ presenter }), files({ presenterPath: "/t/presenter.mp4", captionsAssPath: "/t/c.ass" }));
+    const args = buildFfmpegArgs(baseSpec({ presenter }), files({ ...both, captionsAssPath: "/t/c.ass" }));
     const graph = graphOf(args);
-    // The presenter video is one more input, after the scenes.
-    expect(args.join(" ")).toContain("-i /t/presenter.mp4");
-    expect(graph).toContain("split=2[pvfull][pvcirc]");
+    // The hook and the close-up are two more inputs, after the scenes.
+    expect(args.join(" ")).toContain("-i /t/hook.mp4 -i /t/circle.mp4");
     // Full screen until the hook ends, then a dissolve as long as the scenes' own.
     expect(graph).toContain("trim=end=3.300");
     expect(graph).toContain("fade=t=out:st=3.000:d=0.300:alpha=1[pvhook]");
     expect(graph).toMatch(/\]\[pvhook\]overlay=0:0/);
     // No caption band over the owner while they fill the frame.
     expect(graph).toContain("between(t,0,3.000)");
-    // Then a round cut of the face with a ring in the brand's accent, shown from the hook's end.
-    expect(graph).toContain("[pvcirc]crop=720:720:0:120,scale=368:368");
+    // The close-up starts where its file begins, already cut to the circle's size.
+    expect(graph).toContain("setpts=PTS-STARTPTS+2.960/TB,fps=30,scale=324:324");
     expect(graph).toContain("alphamerge");
     expect(graph).toContain("geq=r='56':g='189':b='248'");
     expect(graph).toContain("overlay=48:224:format=auto:eof_action=pass:enable='gte(t,3.000)'[vpring]");
-    expect(graph).toContain("[vpring][pcircle]overlay=54:230");
+    // Its last frame holds if the video runs a little longer than the voice.
+    expect(graph).toContain("[vpring][pcircle]overlay=54:230:format=auto:eof_action=repeat");
     // The circle goes on after the captions, so it stays above them, and before the final fade.
     expect(graph.indexOf("[pcircle]overlay")).toBeGreaterThan(graph.indexOf("ass=/t/c.ass"));
     expect(graph).toContain("[vpres]fade=t=in");
   });
 
+  it("works in wide (16:9) videos too", () => {
+    const wide = { ...presenter, hookSeconds: 4, circleStart: 3.96, circle: { x: 1592, y: 606, d: 280, ring: 6 } };
+    const graph = graphOf(buildFfmpegArgs(baseSpec({ presenter: wide, width: 1920, height: 1080 }), files(both)));
+    expect(graph).toContain("scale=1920:1080:force_original_aspect_ratio=increase:flags=lanczos,crop=1920:1080");
+    expect(graph).toContain("[vpring][pcircle]overlay=1592:606");
+  });
+
   it("goes straight to the circle when there is no hook", () => {
-    const graph = graphOf(buildFfmpegArgs(baseSpec({ presenter: { ...presenter, hookSeconds: 0 } }), files({ presenterPath: "/t/presenter.mp4" })));
-    expect(graph).toContain("[pvfull]nullsink");
+    const graph = graphOf(buildFfmpegArgs(baseSpec({ presenter: { ...presenter, hookSeconds: 0, circleStart: 0 } }), files(both)));
     expect(graph).not.toContain("[pvhook]");
     expect(graph).toContain("enable='gte(t,0.000)'");
+    expect(graph).not.toContain("fade=t=in:st=0.000:d=0.300:alpha=1[pring]");
   });
 
   it("never runs the hook past the end of the video", () => {
-    const graph = graphOf(buildFfmpegArgs(baseSpec({ presenter: { ...presenter, hookSeconds: 60 } }), files({ presenterPath: "/t/presenter.mp4" })));
+    const graph = graphOf(buildFfmpegArgs(baseSpec({ presenter: { ...presenter, hookSeconds: 60 } }), files(both)));
     expect(graph).not.toContain("st=60.000");
   });
 
-  it("is left out without the lip-synced file, and in wide videos", () => {
-    const missing = buildFfmpegArgs(baseSpec({ presenter }), files());
-    expect(missing.join(" ")).not.toContain("presenter");
-    expect(graphOf(missing)).not.toContain("pvcirc");
-    const wide = buildFfmpegArgs(baseSpec({ presenter, width: 1920, height: 1080 }), files({ presenterPath: "/t/presenter.mp4" }));
-    expect(wide.join(" ")).not.toContain("/t/presenter.mp4");
-    expect(graphOf(wide)).not.toContain("pvcirc");
+  it("leaves out whichever file is missing", () => {
+    const none = buildFfmpegArgs(baseSpec({ presenter }), files());
+    expect(none.join(" ")).not.toContain("/t/hook.mp4");
+    expect(graphOf(none)).not.toContain("pcircle");
+    expect(graphOf(none)).not.toContain("pvhook");
+    const hookOnly = graphOf(buildFfmpegArgs(baseSpec({ presenter }), files({ presenterHookPath: "/t/hook.mp4" })));
+    expect(hookOnly).toContain("[pvhook]");
+    expect(hookOnly).not.toContain("pcircle");
+    const circleOnly = graphOf(buildFfmpegArgs(baseSpec({ presenter }), files({ presenterCirclePath: "/t/circle.mp4" })));
+    expect(circleOnly).not.toContain("[pvhook]");
+    expect(circleOnly).toContain("enable='gte(t,2.960)'");
   });
 });

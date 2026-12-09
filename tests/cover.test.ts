@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { coverArgs, coverAss, coverEvents, coverFontSize, coverHighlights, coverLine, coverText, displayWidth, layoutCover, onColor, titleCardEvent } from "@/lib/media/cover";
+import { COVER_PERSON, COVER_SAFE, coverArgs, coverAss, coverEvents, coverFontSize, coverHighlights, coverLine, coverPersonPlacement, coverText, displayWidth, layoutCover, onColor, THUMBNAIL_FRAME, titleCardEvent } from "@/lib/media/cover";
 import { putFirst } from "@/lib/ai/route-view";
 
 const theme = { accent: "#38bdf8", text: "#ffffff", font: "Inter", hindiFont: "Noto Sans Devanagari" };
@@ -140,6 +140,90 @@ describe("drawing the cover", () => {
   it("takes a frame a second into a clip, or the brand colour when there is no picture", () => {
     expect(coverArgs({ picture: { path: "/t/clip.mp4", kind: "video" }, assPath: null, background: "#04050c", outPath: "/t/c.jpg" }).join(" ")).toContain("-ss 1 -i /t/clip.mp4");
     expect(coverArgs({ picture: null, assPath: "/t/c.ass", background: "#112233", outPath: "/t/c.jpg" }).join(" ")).toContain("color=c=0x112233:s=1080x1920");
+  });
+});
+
+describe("a cover with the owner beside the words", () => {
+  const graphOf = (args: string[]) => args[args.indexOf("-filter_complex") + 1];
+  // The x and y of each line of words (\pos), and their font sizes.
+  const words = (ass: string) =>
+    ass
+      .split("\n")
+      .filter((l) => l.startsWith("Dialogue: 2,"))
+      .map((l) => {
+        const m = /\\pos\((\d+),(\d+)\)/.exec(l);
+        const size = /\\fs(\d+)/.exec(l);
+        return { x: Number(m?.[1]), y: Number(m?.[2]), size: Number(size?.[1]) };
+      });
+
+  it("puts the owner on the right of a landscape thumbnail and the words on the left", () => {
+    const place = coverPersonPlacement(THUMBNAIL_FRAME);
+    expect(place.boxW).toBe(Math.round((1280 * COVER_PERSON.wide.box.width) / 2) * 2);
+    // Against the right and bottom edges: the cut-out's cuts run along the
+    // cover's edges, and its own clear margin keeps the rest off them.
+    expect(place.x).toBe("W-w");
+    expect(place.y).toBe("H-h");
+    const lines = words(coverAss("Stop asking your AI", theme, { frame: THUMBNAIL_FRAME, person: true }));
+    expect(lines.length).toBeGreaterThan(0);
+    // Centred in the left part, clear of the owner on the right.
+    for (const l of lines) expect(l.x).toBe(Math.round((Math.round(1280 * 0.035) + Math.round(1280 * 0.58)) / 2));
+    for (const l of lines) expect(l.y).toBeGreaterThan(720 * 0.1 - 10);
+    // Without the owner, the words are centred across the whole thumbnail.
+    for (const l of words(coverAss("Stop asking your AI", theme, { frame: THUMBNAIL_FRAME }))) expect(l.x).toBe(640);
+  });
+
+  it("puts the words above the owner on a vertical cover, the face inside the middle square", () => {
+    const place = coverPersonPlacement({ width: 1080, height: 1920 });
+    expect(place.x).toBe("(W-w)/2");
+    expect(place.y).toBe("H-h");
+    // As wide as the cover, so a body cut at both sides meets both edges.
+    expect(place.boxW).toBe(1080);
+    // The cut-out is at most 60% of the height from the bottom: the head starts
+    // below the words and inside the square every crop shows.
+    expect(1920 - place.boxH).toBeGreaterThanOrEqual(COVER_PERSON.tall.words.bottom - 60);
+    expect(1920 - place.boxH).toBeLessThan(COVER_SAFE.bottom - 400);
+    const lines = words(coverAss("Money habits abroad", theme, { person: true }));
+    for (const l of lines) {
+      expect(l.y).toBeGreaterThanOrEqual(COVER_SAFE.top - 30);
+      expect(l.y).toBeLessThanOrEqual(COVER_PERSON.tall.words.bottom);
+    }
+  });
+
+  it("keeps Hindi covers as they are", () => {
+    expect(coverAss("पहले साल की 3 आदतें", theme, { person: true })).toBe(coverAss("पहले साल की 3 आदतें", theme));
+  });
+
+  it("lays the owner, outlined in white, under the words and the watermark", () => {
+    const args = coverArgs({
+      picture: { path: "/t/p.jpg", kind: "image" },
+      assPath: "/t/c.ass",
+      background: "#04050c",
+      watermark: { path: "/t/wm.png", position: "bottom_right", scale: 0.14, opacity: 0.85, margin: 0.04 },
+      outPath: "/t/cover.jpg",
+      frame: THUMBNAIL_FRAME,
+      person: { path: "/t/person.png" },
+    });
+    const graph = graphOf(args);
+    // The owner is the second input, the watermark the third.
+    expect(args.join(" ")).toContain("-i /t/p.jpg -i /t/person.png -i /t/wm.png");
+    expect(graph).toContain("[1:v]format=rgba,scale=588:698:force_original_aspect_ratio=decrease");
+    // No padding: the outline grows only into the cut-out's own clear
+    // margins, so none runs along a cut.
+    expect(graph).not.toContain("pad=");
+    expect(graph).toContain("[2:v]scale=");
+    // The outline: the cut-out's shape grown pixel by pixel, in white, under it.
+    const outline = coverPersonPlacement(THUMBNAIL_FRAME).outline;
+    expect(graph.match(/dilation/g)?.length).toBe(outline);
+    expect(graph).toContain("lutrgb=r=255:g=255:b=255");
+    expect(graph.indexOf("[po]overlay")).toBeLessThan(graph.indexOf("[pc]overlay"));
+    // The words go on after the owner, so they are never covered.
+    expect(graph.indexOf("ass=/t/c.ass")).toBeGreaterThan(graph.indexOf("[pc]overlay"));
+  });
+
+  it("is left out without a cut-out", () => {
+    const graph = graphOf(coverArgs({ picture: null, assPath: "/t/c.ass", background: "#112233", outPath: "/t/c.jpg", watermark: { path: "/t/wm.png", position: "top_left", scale: 0.1, opacity: 1, margin: 0.04 } }));
+    expect(graph).not.toContain("dilation");
+    expect(graph).toContain("[1:v]scale=");
   });
 });
 

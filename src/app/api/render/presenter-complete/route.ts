@@ -15,18 +15,30 @@ type Body = {
   ok?: boolean;
   hd?: Stored | null;
   data?: Stored | null;
+  // The 16:9 close-up (for long videos) and the cut-out (for covers): each
+  // may be missing when only that step failed; the look still serves shorts.
+  wideHd?: Stored | null;
+  wideData?: Stored | null;
+  cutout?: Stored | null;
+  // Why the close-up or the cut-out could not be made, if one was not.
+  extrasError?: string;
   error?: string;
   // The failure may pass (a dropped connection, a run cut short): try again.
   retry?: boolean;
+  // Not tried at all: a download was refused to keep today's allowance for
+  // the posts due. The look waits, the try is not counted, no run is started.
+  wait?: boolean;
   frames?: number;
   seconds?: number;
 };
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-// The worker reports a prepared look here: the two files are recorded, marked
-// as the presenter's (never offered as a scene picture), and the look becomes
-// ready for videos. A look prepared again replaces its earlier files.
+// The worker reports a prepared look here: its files are recorded, marked as
+// the presenter's (never offered as a scene picture), and the look becomes
+// ready for videos: short ones with the 9:16 files, long ones once the 16:9
+// close-up is there too, covers once the cut-out is. A look prepared again
+// replaces its earlier files.
 export async function POST(request: NextRequest) {
   if (!cronAuthorized(request)) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   if (!adminConfigured()) return NextResponse.json({ error: "SUPABASE_SECRET_KEY is not set" }, { status: 503 });
@@ -48,6 +60,10 @@ export async function POST(request: NextRequest) {
 
   const notify = (title: string, text: string) => admin.from("notifications").insert({ brand_id: brandId, type: "video", title, body: text, link: "/settings#presenter" });
 
+  if (!body.ok && body.wait === true) {
+    await updatePresenter(admin, brandId, (p) => withLookChange(p, lookId, { status: "waiting", tries: Math.max(0, look.tries - 1), error: null }));
+    return NextResponse.json({ ok: true, waiting: true });
+  }
   if (!body.ok || !body.hd?.storage_path || !body.data?.storage_path) {
     const reason = (body.error ?? "no reason was given").slice(0, 300);
     const again = body.retry === true && look.tries < LOOK_MAX_TRIES;
@@ -59,21 +75,33 @@ export async function POST(request: NextRequest) {
 
   let hdAssetId: string;
   let dataAssetId: string;
+  let wideHdAssetId: string | null = null;
+  let wideDataAssetId: string | null = null;
+  let cutoutAssetId: string | null = null;
   try {
     const record = (file: Stored, name: string, mime: string) =>
       registerGeneratedAsset(admin, brandId, { storage_path: file.storage_path as string, storage_target_id: file.storage_target_id ?? null, name, mime, size: Number(file.size) > 0 ? Number(file.size) : 0, uploadedBy: null });
     hdAssetId = await record(body.hd, `presenter-look-${lookId}.mp4`, "video/mp4");
     dataAssetId = await record(body.data, `presenter-face-${lookId}.npz`, "application/octet-stream");
+    if (body.wideHd?.storage_path && body.wideData?.storage_path) {
+      wideHdAssetId = await record(body.wideHd, `presenter-look-wide-${lookId}.mp4`, "video/mp4");
+      wideDataAssetId = await record(body.wideData, `presenter-face-wide-${lookId}.npz`, "application/octet-stream");
+    }
+    if (body.cutout?.storage_path) cutoutAssetId = await record(body.cutout, `presenter-cutout-${lookId}.png`, "image/png");
     const description = `Your look “${look.label}”, prepared for the presenter.`;
-    await admin.from("media_assets").update({ tags: [PRESENTER_TAG, lookTag(lookId)], description }).in("id", [hdAssetId, dataAssetId]);
+    const ids = [hdAssetId, dataAssetId, wideHdAssetId, wideDataAssetId, cutoutAssetId].filter((id): id is string => Boolean(id));
+    await admin.from("media_assets").update({ tags: [PRESENTER_TAG, lookTag(lookId)], description }).in("id", ids);
   } catch (error) {
     const message = error instanceof Error ? error.message : "Could not record the look's files.";
     await updatePresenter(admin, brandId, (p) => withLookChange(p, lookId, { status: "waiting", error: message.slice(0, 300) }));
     return NextResponse.json({ error: message }, { status: 200 });
   }
 
-  const earlier = [look.hdAssetId, look.dataAssetId].filter((id): id is string => Boolean(id) && id !== hdAssetId && id !== dataAssetId);
-  await updatePresenter(admin, brandId, (p) => withLookChange(p, lookId, { status: "ready", hdAssetId, dataAssetId, error: null, preparedAt: new Date().toISOString() }));
+  const fresh = new Set([hdAssetId, dataAssetId, wideHdAssetId, wideDataAssetId, cutoutAssetId]);
+  const earlier = [look.hdAssetId, look.dataAssetId, look.wideHdAssetId, look.wideDataAssetId, look.cutoutAssetId].filter((id): id is string => Boolean(id) && !fresh.has(id));
+  const missing = [!wideHdAssetId ? "the 16:9 close-up for long videos" : null, !cutoutAssetId ? "the cut-out for covers" : null].filter(Boolean).join(" and ");
+  const note = missing ? `Made for short videos; ${missing} could not be made${body.extrasError ? ` (${body.extrasError.slice(0, 200)})` : ""}.` : null;
+  await updatePresenter(admin, brandId, (p) => withLookChange(p, lookId, { status: "ready", hdAssetId, dataAssetId, wideHdAssetId, wideDataAssetId, cutoutAssetId, error: note, preparedAt: new Date().toISOString() }));
 
   // The files of an earlier preparation of this look are no longer needed.
   if (earlier.length > 0) {
@@ -88,17 +116,19 @@ export async function POST(request: NextRequest) {
     }
   }
   const length = Number(body.seconds) > 0 ? ` (${Math.round(Number(body.seconds))} seconds of you)` : "";
-  await notify(`Look “${look.label}” is ready`, `Prepared for the presenter${length}. It now takes turns with your other looks in new videos.`);
+  await notify(`Look “${look.label}” is ready`, `Prepared for the presenter${length}. It now takes turns with your other looks in new videos.${note ? ` ${note} Prepare it again in Settings → Presenter to try once more.` : ""}`);
   await startIfMoreWaiting(admin, brandId);
   return NextResponse.json({ ok: true, hdAssetId, dataAssetId });
 }
 
-// Another look waiting: a new run takes it (a run prepares one or two).
+// Another look waiting: the presenter workflow takes it (its jobs go on to
+// the next piece of work while they have time; a new run is started anyway,
+// in case this one is near its end).
 async function startIfMoreWaiting(admin: ReturnType<typeof createAdminClient>, brandId: string): Promise<void> {
   try {
     if (!lookWaiting(await loadPresenter(admin, brandId))) return;
-    const { startRenderWorker } = await import("@/lib/worker-dispatch");
-    await startRenderWorker({ now: true });
+    const { startPresenterRun } = await import("@/lib/media/presenter-lipsync");
+    await startPresenterRun();
   } catch (error) {
     console.error(`start the worker for the next look: ${error instanceof Error ? error.message : "failed"}`);
   }

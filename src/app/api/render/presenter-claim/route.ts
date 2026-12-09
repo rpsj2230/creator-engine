@@ -4,18 +4,32 @@ import { adminConfigured, createAdminClient } from "@/lib/supabase/admin";
 import { parseIdentity } from "@/lib/brand-kit/identity";
 import { prepareGeneratedUpload } from "@/lib/storage";
 import { LOOK_MAX_TRIES, nextLookToPrepare, withLookChange } from "@/lib/media/presenter-core";
-import { updatePresenter } from "@/lib/media/presenter";
+import { loadPresenter, updatePresenter } from "@/lib/media/presenter";
+import { claimPart } from "@/lib/media/presenter-lipsync";
 import type { PresenterLookJob } from "@/lib/media/render-job";
 
 export const maxDuration = 60;
 
-// Claims one of the owner's looks (an uploaded clip of them) that waits to be
-// prepared for the presenter. The worker sharpens it, finds the face in every
-// frame, uploads the two files and reports to presenter-complete.
+// The presenter workflow's jobs ask here for their next piece of work: first
+// a part of a video's lip-sync (videos wait for them), then one of the owner's
+// looks (an uploaded clip of them) to prepare. For a look, the worker
+// sharpens it (9:16 and a 16:9 close-up), finds the face in every frame, cuts
+// the owner out of one frame for covers, uploads the files and reports to
+// presenter-complete; for a part, it reports to presenter-part-complete.
 export async function POST(request: NextRequest) {
   if (!cronAuthorized(request)) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   if (!adminConfigured()) return NextResponse.json({ error: "SUPABASE_SECRET_KEY is not set" }, { status: 503 });
   const admin = createAdminClient();
+  // ?looks=0: a worker near the end of its time takes only lip-sync parts.
+  const looksToo = request.nextUrl.searchParams.get("looks") !== "0";
+
+  try {
+    const partJob = await claimPart(admin, (brandId) => loadPresenter(admin, brandId));
+    if (partJob) return NextResponse.json({ partJob });
+  } catch (error) {
+    console.error(`lip-sync part: ${error instanceof Error ? error.message : "could not be claimed"}`);
+  }
+  if (!looksToo) return NextResponse.json({ empty: true });
 
   const { data: kits } = await admin.from("brand_kits").select("brand_id, identity");
   for (const kit of (kits ?? []) as { brand_id: string; identity?: unknown }[]) {
@@ -47,6 +61,9 @@ export async function POST(request: NextRequest) {
         blur: look.blur,
         hdOutput: await prepareGeneratedUpload(admin, kit.brand_id, `presenter-look-${look.id}.mp4`, "video/mp4"),
         dataOutput: await prepareGeneratedUpload(admin, kit.brand_id, `presenter-face-${look.id}.npz`, "application/octet-stream"),
+        wideHdOutput: await prepareGeneratedUpload(admin, kit.brand_id, `presenter-look-wide-${look.id}.mp4`, "video/mp4"),
+        wideDataOutput: await prepareGeneratedUpload(admin, kit.brand_id, `presenter-face-wide-${look.id}.npz`, "application/octet-stream"),
+        cutoutOutput: await prepareGeneratedUpload(admin, kit.brand_id, `presenter-cutout-${look.id}.png`, "image/png"),
       };
       return NextResponse.json({ lookJob: job });
     } catch (error) {

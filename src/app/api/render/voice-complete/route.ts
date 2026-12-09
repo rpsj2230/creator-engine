@@ -4,8 +4,9 @@ import { adminConfigured, createAdminClient } from "@/lib/supabase/admin";
 import { isClaimedNote, isNetworkFailure, voiceTries, WORKER_VOICE_FAILED, WORKER_VOICE_NOTE } from "@/lib/media/voice-note";
 import { registerGeneratedAsset } from "@/lib/storage";
 import { totalSeconds, voiceScenes } from "@/lib/media/scenes";
-import { CLONED_VOICE_TAG } from "@/lib/media/presenter-core";
-import { tagAsset } from "@/lib/media/presenter";
+import { CLONED_VOICE_TAG, showsPresenter } from "@/lib/media/presenter-core";
+import { loadPresenter, postPresenterChoice, tagAsset } from "@/lib/media/presenter";
+import { startLipsync } from "@/lib/media/presenter-lipsync";
 
 export const maxDuration = 60;
 
@@ -40,7 +41,7 @@ export async function POST(request: NextRequest) {
   if (!body.contentId) return NextResponse.json({ error: "Missing contentId" }, { status: 400 });
 
   const admin = createAdminClient();
-  const { data: item } = await admin.from("content_items").select("id, brand_id, title, script, format").eq("id", body.contentId).maybeSingle();
+  const { data: item } = await admin.from("content_items").select("id, brand_id, title, script, format, language").eq("id", body.contentId).maybeSingle();
   if (!item) return NextResponse.json({ error: "Content not found" }, { status: 404 });
 
   // The result counts only while the post is still as the worker claimed it.
@@ -103,11 +104,25 @@ export async function POST(request: NextRequest) {
     .from("content_items")
     .update({ voiceover_asset_id: assetId, voice_seconds: seconds, scene_plan: scenes, render_status: "voiced", render_error: null })
     .eq("id", body.contentId);
+  // A video that shows the owner: its lip-sync is started now, in parts side
+  // by side (presenter-lipsync.ts); the video is made when they are done.
+  let lipsync = false;
+  if (cloned) {
+    try {
+      const presenter = await loadPresenter(admin, item.brand_id);
+      const language = (item as { language?: string | null }).language ?? null;
+      if (showsPresenter(presenter, { format: item.format, language, choice: await postPresenterChoice(admin, body.contentId) })) {
+        lipsync = Boolean(await startLipsync(admin, { id: body.contentId, brand_id: item.brand_id, voiceover_asset_id: assetId, scene_plan: scenes, format: item.format }, presenter));
+      }
+    } catch (error) {
+      console.error(`lip-sync for ${body.contentId.slice(0, 8)}: ${error instanceof Error ? error.message : "not started"}`);
+    }
+  }
   await admin.from("notifications").insert({
     brand_id: item.brand_id,
     type: "voice",
     title: "Voiceover ready to review",
-    body: `About ${Math.round(seconds)} seconds, recorded ${cloned ? "in your cloned voice" : "with the built-in voice"}. It will now be assembled into a video.`,
+    body: `About ${Math.round(seconds)} seconds, recorded ${cloned ? "in your cloned voice" : "with the built-in voice"}. ${lipsync ? "Your lip-sync is being made (about an hour for a short video, a few hours for a long one); the video is assembled after it." : "It will now be assembled into a video."}`,
     link: `/content/${body.contentId}`,
   });
   return NextResponse.json({ ok: true, assetId });
