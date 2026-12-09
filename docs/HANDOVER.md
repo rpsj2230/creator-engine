@@ -122,10 +122,13 @@ start from a registered address (`signInOrigin`), never a preview address.
   yet** (section 10). Short and long videos can show the owner (full screen
   for the hook, then in a circle) speaking in their cloned voice, and about
   half the covers show them cut out beside the words. It is off until the
-  owner sets it up in Settings → Presenter. Migrations `0039` and `0040`
-  were run on 9 December. The owner sent two voice recordings on 9 December;
-  they are not in the repository (it is public) and must be uploaded by the
-  owner in the Media library after the unpause.
+  owner sets it up. Migrations `0039` and `0040` were run on 9 December.
+  The owner sent two voice recordings on 9 December; they are not in the
+  repository (it is public). Because the app is paused, the owner was given
+  `supabase/one-off/presenter-from-storage.sql` on 9 December: they upload
+  the recording and clips in Supabase → Storage and run it, which saves the
+  presenter in the database straight away (section 10). Whether they have
+  done so is not known: check with the query in section 4, step 5.
 
 ## 4. Open items
 
@@ -166,14 +169,25 @@ If it did not run, do these steps:
    owner to run it. If Vercel reset at a different time than 13:00 IST, run it
    again with `cycle_ends` set to the next reset, for example
    `2027-01-31 13:00`, and `used` set to Vercel's figure.
-5. Ask the owner to set up the presenter in Settings → Presenter (section
-   10; migrations `0039` and `0040` were run on 9 December): upload their
-   voice recording (they sent two on 9 December; 20 to 30 seconds of clear
-   speech) and clips without any third party's watermark in the Media
-   library, tick the confirmation, add each clip as a look, and switch it
-   on. Each look takes about an hour and a quarter to prepare. For long
-   videos, a landscape clip (or a vertical one filmed from further away)
-   gives the best 16:9 close-up.
+5. Check the presenter (section 10). Ask the owner to run:
+   ```sql
+   select b.name, k.identity -> 'presenter' -> 'enabled' as enabled,
+          jsonb_array_length(coalesce(k.identity -> 'presenter' -> 'looks', '[]'))
+            as looks
+   from public.brand_kits k join public.brands b on b.id = k.brand_id;
+   ```
+   If it is on with looks, they were saved with
+   `supabase/one-off/presenter-from-storage.sql`: check in Settings →
+   Presenter that the looks move from "waiting" to "ready" (about an hour
+   and a quarter each; the hourly dispatcher starts the presenter workflow).
+   If not, ask the owner to set it up, either with that file or in Settings
+   → Presenter: upload their voice recording (they sent two on 9 December;
+   20 to 30 seconds of clear speech) and clips without any third party's
+   watermark in the Media library, tick the confirmation, add each clip as a
+   look, and switch it on. For long videos, a landscape clip (or a vertical
+   one filmed from further away) gives the best 16:9 close-up. Videos made
+   before it was on keep the narrator unless their voiceover is regenerated:
+   ask the owner which (for example AI Decoded episodes 1 to 10).
 6. Remind the owner to:
    - keep `PUBLISH_FROM_GITHUB` on. Both publishing paths can run side by
      side without posting twice, and uploading from GitHub saves Vercel CPU;
@@ -359,7 +373,7 @@ owner whether each is still wanted before continuing.
 | Owner's to-dos | `src/lib/owner-todos-core.ts` (items, "Mark as done", "Check now") |
 | Bulk actions | `src/lib/content/bulk-core.ts`, `src/components/in-place-bulk-bar.tsx`, `src/app/row-actions.ts` |
 | CPU guard | `src/lib/cpu-guard-core.ts` (stages, pure, tested), `cpu-guard.ts`, `cpu-meter.ts`, `src/proxy.ts`, `src/components/cpu-guard-banner.tsx`, `supabase/migrations/0038_cpu_guard.sql`, `scripts/vercel-usage.ts`, `.github/workflows/vercel-usage.yml` |
-| Presenter | `src/lib/media/presenter-core.ts` (rules, pure, tested), `presenter.ts`, `presenter-lipsync.ts` (parts, safety net), `src/app/presenter-actions.ts`, `src/components/presenter-settings.tsx`, `src/app/api/render/presenter-waiting`, `presenter-claim`, `presenter-part-complete`, `presenter-complete`, `.github/workflows/presenter.yml`, `scripts/presenter-worker.ts`, `scripts/presenter/*` (set-up, lip-sync, sharpening, cut-out, cloned voice), `scripts/render-worker.ts` (cloned voice, `joinPresenterParts`, covers), `src/lib/media/cover.ts` (covers with the owner), `supabase/migrations/0039_presenter_choice.sql`, `0040_presenter_lipsync.sql` |
+| Presenter | `src/lib/media/presenter-core.ts` (rules, pure, tested), `presenter.ts`, `presenter-lipsync.ts` (parts, safety net), `src/app/presenter-actions.ts`, `src/components/presenter-settings.tsx`, `src/app/api/render/presenter-waiting`, `presenter-claim`, `presenter-part-complete`, `presenter-complete`, `.github/workflows/presenter.yml`, `scripts/presenter-worker.ts`, `scripts/presenter/*` (set-up, lip-sync, sharpening, cut-out, cloned voice), `scripts/render-worker.ts` (cloned voice, `joinPresenterParts`, covers), `src/lib/media/cover.ts` (covers with the owner), `supabase/migrations/0039_presenter_choice.sql`, `0040_presenter_lipsync.sql`, `supabase/one-off/presenter-from-storage.sql` (set-up without the app) |
 | Clients | `template/`, `scripts/build-template.sh`, `docs/clients/` |
 
 ## 10. The owner as presenter
@@ -403,6 +417,17 @@ at the owner's request; not deployed yet (Vercel is paused).
     (`cutoutAssetId`). "Blur the background" is for busy backgrounds. Looks
     can be paused, prepared again or removed. Videos take the look used
     longest ago.
+- **Without the app** (`supabase/one-off/presenter-from-storage.sql`, run by
+  the owner in the SQL Editor): the owner uploads one voice recording and
+  their clips to the private Storage bucket `media`, folder
+  `<brand id>/presenter`. The file adds them to the Media library (clips
+  tagged `presenter`, both marked as uploaded by the owner so the clean-up
+  keeps them) and saves `identity.presenter`: on, the owner's confirmation,
+  the defaults above, the largest recording as the voice and each clip as a
+  waiting look (its file name is the look's name; "blur" in the name
+  blurs the background). It can be run again: it never deletes, keeps looks
+  already saved and choices changed later in Settings. The looks are
+  prepared once the app runs.
 - **Per post:** the post page has "Follow Settings / Show me / Do not show
   me" (`content_items.presenter`, migration `0039`). After a change,
   Regenerate voiceover so the voice matches. Videos made before the presenter
