@@ -1,6 +1,6 @@
 # Handover: the Social Media app (repository `creator-engine`)
 
-Last updated: 7 December 2026. Written for a new Claude Code session, in any
+Last updated: 9 December 2026. Written for a new Claude Code session, in any
 Claude account, that continues work for the owner. Read all of it before
 changing anything. Update it at the end of any session that changes the state
 described here (section 3 and 4 above all).
@@ -13,7 +13,7 @@ described here (section 3 and 4 above all).
    characters), never its title.
 2. Read `AGENTS.md`: this is Next.js 16, which differs from older versions.
    Read the guide in `node_modules/next/dist/docs/` before writing app code.
-3. Install and check: `npm ci`, then `npm test` (151 test files, 1,505 tests,
+3. Install and check: `npm ci`, then `npm test` (152 test files, 1,547 tests,
    all passing at handover), `npm run typecheck`, `npm run lint` (6 errors
    and 5 warnings at handover, all older than this note and left alone on
    purpose; do not "fix" them unasked).
@@ -54,7 +54,7 @@ The owner reads times in IST; Singapore time is sometimes useful too.
 | Part | What | Notes |
 |---|---|---|
 | Vercel (Hobby plan) | The app, project `creator-engine`, region Mumbai `bom1` | Hobby allows about 4 hours of Active CPU a month for all the owner's projects together. Exceeding it pauses the app for the rest of the month. The app's CPU guard (section 6) slows and then stops background work from 70% and 80%, so the pages stay up. |
-| Supabase (Mumbai) | Postgres with row-level security, Auth, Vault (all keys and tokens), `pg_cron` and `pg_net` timers | Migrations in `supabase/migrations`, applied in order by the owner (SQL Editor). Latest: `0038` (the CPU guard, run on 7 December). |
+| Supabase (Mumbai) | Postgres with row-level security, Auth, Vault (all keys and tokens), `pg_cron` and `pg_net` timers | Migrations in `supabase/migrations`, applied in order by the owner (SQL Editor). Latest: `0039` (the presenter's per-post choice, written on 9 December, **not run yet**); `0038` (the CPU guard) was run on 7 December. |
 | GitHub Actions | `render.yml` (videos), `worker.yml`, `local-writer.yml`, `evergreen.yml`, `publish.yml`, `publish-direct.yml` (publishing without Vercel), `db-backup.yml` / `db-restore.yml`, `template-sync.yml` and `push-to-client.yml` (client copies), `vercel-usage.yml` (tells the CPU guard Vercel's figure, or shows where it stands) | Free while the repository is public. |
 | Backblaze B2 (two accounts) | Finished videos, covers, voiceovers | 1 GB of free downloads a day per account. Each finished video has a copy in both; publishing reads from whichever has allowance left; the extra copy is deleted once the post is out everywhere. |
 | TeraBox (unofficial API) | Archive of published videos older than 7 days | Moves only at night, 1 to 5 am brand time. Runs inside the app, so not while Vercel is paused. |
@@ -65,7 +65,7 @@ address (backup). Machines use the Vercel address first. See README, "The
 app's addresses", and `src/lib/app-addresses.ts`. Sign-ins (OAuth) always
 start from a registered address (`signInOrigin`), never a preview address.
 
-## 3. State on 7 December 2026
+## 3. State on 9 December 2026
 
 - **Vercel is paused** because the Hobby Active CPU allowance ran out in
   early December (4 h 9 min of 4 h). It unpauses on about **31 December 2026,
@@ -114,13 +114,18 @@ start from a registered address (`signInOrigin`), never a preview address.
   such failures are retried once automatically after 15 minutes.
 - No database connector was connected in the last session: the owner ran all
   SQL by hand.
+- **The owner as presenter, built on 9 December, not deployed yet**
+  (section 10). Short videos can show the owner (full screen for the hook,
+  then in a circle) speaking in their cloned voice. It is off until the owner
+  sets it up in Settings → Presenter. Migration `0039` must be run first.
 
 ## 4. Open items
 
 ### Before 31 December
 - The deep dive dated **9 December, "Five things to do in your first week
   abroad"**, is not written. The app could not write it while paused. Ask the
-  owner whether to write it in the session, move it, or drop it.
+  owner whether to write it in the session, move it, or drop it (asked again
+  on 9 December; no answer yet).
 - **Optional, for the owner:**
   - Turn on the nightly encrypted database backup: add the `SUPABASE_DB_URL`
     and `BACKUP_PASSPHRASE` repository secrets, then run `database-backup`.
@@ -153,12 +158,17 @@ If it did not run, do these steps:
    owner to run it. If Vercel reset at a different time than 13:00 IST, run it
    again with `cycle_ends` set to the next reset, for example
    `2027-01-31 13:00`, and `used` set to Vercel's figure.
-5. Remind the owner to:
+5. Ask the owner to run `supabase/migrations/0039_presenter_choice.sql`
+   (SQL Editor), then to set up the presenter in Settings → Presenter
+   (section 10): upload a voice recording and clips without any third
+   party's watermark, tick the confirmation, add each clip as a look, and
+   switch it on. Each look takes up to about 50 minutes to prepare.
+6. Remind the owner to:
    - keep `PUBLISH_FROM_GITHUB` on. Both publishing paths can run side by
      side without posting twice, and uploading from GitHub saves Vercel CPU;
    - finish the backup secrets and the DNS above, if not done;
    - approve AI Decoded episodes 11 to 30.
-6. Watch Vercel usage through January (Usage → Fluid Active CPU). Compare it
+7. Watch Vercel usage through January (Usage → Fluid Active CPU). Compare it
    with the guard's own figure (`vercel-usage`, nothing typed); if Vercel
    shows more, run `vercel-usage` with `used` so the guard takes the higher
    figure. Upgrading Vercel is the owner's decision, not Claude's.
@@ -318,6 +328,12 @@ owner whether each is still wanted before continuing.
   a workflow input or a session task instead.
 - **Third-party content:** do not copy it wholesale (scripts, images,
   articles). Stock media is used under its licence, with credits.
+- **The owner's likeness:** the owner's face, clips, voice recordings and any
+  samples made from them are never committed (the repository is public),
+  never sent to outside services, and never kept in GitHub Actions caches,
+  artifacts or logs. The worker downloads them into temporary folders and
+  removes them after each job. Never remove or crop away a watermark from
+  someone else's footage; use only clips without one.
 - **Updates:** keep this file up to date for the next session.
 
 ## 9. Key files
@@ -332,4 +348,60 @@ owner whether each is still wanted before continuing.
 | Owner's to-dos | `src/lib/owner-todos-core.ts` (items, "Mark as done", "Check now") |
 | Bulk actions | `src/lib/content/bulk-core.ts`, `src/components/in-place-bulk-bar.tsx`, `src/app/row-actions.ts` |
 | CPU guard | `src/lib/cpu-guard-core.ts` (stages, pure, tested), `cpu-guard.ts`, `cpu-meter.ts`, `src/proxy.ts`, `src/components/cpu-guard-banner.tsx`, `supabase/migrations/0038_cpu_guard.sql`, `scripts/vercel-usage.ts`, `.github/workflows/vercel-usage.yml` |
+| Presenter | `src/lib/media/presenter-core.ts` (rules, pure, tested), `presenter.ts`, `src/app/presenter-actions.ts`, `src/components/presenter-settings.tsx`, `src/app/api/render/presenter-claim`, `presenter-complete`, `scripts/presenter/*` (set-up, lip-sync, sharpening, cloned voice), `scripts/render-worker.ts` (`runPresenter`, `runLookJob`), `supabase/migrations/0039_presenter_choice.sql` |
 | Clients | `template/`, `scripts/build-template.sh`, `docs/clients/` |
+
+## 10. The owner as presenter
+
+Built on 9 December 2026; not deployed yet (Vercel is paused).
+
+- **What it does:** a short video can show the owner, lip-synced to the
+  script in their cloned voice: full screen for the hook (the opening
+  scene, at most 8 seconds), then in a circle with a ring in the brand's
+  accent colour for the rest. The outfit changes from video to video.
+- **Settings → Presenter** (owner only, stored in the Brand Kit's
+  `identity.presenter`):
+  - the switch, and the owner's confirmation that the clips and recording
+    are theirs (both needed before anything is prepared);
+  - the voice recording (an audio file in the Media library: 20 to 30
+    seconds of clear speech, no music);
+  - which videos show the owner: every short video (the default), or only
+    posts switched on one by one;
+  - where the cloned voice is used: only in presenter videos (the default),
+    or in every English video;
+  - the corner of the circle (it moves to the other side if the brand's
+    watermark is in the same top corner);
+  - **looks:** up to 12 clips of the owner (one outfit each, face to camera,
+    talking, 8 to 30 seconds; only the first 8 seconds are used, played
+    forwards and back). Each is prepared once by the worker; the
+    option "Blur the background" is for busy backgrounds. Looks can be
+    paused, prepared again or removed. Videos take the look used longest ago.
+- **Per post:** the post page has "Follow Settings / Show me / Do not show
+  me" (`content_items.presenter`, migration `0039`). After a change,
+  Regenerate voiceover so the voice matches.
+- **Limits of version 1:** English short videos only. No presenter in long
+  videos (it would take hours an episode on the free worker), teasers (cut
+  from the long video, which keeps the narrator), carousels, or Hindi and
+  Hinglish posts.
+- **How it runs (GitHub worker, `render.yml`, free, CPU only):**
+  - `voice-waiting` reports presenter work; only then does the workflow free
+    disk space and run `scripts/presenter/setup.sh` (about 7 GB of open models
+    at fixed versions, checked by checksum: MuseTalk lip-sync, Real-ESRGAN
+    sharpening, Chatterbox voice cloning; all MIT or BSD licensed). Each
+    part that installs correctly leaves a `.ready-*` file the worker checks.
+  - Voice: a post in the cloned voice is voiced by `scripts/presenter/voice.py`
+    and tagged `cloned-voice`. If cloning fails, the brand's narrator reads it
+    and the video is made without the presenter.
+  - Video: the claim adds the look only when the voiceover is tagged
+    `cloned-voice`. The worker lip-syncs the look to the voice
+    (`presenter.py lipsync`, sharpening the hook frames) and FFmpeg lays it
+    on (`src/lib/media/ffmpeg.ts`). If lip-sync fails, the video is made
+    without the presenter and the owner gets a notification.
+  - Looks: prepared last in a run, up to 2 a run (`presenter.py prepare`:
+    face found, frames sharpened, face data saved as an `.npz` file in the
+    Media library, tagged `presenter`).
+- **Timings measured on a CPU like GitHub's:** lip-sync about 2.5 s a frame,
+  so about 60 to 75 minutes for a 60-second short; preparing a look about
+  10 to 13 s a frame (up to about 50 minutes for the 8 seconds used). The job timeout is
+  210 minutes; the worker stops lip-sync by minute 185. A presenter video
+  holds the single render run for about an hour, so other videos wait.

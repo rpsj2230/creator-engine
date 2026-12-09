@@ -447,6 +447,29 @@ Clips are added to the library with descriptions, so posts can use them.
 `/api/render/footage-complete` records the video and puts the post in front
 of the owner for approval, with its script and a summary of what was done.
 
+## The owner as presenter
+
+**Settings → Presenter** lets a short video show the brand's owner, lip-synced
+to the script in their cloned voice: full screen for the hook, then in a
+circle with a ring in the brand's accent colour. It is off until the owner
+switches it on, confirms the clips and recording are theirs, chooses a voice
+recording and adds at least one look (a clip of them in one outfit). Videos
+rotate through the looks. Each post can follow Settings, or be switched on or
+off on its own (`content_items.presenter`, migration `0039`).
+
+The rules are in `src/lib/media/presenter-core.ts`. The work runs on the
+GitHub worker, on the CPU, with open models fetched at fixed versions by
+`scripts/presenter/setup.sh` only when presenter work is waiting: MuseTalk
+(lip-sync, MIT), Real-ESRGAN (sharpening, BSD) and Chatterbox (voice cloning,
+MIT). A look is prepared once (`presenter.py prepare`); each video is
+lip-synced to its voiceover (`presenter.py lipsync`, about 2.5 s a frame) and
+laid on by FFmpeg (`src/lib/media/ffmpeg.ts`). If the cloned voice or the
+lip-sync fails, the video is made with the brand's narrator or without the
+presenter, and the owner is told. Version 1 covers English short videos only.
+
+The owner's clips and recordings stay in the brand's own storage; the worker
+downloads them into temporary folders and removes them after each job.
+
 ## Voice engines
 
 Four engines run on the worker, each installed only when needed. The worker

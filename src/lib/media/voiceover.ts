@@ -5,6 +5,8 @@ import { spokenScript, totalSeconds, voiceScenes } from "./scenes";
 import { buildSsml, voiceFor } from "./ssml";
 import { engineLabel, onlineVoiceAvailable, synthesizeSpeech, type TtsEngine } from "./tts";
 import { queueWorkerVoice } from "./voice-queue";
+import { parsePresenter, usesClonedVoice } from "./presenter-core";
+import { postPresenterChoice } from "./presenter";
 
 // `queued` means no online voice answered, so the worker is recording it.
 export type VoiceOutcome = { ok: true; seconds: number; queued?: boolean } | { ok: false; error: string };
@@ -22,7 +24,7 @@ export async function generateVoiceover(contentId: string, ownerId: string): Pro
   if (!item.script || item.script.trim().length < 20) return { ok: false, error: "Write or generate the script first." };
   if (item.status === "published") return { ok: false, error: "Published content is not re-voiced." };
 
-  const { data: kitRow } = await admin.from("brand_kits").select("voice_locale, voice_name, hindi_voice_name, voice_rate").eq("brand_id", item.brand_id).maybeSingle();
+  const { data: kitRow } = await admin.from("brand_kits").select("voice_locale, voice_name, hindi_voice_name, voice_rate, identity").eq("brand_id", item.brand_id).maybeSingle();
   const kit = {
     voice_locale: kitRow?.voice_locale ?? DEFAULT_KIT_VOICE.voice_locale,
     voice_name: kitRow?.voice_name ?? DEFAULT_KIT_VOICE.voice_name,
@@ -30,8 +32,14 @@ export async function generateVoiceover(contentId: string, ownerId: string): Pro
     voice_rate: Number(kitRow?.voice_rate ?? 1),
   };
 
+  // The owner's cloned voice (presenter videos, or every English video when
+  // the owner chose that) is recorded on the worker, like the built-in voice.
+  const identity = (kitRow as { identity?: unknown } | null)?.identity;
+  const presenter = parsePresenter(identity && typeof identity === "object" ? (identity as Record<string, unknown>).presenter : null);
+  const cloned = usesClonedVoice(presenter, { format: item.format, language: item.language, choice: await postPresenterChoice(admin, contentId) });
+
   // With no online voice set up, the worker's built-in voice records it.
-  if (!onlineVoiceAvailable()) {
+  if (cloned || !onlineVoiceAvailable()) {
     await queueWorkerVoice(admin, contentId);
     return { ok: true, seconds: 0, queued: true };
   }

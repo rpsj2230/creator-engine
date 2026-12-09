@@ -272,3 +272,52 @@ describe("a carousel's video", () => {
     for (const label of new Set(made)) expect(made.filter((l) => l === label)).toHaveLength(2);
   });
 });
+
+describe("the owner as presenter", () => {
+  const presenter = { hookSeconds: 3, circle: { x: 54, y: 230, d: 368, ring: 6 }, ring: "#38bdf8", crop: { x: 0, y: 120, side: 720 } };
+  const graphOf = (args: string[]) => args[args.indexOf("-filter_complex") + 1];
+
+  it("fills the frame for the hook, then sits in a ringed circle", () => {
+    const args = buildFfmpegArgs(baseSpec({ presenter }), files({ presenterPath: "/t/presenter.mp4", captionsAssPath: "/t/c.ass" }));
+    const graph = graphOf(args);
+    // The presenter video is one more input, after the scenes.
+    expect(args.join(" ")).toContain("-i /t/presenter.mp4");
+    expect(graph).toContain("split=2[pvfull][pvcirc]");
+    // Full screen until the hook ends, then a dissolve as long as the scenes' own.
+    expect(graph).toContain("trim=end=3.300");
+    expect(graph).toContain("fade=t=out:st=3.000:d=0.300:alpha=1[pvhook]");
+    expect(graph).toMatch(/\]\[pvhook\]overlay=0:0/);
+    // No caption band over the owner while they fill the frame.
+    expect(graph).toContain("between(t,0,3.000)");
+    // Then a round cut of the face with a ring in the brand's accent, shown from the hook's end.
+    expect(graph).toContain("[pvcirc]crop=720:720:0:120,scale=368:368");
+    expect(graph).toContain("alphamerge");
+    expect(graph).toContain("geq=r='56':g='189':b='248'");
+    expect(graph).toContain("overlay=48:224:format=auto:eof_action=pass:enable='gte(t,3.000)'[vpring]");
+    expect(graph).toContain("[vpring][pcircle]overlay=54:230");
+    // The circle goes on after the captions, so it stays above them, and before the final fade.
+    expect(graph.indexOf("[pcircle]overlay")).toBeGreaterThan(graph.indexOf("ass=/t/c.ass"));
+    expect(graph).toContain("[vpres]fade=t=in");
+  });
+
+  it("goes straight to the circle when there is no hook", () => {
+    const graph = graphOf(buildFfmpegArgs(baseSpec({ presenter: { ...presenter, hookSeconds: 0 } }), files({ presenterPath: "/t/presenter.mp4" })));
+    expect(graph).toContain("[pvfull]nullsink");
+    expect(graph).not.toContain("[pvhook]");
+    expect(graph).toContain("enable='gte(t,0.000)'");
+  });
+
+  it("never runs the hook past the end of the video", () => {
+    const graph = graphOf(buildFfmpegArgs(baseSpec({ presenter: { ...presenter, hookSeconds: 60 } }), files({ presenterPath: "/t/presenter.mp4" })));
+    expect(graph).not.toContain("st=60.000");
+  });
+
+  it("is left out without the lip-synced file, and in wide videos", () => {
+    const missing = buildFfmpegArgs(baseSpec({ presenter }), files());
+    expect(missing.join(" ")).not.toContain("presenter");
+    expect(graphOf(missing)).not.toContain("pvcirc");
+    const wide = buildFfmpegArgs(baseSpec({ presenter, width: 1920, height: 1080 }), files({ presenterPath: "/t/presenter.mp4" }));
+    expect(wide.join(" ")).not.toContain("/t/presenter.mp4");
+    expect(graphOf(wide)).not.toContain("pvcirc");
+  });
+});

@@ -19,6 +19,7 @@ export type VideoWork = {
   format?: string | null;
   slide_asset_ids?: string[] | null;
   slides_status?: string | null;
+  language?: string | null;
 };
 
 export async function waitingVideos(admin: SupabaseClient, limit = 5, now = new Date()): Promise<VideoWork[]> {

@@ -9,6 +9,8 @@ import { waitingVoiceovers } from "@/lib/media/voice-queue";
 import { claimedNote, voiceTries } from "@/lib/media/voice-note";
 import { prepareGeneratedUpload } from "@/lib/storage";
 import type { VoiceJob } from "@/lib/media/render-job";
+import { CLONE_VOICE_SPEC, usesClonedVoice } from "@/lib/media/presenter-core";
+import { postPresenterChoice } from "@/lib/media/presenter";
 
 export const maxDuration = 60;
 
@@ -60,13 +62,19 @@ export async function POST(request: NextRequest) {
   const script = agreeWithNarrator(candidate.script, chosen.gender, language);
   if (script !== candidate.script) await admin.from("content_items").update({ script }).eq("id", candidate.id);
 
+  const speed = voiceSpeed((kit as { voice_rate?: unknown } | null)?.voice_rate);
+  const narrator = { spec: chosen.spec, lang: chosen.lang, speed, cloneAssetId: chosen.spec === OWN_VOICE_SPEC ? identity.ownVoiceAssetId : null };
+  // A presenter video is read in the owner's cloned voice (and every English
+  // video, if the owner chose that). If it cannot record, the narrator reads
+  // it, and the video is then made without the presenter.
+  const cloned = usesClonedVoice(identity.presenter, { format: candidate.format, language, choice: await postPresenterChoice(admin, candidate.id) });
   const voiceJob: VoiceJob = {
     contentId: candidate.id,
     brandId: candidate.brand_id,
     language,
     script: spokenScript(script),
     parts: voiceScenes(candidate.format, script).map((scene) => scene.narration),
-    voice: { spec: chosen.spec, lang: chosen.lang, speed: voiceSpeed((kit as { voice_rate?: unknown } | null)?.voice_rate), cloneAssetId: chosen.spec === OWN_VOICE_SPEC ? identity.ownVoiceAssetId : null },
+    voice: cloned ? { spec: CLONE_VOICE_SPEC, lang: "en-us", speed: 1, cloneAssetId: identity.presenter.voiceAssetId, fallback: narrator } : narrator,
     output,
   };
   return NextResponse.json({ voiceJob });

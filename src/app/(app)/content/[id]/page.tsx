@@ -10,6 +10,8 @@ import { MUSIC_AUTO, MUSIC_NONE, MUSIC_TRACKS, resolveMusic } from "@/lib/media/
 import { categoryFor } from "@/lib/content/templates";
 import { tableReady } from "@/lib/guard";
 import { Flash, type FlashParams } from "@/components/flash";
+import { setPostPresenter } from "@/app/presenter-actions";
+import { parseChoice, parsePresenter, presenterNote, showsPresenter } from "@/lib/media/presenter-core";
 import { canEdit, getActiveBrand } from "@/lib/brand";
 import { FORMAT_LABEL, PLATFORMS, STATUS_LABEL, WRITTEN_BY_LABEL } from "@/lib/content/labels";
 import { postStage, STAGE_LABEL, STAGE_TONE } from "@/lib/content/stage";
@@ -168,6 +170,13 @@ export default async function ContentItemPage({ params, searchParams }: { params
   });
   const musicLabel = music.assetId ? "your uploaded track" : music.track ? (MUSIC_TRACKS.find((t) => t.key === music.track)?.title ?? music.track) : "no music";
   const slidesReady = "slides_status" in item; // the columns arrive with migration 0025
+  // The owner as presenter: shown in this video or not, and why.
+  const presenter = parsePresenter(((kitRow as { identity?: Record<string, unknown> } | null)?.identity ?? {}).presenter);
+  const presenterPerPost = "presenter" in item; // the column arrives with migration 0039
+  const presenterChoice = parseChoice((item as { presenter?: unknown }).presenter);
+  const presenterPost = { format: item.format, language: item.language, choice: presenterChoice };
+  const presenterShown = showsPresenter(presenter, presenterPost);
+  const presenterWhyNot = presenterShown ? null : presenterNote(presenter, presenterPost);
   const slideIds = Array.isArray(item.slide_asset_ids) ? (item.slide_asset_ids as string[]) : [];
   // A video post's "Also make carousel slides": the choice, and the words drawn from the script.
   const { isVideoFormat, slidesFromScript } = await import("@/lib/media/extra-slides-core");
@@ -947,6 +956,30 @@ export default async function ContentItemPage({ params, searchParams }: { params
                 </form>
               )}
               <p className="hint mt-1">Music is added when the video is created, so re-render after changing it.</p>
+            </div>
+          )}
+          {item.format === "short_video" && presenter.enabled && (
+            <div className="mt-3 border-t border-border pt-3" id="presenter">
+              <p className="text-sm">
+                <span className="font-medium">You as presenter:</span>{" "}
+                {presenterShown ? "yes, in your cloned voice, in one of your looks" : `no${presenterWhyNot ? ` (${presenterWhyNot})` : ""}`}
+                {presenterChoice === null && <span className="text-muted"> (from Settings)</span>}
+              </p>
+              {isOwner && presenterPerPost && item.status !== "published" && (
+                <form action={setPostPresenter} className="mt-2 flex flex-wrap items-end gap-2">
+                  <input type="hidden" name="content_id" value={id} />
+                  <div>
+                    <label className="label" htmlFor="post_presenter">Change for this post only</label>
+                    <select id="post_presenter" name="presenter" className="input" defaultValue={presenterChoice ?? ""}>
+                      <option value="">Follow Settings</option>
+                      <option value="on">Show me in this video</option>
+                      <option value="off">Do not show me in this video</option>
+                    </select>
+                  </div>
+                  <button className="btn-secondary">Save</button>
+                </form>
+              )}
+              <p className="hint mt-1">Your voice and face are added when the voiceover is recorded, so press Regenerate voiceover after changing it.</p>
             </div>
           )}
           <p className="hint mt-3">

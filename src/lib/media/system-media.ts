@@ -11,6 +11,8 @@ export const coverOf = (contentId: string): string => `cover-of:${contentId}`;
 // A light copy of a finished video for watching in the app (about 3 MB).
 export const PREVIEW_TAG = "video-preview";
 export const previewOf = (contentId: string): string => `preview-of:${contentId}`;
-export const SYSTEM_TAGS = ["generated-slide", VIDEO_TAG, COVER_TAG, "brand-kit", "story-part", "instagram-teaser", PREVIEW_TAG];
+// The owner's presenter clips and the worker's files for them (presenter-core.ts).
+export const PRESENTER_MEDIA_TAG = "presenter";
+export const SYSTEM_TAGS = ["generated-slide", VIDEO_TAG, COVER_TAG, "brand-kit", "story-part", "instagram-teaser", PREVIEW_TAG, PRESENTER_MEDIA_TAG];
 
 export const isSystemMade = (tags: readonly string[] | null | undefined): boolean => (tags ?? []).some((t) => SYSTEM_TAGS.includes(t));

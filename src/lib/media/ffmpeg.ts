@@ -33,6 +33,8 @@ export type RenderFiles = {
   captionsAssPath?: string | null;
   // The folder holding the caption fonts, so they need not be installed.
   captionFontsDir?: string | null;
+  // The owner's lip-synced presenter video (spec.presenter), as long as the video.
+  presenterPath?: string | null;
   outPath: string;
 };
 
@@ -220,6 +222,28 @@ export function buildFfmpegArgs(spec: RenderSpec, files: RenderFiles): string[] 
     assembled = "vcat";
   }
 
+  // The owner as presenter: full screen for the hook, then (below) in a
+  // circle. Laid on before the punch-ins, so the key words push in on the
+  // owner too. The full-screen picture dissolves into the next scene.
+  const presenter = spec.presenter && files.presenterPath && W < H ? spec.presenter : null;
+  let presenterIndex = -1;
+  const blend = Math.max(t, 0.25);
+  const hookEnd = presenter ? Math.min(Math.max(0, presenter.hookSeconds), totalD) : 0;
+  if (presenter && files.presenterPath) {
+    presenterIndex = inputIndex++;
+    inputArgs.push("-i", files.presenterPath);
+    filters.push(`[${presenterIndex}:v]setpts=PTS-STARTPTS,fps=${fps},split=2[pvfull][pvcirc]`);
+    if (hookEnd > 0) {
+      filters.push(
+        `[pvfull]trim=end=${(hookEnd + blend).toFixed(3)},scale=${W}:${H}:force_original_aspect_ratio=increase:flags=lanczos,crop=${W}:${H},setsar=1,format=yuva420p,fade=t=out:st=${hookEnd.toFixed(3)}:d=${blend.toFixed(3)}:alpha=1[pvhook]`,
+      );
+      filters.push(`[${assembled}][pvhook]overlay=0:0:format=auto:eof_action=pass[vhook]`);
+      assembled = "vhook";
+    } else {
+      filters.push(`[pvfull]nullsink`);
+    }
+  }
+
   // Punch-ins on key words: the picture eases closer as the word is said and
   // back after (before the captions, which stay the same size).
   const zoom = punchZoomExpr(pace?.punchIns ?? []);
@@ -244,10 +268,36 @@ export function buildFfmpegArgs(spec: RenderSpec, files: RenderFiles): string[] 
       if (scene.bare) bare.push(`between(t,${at.toFixed(3)},${(at + durs[i]).toFixed(3)})`);
       at += durs[i];
     });
+    // Nor over the owner while they fill the frame: the words read on them.
+    if (hookEnd > 0) bare.push(`between(t,0,${hookEnd.toFixed(3)})`);
     const enable = bare.length ? `:enable='not(${bare.join("+")})'` : "";
     filters.push(`[${assembled}][scrim]overlay=0:${H - scrimH}:format=auto:eof_action=repeat${enable}[vscrim]`);
     filters.push(`[vscrim]ass=${files.captionsAssPath}${files.captionFontsDir ? `:fontsdir=${files.captionFontsDir}` : ""}[vcap]`);
     assembled = "vcap";
+  }
+
+  // After the hook, the owner in a circle with a ring in the brand's accent,
+  // above the captions and boards, fading in as the full-screen picture fades out.
+  if (presenter && presenterIndex >= 0) {
+    const { x, y, d, ring } = presenter.circle;
+    const { crop } = presenter;
+    const frames = Math.ceil(totalD * fps) + fps;
+    const r = d / 2;
+    const R = r + ring;
+    const D = Math.round(R * 2);
+    const rgb = ffColor(presenter.ring).slice(2);
+    const [cr, cg, cb] = [0, 2, 4].map((k) => parseInt(rgb.slice(k, k + 2), 16));
+    // One frame of each shape, drawn once and repeated (not drawn per frame).
+    const disc = (size: number, radius: number) => `255*clip(${radius.toFixed(2)}-hypot(X+0.5-${(size / 2).toFixed(2)},Y+0.5-${(size / 2).toFixed(2)})+0.5,0,1)`;
+    const still = `trim=end_frame=1,loop=loop=${frames}:size=1:start=0,setpts=N/${fps}/TB`;
+    filters.push(`color=c=black:s=${d}x${d}:r=${fps},format=gray,geq=lum='${disc(d, r)}',${still}[pmask]`);
+    filters.push(`color=c=black:s=${D}x${D}:r=${fps},format=rgba,geq=r='${cr}':g='${cg}':b='${cb}':a='${disc(D, R)}',${still},fade=t=in:st=${hookEnd.toFixed(3)}:d=${blend.toFixed(3)}:alpha=1[pring]`);
+    filters.push(`[pvcirc]crop=${crop.side}:${crop.side}:${crop.x}:${crop.y},scale=${d}:${d}:flags=lanczos,setsar=1,format=yuva420p[pface]`);
+    filters.push(`[pface][pmask]alphamerge,fade=t=in:st=${hookEnd.toFixed(3)}:d=${blend.toFixed(3)}:alpha=1[pcircle]`);
+    const show = `enable='gte(t,${hookEnd.toFixed(3)})'`;
+    filters.push(`[${assembled}][pring]overlay=${x - ring}:${y - ring}:format=auto:eof_action=pass:${show}[vpring]`);
+    filters.push(`[vpring][pcircle]overlay=${x}:${y}:format=auto:eof_action=pass:${show}[vpres]`);
+    assembled = "vpres";
   }
 
   // A soft open/close fade (does not change the total duration).

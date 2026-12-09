@@ -1,0 +1,172 @@
+import { addPresenterLook, changePresenterLook, savePresenterSettings } from "@/app/presenter-actions";
+import { MAX_LOOKS, readyLooks, type LookStatus, type PresenterCorner, type PresenterSettings } from "@/lib/media/presenter-core";
+
+// Settings → Presenter: the owner in their own videos. Their looks (clips of
+// them in different outfits) take turns, their lips are synced to their
+// cloned voice, and the work is done by the free GitHub worker.
+
+type Asset = { id: string; title: string };
+
+const CORNER_LABEL: Record<PresenterCorner, string> = {
+  top_left: "Top left",
+  top_right: "Top right",
+  lower_left: "Lower left, above the captions",
+  lower_right: "Lower right, above the captions",
+};
+
+const STATUS: Record<LookStatus, { label: string; tone: string }> = {
+  waiting: { label: "Waiting to be prepared", tone: "border-warn text-warn" },
+  preparing: { label: "Being prepared", tone: "border-warn text-warn" },
+  ready: { label: "Ready", tone: "border-accent text-accent" },
+  failed: { label: "Could not be prepared", tone: "border-danger text-danger" },
+};
+
+const when = (iso: string | null, zone: string) =>
+  iso ? new Date(iso).toLocaleString("en-GB", { timeZone: zone, day: "numeric", month: "short", hour: "numeric", minute: "2-digit" }) : null;
+
+export function PresenterSettingsCard({ presenter, recordings, videos, isOwner, timezone }: { presenter: PresenterSettings; recordings: Asset[]; videos: Asset[]; isOwner: boolean; timezone: string }) {
+  const ready = readyLooks(presenter).length;
+  const badge = !presenter.enabled ? { text: "Off", tone: "border-border text-muted" } : ready > 0 ? { text: `On · ${ready} look${ready === 1 ? "" : "s"} ready`, tone: "border-accent text-accent" } : { text: "Waiting for a look", tone: "border-warn text-warn" };
+  const lookIds = new Set(presenter.looks.map((l) => l.id));
+  const freeVideos = videos.filter((v) => !lookIds.has(v.id));
+
+  return (
+    <section className="card mb-6" id="presenter">
+      <div className="mb-2 flex items-center justify-between gap-2">
+        <h2 className="text-lg font-semibold">Presenter</h2>
+        <span className={`badge ${badge.tone}`}>{badge.text}</span>
+      </div>
+      <p className="hint">
+        You in your own videos: full screen for the opening line (the hook), then in a circle in a corner to the end, your lips
+        moving with your cloned voice. Your looks (clips of you in different outfits) take turns, so videos do not all look the
+        same. Everything is made by the free worker with open-source tools; a short video takes about an hour to make.
+      </p>
+
+      <form action={savePresenterSettings} className="mt-4 space-y-4">
+        <fieldset disabled={!isOwner} className="space-y-4">
+          <label className="flex items-start gap-2 text-sm">
+            <input type="checkbox" name="enabled" className="mt-1" defaultChecked={presenter.enabled} />
+            <span>
+              <span className="font-medium">Show me in my videos</span>
+              <span className="hint block">Off: videos are made as before, with pictures and the narrator.</span>
+            </span>
+          </label>
+          <label className="flex items-start gap-2 text-sm">
+            <input type="checkbox" name="consent" className="mt-1" defaultChecked={presenter.consent} />
+            <span>The clips and the recording are of me, and I agree to their use to make videos of me speaking words I approve.</span>
+          </label>
+
+          <label className="block text-sm">
+            <span className="label">The recording of your voice</span>
+            <select name="voice_asset" className="input" defaultValue={presenter.voiceAssetId ?? ""}>
+              <option value="">Choose an audio file from the Media library</option>
+              {recordings.map((r) => (
+                <option key={r.id} value={r.id}>{r.title}</option>
+              ))}
+            </select>
+            <span className="hint mt-1 block">20 to 30 seconds of you speaking naturally, in a quiet room, with no music. Your cloned voice is made from it (English only for now).</span>
+          </label>
+
+          <div className="text-sm">
+            <p className="label">Which videos show you</p>
+            <label className="flex items-start gap-2">
+              <input type="radio" name="scope" value="shorts" className="mt-1" defaultChecked={presenter.scope === "shorts"} />
+              <span>Every short video (Reels and Shorts) in English. You can switch it off for any post on its page.</span>
+            </label>
+            <label className="mt-1 flex items-start gap-2">
+              <input type="radio" name="scope" value="chosen" className="mt-1" defaultChecked={presenter.scope === "chosen"} />
+              <span>Only the posts I switch on, on each post&apos;s page.</span>
+            </label>
+            <p className="hint mt-1">Long videos and their Instagram teasers do not show you yet: a long video would take many hours to make on the free worker.</p>
+          </div>
+
+          <div className="text-sm">
+            <p className="label">Where your cloned voice is used</p>
+            <label className="flex items-start gap-2">
+              <input type="radio" name="voice_scope" value="presenter" className="mt-1" defaultChecked={presenter.voiceScope === "presenter"} />
+              <span>Only in videos that show me (a face always speaks in its own voice).</span>
+            </label>
+            <label className="mt-1 flex items-start gap-2">
+              <input type="radio" name="voice_scope" value="all" className="mt-1" defaultChecked={presenter.voiceScope === "all"} />
+              <span>Every English video, long ones too. Hindi posts keep the Hindi voice chosen under Voice.</span>
+            </label>
+          </div>
+
+          <label className="block text-sm">
+            <span className="label">Where the circle sits after the hook</span>
+            <select name="corner" className="input" defaultValue={presenter.corner}>
+              {(Object.keys(CORNER_LABEL) as PresenterCorner[]).map((c) => (
+                <option key={c} value={c}>{CORNER_LABEL[c]}</option>
+              ))}
+            </select>
+            <span className="hint mt-1 block">If your watermark sits in the same top corner, the circle moves to the other side.</span>
+          </label>
+          {isOwner && <button className="btn">Save presenter</button>}
+        </fieldset>
+      </form>
+
+      <h3 className="mt-6 font-semibold">Your looks</h3>
+      {presenter.looks.length === 0 ? (
+        <p className="hint mt-1">No looks yet. Add one below.</p>
+      ) : (
+        <ul className="mt-2 divide-y divide-border rounded-lg border border-border">
+          {presenter.looks.map((look) => {
+            const status = look.paused ? { label: "Paused", tone: "border-border text-muted" } : STATUS[look.status];
+            const used = when(look.lastUsedAt, timezone);
+            return (
+              <li key={look.id} className="flex flex-wrap items-center justify-between gap-3 px-3 py-2 text-sm">
+                <div className="min-w-0">
+                  <p className="font-medium">
+                    {look.label} <span className={`badge ml-1 ${status.tone}`}>{status.label}</span>
+                  </p>
+                  <p className="hint">
+                    {look.blur ? "Background softened. " : ""}
+                    {used ? `Last used ${used}.` : look.status === "ready" ? "Not used yet." : ""}
+                    {look.error && look.status !== "ready" ? ` ${look.error}` : ""}
+                  </p>
+                </div>
+                {isOwner && (
+                  <form action={changePresenterLook} className="flex flex-wrap gap-2">
+                    <input type="hidden" name="look_id" value={look.id} />
+                    <button className="btn-secondary" name="op" value={look.paused ? "resume" : "pause"}>{look.paused ? "Resume" : "Pause"}</button>
+                    {(look.status === "failed" || look.status === "ready") && <button className="btn-secondary" name="op" value="redo">Prepare again</button>}
+                    <button className="btn-secondary text-danger" name="op" value="remove">Remove</button>
+                  </form>
+                )}
+              </li>
+            );
+          })}
+        </ul>
+      )}
+
+      {isOwner && presenter.looks.length < MAX_LOOKS && (
+        <form action={addPresenterLook} className="mt-4 space-y-3 rounded-lg border border-border p-3">
+          <p className="font-medium">Add a look</p>
+          <label className="block text-sm">
+            <span className="label">A video of you, from the Media library</span>
+            <select name="look_asset" className="input" defaultValue="">
+              <option value="">Choose a video</option>
+              {freeVideos.map((v) => (
+                <option key={v.id} value={v.id}>{v.title}</option>
+              ))}
+            </select>
+          </label>
+          <label className="block text-sm">
+            <span className="label">What you wear in it</span>
+            <input name="look_label" className="input" maxLength={40} placeholder="Navy shirt" />
+          </label>
+          <label className="flex items-start gap-2 text-sm">
+            <input type="checkbox" name="look_blur" className="mt-1" />
+            <span>Soften the background (for a clip with something behind you that should not be seen).</span>
+          </label>
+          <button className="btn">Add look</button>
+          <p className="hint">
+            Best: 8 to 30 seconds of you facing the camera, head and shoulders in view, face well lit, mouth closed or talking
+            naturally. Only the first 8 seconds are used, played forwards and back. Use clips without a watermark or another
+            company&apos;s logo. Each look is prepared once (about 40 minutes) and then reused.
+          </p>
+        </form>
+      )}
+    </section>
+  );
+}

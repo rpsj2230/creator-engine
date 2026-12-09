@@ -4,6 +4,7 @@ import { describe, expect, it } from "vitest";
 import { parseIdentity } from "@/lib/brand-kit/identity";
 import { BUILT_IN_VOICES, builtInVoice, DEFAULT_BUILT_IN_VOICE, INDUS_VOICE_KEY, isBuiltInVoice, isVoiceSpec, narratorGender, needsSecondEngine, OWN_VOICE_KEY, OWN_VOICE_SPEC, STANDARD_VOICE, voiceEngine, voiceLanguage, voiceSampleText, voiceSampleUrl, voicesFor, voiceSpeed } from "@/lib/media/builtin-voices";
 import { kokoroArgs } from "@/lib/media/kokoro";
+import { CLONE_VOICE_SPEC } from "@/lib/media/presenter-core";
 
 describe("the built-in voices", () => {
   it("offers a choice for English and for Hindi, with unique keys", () => {
@@ -92,6 +93,13 @@ describe("the second voice engine", () => {
     expect(isVoiceSpec("pocket:peter_yearsley")).toBe(true);
     expect(isVoiceSpec("pocket:../../etc/passwd")).toBe(false);
     expect(isVoiceSpec("pocket:george --voice x")).toBe(false);
+  });
+  it("sends the owner's cloned voice to its own engine, for presenter videos", () => {
+    expect(voiceEngine(CLONE_VOICE_SPEC)).toBe("clone");
+    expect(isVoiceSpec(CLONE_VOICE_SPEC)).toBe(true);
+    expect(isVoiceSpec("clone:../own")).toBe(false);
+    expect(needsSecondEngine(CLONE_VOICE_SPEC)).toBe(false);
+    expect(BUILT_IN_VOICES.some((v) => voiceEngine(v.spec) === "clone")).toBe(false);
   });
   it("keeps the recording chosen for the owner's own voice", () => {
     const id = "3f2b8c1e-5d47-4a9b-8e21-0c6d7f9a1b2c";

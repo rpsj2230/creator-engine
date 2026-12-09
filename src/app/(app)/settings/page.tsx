@@ -23,6 +23,8 @@ import { CopyValue } from "@/components/copy-value";
 import { publicFacts } from "@/lib/public-site";
 import { publicAppName, publicSiteGaps } from "@/lib/public-site-core";
 import { MusicPreview } from "@/components/music-preview";
+import { PresenterSettingsCard } from "@/components/presenter-settings";
+import { isSystemMade } from "@/lib/media/system-media";
 import { parseIdentity } from "@/lib/brand-kit/identity";
 import { azureConfigured } from "@/lib/media/azure-tts";
 import { builtInVoice, OWN_VOICE_KEY, voiceSampleUrl, voicesFor } from "@/lib/media/builtin-voices";
@@ -116,6 +118,9 @@ export default async function SettingsPage({ searchParams }: { searchParams: Fla
   // Audio the owner uploaded themselves (not voiceovers the system recorded).
   const { data: audioRows } = await supabase.from("media_assets").select("id, title, tags").eq("brand_id", active.id).eq("kind", "audio").order("created_at", { ascending: false }).limit(100);
   const recordings = ((audioRows ?? []) as { id: string; title: string; tags: string[] | null }[]).filter((a) => !/^voiceover-/.test(a.title));
+  // The presenter: the owner's own videos (not the system's) to choose looks from.
+  const { data: videoRows } = await supabase.from("media_assets").select("id, title, tags").eq("brand_id", active.id).eq("kind", "video").order("created_at", { ascending: false }).limit(150);
+  const ownVideos = ((videoRows ?? []) as { id: string; title: string; tags: string[] | null }[]).filter((v) => !isSystemMade(v.tags));
 
   // What the public pages show, and what Google's review still needs.
   const facts = await publicFacts();
@@ -715,6 +720,8 @@ export default async function SettingsPage({ searchParams }: { searchParams: Fla
           before it is recorded, so a female voice never reads a man&apos;s wording.
         </p>
       </section>
+
+      <PresenterSettingsCard presenter={identity.presenter} recordings={recordings} videos={ownVideos} isOwner={active.role === "owner"} timezone={active.timezone} />
 
       <section className="card mb-6">
         <div className="mb-2 flex items-center justify-between gap-2">
