@@ -243,12 +243,11 @@ export async function POST(request: NextRequest) {
     if (showsPresenter(identity.presenter, { format: candidate.format, language: candidate.language, choice }) && (await assetHasTag(admin, candidate.voiceover_asset_id, CLONED_VOICE_TAG))) {
       const look = pickLook(identity.presenter);
       if (look?.hdAssetId && look.dataAssetId) {
-        const watermarkAt = kit?.watermark_enabled && kit?.watermark_asset_id ? (kit.watermark_position as string) : null;
         presenter = {
           lookId: look.id,
           hdAssetId: look.hdAssetId,
           dataAssetId: look.dataAssetId,
-          circle: circleLayout(FRAME_SIZES.vertical, identity.presenter.corner, watermarkAt),
+          circle: circleLayout(FRAME_SIZES.vertical, identity.presenter.corner),
           ring: kit?.accent_color ?? "#38bdf8",
         };
         await updatePresenter(admin, candidate.brand_id, (p) => withLookChange(p, look.id, { lastUsedAt: new Date().toISOString() }));

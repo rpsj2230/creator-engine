@@ -8,10 +8,8 @@ import { MAX_LOOKS, readyLooks, type LookStatus, type PresenterCorner, type Pres
 type Asset = { id: string; title: string };
 
 const CORNER_LABEL: Record<PresenterCorner, string> = {
-  top_left: "Top left",
-  top_right: "Top right",
-  lower_left: "Lower left, above the captions",
-  lower_right: "Lower right, above the captions",
+  lower_left: "Lower left, above the captions (recommended)",
+  lower_right: "Lower right, above the captions (Instagram's buttons run down this side)",
 };
 
 const STATUS: Record<LookStatus, { label: string; tone: string }> = {

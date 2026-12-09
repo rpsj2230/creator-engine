@@ -451,7 +451,9 @@ of the owner for approval, with its script and a summary of what was done.
 
 **Settings → Presenter** lets a short video show the brand's owner, lip-synced
 to the script in their cloned voice: full screen for the hook, then in a
-circle with a ring in the brand's accent colour. It is off until the owner
+circle with a ring in the brand's accent colour, in a lower corner between
+the boards (drawn a little higher and smaller in these videos) and the
+captions. It is off until the owner
 switches it on, confirms the clips and recording are theirs, chooses a voice
 recording and adds at least one look (a clip of them in one outfit). Videos
 rotate through the looks. Each post can follow Settings, or be switched on or

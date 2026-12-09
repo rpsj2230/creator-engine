@@ -15,6 +15,7 @@ import {
   parseChoice,
   parsePresenter,
   pickLook,
+  PRESENTER_CORNERS,
   presenterNote,
   presenterReady,
   readyLooks,
@@ -26,6 +27,8 @@ import {
   type PresenterLook,
   type PresenterSettings,
 } from "@/lib/media/presenter-core";
+import { BOARD_AREA, boardEvents, PRESENTER_BOARD_AREA } from "@/lib/media/boards";
+import type { Board } from "@/lib/media/visual-plan";
 
 const id = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
 const VOICE = id(900);
@@ -263,33 +266,33 @@ describe("changes to looks", () => {
 describe("circleLayout", () => {
   const frame = { width: 1080, height: 1920 };
 
-  it("places an even-sized circle a third of the width wide in the chosen corner", () => {
-    const c = circleLayout(frame, "top_left");
-    expect(c.d % 2).toBe(0);
-    expect(c.d).toBe(368);
-    expect(c).toMatchObject({ x: 54, y: 230 });
-    expect(circleLayout(frame, "top_right").x).toBe(1080 - 54 - 368);
-  });
-
-  it("keeps the lower corners above the captions", () => {
+  it("places an even-sized circle under a third of the width wide, on the chosen side", () => {
     const c = circleLayout(frame, "lower_left");
-    expect(c.y + c.d).toBeLessThanOrEqual(Math.round(1920 * 0.585));
+    expect(c.d % 2).toBe(0);
+    expect(c.d).toBe(324);
+    expect(c.x).toBe(54);
+    expect(circleLayout(frame, "lower_right").x).toBe(1080 - 54 - 324);
   });
 
-  it("moves to the other side when the watermark sits in the same top corner", () => {
-    expect(circleLayout(frame, "top_left", "top_left").x).toBe(circleLayout(frame, "top_right").x);
-    expect(circleLayout(frame, "top_right", "top_right").x).toBe(circleLayout(frame, "top_left").x);
-    expect(circleLayout(frame, "top_left", "bottom_left").x).toBe(54);
+  it("sits below the board of a presenter video and above the running captions", () => {
+    const c = circleLayout(frame, "lower_left");
+    expect(c.y - c.ring).toBeGreaterThan(1920 * PRESENTER_BOARD_AREA.bottom);
+    // The captions' baseline is 27% from the bottom; their tallest letters reach about 66%.
+    expect(c.y + c.d + c.ring).toBeLessThan(1920 * 0.655);
   });
 
   it("keeps the circle and its ring inside the frame", () => {
-    for (const corner of ["top_left", "top_right", "lower_left", "lower_right"] as const) {
+    for (const corner of PRESENTER_CORNERS) {
       const c = circleLayout(frame, corner);
       expect(c.x - c.ring).toBeGreaterThanOrEqual(0);
-      expect(c.y - c.ring).toBeGreaterThanOrEqual(0);
       expect(c.x + c.d + c.ring).toBeLessThanOrEqual(frame.width);
       expect(c.ring).toBeGreaterThanOrEqual(4);
     }
+  });
+
+  it("takes the left side by default, and an old top corner falls back to it", () => {
+    expect(DEFAULT_PRESENTER.corner).toBe("lower_left");
+    expect(parsePresenter({ corner: "top_left" }).corner).toBe("lower_left");
   });
 });
 
@@ -321,5 +324,40 @@ describe("presenterNote", () => {
     expect(presenterNote(settings(), { ...short, choice: "off" })).toMatch(/switched off/);
     expect(presenterNote(settings({ scope: "chosen" }), short)).toMatch(/not switched on/);
     expect(presenterNote(settings(), short)).toBeNull();
+  });
+});
+
+describe("boards in a presenter video", () => {
+  const frame = { width: 1080, height: 1920 };
+  const theme = { accent: "#38bdf8", text: "#ffffff", font: "Inter" };
+  const boards: Board[] = [
+    { type: "stat", value: "1 idea", label: "behind every chatbot you use" },
+    { type: "term", term: "Token", meaning: "a piece of a word the model reads" },
+    { type: "steps", title: "How it answers", items: ["Reads your words", "Guesses the next word", "Repeats", "Stops at the end"] },
+    { type: "flow", items: ["Question", "Search", "Retrieve", "Answer", "Check"] },
+    { type: "compare", left: { title: "Sounds", points: ["confident", "fluent"] }, right: { title: "Can still be", points: ["wrong on facts", "out of date"] } },
+    { type: "table", columns: ["", "Chatbot", "Agent"], rows: [["Acts", "No", "Yes"], ["Tools", "Few", "Many"], ["Plans", "No", "Yes"]] },
+    { type: "math", expression: "1 + 1 = 2", note: "simple sums" },
+  ];
+  // Every placed part's vertical position, and every font size.
+  const ys = (events: string[]) => events.flatMap((e) => [...e.matchAll(/\\pos\(\d+,(\d+)\)/g)].map((m) => Number(m[1])));
+  const sizes = (events: string[]) => events.flatMap((e) => [...e.matchAll(/\\fs(\d+)/g)].map((m) => Number(m[1])));
+
+  it("keeps every board above the owner's circle", () => {
+    const circle = circleLayout(frame, "lower_left");
+    for (const board of boards) {
+      const events = boardEvents(board, { start: 0, end: 6, frame, theme, area: PRESENTER_BOARD_AREA });
+      const lowest = Math.max(...ys(events));
+      expect(lowest, board.type).toBeLessThan(circle.y - circle.ring);
+    }
+  });
+
+  it("shrinks the board to fit, and leaves other videos as they were", () => {
+    for (const board of boards) {
+      const normal = boardEvents(board, { start: 0, end: 6, frame, theme });
+      const small = boardEvents(board, { start: 0, end: 6, frame, theme, area: PRESENTER_BOARD_AREA });
+      expect(Math.max(...sizes(small)), board.type).toBeLessThan(Math.max(...sizes(normal)));
+      expect(boardEvents(board, { start: 0, end: 6, frame, theme, area: BOARD_AREA })).toEqual(normal);
+    }
   });
 });

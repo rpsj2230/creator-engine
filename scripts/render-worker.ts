@@ -31,7 +31,7 @@ import { PACE, previewArgs, punchIns, topicWords } from "../src/lib/media/pace";
 import { matchLibrary, type LibraryClip } from "../src/lib/media/clip-library-core";
 import { allowedVisuals, safePicturePrompt, safeQuery, visualTerms } from "../src/lib/media/visual-rules";
 import { COVER_FRAME, COVER_MAX_BYTES, coverArgs, coverAss, THUMBNAIL_FRAME, TITLE_CARD, titleCardEvent, withTitleCard, type CoverTheme } from "../src/lib/media/cover";
-import { boardEvents } from "../src/lib/media/boards";
+import { boardEvents, PRESENTER_BOARD_AREA } from "../src/lib/media/boards";
 import { WHITEBOARD_PAPER, whiteboardEvents, whiteboardTheme } from "../src/lib/media/whiteboard";
 import { spanListBoards } from "../src/lib/media/board-timing";
 import { storyCuts, storyPartArgs } from "../src/lib/media/story-cuts";
@@ -686,8 +686,10 @@ async function renderJob(job: RenderJob): Promise<void> {
         // A teacher-style explainer. Handwritten on a white board (the topic's
         // style, never on the opening scene); the dark board when that is the
         // style or the whiteboard cannot be drawn, so a video never fails on it.
+        // With the owner as presenter, the dark board, which keeps above
+        // their circle (the white board fills the frame and would run under it).
         const board = scene.visual.board;
-        let whiteboard = job.boardStyle !== "dark" && i > 0 && job.frame.width === 1080 && job.frame.height === 1920;
+        let whiteboard = job.boardStyle !== "dark" && !job.presenter && i > 0 && job.frame.width === 1080 && job.frame.height === 1920;
         if (whiteboard) {
           try {
             whiteboard = whiteboardEvents(board, { start: 0, end: 5, theme: whiteboardTheme({ accent: job.colors.accent }) }).length > 0;
@@ -873,11 +875,16 @@ async function renderJob(job: RenderJob): Promise<void> {
     // turned them on): the board shows the key words.
     // A long video's chapter card already shows its title: no caption under it.
     const isChapterCard = (i: number) => boards.some((b) => b.index === i && b.board.type === "term" && /^chapter \d+$/i.test(b.board.term));
+    // While the owner fills the frame for the hook, no board is drawn over
+    // them and the spoken captions stay (set once the lip-sync is made).
+    let hookEnd = 0;
+    const inHook = (i: number) => hookEnd > 0 && sceneStarts[i] < hookEnd - 0.01;
     const withoutBoardCaptions = (ass: string) =>
-      dropCaptionsDuring(ass, sceneWindows(scenes.map((s) => s.seconds), (i) => isChapterCard(i) || (!job.captionsOnBoards && boards.some((b) => b.index === i && b.style === "whiteboard"))));
+      dropCaptionsDuring(ass, sceneWindows(scenes.map((s) => s.seconds), (i) => !inHook(i) && (isChapterCard(i) || (!job.captionsOnBoards && boards.some((b) => b.index === i && b.style === "whiteboard")))));
     const withBoards = (ass: string) => {
-      if (boards.length === 0) return ass;
-      const events = boards.flatMap(({ index, board, style }) => {
+      const shown = boards.filter((b) => !inHook(b.index));
+      if (shown.length === 0) return ass;
+      const events = shown.flatMap(({ index, board, style }) => {
         const start = index === 0 && job.cover?.line ? Math.max(sceneStarts[0], TITLE_CARD.seconds + 0.1) : sceneStarts[index];
         const end = sceneStarts[index] + scenes[index].seconds;
         if (end - start <= 0.6) return [];
@@ -885,25 +892,10 @@ async function renderJob(job: RenderJob): Promise<void> {
         const cues = (spanned.cues.get(index) ?? []).map((c) => (c === undefined ? undefined : Math.max(0, sceneStarts[index] + c - start)));
         return style === "whiteboard"
           ? whiteboardEvents(board, { start, end, theme: whiteboardTheme({ accent: job.colors.accent }), cues })
-          : boardEvents(board, { start, end, frame: job.frame, theme: { accent: job.colors.accent, text: job.colors.text, font: CAPTION_FONT, hindiFont: CAPTION_FONT_HINDI }, cues });
+          : boardEvents(board, { start, end, frame: job.frame, theme: { accent: job.colors.accent, text: job.colors.text, font: CAPTION_FONT, hindiFont: CAPTION_FONT_HINDI }, cues, area: presenterPath ? PRESENTER_BOARD_AREA : undefined });
       });
       return `${ass.replace(/\s*$/, "")}\n${events.join("\n")}\n`;
     };
-    if (captionsAssPath) writeFileSync(
-      captionsAssPath,
-      withBoards(titleCard(withoutBoardCaptions(buildCaptions({
-        width: job.frame.width,
-        height: job.frame.height,
-        scenes: captionScenes,
-        tail: voiceSeconds > 0 ? VOICE_TAIL_SECONDS : 0,
-        silences,
-        textColor: job.colors.text,
-        accentColor: job.colors.accent,
-        font: CAPTION_FONT,
-        hindiFont: CAPTION_FONT_HINDI,
-      })))),
-    );
-
     // The owner as presenter: their look lip-synced to this voice (a few
     // seconds a frame), full screen for the hook and in a circle after it.
     // If it cannot be made, the video is made without it and the owner told.
@@ -925,6 +917,7 @@ async function renderJob(job: RenderJob): Promise<void> {
         if (circle.length !== 3 || !circle.every((n) => Number.isFinite(n) && n >= 0) || circle[2] < 16) throw new Error("the look's face position is missing");
         spec.presenter = { hookSeconds: hook, circle: job.presenter.circle, ring: job.presenter.ring, crop: { x: Math.round(circle[0]), y: Math.round(circle[1]), side: Math.round(circle[2]) } };
         presenterPath = out;
+        hookEnd = hook;
         presenterReport = { lookId: job.presenter.lookId, problem: null };
         console.log(`render ${job.contentId}: presenter lip-synced (${result.frames ?? "?"} frames in ${Math.round((Date.now() - started) / 60_000)} min), full screen for ${hook.toFixed(1)} s`);
       } catch (error) {
@@ -933,6 +926,24 @@ async function renderJob(job: RenderJob): Promise<void> {
         presenterReport = { lookId: null, problem };
       }
     }
+
+    // The cover's words open the video, except when the owner fills the
+    // frame for the hook: the card would dim and cover their face.
+    const openWith = (ass: string) => (presenterPath ? ass : titleCard(ass));
+    if (captionsAssPath) writeFileSync(
+      captionsAssPath,
+      withBoards(openWith(withoutBoardCaptions(buildCaptions({
+        width: job.frame.width,
+        height: job.frame.height,
+        scenes: captionScenes,
+        tail: voiceSeconds > 0 ? VOICE_TAIL_SECONDS : 0,
+        silences,
+        textColor: job.colors.text,
+        accentColor: job.colors.accent,
+        font: CAPTION_FONT,
+        hindiFont: CAPTION_FONT_HINDI,
+      })))),
+    );
 
     const outPath = join(dir, "out.mp4");
     const files: RenderFiles = { scenePaths, captionFiles, audioPath, watermarkPath, musicPath, fontPath: FONT, fontPathBold: FONT_BOLD, fontPathDevanagari: FONT_HINDI, captionsAssPath, captionFontsDir: existsSync(FONTS_DIR) ? FONTS_DIR : null, presenterPath, outPath };

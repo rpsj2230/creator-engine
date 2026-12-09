@@ -369,8 +369,13 @@ Built on 9 December 2026; not deployed yet (Vercel is paused).
     posts switched on one by one;
   - where the cloned voice is used: only in presenter videos (the default),
     or in every English video;
-  - the corner of the circle (it moves to the other side if the brand's
-    watermark is in the same top corner);
+  - the side of the circle: lower left (the default) or lower right (where
+    Instagram and Facebook put their buttons). It sits between the board and
+    the captions; in presenter videos the boards are drawn a little higher
+    and smaller (`PRESENTER_BOARD_AREA`), board scenes use the dark board
+    rather than the whiteboard (which fills the frame), and the opening title
+    card and any board on the hook are left out, so nothing covers the
+    owner's face;
   - **looks:** up to 12 clips of the owner (one outfit each, face to camera,
     talking, 8 to 30 seconds; only the first 8 seconds are used, played
     forwards and back). Each is prepared once by the worker; the

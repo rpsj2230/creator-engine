@@ -12,6 +12,7 @@
 // Everything here is pure, so the rules are tested directly and shared by the
 // app, its routes and the worker.
 
+import { PRESENTER_BOARD_AREA } from "./boards";
 import { voiceLanguage } from "./builtin-voices";
 
 // Which videos show the owner: every short vertical video, or only the posts
@@ -26,7 +27,7 @@ export type PresenterVoiceScope = (typeof PRESENTER_VOICE_SCOPES)[number];
 
 // Where the circle sits after the hook. "Lower" is just above the captions,
 // clear of the buttons the apps draw at the bottom of the screen.
-export const PRESENTER_CORNERS = ["top_left", "top_right", "lower_left", "lower_right"] as const;
+export const PRESENTER_CORNERS = ["lower_left", "lower_right"] as const;
 export type PresenterCorner = (typeof PRESENTER_CORNERS)[number];
 
 export type LookStatus = "waiting" | "preparing" | "ready" | "failed";
@@ -90,7 +91,7 @@ export const DEFAULT_PRESENTER: PresenterSettings = {
   scope: "shorts",
   voiceScope: "presenter",
   voiceAssetId: null,
-  corner: "top_left",
+  corner: "lower_left",
   looks: [],
 };
 
@@ -234,22 +235,17 @@ export const redoLook = (p: PresenterSettings, id: string): PresenterSettings =>
 
 export type CircleLayout = { x: number; y: number; d: number; ring: number };
 
-// Where the circle goes in a vertical frame. Top corners sit below the apps'
-// own header; lower corners just above the running captions (which start at
-// about 59% of the height and may take two lines). A brand watermark in the
-// same top corner moves the circle to the other side.
-export function circleLayout(frame: { width: number; height: number }, corner: PresenterCorner, watermark?: string | null): CircleLayout {
+// Where the circle goes in a vertical frame: in a lower corner, between the
+// board (kept above it in presenter videos, PRESENTER_BOARD_AREA) and the
+// running captions (from about 66% of the height). The left is the default:
+// Instagram and Facebook lay their buttons down the right-hand side.
+export function circleLayout(frame: { width: number; height: number }, corner: PresenterCorner): CircleLayout {
   const { width: W, height: H } = frame;
-  const d = Math.round((W * 0.34) / 2) * 2;
+  const d = Math.round((W * 0.3) / 2) * 2;
   const ring = Math.max(4, Math.round(W * 0.006));
   const margin = Math.round(W * 0.05);
-  let place = corner;
-  if (watermark === "top_left" && place === "top_left") place = "top_right";
-  else if (watermark === "top_right" && place === "top_right") place = "top_left";
-  const left = place === "top_left" || place === "lower_left";
-  const top = place === "top_left" || place === "top_right";
-  const x = left ? margin : W - margin - d;
-  const y = top ? Math.round(H * 0.12) : Math.round(H * 0.585) - d;
+  const x = corner === "lower_right" ? W - margin - d : margin;
+  const y = Math.round(H * (PRESENTER_BOARD_AREA.bottom + 0.015));
   return { x, y, d, ring };
 }
 
