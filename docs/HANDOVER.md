@@ -595,7 +595,10 @@ at the owner's request; not deployed yet (Vercel is paused).
     with CUDA 12.1; OpenVINO is not used on a card) and runs
     `remote_worker.py`, which claims parts until none is left. A claimed part
     is held for 30 minutes (`lease_until`); when the run ends, the parts it
-    still holds go back at once.
+    still holds go back at once. `remote_run.py` passes on the set-up's and
+    the worker's output line by line (`relay`): Colab shows only what the
+    script itself prints and stops a run that is silent for 30 minutes. A
+    step that runs out of time is stopped with everything it started.
   - Watching: a provider that has not claimed within 30 minutes, falls
     silent for 20, or ends with parts left is stopped (its parts go back) and
     the next is tried. A part that fails on a card for a reason of the

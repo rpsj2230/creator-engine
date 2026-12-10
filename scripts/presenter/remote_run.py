@@ -19,10 +19,12 @@ hours and only for the presenter's lip-sync routes, never the app's secret.
 import json
 import os
 import shutil
+import signal
 import subprocess
 import sys
 import tarfile
 import tempfile
+import threading
 import time
 import urllib.request
 
@@ -47,6 +49,37 @@ def end_run(error):
         urllib.request.urlopen(req, timeout=60).read()
     except Exception as failure:  # noqa: BLE001 - the workflow ends it too
         log(f"could not end the run: {str(failure)[:200]}")
+
+
+def relay(command, env, timeout):
+    """Runs a command and prints its output line by line. On Colab the script
+    runs in a notebook kernel, where a child process's own output is not
+    shown: Colab's tool would see silence and stop the run. Returns the exit
+    code; raises TimeoutError when the command ran out of time."""
+    # Its own process group, so a time-out stops its children too (they would
+    # otherwise keep the output open).
+    process = subprocess.Popen(command, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                               text=True, errors="replace", bufsize=1, start_new_session=True)
+    timed_out = threading.Event()
+
+    def stop():
+        timed_out.set()
+        try:
+            os.killpg(process.pid, signal.SIGKILL)
+        except OSError:
+            process.kill()
+
+    timer = threading.Timer(timeout, stop)
+    timer.start()
+    try:
+        for line in process.stdout:
+            print(line.rstrip("\n")[:500], flush=True)
+        code = process.wait()
+    finally:
+        timer.cancel()
+    if timed_out.is_set():
+        raise TimeoutError
+    return code
 
 
 def fetch_scripts(dest):
@@ -116,11 +149,11 @@ def main():
         log("setting up the lip-sync for the graphics card")
         began = time.time()
         try:
-            subprocess.run(["bash", os.path.join(code, "setup.sh"), root, "lipsync"], check=True, env=env, timeout=SETUP_MINUTES * 60)
-        except subprocess.TimeoutExpired:
+            status = relay(["bash", os.path.join(code, "setup.sh"), root, "lipsync"], env, SETUP_MINUTES * 60)
+        except TimeoutError:
             raise RuntimeError(f"the set-up took more than {SETUP_MINUTES} minutes") from None
-        except subprocess.CalledProcessError as error:
-            raise RuntimeError(f"the set-up failed (exit {error.returncode})") from None
+        if status != 0:
+            raise RuntimeError(f"the set-up failed (exit {status})")
         log(f"set up in {round((time.time() - began) / 60, 1)} min")
         if testing:
             return bench(code, root, env)
@@ -131,7 +164,9 @@ def main():
             "PRESENTER_ROOT": root,
             "PRESENTER_RUN_MINUTES": str(CONFIG.get("minutes", 240)),
         })
-        return subprocess.run([sys.executable, os.path.join(code, "remote_worker.py")], env=env).returncode
+        # The worker stops taking parts after its minutes; this is only a ceiling.
+        return relay([sys.executable, os.path.join(code, "remote_worker.py")], env,
+                     (int(CONFIG.get("minutes", 240)) + 60) * 60)
     except Exception as error:  # noqa: BLE001 - reported, so the next provider takes over
         log(f"the graphics card could not be used: {error}")
         if not testing:
