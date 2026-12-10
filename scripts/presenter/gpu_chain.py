@@ -115,6 +115,7 @@ class Launch:
         self.kernel = None
         self.env = provider_env(provider)
         self.launched = time.time()
+        self.state = None
 
     def ended(self):
         """Why it ended on the provider's side, or None while it runs."""
@@ -128,6 +129,10 @@ class Launch:
             # else (a network error, say) is not taken as the notebook's state.
             found = re.search(r'has status "([^"]+)"', run.stdout)
             state = found.group(1).lower() if found else ""
+            if state and state != self.state:
+                # Each change once, with the minutes since the push (queue, run, end).
+                self.state = state
+                log(f"  {self.provider}: notebook {state.split('.')[-1]} after {round((time.time() - self.launched) / 60)} min")
             for word in ("error", "cancel", "complete"):
                 if word in state:
                     return f"the notebook's status is {word}"

@@ -160,7 +160,7 @@ start from a registered address (`signInOrigin`), never a preview address.
   voiceover are sent to these three for the lip-sync (deleted after each
   job), and the risk under Kaggle's terms. Secrets on 10 December: the owner
   added `KAGGLE_USERNAME` and `KAGGLE_API_TOKEN` (Kaggle's new single
-  token). Colab (`COLAB_CREDENTIALS`, from a separate Google account) waits
+  token), and the Kaggle test passed the same day (section 10). Colab (`COLAB_CREDENTIALS`, from a separate Google account) waits
   for the owner. Modal (`MODAL_TOKEN_ID`, `MODAL_TOKEN_SECRET`) asks for a
   payment card on file, which the owner does not want to add, so it is
   likely to stay unused; with a card, its spend limit should be set to $0.
@@ -607,7 +607,11 @@ at the owner's request; not deployed yet (Vercel is paused).
   - Test (no app, no likeness): Actions → presenter → Run workflow with
     `gpu_test` = `kaggle`, `colab` or `modal`. It sets up that provider and
     times the models on random numbers (`presenter.py bench`), printing a
-    `BENCH` line. With `gh`: `gh api -X POST
+    `BENCH` line. Kaggle, 10 December: a Tesla T4, set-up 2.4 minutes, about
+    0.2 seconds a frame (0.15 for the model, 0.04 to sharpen the mouth),
+    about 13 times GitHub's CPU; the whole test took 30 minutes, much of it
+    waiting on Kaggle's side (the log now shows each change in the
+    notebook's state, with the minutes since the push). With `gh`: `gh api -X POST
     repos/rpsj2230/creator-engine/actions/workflows/presenter.yml/dispatches
     -f ref=main -f 'inputs[gpu_test]=kaggle'`.
   - The owner's set-up steps (given on 10 December): Kaggle: an account
