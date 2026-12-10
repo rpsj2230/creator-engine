@@ -275,7 +275,7 @@ export function buildFfmpegArgs(spec: RenderSpec, files: RenderFiles): string[] 
   }
 
   // After the hook, the owner in a circle with a ring in the brand's accent,
-  // above the captions and boards, fading in as the full-screen picture fades
+  // drawn over the picture, captions and boards, fading in as the full-screen picture fades
   // out. The close-up's file starts at circleStart, so its first frame lines
   // up with the voice; its last frame holds if the video runs a little longer.
   if (presenter && files.presenterCirclePath) {

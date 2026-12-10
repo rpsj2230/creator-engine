@@ -1,6 +1,6 @@
 # Handover: the Social Media app (repository `creator-engine`)
 
-Last updated: 9 December 2026. Written for a new Claude Code session, in any
+Last updated: 10 December 2026. Written for a new Claude Code session, in any
 Claude account, that continues work for the owner. Read all of it before
 changing anything. Update it at the end of any session that changes the state
 described here (section 3 and 4 above all).
@@ -13,7 +13,7 @@ described here (section 3 and 4 above all).
    characters), never its title.
 2. Read `AGENTS.md`: this is Next.js 16, which differs from older versions.
    Read the guide in `node_modules/next/dist/docs/` before writing app code.
-3. Install and check: `npm ci`, then `npm test` (153 test files, 1,576 tests,
+3. Install and check: `npm ci`, then `npm test` (153 test files, 1,581 tests,
    all passing at handover), `npm run typecheck`, `npm run lint` (6 errors
    and 5 warnings at handover, all older than this note and left alone on
    purpose; do not "fix" them unasked).
@@ -415,7 +415,16 @@ at the owner's request; not deployed yet (Vercel is paused).
   have such a cover, and "Do not show me" on a post rules it out too. The outline is traced by a portrait model
   (BiRefNet, MIT, run on the worker; the owner found MediaPipe's own outline
   too soft at the sides), so ears, jaw and hair have crisp edges and a door
-  edge beside the head is left out.
+  edge beside the head is left out. Since 10 December (the owner found the
+  expression odd on the first covers made with it): the cut-out is taken from the
+  calmest frame of the look, mouth closed, eyes open, facing the camera
+  (`calm_frame` in `presenter.py`), not the frame with the widest mouth; it
+  stands on the brand's own backdrop (the background colour with a soft
+  glow of the accent colour, `backdropFilter` in `cover.ts`), not on a
+  blurred stock picture; and on a vertical cover a watermark set at the
+  bottom moves to the top corner on the same side, clear of the owner
+  (`coverWatermarkPosition`). Looks prepared before then keep their old
+  cut-out until prepared again.
 - **Settings → Presenter** (owner only, stored in the Brand Kit's
   `identity.presenter`):
   - the switch, and the owner's confirmation that the clips and recording
@@ -428,7 +437,10 @@ at the owner's request; not deployed yet (Vercel is paused).
     only presenter videos;
   - covers: about half (the default; a stable choice per post), all or none;
   - the side of the circle: lower left (the default) or lower right. In
-    short videos it sits between the boards and the captions; the boards are
+    short videos it sits below the captions, its foot at 81% of the height
+    (`PRESENTER_CIRCLE_FOOT`, the owner's choice on 10 December), and the
+    captions of a presenter video run higher, just under the board
+    (`CAPTION_LAYOUT.presenterBottom`); the boards are
     drawn a little higher and smaller (`PRESENTER_BOARD_AREA`), board scenes
     use the dark board, and the opening title card and any board on the hook
     are left out. In long videos it sits in the lower corner of the 16:9

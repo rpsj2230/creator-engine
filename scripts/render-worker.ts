@@ -938,6 +938,8 @@ async function renderJob(job: RenderJob): Promise<void> {
         accentColor: job.colors.accent,
         font: CAPTION_FONT,
         hindiFont: CAPTION_FONT_HINDI,
+        // The owner's circle goes below the words (circleLayout).
+        presenter: presenterOn,
       })))),
     );
 
@@ -996,7 +998,7 @@ async function renderJob(job: RenderJob): Promise<void> {
         }
         const first = scenePaths[0] && sceneKinds[0] ? { path: scenePaths[0] as string, kind: sceneKinds[0] as "image" | "video", fit: spec.scenes[0]?.fit } : null;
         const watermark = job.watermark && watermarkPath ? { path: watermarkPath, position: job.watermark.position, scale: job.watermark.scale, opacity: job.watermark.opacity, margin: job.watermark.margin } : null;
-        ffmpegOrThrow(coverArgs({ picture: first, assPath, fontsDir: existsSync(FONTS_DIR) ? FONTS_DIR : null, background: job.colors.background, watermark, outPath: coverPath, frame: coverFrame, person }), "drawing the cover");
+        ffmpegOrThrow(coverArgs({ picture: first, assPath, fontsDir: existsSync(FONTS_DIR) ? FONTS_DIR : null, background: job.colors.background, watermark, outPath: coverPath, frame: coverFrame, person, accent: job.colors.accent }), "drawing the cover");
         if (statSync(coverPath).size > COVER_MAX_BYTES) {
           const smaller = join(dir, "cover-small.jpg");
           ffmpegOrThrow(["-y", "-hide_banner", "-loglevel", "error", "-i", coverPath, "-q:v", "8", smaller], "making the cover smaller");

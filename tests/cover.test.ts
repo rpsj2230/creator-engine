@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { COVER_PERSON, COVER_SAFE, coverArgs, coverAss, coverEvents, coverFontSize, coverHighlights, coverLine, coverPersonPlacement, coverText, displayWidth, layoutCover, onColor, THUMBNAIL_FRAME, titleCardEvent } from "@/lib/media/cover";
+import { backdropFilter, COVER_BACKDROP, COVER_FRAME, COVER_PERSON, COVER_SAFE, coverArgs, coverWatermarkPosition, coverAss, coverEvents, coverFontSize, coverHighlights, coverLine, coverPersonPlacement, coverText, displayWidth, layoutCover, onColor, THUMBNAIL_FRAME, titleCardEvent } from "@/lib/media/cover";
 import { putFirst } from "@/lib/ai/route-view";
 
 const theme = { accent: "#38bdf8", text: "#ffffff", font: "Inter", hindiFont: "Noto Sans Devanagari" };
@@ -220,6 +220,62 @@ describe("a cover with the owner beside the words", () => {
     expect(graph.indexOf("[ps]overlay")).toBeLessThan(graph.indexOf("[pc]overlay"));
     // The words go on after the owner, so they are never covered.
     expect(graph.indexOf("ass=/t/c.ass")).toBeGreaterThan(graph.indexOf("[pc]overlay"));
+  });
+
+  it("puts the owner on the brand's own backdrop, not on the picture", () => {
+    const args = coverArgs({
+      picture: { path: "/t/p.jpg", kind: "image" },
+      assPath: "/t/c.ass",
+      background: "#04050c",
+      accent: "#38bdf8",
+      outPath: "/t/cover.jpg",
+      person: { path: "/t/person.png" },
+    });
+    expect(args.join(" ")).toContain("-f lavfi -i color=c=0x04050c:s=1080x1920:r=1 -i /t/person.png");
+    expect(args).not.toContain("/t/p.jpg");
+    const graph = graphOf(args);
+    expect(graph).toContain(`[0:v]${backdropFilter("#04050c", "#38bdf8", COVER_FRAME)},setsar=1,format=yuv420p[pic]`);
+    expect(graph).not.toContain("drawbox");
+  });
+
+  it("keeps the picture without the accent colour, and without the owner", () => {
+    const withoutAccent = coverArgs({ picture: { path: "/t/p.jpg", kind: "image" }, assPath: null, background: "#04050c", outPath: "/t/c.jpg", person: { path: "/t/person.png" } });
+    expect(withoutAccent).toContain("/t/p.jpg");
+    const withoutPerson = coverArgs({ picture: { path: "/t/p.jpg", kind: "image" }, assPath: null, background: "#04050c", accent: "#38bdf8", outPath: "/t/c.jpg" });
+    expect(withoutPerson).toContain("/t/p.jpg");
+    expect(graphOf(withoutPerson)).not.toContain("geq=");
+  });
+
+  it("moves a bottom watermark to the top on a vertical cover with the owner", () => {
+    const args = coverArgs({
+      picture: null,
+      assPath: "/t/c.ass",
+      background: "#04050c",
+      accent: "#38bdf8",
+      watermark: { path: "/t/wm.png", position: "bottom_right", scale: 0.14, opacity: 0.85, margin: 0.04 },
+      outPath: "/t/cover.jpg",
+      person: { path: "/t/person.png" },
+    });
+    expect(graphOf(args)).toContain("overlay=main_w-overlay_w-43:43");
+    expect(coverWatermarkPosition("bottom_left", COVER_FRAME, true)).toBe("top_left");
+    expect(coverWatermarkPosition("top_right", COVER_FRAME, true)).toBe("top_right");
+    expect(coverWatermarkPosition("bottom_right", COVER_FRAME, false)).toBe("bottom_right");
+    expect(coverWatermarkPosition("bottom_right", THUMBNAIL_FRAME, true)).toBe("bottom_right");
+  });
+
+  it("paints the backdrop: the background at the edges, a soft accent glow in the upper right", () => {
+    const f = backdropFilter("#04050c", "#38bdf8", COVER_FRAME);
+    const cx = Math.round(1080 * COVER_BACKDROP.x);
+    const cy = Math.round(1920 * COVER_BACKDROP.y);
+    expect(f).toMatch(/^format=rgb24,geq=r='4\+[\d.]+\*pow/);
+    expect(f).toContain(`hypot(X-${cx}\\,Y-${cy})`);
+    // The glow's middle: the background moved part of the way to the accent.
+    const strength = (from: number, to: number) => ((to - from) * COVER_BACKDROP.strength).toFixed(2);
+    expect(f).toContain(`r='4+${strength(4, 0x38)}*`);
+    expect(f).toContain(`g='5+${strength(5, 0xbd)}*`);
+    expect(f).toContain(`b='12+${strength(12, 0xf8)}*`);
+    // A colour that is not #RRGGBB counts as black rather than breaking the filter.
+    expect(backdropFilter("navy", "#38bdf8", COVER_FRAME)).toContain("r='0+");
   });
 
   it("is left out without a cut-out", () => {

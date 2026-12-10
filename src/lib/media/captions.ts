@@ -26,8 +26,10 @@ export type CaptionChunk = { words: TimedWord[]; start: number; end: number };
 // words.
 export const CAPTION_SCRIM = { height: 0.62, strength: 0.66, rampShare: 0.36 };
 
-// Where and how big the words are, as shares of the frame.
-export const CAPTION_LAYOUT = { fontSize: 0.118, outline: 0.0085, shadow: 0.0045, sideMargin: 0.07, bottomMargin: 0.27 };
+// Where and how big the words are, as shares of the frame. In a vertical
+// video with the owner as presenter the words sit higher (presenterBottom),
+// just under the board, so the owner's circle goes below them (circleLayout).
+export const CAPTION_LAYOUT = { fontSize: 0.118, outline: 0.0085, shadow: 0.0045, sideMargin: 0.07, bottomMargin: 0.27, presenterBottom: 0.43 };
 
 // At most this much is on screen at once.
 export const CHUNK_WORDS = 3;
@@ -303,6 +305,8 @@ export function captionsAss(opts: {
   accentColor: string;
   font: string;
   hindiFont?: string;
+  // The owner's circle is on screen: vertical captions move up above it.
+  presenter?: boolean;
 }): string {
   const { width: W, height: H } = opts;
   // Sized for a vertical phone frame; a landscape frame (a long YouTube
@@ -314,7 +318,7 @@ export function captionsAss(opts: {
   const outline = Math.max(3, Math.round(base * CAPTION_LAYOUT.outline));
   const shadow = Math.max(2, Math.round(base * CAPTION_LAYOUT.shadow));
   const side = Math.round(W * CAPTION_LAYOUT.sideMargin);
-  const bottom = Math.round(H * (landscape ? 0.08 : CAPTION_LAYOUT.bottomMargin));
+  const bottom = Math.round(H * (landscape ? 0.08 : opts.presenter ? CAPTION_LAYOUT.presenterBottom : CAPTION_LAYOUT.bottomMargin));
   const colours = captionColours(opts.textColor, opts.accentColor);
   const text = assColour(colours.text);
   const accent = assColour(colours.accent);
@@ -374,7 +378,8 @@ export function buildCaptions(opts: {
   accentColor: string;
   font: string;
   hindiFont?: string;
+  presenter?: boolean;
 }): string {
   const chunks = chunkWords(timeWords(opts.scenes, opts.tail ?? 0, opts.silences ?? []));
-  return captionsAss({ width: opts.width, height: opts.height, chunks, textColor: opts.textColor, accentColor: opts.accentColor, font: opts.font, hindiFont: opts.hindiFont });
+  return captionsAss({ width: opts.width, height: opts.height, chunks, textColor: opts.textColor, accentColor: opts.accentColor, font: opts.font, hindiFont: opts.hindiFont, presenter: opts.presenter });
 }

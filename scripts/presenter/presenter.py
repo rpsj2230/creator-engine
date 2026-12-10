@@ -12,7 +12,7 @@ to each video's voice.
       the background optionally softened. Then finds the face in every frame,
       encodes each face crop and builds the mask that blends a new mouth in.
       With --wide-hd/--wide-data, the same for a 16:9 close-up at 1920x1080
-      (for long videos); with --cutout, the owner cut out of one lively frame
+      (for long videos); with --cutout, the owner cut out of one calm frame
       as a PNG with a clear background (for covers; the portrait model is
       fetched the first time it is needed). The extras are optional:
       if one fails, the result line says so and the look itself still counts.
@@ -313,18 +313,48 @@ def build_look(torch, models, frames, hd_path, data_path, width, height, soften,
     return hd, points, head, sharpen_s
 
 
-def lively_frame(points):
-    """The frame for a cover: eyes open and the widest mouth (a smile or a
-    word, rather than a blink or a pause)."""
+def calm_frame(points):
+    """The frame for a cover (see calm_scores)."""
+    return int(np.argmax(calm_scores(points)))
+
+
+def calm_scores(points):
+    """How well each frame suits a cover: a calm, natural face. A talking clip is full of
+    half-said words, and a frame in the middle of one looks odd on a still
+    picture (the owner found the widest-mouth frame "weird", 10 December
+    2026). So: lips together, a relaxed smile if there is one, both eyes open,
+    looking straight at the camera, and the head still (no movement blur).
+    Each measure is compared with the clip's own typical value, so the choice
+    does not depend on the size of the face."""
+    points = np.asarray(points, dtype=np.float64)
+
     def eye_open(lm, a, b):
         eye = lm[a:b]
         return (np.linalg.norm(eye[1] - eye[5]) + np.linalg.norm(eye[2] - eye[4])) / (2 * np.linalg.norm(eye[0] - eye[3]) + 1e-6)
 
+    def usual(values):
+        """How far each value is from the clip's middle value, in its usual spread."""
+        middle = np.median(values)
+        spread = np.median(np.abs(values - middle)) * 1.4826 + 1e-6
+        return (values - middle) / spread
+
     jaw = np.array([np.linalg.norm(lm[16] - lm[0]) + 1e-6 for lm in points])
     eyes = np.array([(eye_open(lm, 36, 42) + eye_open(lm, 42, 48)) / 2 for lm in points])
-    mouth = np.array([np.linalg.norm(lm[54] - lm[48]) for lm in points]) / jaw
-    score = mouth + np.where(eyes >= 0.85 * np.median(eyes), 0.0, -1.0)
-    return int(np.argmax(score))
+    # The inner lips (60-67): how far apart the upper and lower ones are.
+    gap = np.array([np.mean([np.linalg.norm(lm[61] - lm[67]), np.linalg.norm(lm[62] - lm[66]), np.linalg.norm(lm[63] - lm[65])]) for lm in points]) / jaw
+    width = np.array([np.linalg.norm(lm[54] - lm[48]) for lm in points]) / jaw
+    # A smile lifts the mouth's corners above the middle of the lips.
+    lift = np.array([((lm[51, 1] + lm[57, 1]) / 2 - (lm[48, 1] + lm[54, 1]) / 2) for lm in points]) / jaw
+    # Looking at the camera: the nose tip midway between the sides of the face.
+    turn = np.array([abs(lm[30, 0] - (lm[0, 0] + lm[16, 0]) / 2) for lm in points]) / jaw
+    # Still: how far the face points move to the next and previous frames.
+    step = np.zeros(len(points))
+    if len(points) > 1:
+        moves = np.linalg.norm(np.diff(points, axis=0), axis=2).mean(axis=1) / jaw[1:]
+        step[1:] += moves
+        step[:-1] += moves
+    score = -2.0 * usual(gap) + 0.5 * usual(width) + 0.5 * usual(lift) - 0.8 * usual(turn) - 0.8 * usual(step)
+    return np.where(eyes >= 0.85 * np.median(eyes), score, score - 100.0)
 
 
 def segment(segmenter, picture):
@@ -521,11 +551,11 @@ def prepare(args):
         "sharpen_seconds": round(sharpen_s, 1),
     }
 
-    # The owner cut out of one lively frame, for covers. The look's frames are
+    # The owner cut out of one calm frame, for covers. The look's frames are
     # let go first: the portrait model needs about 8 GB of memory.
     still = None
     if args.cutout:
-        pick = lively_frame(points)
+        pick = calm_frame(points)
         still = (pick, hd[pick].copy(), points[pick])
     del hd, points
     if still is not None:

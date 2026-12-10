@@ -23,6 +23,7 @@ import {
   pickLook,
   PART_FRAMES,
   presenterBoardArea,
+  PRESENTER_CIRCLE_FOOT,
   PRESENTER_CORNERS,
   presenterNote,
   presenterReady,
@@ -37,6 +38,7 @@ import {
   type PresenterSettings,
 } from "@/lib/media/presenter-core";
 import { BOARD_AREA, boardEvents, PRESENTER_BOARD_AREA } from "@/lib/media/boards";
+import { CAPTION_LAYOUT, captionsAss } from "@/lib/media/captions";
 import type { Board } from "@/lib/media/visual-plan";
 
 const id = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
@@ -359,11 +361,27 @@ describe("circleLayout", () => {
     expect(circleLayout(frame, "lower_right").x).toBe(1080 - 54 - 324);
   });
 
-  it("sits below the board of a presenter video and above the running captions", () => {
+  it("sits below the board and the running captions, its foot clear of the apps' name and caption lines", () => {
     const c = circleLayout(frame, "lower_left");
     expect(c.y - c.ring).toBeGreaterThan(1920 * PRESENTER_BOARD_AREA.bottom);
-    // The captions' baseline is 27% from the bottom; their tallest letters reach about 66%.
-    expect(c.y + c.d + c.ring).toBeLessThan(1920 * 0.655);
+    // In a presenter video the captions' foot is 43% from the bottom.
+    expect(c.y - c.ring).toBeGreaterThan(1920 * (1 - CAPTION_LAYOUT.presenterBottom) + 40);
+    expect(c.y + c.d).toBe(Math.round(1920 * PRESENTER_CIRCLE_FOOT));
+    expect(c.y + c.d + c.ring).toBeLessThan(1920 * 0.82);
+  });
+
+  it("moves the captions of a presenter video up between the board and the circle", () => {
+    const style = (presenter: boolean) => captionsAss({ width: 1080, height: 1920, chunks: [], textColor: "#fff", accentColor: "#38bdf8", font: "Inter", presenter }).match(/^Style: Cap,.*$/m)?.[0].split(",") ?? [];
+    const foot = 1920 - Number(style(true)[21]);
+    const size = Number(style(true)[2]);
+    // The words' tops stay below the board, their foot above the circle.
+    expect(foot - size).toBeGreaterThan(1920 * PRESENTER_BOARD_AREA.bottom);
+    expect(foot).toBeLessThan(circleLayout(frame, "lower_left").y - circleLayout(frame, "lower_left").ring);
+    // Without the presenter they stay where they were.
+    expect(Number(style(false)[21])).toBe(Math.round(1920 * CAPTION_LAYOUT.bottomMargin));
+    // Landscape captions are not moved.
+    const wide = captionsAss({ width: 1920, height: 1080, chunks: [], textColor: "#fff", accentColor: "#38bdf8", font: "Inter", presenter: true }).match(/^Style: Cap,.*$/m)?.[0].split(",") ?? [];
+    expect(Number(wide[21])).toBe(Math.round(1080 * 0.08));
   });
 
   it("keeps the circle and its ring inside the frame", () => {

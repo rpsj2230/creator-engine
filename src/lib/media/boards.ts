@@ -29,8 +29,8 @@ type Frame = { width: number; height: number };
 export const BOARD_AREA = { top: 0.13, bottom: 0.565 } as const;
 // On a landscape frame: most of the height, above captions near the bottom.
 export const LANDSCAPE_BOARD_AREA = { top: 0.12, bottom: 0.74 } as const;
-// With the owner as presenter: a little higher and smaller, so the owner's
-// circle fits between the board and the captions (see circleLayout). On a
+// With the owner as presenter: a little higher and smaller, so the captions
+// and then the owner's circle fit below it (see circleLayout). On a
 // landscape frame the board keeps its height and moves into the part of the
 // width the circle leaves free (presenterBoardArea in presenter-core.ts).
 export const PRESENTER_BOARD_AREA = { top: 0.13, bottom: 0.44 } as const;

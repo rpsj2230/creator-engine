@@ -27,8 +27,8 @@ export type PresenterScope = (typeof PRESENTER_SCOPES)[number];
 export const PRESENTER_VOICE_SCOPES = ["presenter", "all"] as const;
 export type PresenterVoiceScope = (typeof PRESENTER_VOICE_SCOPES)[number];
 
-// Where the circle sits after the hook. "Lower" is just above the captions,
-// clear of the buttons the apps draw at the bottom of the screen.
+// Where the circle sits after the hook. "Lower" is below the captions, its
+// foot just above the account name and caption the apps print at the bottom.
 export const PRESENTER_CORNERS = ["lower_left", "lower_right"] as const;
 export type PresenterCorner = (typeof PRESENTER_CORNERS)[number];
 
@@ -282,12 +282,15 @@ export const redoLook = (p: PresenterSettings, id: string): PresenterSettings =>
 export type CircleLayout = { x: number; y: number; d: number; ring: number };
 type Frame = { width: number; height: number };
 
-// Where the circle goes. In a vertical frame: in a lower corner, between the
-// board (kept above it in presenter videos, PRESENTER_BOARD_AREA) and the
-// running captions (from about 66% of the height). In a landscape frame: in
-// its own column beside the board (presenterBoardArea), its foot just above
-// the captions. The left is the default: Instagram and Facebook lay their
-// buttons down the right-hand side.
+// Where the circle goes. In a vertical frame: in a lower corner, below the
+// board (PRESENTER_BOARD_AREA) and the running captions, which move up under
+// the board in presenter videos (CAPTION_LAYOUT.presenterBottom); its foot
+// stays at 81% of the height, above the account name and caption Instagram,
+// Facebook and YouTube print at the bottom (the owner's choice, 10 December
+// 2026). In a landscape frame: in its own column beside the board
+// (presenterBoardArea), its foot just above the captions. The left is the
+// default: Instagram and Facebook lay their buttons down the right-hand side.
+export const PRESENTER_CIRCLE_FOOT = 0.81;
 export function circleLayout(frame: Frame, corner: PresenterCorner): CircleLayout {
   const { width: W, height: H } = frame;
   if (W > H) {
@@ -301,7 +304,7 @@ export function circleLayout(frame: Frame, corner: PresenterCorner): CircleLayou
   const ring = Math.max(4, Math.round(W * 0.006));
   const margin = Math.round(W * 0.05);
   const x = corner === "lower_right" ? W - margin - d : margin;
-  const y = Math.round(H * (PRESENTER_BOARD_AREA.bottom + 0.015));
+  const y = Math.round(H * PRESENTER_CIRCLE_FOOT) - d;
   return { x, y, d, ring };
 }
 

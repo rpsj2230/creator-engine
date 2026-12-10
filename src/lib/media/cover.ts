@@ -421,10 +421,46 @@ export function titleCardEvent(line: string, theme: CoverTheme, frame: { width: 
   return [dim, ...coverEvents(layout, theme, { start: "0:00:00.00", end, style, width: frame.width, extra: fade }).map((e) => e.replace(/^Dialogue: (\d)/, (_, l: string) => `Dialogue: ${Number(l) + 1}`))].join("\n");
 }
 
+// The brand's own backdrop, behind the owner on a cover: the brand's
+// background colour with a soft glow of its accent colour in the upper right,
+// as on the brand's own frames and channel art (a cut-out over a blurred stock
+// picture looked pasted on). Shares of the frame; strength is how far the
+// glow's middle moves from the background towards the accent.
+export const COVER_BACKDROP = { x: 0.7, y: 0.24, radius: 0.6, strength: 0.14, falloff: 1.6 } as const;
+
+const rgbOf = (hex: string): [number, number, number] => {
+  const h = /^#[0-9a-fA-F]{6}$/.test(hex) ? hex.slice(1) : "000000";
+  return [0, 2, 4].map((i) => parseInt(h.slice(i, i + 2), 16)) as [number, number, number];
+};
+
+// The FFmpeg filter that paints the backdrop over a frame of the background
+// colour (an RGB frame of this size).
+export function backdropFilter(background: string, accent: string, frame: CoverFrame): string {
+  const b = COVER_BACKDROP;
+  const cx = Math.round(frame.width * b.x);
+  const cy = Math.round(frame.height * b.y);
+  const r = Math.round(Math.hypot(frame.width, frame.height) * b.radius);
+  const glow = `pow(max(0\\,1-hypot(X-${cx}\\,Y-${cy})/${r})\\,${b.falloff})`;
+  const base = rgbOf(background);
+  const top = rgbOf(accent);
+  const channel = (i: number) => `${base[i]}+${((top[i] - base[i]) * b.strength).toFixed(2)}*${glow}`;
+  return `format=rgb24,geq=r='${channel(0)}':g='${channel(1)}':b='${channel(2)}'`;
+}
+
+// Where the watermark goes on a cover. On a vertical cover the owner fills
+// the bottom edge from side to side, so a watermark set at the bottom moves to
+// the top corner on the same side, clear of them and of the words.
+export function coverWatermarkPosition(position: "top_left" | "top_right" | "bottom_left" | "bottom_right", frame: CoverFrame, person: boolean): "top_left" | "top_right" | "bottom_left" | "bottom_right" {
+  if (!person || isWide(frame) || !position.startsWith("bottom")) return position;
+  return position === "bottom_left" ? "top_left" : "top_right";
+}
+
 // The FFmpeg arguments that draw the cover as a JPEG: the picture filling the
 // frame (a carousel's first slide is shown whole, over a blurred copy of
 // itself, and carries its own words), darkened a little so the words stand
-// out, the words, and the brand's watermark in its corner.
+// out, the words, and the brand's watermark in its corner. With the owner on
+// the cover (and the accent colour given), the brand's backdrop takes the
+// picture's place.
 export function coverArgs(opts: {
   picture: { path: string; kind: "image" | "video"; fit?: "cover" | "contain" } | null;
   assPath: string | null;
@@ -438,14 +474,20 @@ export function coverArgs(opts: {
   // coverPersonPlacement under the words; the words then go beside them
   // (coverAss with person: true).
   person?: { path: string } | null;
+  // The brand's accent colour, for the backdrop behind the owner.
+  accent?: string | null;
 }): string[] {
-  const { width: W, height: H } = opts.frame ?? COVER_FRAME;
+  const frame = opts.frame ?? COVER_FRAME;
+  const { width: W, height: H } = frame;
   const args = ["-y", "-hide_banner", "-loglevel", "error"];
-  if (!opts.picture) args.push("-f", "lavfi", "-i", `color=c=${ffColor(opts.background)}:s=${W}x${H}:r=1`);
+  const backdrop = Boolean(opts.person && opts.accent && opts.picture?.fit !== "contain");
+  if (!opts.picture || backdrop) args.push("-f", "lavfi", "-i", `color=c=${ffColor(opts.background)}:s=${W}x${H}:r=1`);
   else if (opts.picture.kind === "video") args.push("-ss", "1", "-i", opts.picture.path);
   else args.push("-i", opts.picture.path);
   const steps: string[] = [];
-  if (opts.picture?.fit === "contain") {
+  if (backdrop) {
+    steps.push(`[0:v]${backdropFilter(opts.background, opts.accent as string, frame)},setsar=1,format=yuv420p[pic]`);
+  } else if (opts.picture?.fit === "contain") {
     const bw = Math.round(W / 8 / 2) * 2;
     const bh = Math.round(H / 8 / 2) * 2;
     steps.push(
@@ -488,8 +530,9 @@ export function coverArgs(opts: {
     args.push("-i", opts.watermark.path);
     const wmWidth = Math.max(8, Math.round(W * opts.watermark.scale));
     const m = Math.round(Math.min(W, H) * Math.max(0, opts.watermark.margin));
-    const left = opts.watermark.position.endsWith("left");
-    const top = opts.watermark.position.startsWith("top");
+    const position = coverWatermarkPosition(opts.watermark.position, frame, Boolean(opts.person));
+    const left = position.endsWith("left");
+    const top = position.startsWith("top");
     const x = left ? `${m}` : `main_w-overlay_w-${m}`;
     const y = top ? `${m}` : `main_h-overlay_h-${m}`;
     steps.push(`[${index}:v]scale=${wmWidth}:-1,format=rgba,colorchannelmixer=aa=${Math.min(1, Math.max(0, opts.watermark.opacity))}[wm]`, `[${last}][wm]overlay=${x}:${y}:format=auto[out]`);
