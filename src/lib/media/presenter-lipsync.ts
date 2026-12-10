@@ -5,6 +5,7 @@ import { prepareGeneratedUpload, registerGeneratedAsset, removeStored } from "@/
 import { parseIdentity } from "@/lib/brand-kit/identity";
 import { circleLayout, lipsyncPlan, lipsyncWorkers, lookWaiting, pickLook, presenterBoardArea, PRESENTER_TAG, withLookChange, type LipsyncKind, type LipsyncPlan, type PresenterSettings } from "./presenter-core";
 import { updatePresenter } from "./presenter";
+import { GPU_LEASE_MINUTES, partAbandoned, partOpen, type GpuProvider } from "./presenter-gpu-core";
 import type { PresenterPartJob, RenderPresenter } from "./render-job";
 
 // The owner's lip-sync, made in parts side by side (migration 0040): planned
@@ -39,6 +40,12 @@ export type LipsyncPartRow = {
   claimed_at: string | null;
   asset_id: string | null;
   error: string | null;
+  // Who took it (migration 0041): a graphics card's run, with a lease.
+  provider?: string | null;
+  gpu_run_id?: string | null;
+  lease_until?: string | null;
+  output_path?: string | null;
+  output_target_id?: string | null;
 };
 
 // A part takes about 45 minutes; one taken longer ago than this was cut short
@@ -51,6 +58,19 @@ export const LIPSYNC_GIVE_UP_HOURS = 30;
 
 const LIPSYNC_COLUMNS = "id, brand_id, content_id, voiceover_asset_id, look_id, plan, status, error, created_at";
 const PART_COLUMNS = "lipsync_id, part, kind, fps, start_frame, end_frame, status, tries, claimed_at, asset_id, error";
+const GPU_COLUMNS = "provider, gpu_run_id, lease_until, output_path, output_target_id";
+
+// Whether migration 0041 (graphics cards) was run: asked once per instance.
+// Without it, parts are taken by GitHub's runners alone, as before.
+let gpuColumns: boolean | null = null;
+export async function partsHaveLeases(admin: SupabaseClient): Promise<boolean> {
+  if (gpuColumns === null) {
+    const { error } = await admin.from("presenter_lipsync_parts").select("lease_until").limit(1);
+    gpuColumns = !error;
+  }
+  return gpuColumns;
+}
+const partColumns = async (admin: SupabaseClient) => ((await partsHaveLeases(admin)) ? `${PART_COLUMNS}, ${GPU_COLUMNS}` : PART_COLUMNS);
 
 // The lip-sync of a post's current voiceover, if one was started.
 export async function lipsyncFor(admin: SupabaseClient, contentId: string, voiceoverAssetId: string): Promise<LipsyncRow | null> {
@@ -125,11 +145,10 @@ async function openParts(admin: SupabaseClient, now: Date): Promise<{ part: Lips
   const { data: working, error } = await admin.from("presenter_lipsync").select(LIPSYNC_COLUMNS).eq("status", "working").order("created_at", { ascending: true }).limit(20);
   if (error || !working?.length) return [];
   const byId = new Map((working as LipsyncRow[]).map((r) => [r.id, r]));
-  const { data: parts } = await admin.from("presenter_lipsync_parts").select(PART_COLUMNS).in("lipsync_id", [...byId.keys()]).in("status", ["waiting", "working"]);
-  const stuckBefore = now.getTime() - PART_STUCK_MINUTES * 60_000;
+  const { data: parts } = await admin.from("presenter_lipsync_parts").select(await partColumns(admin)).in("lipsync_id", [...byId.keys()]).in("status", ["waiting", "working"]);
   const order = [...byId.keys()];
-  return ((parts ?? []) as LipsyncPartRow[])
-    .filter((p) => p.tries < PART_MAX_TRIES && (p.status === "waiting" || !p.claimed_at || Date.parse(p.claimed_at) < stuckBefore))
+  return ((parts ?? []) as unknown as LipsyncPartRow[])
+    .filter((p) => partOpen(p, now, PART_STUCK_MINUTES, PART_MAX_TRIES))
     .sort((a, b) => order.indexOf(a.lipsync_id) - order.indexOf(b.lipsync_id) || a.part - b.part)
     .map((part) => ({ part, lipsync: byId.get(part.lipsync_id) as LipsyncRow }));
 }
@@ -140,13 +159,61 @@ export async function lipsyncWaiting(admin: SupabaseClient, now: Date = new Date
   return { parts, workers: lipsyncWorkers(parts) };
 }
 
+// Parts waiting (or abandoned) and parts being made now, for the workflow
+// that watches a graphics card's run.
+export async function lipsyncProgress(admin: SupabaseClient, now: Date = new Date()): Promise<{ open: number; working: number }> {
+  const { data: working, error } = await admin.from("presenter_lipsync").select("id").eq("status", "working").limit(20);
+  if (error || !working?.length) return { open: 0, working: 0 };
+  const { data } = await admin.from("presenter_lipsync_parts").select(await partColumns(admin)).in("lipsync_id", working.map((r) => r.id)).in("status", ["waiting", "working"]);
+  const parts = (data ?? []) as unknown as LipsyncPartRow[];
+  const open = parts.filter((p) => partOpen(p, now, PART_STUCK_MINUTES, PART_MAX_TRIES)).length;
+  return { open, working: parts.filter((p) => p.status === "working" && !partAbandoned(p, now, PART_STUCK_MINUTES)).length };
+}
+
+// A graphics card's run ended (or was given up): the parts it still held are
+// offered again at once, without counting the try (the part did not fail).
+export async function releaseRunParts(admin: SupabaseClient, runId: string): Promise<number> {
+  if (!(await partsHaveLeases(admin))) return 0;
+  const { data } = await admin.from("presenter_lipsync_parts").select(`${PART_COLUMNS}, ${GPU_COLUMNS}`).eq("gpu_run_id", runId).eq("status", "working");
+  let released = 0;
+  for (const p of (data ?? []) as unknown as LipsyncPartRow[]) {
+    const { data: changed } = await admin
+      .from("presenter_lipsync_parts")
+      .update({ status: "waiting", tries: Math.max(0, p.tries - 1), claimed_at: null, lease_until: null, gpu_run_id: null, provider: null, updated_at: new Date().toISOString() })
+      .eq("lipsync_id", p.lipsync_id)
+      .eq("part", p.part)
+      .eq("status", "working")
+      .eq("gpu_run_id", runId)
+      .select("part")
+      .maybeSingle();
+    if (changed) released++;
+  }
+  return released;
+}
+
+// Who takes a part: a graphics card's run (with a lease), or GitHub's runners.
+export type PartTaker = { provider: GpuProvider; runId: string };
+
 // Claims the next part for a worker: marked as taken only if it is still as
-// it was read, so two workers never take the same part.
-export async function claimPart(admin: SupabaseClient, presenterOf: (brandId: string) => Promise<PresenterSettings>, now: Date = new Date()): Promise<PresenterPartJob | null> {
+// it was read, so two workers never take the same part. A graphics card's
+// run (`taker`) holds it for GPU_LEASE_MINUTES; GitHub's runners as before.
+export async function claimPart(
+  admin: SupabaseClient,
+  presenterOf: (brandId: string) => Promise<PresenterSettings>,
+  now: Date = new Date(),
+  taker: PartTaker | null = null,
+): Promise<PresenterPartJob | null> {
+  const leases = await partsHaveLeases(admin);
+  if (taker && !leases) return null;
+  const holder = leases
+    ? taker
+      ? { provider: taker.provider, gpu_run_id: taker.runId, lease_until: new Date(now.getTime() + GPU_LEASE_MINUTES * 60_000).toISOString() }
+      : { provider: "github", gpu_run_id: null, lease_until: null }
+    : {};
   for (const { part, lipsync } of await openParts(admin, now)) {
     let query = admin
       .from("presenter_lipsync_parts")
-      .update({ status: "working", claimed_at: now.toISOString(), tries: part.tries + 1, error: null, updated_at: now.toISOString() })
+      .update({ status: "working", claimed_at: now.toISOString(), tries: part.tries + 1, error: null, updated_at: now.toISOString(), ...holder })
       .eq("lipsync_id", part.lipsync_id)
       .eq("part", part.part)
       .eq("status", part.status)
@@ -166,6 +233,15 @@ export async function claimPart(admin: SupabaseClient, presenterOf: (brandId: st
       continue;
     }
     const last = part.kind === "circle" && !(await laterPart(admin, part));
+    const output = await prepareGeneratedUpload(admin, lipsync.brand_id, `presenter-part-${lipsync.id}-${part.part}.mp4`, "video/mp4");
+    if (leases) {
+      await admin
+        .from("presenter_lipsync_parts")
+        .update({ output_path: output.storage_path, output_target_id: output.storage_target_id ?? null })
+        .eq("lipsync_id", part.lipsync_id)
+        .eq("part", part.part)
+        .eq("claimed_at", now.toISOString());
+    }
     return {
       lipsyncId: lipsync.id,
       brandId: lipsync.brand_id,
@@ -183,7 +259,7 @@ export async function claimPart(admin: SupabaseClient, presenterOf: (brandId: st
       hdAssetId: hd,
       dataAssetId: data,
       voiceAssetId: lipsync.voiceover_asset_id,
-      output: await prepareGeneratedUpload(admin, lipsync.brand_id, `presenter-part-${lipsync.id}-${part.part}.mp4`, "video/mp4"),
+      output,
     };
   }
   return null;
@@ -202,16 +278,23 @@ export type PartReport = { lipsyncId: string; part: number; ok: boolean; file?: 
 // A worker reports a part. When it was the last one, the lip-sync is ready
 // and the render worker is started to make the video; when a part cannot be
 // made, the video is made without the presenter and the owner is told.
-export async function completePart(admin: SupabaseClient, report: PartReport): Promise<{ ok: boolean; stale?: boolean; ready?: boolean; failed?: boolean }> {
+// `heldBy`: a graphics card's run, whose report counts only for a part it
+// still holds (one handed to another worker meanwhile is not its to report).
+export async function completePart(admin: SupabaseClient, report: PartReport, heldBy: string | null = null): Promise<{ ok: boolean; stale?: boolean; ready?: boolean; failed?: boolean }> {
   const { data: row } = await admin.from("presenter_lipsync").select(LIPSYNC_COLUMNS).eq("id", report.lipsyncId).maybeSingle();
   const lipsync = row as LipsyncRow | null;
-  const { data: partRow } = await admin.from("presenter_lipsync_parts").select(PART_COLUMNS).eq("lipsync_id", report.lipsyncId).eq("part", report.part).maybeSingle();
-  const part = partRow as LipsyncPartRow | null;
+  const { data: partRow } = await admin.from("presenter_lipsync_parts").select(await partColumns(admin)).eq("lipsync_id", report.lipsyncId).eq("part", report.part).maybeSingle();
+  const part = partRow as unknown as LipsyncPartRow | null;
+  // A graphics card's file counts only if it is the one the app gave it.
+  const issued =
+    heldBy === null ||
+    Boolean(part?.output_path && report.file?.storage_path === part.output_path && (report.file?.storage_target_id ?? null) === (part.output_target_id ?? null));
   // Given up, or the part taken again by another worker meanwhile: not kept.
-  if (!lipsync || !part || lipsync.status !== "working" || part.status !== "working") {
-    if (report.ok && report.file?.storage_path) await removeFile(admin, lipsync?.brand_id ?? null, report.file);
+  if (!lipsync || !part || lipsync.status !== "working" || part.status !== "working" || (heldBy !== null && part.gpu_run_id !== heldBy)) {
+    if (report.ok && report.file?.storage_path && issued) await removeFile(admin, lipsync?.brand_id ?? null, report.file);
     return { ok: true, stale: true };
   }
+  if (report.ok && !issued) return { ok: false, stale: true };
   const now = new Date().toISOString();
 
   if (!report.ok && report.wait === true) {
@@ -264,10 +347,9 @@ export async function giveUpStale(admin: SupabaseClient, now: Date = new Date())
   if (rows.length === 0) return 0;
   // A part that used up its tries without an answer (its runner stopped each
   // time) is never taken again: its video goes ahead without the presenter.
-  const stuckBefore = now.getTime() - PART_STUCK_MINUTES * 60_000;
-  const { data: parts } = await admin.from("presenter_lipsync_parts").select(PART_COLUMNS).in("lipsync_id", rows.map((r) => r.id)).in("status", ["waiting", "working"]).gte("tries", PART_MAX_TRIES);
+  const { data: parts } = await admin.from("presenter_lipsync_parts").select(await partColumns(admin)).in("lipsync_id", rows.map((r) => r.id)).in("status", ["waiting", "working"]).gte("tries", PART_MAX_TRIES);
   const spent = new Set(
-    ((parts ?? []) as LipsyncPartRow[]).filter((p) => p.status === "waiting" || !p.claimed_at || Date.parse(p.claimed_at) < stuckBefore).map((p) => p.lipsync_id),
+    ((parts ?? []) as unknown as LipsyncPartRow[]).filter((p) => p.status === "waiting" || partAbandoned(p, now, PART_STUCK_MINUTES)).map((p) => p.lipsync_id),
   );
   const tooOld = now.getTime() - LIPSYNC_GIVE_UP_HOURS * 3_600_000;
   let given = 0;

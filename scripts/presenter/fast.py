@@ -142,13 +142,19 @@ class Faces:
     """Makes the mouths for a batch of frames: OpenVINO when it is ready and
     matches PyTorch on the part's first batch, PyTorch otherwise."""
 
-    def __init__(self, torch, unet, vae, root, batch, log):
+    def __init__(self, torch, unet, vae, root, batch, log, device=None):
         self.torch = torch
         self.batch = batch
         self.log = log
         self.mouth, self.picture = _wrappers(torch, unet, vae)
         self.mode = "torch"
         self.engine = "PyTorch"
+        if device is not None and device.type != "cpu":
+            # A graphics card: PyTorch there (OpenVINO is for the CPU).
+            self.mouth.to(device)
+            self.picture.to(device)
+            self.engine = f"PyTorch ({device.type})"
+            return
         if os.environ.get("PRESENTER_ENGINE", "auto").lower() == "torch":
             return
         paths = _paths(root, batch)
@@ -166,7 +172,7 @@ class Faces:
 
     def _with_torch(self, latents, sound):
         with self.torch.no_grad():
-            return _to_faces(self.picture(self.mouth(latents, sound)).numpy())
+            return _to_faces(self.picture(self.mouth(latents, sound)).cpu().numpy())
 
     def _with_openvino(self, latents, sound):
         n = latents.shape[0]

@@ -23,8 +23,30 @@ name: presenter
 # log (which shows counts, times and the first 8 characters of ids only). Only
 # the public model files are kept in GitHub's cache, saved right after the
 # set-up, before the job has fetched anything of the owner's.
+#
+# Graphics cards first (scripts/presenter/gpu_chain.py): when lip-sync parts
+# wait, they are offered to free graphics cards, in this order, each only
+# when its keys are set as repository secrets: Modal (MODAL_TOKEN_ID,
+# MODAL_TOKEN_SECRET), Kaggle (KAGGLE_USERNAME with KAGGLE_API_TOKEN or
+# KAGGLE_KEY), Google Colab (COLAB_CREDENTIALS). The app decides which are
+# tried (free allowance, a rest after a failure) and gives each run a key of
+# its own, valid for a few hours, never the app's secret. A provider that
+# does not start, stops or goes silent hands its parts on to the next; what
+# is left goes to GitHub's runners (the "work" jobs) as before. The owner
+# agreed on 10 December that these providers may receive the look and the
+# voice for the lip-sync, deleted after each run. Repository variable
+# PRESENTER_GPU = off turns this step off.
+#
+# Run by hand with "gpu_test" (modal, kaggle or colab) to test one provider:
+# its graphics card, the set-up and the models' speed on random numbers. No
+# one's likeness is used and the app is not needed.
 on:
   workflow_dispatch:
+    inputs:
+      gpu_test:
+        description: "Test one graphics-card provider only (modal, kaggle or colab): set-up and speed, no likeness used"
+        required: false
+        default: ""
 
 concurrency:
   group: presenter
@@ -34,19 +56,75 @@ permissions:
   contents: read
 
 jobs:
+  gpu-test:
+    if: ${{ inputs.gpu_test != '' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: scripts/presenter
+      - name: Install the provider's tool
+        env:
+          PROVIDER: ${{ inputs.gpu_test }}
+        run: |
+          python3 -m venv "$RUNNER_TEMP/gpu-tools"
+          case "$PROVIDER" in
+            modal) pkg="modal==1.7.0" ;;
+            kaggle) pkg="kaggle==2.2.5 six==1.17.0" ;;
+            colab) pkg="google-colab-cli==0.8.1" ;;
+            *) echo "gpu_test must be modal, kaggle or colab"; exit 1 ;;
+          esac
+          "$RUNNER_TEMP/gpu-tools/bin/pip" install --quiet $pkg
+      - name: Test the provider
+        env:
+          GPU_TOOLS: ${{ runner.temp }}/gpu-tools/bin
+          MODAL_TOKEN_ID: ${{ secrets.MODAL_TOKEN_ID }}
+          MODAL_TOKEN_SECRET: ${{ secrets.MODAL_TOKEN_SECRET }}
+          KAGGLE_USERNAME: ${{ secrets.KAGGLE_USERNAME }}
+          KAGGLE_API_TOKEN: ${{ secrets.KAGGLE_API_TOKEN }}
+          KAGGLE_KEY: ${{ secrets.KAGGLE_KEY }}
+          COLAB_CREDENTIALS: ${{ secrets.COLAB_CREDENTIALS }}
+          PROVIDER: ${{ inputs.gpu_test }}
+        run: |
+          have=""
+          if [ -n "$MODAL_TOKEN_ID" ] && [ -n "$MODAL_TOKEN_SECRET" ]; then have="$have,modal"; fi
+          if [ -n "$KAGGLE_USERNAME" ] && { [ -n "$KAGGLE_API_TOKEN" ] || [ -n "$KAGGLE_KEY" ]; }; then have="$have,kaggle"; fi
+          if [ -n "$COLAB_CREDENTIALS" ]; then have="$have,colab"; fi
+          GPU_PROVIDERS="${have#,}" python3 scripts/presenter/gpu_chain.py --test "$PROVIDER"
+
   plan:
+    if: ${{ inputs.gpu_test == '' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     outputs:
       workers: ${{ steps.ask.outputs.workers }}
       matrix: ${{ steps.ask.outputs.matrix }}
+      parts: ${{ steps.ask.outputs.parts }}
+      gpu: ${{ steps.ask.outputs.gpu }}
     steps:
       - name: What is waiting?
         id: ask
         env:
           APP_URL: ${{ secrets.APP_URL }}
           CRON_SECRET: ${{ secrets.CRON_SECRET }}
+          GPU_SWITCH: ${{ vars.PRESENTER_GPU }}
+          MODAL_TOKEN_ID: ${{ secrets.MODAL_TOKEN_ID }}
+          MODAL_TOKEN_SECRET: ${{ secrets.MODAL_TOKEN_SECRET }}
+          KAGGLE_USERNAME: ${{ secrets.KAGGLE_USERNAME }}
+          KAGGLE_API_TOKEN: ${{ secrets.KAGGLE_API_TOKEN }}
+          KAGGLE_KEY: ${{ secrets.KAGGLE_KEY }}
+          COLAB_CREDENTIALS: ${{ secrets.COLAB_CREDENTIALS }}
         run: |
+          # The graphics-card providers whose keys are set (names only).
+          have=""
+          if [ "$GPU_SWITCH" != "off" ]; then
+            if [ -n "$MODAL_TOKEN_ID" ] && [ -n "$MODAL_TOKEN_SECRET" ]; then have="$have,modal"; fi
+            if [ -n "$KAGGLE_USERNAME" ] && { [ -n "$KAGGLE_API_TOKEN" ] || [ -n "$KAGGLE_KEY" ]; }; then have="$have,kaggle"; fi
+            if [ -n "$COLAB_CREDENTIALS" ]; then have="$have,colab"; fi
+          fi
+          echo "gpu=${have#,}" >> "$GITHUB_OUTPUT"
+          echo "Graphics-card providers with keys: ${have#,}"
           reply=$(curl -fsS -m 30 -A "creator-engine-github" -H "Authorization: Bearer $CRON_SECRET" "$APP_URL/api/render/presenter-waiting" || echo '{}')
           read -r looks parts workers <<< "$(echo "$reply" | python3 -c "import sys, json
           try:
@@ -56,14 +134,58 @@ jobs:
           n = lambda k: max(0, int(d.get(k, 0) or 0))
           print(n('looks'), n('parts'), min(14, n('workers')))" 2>/dev/null || echo "0 0 0")"
           echo "workers=${workers:-0}" >> "$GITHUB_OUTPUT"
+          echo "parts=${parts:-0}" >> "$GITHUB_OUTPUT"
           # The matrix is never empty (GitHub refuses one); with no work the
           # jobs are skipped instead.
           echo "matrix=$(python3 -c "import json, sys; print(json.dumps(list(range(1, max(1, int(sys.argv[1])) + 1))))" "${workers:-0}")" >> "$GITHUB_OUTPUT"
           echo "Looks waiting: ${looks:-0}. Lip-sync parts waiting: ${parts:-0}. Jobs to start: ${workers:-0}."
 
-  work:
+  # Graphics cards first, for lip-sync parts only. Watches the provider's run
+  # and works out how many of GitHub's runners are needed for what is left.
+  gpu:
     needs: plan
-    if: ${{ needs.plan.outputs.workers != '0' && needs.plan.outputs.workers != '' }}
+    if: ${{ needs.plan.outputs.gpu != '' && needs.plan.outputs.parts != '0' && needs.plan.outputs.parts != '' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 330
+    outputs:
+      workers: ${{ steps.chain.outputs.workers }}
+      matrix: ${{ steps.chain.outputs.matrix }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: scripts/presenter
+      - name: Install the providers' tools
+        continue-on-error: true
+        env:
+          GPU: ${{ needs.plan.outputs.gpu }}
+        run: |
+          python3 -m venv "$RUNNER_TEMP/gpu-tools"
+          pkgs=""
+          case ",$GPU," in *,modal,*) pkgs="$pkgs modal==1.7.0" ;; esac
+          case ",$GPU," in *,kaggle,*) pkgs="$pkgs kaggle==2.2.5 six==1.17.0" ;; esac
+          case ",$GPU," in *,colab,*) pkgs="$pkgs google-colab-cli==0.8.1" ;; esac
+          "$RUNNER_TEMP/gpu-tools/bin/pip" install --quiet $pkgs
+      - name: Graphics cards first
+        id: chain
+        env:
+          APP_URL: ${{ secrets.APP_URL }}
+          CRON_SECRET: ${{ secrets.CRON_SECRET }}
+          GPU_PROVIDERS: ${{ needs.plan.outputs.gpu }}
+          GPU_TOOLS: ${{ runner.temp }}/gpu-tools/bin
+          PLAN_WORKERS: ${{ needs.plan.outputs.workers }}
+          MODAL_TOKEN_ID: ${{ secrets.MODAL_TOKEN_ID }}
+          MODAL_TOKEN_SECRET: ${{ secrets.MODAL_TOKEN_SECRET }}
+          KAGGLE_USERNAME: ${{ secrets.KAGGLE_USERNAME }}
+          KAGGLE_API_TOKEN: ${{ secrets.KAGGLE_API_TOKEN }}
+          KAGGLE_KEY: ${{ secrets.KAGGLE_KEY }}
+          COLAB_CREDENTIALS: ${{ secrets.COLAB_CREDENTIALS }}
+        run: python3 scripts/presenter/gpu_chain.py
+
+  work:
+    needs: [plan, gpu]
+    # After the graphics cards (or without them): as many jobs as what is left
+    # needs. Without the gpu job's answer, as many as the plan said.
+    if: ${{ !cancelled() && needs.plan.result == 'success' && fromJSON(needs.gpu.outputs.workers || needs.plan.outputs.workers || '0') > 0 }}
     # Pinned, as the video renderer: FFmpeg 6.1 on 24.04.
     runs-on: ubuntu-24.04
     # GitHub allows 360 minutes a job. The worker takes no new piece after
@@ -74,7 +196,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        worker: ${{ fromJSON(needs.plan.outputs.matrix) }}
+        worker: ${{ fromJSON(needs.gpu.outputs.matrix || needs.plan.outputs.matrix) }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4

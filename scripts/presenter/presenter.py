@@ -64,6 +64,16 @@ def log(message):
     print(message, file=sys.stderr, flush=True)
 
 
+def pick_device(torch):
+    """The graphics card when asked for (PRESENTER_DEVICE=cuda, on Modal,
+    Kaggle or Colab) and present; the CPU otherwise (GitHub's runners)."""
+    if os.environ.get("PRESENTER_DEVICE", "cpu").lower() == "cuda":
+        if torch.cuda.is_available():
+            return torch.device("cuda")
+        log("presenter: no graphics card found; the CPU is used")
+    return torch.device("cpu")
+
+
 def setup_torch(root):
     import torch
 
@@ -616,7 +626,8 @@ def encode_voice(torch, audio, whisper, wav, fps):
     layers = []
     with torch.no_grad():
         for feature in features:
-            layers.append(torch.stack(whisper.encoder(feature.to(torch.float32), output_hidden_states=True).hidden_states, dim=2))
+            feature = feature.to(device=whisper.device, dtype=torch.float32)
+            layers.append(torch.stack(whisper.encoder(feature, output_hidden_states=True).hidden_states, dim=2))
     feats = torch.cat(layers, dim=1)[:, : int(np.floor(samples / 16000 * AUDIO_FPS))]
     pad = int(np.ceil(AUDIO_FPS / fps))
     feats = torch.cat([torch.zeros_like(feats[:, : pad * AUDIO_LEFT]), feats, torch.zeros_like(feats[:, : pad * 3 * AUDIO_RIGHT])], 1)
@@ -668,17 +679,20 @@ def lipsync(args):
     pad = ["-af", f"apad=whole_dur={args.seconds:.3f}"] if args.seconds > 0 else []
     subprocess.run(["ffmpeg", "-y", "-v", "error", "-i", voice, "-vn", "-ac", "1", "-ar", "16000", *pad, wav], check=True)
 
+    device = pick_device(torch)
     vae = VAE(model_path="./models/sd-vae", resized_img=256)
+    vae.vae.to(device)
     unet = UNet(unet_config="./models/musetalkV15/musetalk.json", model_path="./models/musetalkV15/unet.pth",
-                device=torch.device("cpu"))
-    positions = PositionalEncoding(d_model=384)
+                device=device)
+    positions = PositionalEncoding(d_model=384).to(device)
     audio = AudioProcessor(feature_extractor_path="./models/whisper")
-    whisper = WhisperModel.from_pretrained("./models/whisper").eval()
+    whisper = WhisperModel.from_pretrained("./models/whisper").eval().to(device)
     feats, voice_frames = encode_voice(torch, audio, whisper, wav, fps)
     os.remove(wav)
     del whisper
-    # The mouths: OpenVINO when it matches PyTorch, PyTorch otherwise (fast.py).
-    make_faces = Faces(torch, unet, vae, args.root, BATCH, log)
+    # The mouths: on a graphics card with PyTorch; on the CPU with OpenVINO
+    # when it matches PyTorch, PyTorch otherwise (fast.py).
+    make_faces = Faces(torch, unet, vae, args.root, BATCH, log, device=device)
     # The last part runs to the end of the voice, whatever its length.
     end = max(args.end, voice_frames) if args.until_voice else args.end
     chunks = voice_chunks(torch, feats, fps, args.start, end)
@@ -692,14 +706,14 @@ def lipsync(args):
     if args.kind == "full":
         from sr import load_sr, sr_image
 
-        net = load_sr(os.path.join(args.root, "esrgan", "realesr-general-x4v3.pth"), DENOISE)
+        net = load_sr(os.path.join(args.root, "esrgan", "realesr-general-x4v3.pth"), DENOISE).to(device)
         sharpen = lambda face: sr_image(net, face)  # noqa: E731
 
     # The clip forwards then backwards, by time from the start of the video,
     # so parts at different frame rates join without a jump.
     order = list(range(len(frames))) + list(range(len(frames) - 1, -1, -1))
     look_fps = look["fps"]
-    latents = torch.from_numpy(look["latents"])
+    latents = torch.from_numpy(look["latents"]).to(device)
     height, width = frames[0].shape[:2]
     cx, cy, side = look["circle"]
     if args.kind == "circle":
@@ -747,6 +761,7 @@ def lipsync(args):
         "paste_seconds": round(t_paste, 1),
         "total_seconds": round(time.time() - started, 1),
         "engine": make_faces.engine,
+        "device": device.type,
     }))
 
 
@@ -769,6 +784,48 @@ def convert(args):
         summary = {"ok": False, "error": str(error)[:200]}
         log(f"faster engine not prepared: {summary['error']}")
     print(json.dumps(summary))
+
+
+def bench(args):
+    """Times the lip-sync's models on this machine with random numbers (no
+    one's look or voice): MuseTalk's two networks for a batch, and the
+    sharpener for one mouth. Used to test a graphics-card provider."""
+    torch = setup_torch(args.root)
+    from musetalk.models.unet import PositionalEncoding, UNet
+    from musetalk.models.vae import VAE
+
+    from fast import Faces
+    from sr import load_sr, sr_image
+
+    device = pick_device(torch)
+    started = time.time()
+    vae = VAE(model_path="./models/sd-vae", resized_img=256)
+    vae.vae.to(device)
+    unet = UNet(unet_config="./models/musetalkV15/musetalk.json", model_path="./models/musetalkV15/unet.pth", device=device)
+    positions = PositionalEncoding(d_model=384).to(device)
+    make_faces = Faces(torch, unet, vae, args.root, BATCH, log, device=device)
+    net = load_sr(os.path.join(args.root, "esrgan", "realesr-general-x4v3.pth"), DENOISE).to(device)
+    loaded = time.time() - started
+    generator = torch.Generator().manual_seed(7)
+    latents = torch.randn(BATCH, 8, 32, 32, generator=generator).to(device)
+    sound = torch.randn(BATCH, 50, 384, generator=generator).to(device)
+    with torch.no_grad():
+        prompt = positions(sound)
+    make_faces(latents, prompt)  # the first batch warms up
+    rounds = max(1, args.rounds)
+    t0 = time.time()
+    for _ in range(rounds):
+        faces = make_faces(latents, prompt)
+    model = (time.time() - t0) / (rounds * BATCH)
+    t1 = time.time()
+    for k in range(min(4, len(faces))):
+        sr_image(net, faces[k])
+    sharpen = (time.time() - t1) / min(4, len(faces))
+    card = torch.cuda.get_device_name(0) if device.type == "cuda" else "CPU"
+    print(json.dumps({
+        "bench": True, "device": device.type, "card": card, "engine": make_faces.engine, "batch": BATCH,
+        "load_seconds": round(loaded, 1), "model_seconds_a_frame": round(model, 4), "sharpen_seconds_a_mouth": round(sharpen, 4),
+    }))
 
 
 def check(args):
@@ -821,10 +878,15 @@ def main():
     c.add_argument("--root", required=True)
     v = sub.add_parser("convert")
     v.add_argument("--root", required=True)
+    b = sub.add_parser("bench")
+    b.add_argument("--root", required=True)
+    b.add_argument("--rounds", type=int, default=10)
     args = parser.parse_args()
     args.root = os.path.abspath(args.root)
     if args.command == "check":
         check(args)
+    elif args.command == "bench":
+        bench(args)
     elif args.command == "convert":
         convert(args)
     elif args.command == "prepare":

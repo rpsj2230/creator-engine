@@ -11,6 +11,10 @@
 # against its checksum; it brings its own Python 3.10, so the runner's Python
 # is left as it is. Each part that works leaves a file ".ready-<part>", which
 # the worker checks before using it.
+#
+# PRESENTER_DEVICE=cuda (a graphics card on Modal, Kaggle or Colab): the
+# lip-sync's PyTorch is the CUDA 12.1 build, and OpenVINO (for the CPU) is
+# not prepared.
 set -euo pipefail
 ROOT="$(mkdir -p "$1" && cd "$1" && pwd)"
 shift
@@ -21,6 +25,7 @@ MUSETALK_COMMIT="c7513c27150a86d8c11222a5058940269fd06196"
 CHATTERBOX_COMMIT="ab55923c27757c90cfcc407baa57dc25a7d25217"
 PERTH_COMMIT="ff1c8ac55a976971245cdd53c18d6131ca00d993"
 TORCH_INDEX="https://download.pytorch.org/whl/cpu"
+TORCH_GPU_INDEX="https://download.pytorch.org/whl/cu121"
 OPENVINO_VERSION="2026.4.1"
 
 UV="$ROOT/bin/uv"
@@ -40,7 +45,11 @@ for part in "$@"; do
     lipsync)
       "$UV" venv --quiet --python 3.10 "$ROOT/venv-lipsync"
       PY="$ROOT/venv-lipsync/bin/python"
-      "$UV" pip install --quiet --python "$PY" --index-url "$TORCH_INDEX" "torch==2.4.1+cpu" "torchvision==0.19.1+cpu"
+      if [ "${PRESENTER_DEVICE:-cpu}" = "cuda" ]; then
+        "$UV" pip install --quiet --python "$PY" --index-url "$TORCH_GPU_INDEX" "torch==2.4.1+cu121" "torchvision==0.19.1+cu121"
+      else
+        "$UV" pip install --quiet --python "$PY" --index-url "$TORCH_INDEX" "torch==2.4.1+cpu" "torchvision==0.19.1+cpu"
+      fi
       "$UV" pip install --quiet --python "$PY" -r "$HERE/requirements-lipsync.txt"
       "$UV" pip install --quiet --python "$PY" --no-deps "facexlib==0.3.0" "mediapipe==0.10.21"
       # OpenVINO, the faster engine for the lip-sync (fast.py), without its
@@ -60,7 +69,7 @@ for part in "$@"; do
       "$PY" "$HERE/presenter.py" check --root "$ROOT"
       # The faster engine, converted and checked against PyTorch once per job.
       # Optional: if it fails or differs, the lip-sync runs on PyTorch.
-      if [ "${PRESENTER_ENGINE:-auto}" != "torch" ]; then
+      if [ "${PRESENTER_ENGINE:-auto}" != "torch" ] && [ "${PRESENTER_DEVICE:-cpu}" != "cuda" ]; then
         "$PY" "$HERE/presenter.py" convert --root "$ROOT" || echo "faster engine not prepared; PyTorch is used"
       fi
       echo "lip-sync ready"

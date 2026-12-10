@@ -13,7 +13,7 @@ described here (section 3 and 4 above all).
    characters), never its title.
 2. Read `AGENTS.md`: this is Next.js 16, which differs from older versions.
    Read the guide in `node_modules/next/dist/docs/` before writing app code.
-3. Install and check: `npm ci`, then `npm test` (153 test files, 1,581 tests,
+3. Install and check: `npm ci`, then `npm test` (154 test files, 1,598 tests,
    all passing at handover), `npm run typecheck`, `npm run lint` (6 errors
    and 5 warnings at handover, all older than this note and left alone on
    purpose; do not "fix" them unasked).
@@ -153,13 +153,17 @@ start from a registered address (`signInOrigin`), never a preview address.
   side with parts sized to share each video, and the public model files
   kept in GitHub's cache; option 2, a faster engine for the same lip-sync
   model (OpenVINO), used only when its first batch matches PyTorch's
-  (section 10). Option 4, a rented graphics card on Modal (about US$30 of
-  free use a month), is agreed by the owner but not built: they do not want
-  to add a payment card, so it waits for them to open a Modal account
-  without one and add its two keys as repository secrets
-  (`MODAL_TOKEN_ID`, `MODAL_TOKEN_SECRET`). Then Modal goes first and the
-  GitHub workers stay as the fallback (when Modal is unavailable or the
-  free use is spent).
+  (section 10). Then, the same day and agreed by the owner: free graphics
+  cards first, in the order Modal, Kaggle, Google Colab, with GitHub's own
+  workers as the fallback ("Graphics cards" in section 10; needs migration
+  `0041` and the app live). The owner accepted that the look and the
+  voiceover are sent to these three for the lip-sync (deleted after each
+  job), and the risk under Kaggle's terms. Secrets on 10 December: the owner
+  added `KAGGLE_USERNAME` and `KAGGLE_API_TOKEN` (Kaggle's new single
+  token). Colab (`COLAB_CREDENTIALS`, from a separate Google account) waits
+  for the owner. Modal (`MODAL_TOKEN_ID`, `MODAL_TOKEN_SECRET`) asks for a
+  payment card on file, which the owner does not want to add, so it is
+  likely to stay unused; with a card, its spend limit should be set to $0.
 
 ## 4. Open items
 
@@ -223,6 +227,10 @@ If it did not run, do these steps:
    few hours of the unpause, the worker's upkeep (`inbox` in its reply)
    moves the files from the Supabase folder to Backblaze and empties it;
    files the SQL file did not add stay there (tell the owner).
+   Then ask the owner to run `supabase/migrations/0041_presenter_gpu.sql`
+   (the graphics cards' runs and the parts' leases). Without it the
+   presenter workflow's graphics-card step does nothing and GitHub's
+   workers make every part, as before.
 6. Remind the owner to:
    - keep `PUBLISH_FROM_GITHUB` on. Both publishing paths can run side by
      side without posting twice, and uploading from GitHub saves Vercel CPU;
@@ -393,10 +401,13 @@ owner whether each is still wanted before continuing.
   never sent to outside services, and never kept in GitHub Actions caches,
   artifacts or logs. The worker downloads them into temporary folders and
   removes them after each job. Never remove or crop away a watermark from
-  someone else's footage; use only clips without one. One exception, agreed
-  by the owner on 10 December: a rented graphics card on Modal (option 4,
-  section 3) may receive the look and the voice for a lip-sync, deleted
-  after each job. Not built yet.
+  someone else's footage; use only clips without one. Exceptions agreed by
+  the owner on 10 December: the graphics cards of Modal, Kaggle and Google
+  Colab ("Graphics cards" in section 10) may receive a prepared look and a
+  post's voiceover for a lip-sync, in a temporary folder deleted after each
+  job. Never the clips, photos or voice recordings themselves, and nothing
+  of the owner's in a Modal image, a Kaggle notebook's output or any log.
+  The providers never receive `CRON_SECRET`: only a key for one run.
 - **Updates:** keep this file up to date for the next session.
 
 ## 9. Key files
@@ -411,7 +422,7 @@ owner whether each is still wanted before continuing.
 | Owner's to-dos | `src/lib/owner-todos-core.ts` (items, "Mark as done", "Check now") |
 | Bulk actions | `src/lib/content/bulk-core.ts`, `src/components/in-place-bulk-bar.tsx`, `src/app/row-actions.ts` |
 | CPU guard | `src/lib/cpu-guard-core.ts` (stages, pure, tested), `cpu-guard.ts`, `cpu-meter.ts`, `src/proxy.ts`, `src/components/cpu-guard-banner.tsx`, `supabase/migrations/0038_cpu_guard.sql`, `scripts/vercel-usage.ts`, `.github/workflows/vercel-usage.yml` |
-| Presenter | `src/lib/media/presenter-core.ts` (rules, pure, tested), `presenter.ts`, `presenter-lipsync.ts` (parts, safety net), `src/app/presenter-actions.ts`, `src/components/presenter-settings.tsx`, `src/app/api/render/presenter-waiting`, `presenter-claim`, `presenter-part-complete`, `presenter-complete`, `.github/workflows/presenter.yml`, `scripts/presenter-worker.ts`, `scripts/presenter/*` (set-up, lip-sync, sharpening, cut-out, cloned voice; `fast.py` the faster engine), `scripts/render-worker.ts` (cloned voice, `joinPresenterParts`, covers), `src/lib/media/cover.ts` (covers with the owner), `supabase/migrations/0039_presenter_choice.sql`, `0040_presenter_lipsync.sql`, `supabase/one-off/presenter-from-storage.sql` (set-up without the app), `src/lib/storage/presenter-inbox-core.ts` and `presenter-inbox.ts` (emptying its folder once the app runs) |
+| Presenter | `src/lib/media/presenter-core.ts` (rules, pure, tested), `presenter.ts`, `presenter-lipsync.ts` (parts, safety net), `src/app/presenter-actions.ts`, `src/components/presenter-settings.tsx`, `src/app/api/render/presenter-waiting`, `presenter-claim`, `presenter-part-complete`, `presenter-complete`, `.github/workflows/presenter.yml`, `scripts/presenter-worker.ts`, `scripts/presenter/*` (set-up, lip-sync, sharpening, cut-out, cloned voice; `fast.py` the faster engine), `scripts/render-worker.ts` (cloned voice, `joinPresenterParts`, covers), `src/lib/media/cover.ts` (covers with the owner), `supabase/migrations/0039_presenter_choice.sql`, `0040_presenter_lipsync.sql`, `supabase/one-off/presenter-from-storage.sql` (set-up without the app), `src/lib/storage/presenter-inbox-core.ts` and `presenter-inbox.ts` (emptying its folder once the app runs); graphics cards: `src/lib/media/presenter-gpu-core.ts` (order, allowances, leases, run keys; pure, tested), `presenter-gpu.ts`, `src/app/api/render/presenter-gpu`, `scripts/presenter/gpu_chain.py` (the workflow's `gpu` job), `remote_run.py` (Kaggle, Colab), `modal_app.py`, `remote_worker.py`, `supabase/migrations/0041_presenter_gpu.sql` |
 | Clients | `template/`, `scripts/build-template.sh`, `docs/clients/` |
 
 ## 10. The owner as presenter
@@ -543,6 +554,61 @@ at the owner's request; not deployed yet (Vercel is paused).
   - The render worker downloads the finished parts, joins them and lays
     them on with FFmpeg (`src/lib/media/ffmpeg.ts`), and draws the cover
     with the cut-out (`src/lib/media/cover.ts`).
+- **Graphics cards (built 10 December, not deployed; needs migration
+  `0041`):**
+  - Order: Modal, then Kaggle, then Google Colab, then GitHub's workers
+    above. A provider is tried only when its repository secrets are set
+    (Modal: `MODAL_TOKEN_ID`, `MODAL_TOKEN_SECRET`; Kaggle:
+    `KAGGLE_USERNAME` and `KAGGLE_API_TOKEN`, or the older `KAGGLE_KEY`;
+    Colab: `COLAB_CREDENTIALS`). The repository variable `PRESENTER_GPU` =
+    `off` turns them all off. Only lip-sync parts go to them; looks are
+    prepared on GitHub as before.
+  - The presenter workflow's `gpu` job runs before GitHub's workers:
+    `gpu_chain.py` asks the app (`/api/render/presenter-gpu`, with
+    `CRON_SECRET`) which providers may be tried now. The app counts each
+    one's free allowance from its own runs (Modal 25 hours per 30 days,
+    Kaggle 25 per 7 days, Colab 3 a day) and rests a provider for 6 hours
+    after a failure (`presenter-gpu-core.ts`). Starting a run gives a key for
+    that run only (`pw1.…`, signed with `CRON_SECRET`, valid 6 hours, 12 at
+    most). The key is accepted only to claim lip-sync parts, to report the
+    parts its run holds (and only the file the app named for each), to
+    download the look and voice of those parts, and to end its own run. Each
+    provider's tool receives only that provider's keys.
+  - The machine (a T4 each): Kaggle gets a private notebook
+    (`creator-engine-presenter`, pushed as a script), Colab a fresh machine
+    (`colab run --gpu T4`), Modal a function whose image holds the public
+    models. Each fetches `scripts/presenter` from the public repository at
+    the workflow's commit, sets up with `PRESENTER_DEVICE=cuda` (PyTorch
+    with CUDA 12.1; OpenVINO is not used on a card) and runs
+    `remote_worker.py`, which claims parts until none is left. A claimed part
+    is held for 30 minutes (`lease_until`); when the run ends, the parts it
+    still holds go back at once.
+  - Watching: a provider that has not claimed within 30 minutes, falls
+    silent for 20, or ends with parts left is stopped (its parts go back) and
+    the next is tried. A part that fails on a card for a reason of the
+    machine goes back without using a try. A run takes no new part after 4
+    hours, and the job hands over by about 5 hours. GitHub's workers then
+    start, as many as what is left needs (up to 14), or none. Looks waiting
+    to be prepared wait for the `gpu` job too (it runs only when lip-sync
+    parts wait, and looks are rare after the first ones).
+  - Test (no app, no likeness): Actions → presenter → Run workflow with
+    `gpu_test` = `kaggle`, `colab` or `modal`. It sets up that provider and
+    times the models on random numbers (`presenter.py bench`), printing a
+    `BENCH` line. With `gh`: `gh api -X POST
+    repos/rpsj2230/creator-engine/actions/workflows/presenter.yml/dispatches
+    -f ref=main -f 'inputs[gpu_test]=kaggle'`.
+  - The owner's set-up steps (given on 10 December): Kaggle: an account
+    with the phone number verified, an API token from Settings → API, and
+    the secrets `KAGGLE_USERNAME` and `KAGGLE_API_TOKEN`. Colab: a separate
+    Google account; open a notebook once with a T4 to accept Colab's terms
+    (not a TPU: the lip-sync needs an NVIDIA card); in Google Cloud Shell run
+    `gcloud auth application-default login
+    --scopes=openid,https://www.googleapis.com/auth/cloud-platform,https://www.googleapis.com/auth/userinfo.email,https://www.googleapis.com/auth/colaboratory`,
+    add the contents of `~/.config/gcloud/application_default_credentials.json`
+    as the secret `COLAB_CREDENTIALS`, then delete that file. Modal: needs a
+    payment card on file; with one, a $0 spend limit at Settings → Usage.
+    Secrets: GitHub → the repository → Settings → Secrets and variables →
+    Actions → New repository secret (the owner adds them, not Claude).
 - **Timings measured on 9 and 10 December (4-core CPU, as on GitHub's
   runner):** lip-sync about 2.6 seconds a circle frame and 3.8 a full-screen
   frame, plus about 2 minutes a part to load the models and read the voice;

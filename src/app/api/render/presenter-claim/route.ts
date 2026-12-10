@@ -6,6 +6,7 @@ import { prepareGeneratedUpload } from "@/lib/storage";
 import { LOOK_MAX_TRIES, nextLookToPrepare, withLookChange } from "@/lib/media/presenter-core";
 import { loadPresenter, updatePresenter } from "@/lib/media/presenter";
 import { claimPart } from "@/lib/media/presenter-lipsync";
+import { gpuRun, gpuWorker, touchGpuRun } from "@/lib/media/presenter-gpu";
 import type { PresenterLookJob } from "@/lib/media/render-job";
 
 export const maxDuration = 60;
@@ -16,10 +17,29 @@ export const maxDuration = 60;
 // sharpens it (9:16 and a 16:9 close-up), finds the face in every frame, cuts
 // the owner out of one frame for covers, uploads the files and reports to
 // presenter-complete; for a part, it reports to presenter-part-complete.
+//
+// A graphics card's worker (Modal, Kaggle, Colab) asks with its own short-
+// lived key instead of the app's secret, and takes lip-sync parts only, held
+// for a lease (presenter-gpu-core.ts). Once its run is ended, it is told to
+// stop.
 export async function POST(request: NextRequest) {
-  if (!cronAuthorized(request)) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  const cron = cronAuthorized(request);
+  const gpu = cron ? null : gpuWorker(request);
+  if (!cron && !gpu) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   if (!adminConfigured()) return NextResponse.json({ error: "SUPABASE_SECRET_KEY is not set" }, { status: 503 });
   const admin = createAdminClient();
+  if (gpu) {
+    const run = await gpuRun(admin, gpu.runId);
+    if (!run || run.ended_at || run.status === "finished" || run.status === "failed") return NextResponse.json({ empty: true, stop: true });
+    try {
+      const partJob = await claimPart(admin, (brandId) => loadPresenter(admin, brandId), new Date(), { provider: gpu.provider, runId: gpu.runId });
+      await touchGpuRun(admin, gpu.runId);
+      return NextResponse.json(partJob ? { partJob } : { empty: true });
+    } catch (error) {
+      console.error(`lip-sync part (${gpu.provider}): ${error instanceof Error ? error.message : "could not be claimed"}`);
+      return NextResponse.json({ error: "The part could not be claimed." }, { status: 200 });
+    }
+  }
   // ?looks=0: a worker near the end of its time takes only lip-sync parts.
   const looksToo = request.nextUrl.searchParams.get("looks") !== "0";
 
