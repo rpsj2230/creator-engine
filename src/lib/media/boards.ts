@@ -29,9 +29,12 @@ type Frame = { width: number; height: number };
 export const BOARD_AREA = { top: 0.13, bottom: 0.565 } as const;
 // On a landscape frame: most of the height, above captions near the bottom.
 export const LANDSCAPE_BOARD_AREA = { top: 0.12, bottom: 0.74 } as const;
-// With the owner as presenter: a little higher and smaller, so the owner's
-// circle fits between the board and the captions (see circleLayout).
+// With the owner as presenter: a little higher and smaller, so the captions
+// and then the owner's circle fit below it (see circleLayout). On a
+// landscape frame the board keeps its height and moves into the part of the
+// width the circle leaves free (presenterBoardArea in presenter-core.ts).
 export const PRESENTER_BOARD_AREA = { top: 0.13, bottom: 0.44 } as const;
+export type BoardArea = { top: number; bottom: number; left?: number; right?: number };
 const SIDE = 90;
 
 export function assTime(seconds: number): string {
@@ -129,14 +132,15 @@ export function codeText(line: string, colors: { accent: string; text: string })
   return out;
 }
 
-export function boardEvents(board: Board, opts: { start: number; end: number; frame: Frame; theme: BoardTheme; style?: string; cues?: (number | undefined)[]; area?: { top: number; bottom: number } }): string[] {
+export function boardEvents(board: Board, opts: { start: number; end: number; frame: Frame; theme: BoardTheme; style?: string; cues?: (number | undefined)[]; area?: BoardArea }): string[] {
   const { width: W, height: H } = opts.frame;
   // Laid out for the vertical frame; on a landscape frame (a long YouTube
   // video) the same board is scaled to the height and centred, with a wider
   // text area, above the captions near the bottom.
   const landscape = W > H;
-  // A smaller area (a presenter video) shrinks the whole board to fit it.
-  const area = landscape ? LANDSCAPE_BOARD_AREA : (opts.area ?? BOARD_AREA);
+  // A smaller area (a presenter video) shrinks the whole board to fit it; on
+  // a landscape frame it may also take only part of the width.
+  const area: BoardArea = landscape ? { ...LANDSCAPE_BOARD_AREA, left: opts.area?.left, right: opts.area?.right } : (opts.area ?? BOARD_AREA);
   const normal = BOARD_AREA.bottom - BOARD_AREA.top;
   const k = landscape ? (H * (area.bottom - area.top)) / (1920 * normal) : (W / 1080) * Math.min(1, (area.bottom - area.top) / normal);
   const px = (n: number) => Math.round(n * k);
@@ -148,7 +152,12 @@ export function boardEvents(board: Board, opts: { start: number; end: number; fr
   const top = H * area.top;
   const bottom = H * area.bottom;
   const mid = (top + bottom) / 2;
-  const cx = Math.round(W / 2);
+  // The part of the width the board may use (all of it, unless a presenter's
+  // circle has a column of its own beside a landscape board).
+  const regionLeft = landscape ? Math.round(W * Math.max(0, Math.min(0.5, area.left ?? 0))) : 0;
+  const regionRight = landscape ? Math.round(W * Math.max(0.5, Math.min(1, area.right ?? 1))) : W;
+  const regionW = regionRight - regionLeft;
+  const cx = Math.round((regionLeft + regionRight) / 2);
   const dur = Math.max(0.8, opts.end - opts.start);
   // When each part appears: spread over the first part of the scene.
   const at = (i: number, n: number) => opts.start + 0.15 + (n <= 1 ? 0 : i * Math.min(1.6, (dur * 0.7) / n));
@@ -159,22 +168,23 @@ export function boardEvents(board: Board, opts: { start: number; end: number; fr
   };
   const out: string[] = [];
   // Wrapped text keeps to the board's width (the middle of a landscape frame).
-  const sideMargin = landscape ? Math.round((W - Math.min(W - 2 * px(SIDE), Math.round(W * 0.72))) / 2) : px(SIDE);
-  const ev = (layer: number, from: number, body: string, margins: [number, number] = [sideMargin, sideMargin]) =>
+  const avail = landscape ? Math.min(regionW - 2 * px(SIDE), Math.round(W * 0.72)) : W - 2 * px(SIDE);
+  // Where the board's left and right edges are (the side margin on a phone frame).
+  const left = Math.round(cx - avail / 2);
+  const right = left + avail;
+  const ev = (layer: number, from: number, body: string, margins: [number, number] = [left, W - right]) =>
     out.push(`Dialogue: ${layer},${assTime(from)},${assTime(opts.end)},${style},,${margins[0]},${margins[1]},0,,${body}`);
   const fade = "\\fad(220,180)";
   const pop = "\\fscx72\\fscy72\\t(0,260,\\fscx100\\fscy100)";
   const big = (size: number, color: string, extra = "") => `\\fn${DISPLAY_FONT}\\fs${size}\\fsp2\\b0\\c${color}\\bord${Math.max(3, Math.round(size * 0.03))}\\3c${black}\\shad${Math.max(3, Math.round(size * 0.04))}\\4c${black}\\4a&H60&${extra}`;
   const body = (size: number, color: string) => `\\fn${opts.theme.font}\\fs${size}\\b1\\c${color}\\bord${Math.max(3, Math.round(size * 0.06))}\\3c${black}\\shad2\\4c${black}\\4a&H70&`;
   const draw = (color: string, alpha = "&H00&") => `\\an7\\pos(0,0)\\p1\\bord0\\shad0\\c${color}\\1a${alpha}`;
-  const avail = landscape ? Math.min(W - 2 * px(SIDE), Math.round(W * 0.72)) : W - 2 * px(SIDE);
-  // Where the board's left and right edges are (the side margin on a phone frame).
-  const left = Math.round((W - avail) / 2);
 
   // A faint grid behind every board, like squared paper.
   const grid: string[] = [];
-  for (let x = px(60); x < W; x += px(120)) grid.push(`m ${x} ${Math.round(top - px(60))} l ${x + 2} ${Math.round(top - px(60))} l ${x + 2} ${Math.round(bottom + px(40))} l ${x} ${Math.round(bottom + px(40))}`);
-  for (let y = Math.round(top - px(60)); y < bottom + px(40); y += px(120)) grid.push(`m 0 ${y} l ${W} ${y} l ${W} ${y + 2} l 0 ${y + 2}`);
+  // (Across the board's part of the width: all of it, except beside a presenter's circle.)
+  for (let x = regionLeft + px(60); x < regionRight; x += px(120)) grid.push(`m ${x} ${Math.round(top - px(60))} l ${x + 2} ${Math.round(top - px(60))} l ${x + 2} ${Math.round(bottom + px(40))} l ${x} ${Math.round(bottom + px(40))}`);
+  for (let y = Math.round(top - px(60)); y < bottom + px(40); y += px(120)) grid.push(`m ${regionLeft} ${y} l ${regionRight} ${y} l ${regionRight} ${y + 2} l ${regionLeft} ${y + 2}`);
   ev(0, opts.start, `{${draw("&HFFFFFF&", "&HE8&")}${fade}}${grid.join(" ")}{\\p0}`);
 
   switch (board.type) {
@@ -224,7 +234,7 @@ export function boardEvents(board: Board, opts: { start: number; end: number; fr
         const ry = y + Math.round(rowH / 2);
         ev(1, t, `{${draw(accent)}${fade}${pop}}${circle(nx, ry, r)}{\\p0}`);
         ev(2, t, `{\\an5\\q2\\pos(${nx},${ry - px(4)})${fade}${pop}\\fn${DISPLAY_FONT}\\fs${px(64)}\\b0\\c${onAccent}\\bord0\\shad0}${i + 1}`);
-        ev(2, t, `{\\an4\\q0\\pos(${nx + r + px(30)},${ry})${fade}${body(px(n >= 4 ? 52 : 58), white)}}${assText(item)}`, [nx + r + px(30), left]);
+        ev(2, t, `{\\an4\\q0\\pos(${nx + r + px(30)},${ry})${fade}${body(px(n >= 4 ? 52 : 58), white)}}${assText(item)}`, [nx + r + px(30), W - right]);
         y += rowH;
       });
       break;
@@ -265,7 +275,7 @@ export function boardEvents(board: Board, opts: { start: number; end: number; fr
     case "compare": {
       const colW = Math.round((avail - px(80)) / 2);
       const lx = left + Math.round(colW / 2);
-      const rx = W - left - Math.round(colW / 2);
+      const rx = right - Math.round(colW / 2);
       const ty = Math.round(top + px(150));
       const side = (x: number, title: string, points: string[], fill: string, ink: string, from: number, margins: [number, number]) => {
         const label = title.toUpperCase();
@@ -277,7 +287,7 @@ export function boardEvents(board: Board, opts: { start: number; end: number; fr
       side(lx, board.left.title, board.left.points, "&HFFFFFF&", "&H20130B&", at(0, 3), [left - px(10), W - left - colW - px(10)]);
       // Small enough to sit in the gap between the two title boxes.
       ev(2, at(1, 3), `{\\an5\\q2\\pos(${cx},${ty})${fade}${pop}${big(Math.min(px(56), Math.round(px(80) * 0.7)), accent)}}VS`);
-      side(rx, board.right.title, board.right.points, accent, onAccent, at(1, 3) + 0.2, [W - left - colW - px(10), left - px(10)]);
+      side(rx, board.right.title, board.right.points, accent, onAccent, at(1, 3) + 0.2, [right - colW - px(10), W - right - px(10)]);
       break;
     }
     case "table": {
@@ -338,7 +348,7 @@ export function boardEvents(board: Board, opts: { start: number; end: number; fr
       lines.forEach((line, i) => {
         const y = y0 + barH + pad + i * lineH + Math.round(lineH / 2);
         const x = left + pad;
-        ev(2, times[i], `{\\an4\\q2\\pos(${x},${y})${fade}\\fn${CODE_FONT}\\fs${size}\\b0\\c${white}\\bord0\\shad0}${codeText(line, { accent, text: white })}`, [x, left]);
+        ev(2, times[i], `{\\an4\\q2\\pos(${x},${y})${fade}\\fn${CODE_FONT}\\fs${size}\\b0\\c${white}\\bord0\\shad0}${codeText(line, { accent, text: white })}`, [x, W - right]);
         const until = i < n - 1 ? times[i + 1] : opts.end;
         out.push(`Dialogue: 1,${assTime(times[i])},${assTime(until)},${style},,0,0,0,,{${draw(accent)}\\fad(120,120)}${box(left + px(18), y, px(8), lineH - px(10), px(4))}{\\p0}`);
       });

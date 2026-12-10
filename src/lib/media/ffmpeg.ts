@@ -33,8 +33,12 @@ export type RenderFiles = {
   captionsAssPath?: string | null;
   // The folder holding the caption fonts, so they need not be installed.
   captionFontsDir?: string | null;
-  // The owner's lip-synced presenter video (spec.presenter), as long as the video.
-  presenterPath?: string | null;
+  // The owner as presenter (spec.presenter), lip-synced: the full-screen
+  // hook, from the video's start, and the round close-up, already cut to the
+  // circle's size, from spec.presenter.circleStart to the end. Either may be
+  // left out; that part is then left out of the video.
+  presenterHookPath?: string | null;
+  presenterCirclePath?: string | null;
   outPath: string;
 };
 
@@ -225,23 +229,17 @@ export function buildFfmpegArgs(spec: RenderSpec, files: RenderFiles): string[] 
   // The owner as presenter: full screen for the hook, then (below) in a
   // circle. Laid on before the punch-ins, so the key words push in on the
   // owner too. The full-screen picture dissolves into the next scene.
-  const presenter = spec.presenter && files.presenterPath && W < H ? spec.presenter : null;
-  let presenterIndex = -1;
+  const presenter = spec.presenter && (files.presenterHookPath || files.presenterCirclePath) ? spec.presenter : null;
   const blend = Math.max(t, 0.25);
-  const hookEnd = presenter ? Math.min(Math.max(0, presenter.hookSeconds), totalD) : 0;
-  if (presenter && files.presenterPath) {
-    presenterIndex = inputIndex++;
-    inputArgs.push("-i", files.presenterPath);
-    filters.push(`[${presenterIndex}:v]setpts=PTS-STARTPTS,fps=${fps},split=2[pvfull][pvcirc]`);
-    if (hookEnd > 0) {
-      filters.push(
-        `[pvfull]trim=end=${(hookEnd + blend).toFixed(3)},scale=${W}:${H}:force_original_aspect_ratio=increase:flags=lanczos,crop=${W}:${H},setsar=1,format=yuva420p,fade=t=out:st=${hookEnd.toFixed(3)}:d=${blend.toFixed(3)}:alpha=1[pvhook]`,
-      );
-      filters.push(`[${assembled}][pvhook]overlay=0:0:format=auto:eof_action=pass[vhook]`);
-      assembled = "vhook";
-    } else {
-      filters.push(`[pvfull]nullsink`);
-    }
+  const hookEnd = presenter && files.presenterHookPath ? Math.min(Math.max(0, presenter.hookSeconds), totalD) : 0;
+  if (presenter && files.presenterHookPath && hookEnd > 0) {
+    const hookIndex = inputIndex++;
+    inputArgs.push("-i", files.presenterHookPath);
+    filters.push(
+      `[${hookIndex}:v]setpts=PTS-STARTPTS,fps=${fps},trim=end=${(hookEnd + blend).toFixed(3)},scale=${W}:${H}:force_original_aspect_ratio=increase:flags=lanczos,crop=${W}:${H},setsar=1,format=yuva420p,fade=t=out:st=${hookEnd.toFixed(3)}:d=${blend.toFixed(3)}:alpha=1[pvhook]`,
+    );
+    filters.push(`[${assembled}][pvhook]overlay=0:0:format=auto:eof_action=pass[vhook]`);
+    assembled = "vhook";
   }
 
   // Punch-ins on key words: the picture eases closer as the word is said and
@@ -277,10 +275,15 @@ export function buildFfmpegArgs(spec: RenderSpec, files: RenderFiles): string[] 
   }
 
   // After the hook, the owner in a circle with a ring in the brand's accent,
-  // above the captions and boards, fading in as the full-screen picture fades out.
-  if (presenter && presenterIndex >= 0) {
+  // drawn over the picture, captions and boards, fading in as the full-screen picture fades
+  // out. The close-up's file starts at circleStart, so its first frame lines
+  // up with the voice; its last frame holds if the video runs a little longer.
+  if (presenter && files.presenterCirclePath) {
+    const circleIndex = inputIndex++;
+    inputArgs.push("-i", files.presenterCirclePath);
     const { x, y, d, ring } = presenter.circle;
-    const { crop } = presenter;
+    const circleStart = Math.min(Math.max(0, presenter.circleStart), totalD);
+    const showFrom = hookEnd > 0 ? Math.max(hookEnd, circleStart) : circleStart;
     const frames = Math.ceil(totalD * fps) + fps;
     const r = d / 2;
     const R = r + ring;
@@ -290,13 +293,14 @@ export function buildFfmpegArgs(spec: RenderSpec, files: RenderFiles): string[] 
     // One frame of each shape, drawn once and repeated (not drawn per frame).
     const disc = (size: number, radius: number) => `255*clip(${radius.toFixed(2)}-hypot(X+0.5-${(size / 2).toFixed(2)},Y+0.5-${(size / 2).toFixed(2)})+0.5,0,1)`;
     const still = `trim=end_frame=1,loop=loop=${frames}:size=1:start=0,setpts=N/${fps}/TB`;
+    const fadeIn = showFrom > 0 ? `,fade=t=in:st=${showFrom.toFixed(3)}:d=${blend.toFixed(3)}:alpha=1` : "";
     filters.push(`color=c=black:s=${d}x${d}:r=${fps},format=gray,geq=lum='${disc(d, r)}',${still}[pmask]`);
-    filters.push(`color=c=black:s=${D}x${D}:r=${fps},format=rgba,geq=r='${cr}':g='${cg}':b='${cb}':a='${disc(D, R)}',${still},fade=t=in:st=${hookEnd.toFixed(3)}:d=${blend.toFixed(3)}:alpha=1[pring]`);
-    filters.push(`[pvcirc]crop=${crop.side}:${crop.side}:${crop.x}:${crop.y},scale=${d}:${d}:flags=lanczos,setsar=1,format=yuva420p[pface]`);
-    filters.push(`[pface][pmask]alphamerge,fade=t=in:st=${hookEnd.toFixed(3)}:d=${blend.toFixed(3)}:alpha=1[pcircle]`);
-    const show = `enable='gte(t,${hookEnd.toFixed(3)})'`;
+    filters.push(`color=c=black:s=${D}x${D}:r=${fps},format=rgba,geq=r='${cr}':g='${cg}':b='${cb}':a='${disc(D, R)}',${still}${fadeIn}[pring]`);
+    filters.push(`[${circleIndex}:v]setpts=PTS-STARTPTS+${circleStart.toFixed(3)}/TB,fps=${fps},scale=${d}:${d}:flags=lanczos,setsar=1,format=yuva420p[pface]`);
+    filters.push(`[pface][pmask]alphamerge${fadeIn}[pcircle]`);
+    const show = `enable='gte(t,${showFrom.toFixed(3)})'`;
     filters.push(`[${assembled}][pring]overlay=${x - ring}:${y - ring}:format=auto:eof_action=pass:${show}[vpring]`);
-    filters.push(`[vpring][pcircle]overlay=${x}:${y}:format=auto:eof_action=pass:${show}[vpres]`);
+    filters.push(`[vpring][pcircle]overlay=${x}:${y}:format=auto:eof_action=repeat:${show}[vpres]`);
     assembled = "vpres";
   }
 

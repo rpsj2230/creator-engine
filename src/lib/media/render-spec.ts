@@ -48,12 +48,13 @@ export type RenderSpec = {
   pace?: { cuts?: boolean; punchIns?: { start: number; end: number }[]; whoosh?: boolean } | null;
   // The owner as presenter (presenter-core.ts): their lip-synced video fills
   // the frame for the hook, then sits in a ringed circle to the end.
-  // `crop` is the square around the face in the presenter video, in its pixels.
+  // `circleStart` is when the round close-up's file begins, in seconds from
+  // the video's start (at or just before the hook's end).
   presenter?: {
     hookSeconds: number;
+    circleStart: number;
     circle: { x: number; y: number; d: number; ring: number };
     ring: string;
-    crop: { x: number; y: number; side: number };
   } | null;
 };
 

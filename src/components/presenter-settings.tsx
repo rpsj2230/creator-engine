@@ -1,5 +1,5 @@
 import { addPresenterLook, changePresenterLook, savePresenterSettings } from "@/app/presenter-actions";
-import { MAX_LOOKS, readyLooks, type LookStatus, type PresenterCorner, type PresenterSettings } from "@/lib/media/presenter-core";
+import { MAX_LOOKS, readyLooks, type LookStatus, type PresenterCorner, type PresenterCovers, type PresenterSettings } from "@/lib/media/presenter-core";
 
 // Settings → Presenter: the owner in their own videos. Their looks (clips of
 // them in different outfits) take turns, their lips are synced to their
@@ -8,8 +8,14 @@ import { MAX_LOOKS, readyLooks, type LookStatus, type PresenterCorner, type Pres
 type Asset = { id: string; title: string };
 
 const CORNER_LABEL: Record<PresenterCorner, string> = {
-  lower_left: "Lower left, above the captions (recommended)",
-  lower_right: "Lower right, above the captions (Instagram's buttons run down this side)",
+  lower_left: "Lower left, below the captions (recommended)",
+  lower_right: "Lower right, below the captions (Instagram's buttons run down this side)",
+};
+
+const COVERS_LABEL: Record<PresenterCovers, string> = {
+  half: "About half of them (a mix: the rest keep the usual cover)",
+  all: "Every cover",
+  none: "None (covers show only the words)",
 };
 
 const STATUS: Record<LookStatus, { label: string; tone: string }> = {
@@ -35,9 +41,10 @@ export function PresenterSettingsCard({ presenter, recordings, videos, isOwner, 
         <span className={`badge ${badge.tone}`}>{badge.text}</span>
       </div>
       <p className="hint">
-        You in your own videos: full screen for the opening line (the hook), then in a circle in a corner to the end, your lips
-        moving with your cloned voice. Your looks (clips of you in different outfits) take turns, so videos do not all look the
-        same. Everything is made by the free worker with open-source tools; a short video takes about an hour to make.
+        You in your own videos: full screen for the opening (3 to 5 seconds in a short video, 1 to 2 minutes in a long one),
+        then in a circle in a corner to the end, your lips moving with your cloned voice. Your looks (clips of you in different
+        outfits) take turns, so videos do not all look the same. Everything is made by the free GitHub worker with open-source
+        tools, in up to 14 parts side by side: a short video takes about half an hour, a long one about an hour and a half.
       </p>
 
       <form action={savePresenterSettings} className="mt-4 space-y-4">
@@ -68,14 +75,22 @@ export function PresenterSettingsCard({ presenter, recordings, videos, isOwner, 
           <div className="text-sm">
             <p className="label">Which videos show you</p>
             <label className="flex items-start gap-2">
+              <input type="radio" name="scope" value="all" className="mt-1" defaultChecked={presenter.scope === "all"} />
+              <span>Every video in English, short and long. You can switch it off for any post on its page.</span>
+            </label>
+            <label className="mt-1 flex items-start gap-2">
               <input type="radio" name="scope" value="shorts" className="mt-1" defaultChecked={presenter.scope === "shorts"} />
-              <span>Every short video (Reels and Shorts) in English. You can switch it off for any post on its page.</span>
+              <span>Every short video (Reels and Shorts) in English; long videos keep the narrator.</span>
             </label>
             <label className="mt-1 flex items-start gap-2">
               <input type="radio" name="scope" value="chosen" className="mt-1" defaultChecked={presenter.scope === "chosen"} />
               <span>Only the posts I switch on, on each post&apos;s page.</span>
             </label>
-            <p className="hint mt-1">Long videos and their Instagram teasers do not show you yet: a long video would take many hours to make on the free worker.</p>
+            <p className="hint mt-1">
+              A long video shows you once a look has its 16:9 close-up (made with the look); its Instagram teaser is cut from
+              its opening, so it shows you too. Carousels and Hindi posts keep the usual pictures. Videos made before you switch
+              this on keep the narrator unless you regenerate their voiceover.
+            </p>
           </div>
 
           <div className="text-sm">
@@ -89,6 +104,19 @@ export function PresenterSettingsCard({ presenter, recordings, videos, isOwner, 
               <span>Every English video, long ones too. Hindi posts keep the Hindi voice chosen under Voice.</span>
             </label>
           </div>
+
+          <label className="block text-sm">
+            <span className="label">Covers that show you</span>
+            <select name="covers" className="input" defaultValue={presenter.covers}>
+              {(Object.keys(COVERS_LABEL) as PresenterCovers[]).map((c) => (
+                <option key={c} value={c}>{COVERS_LABEL[c]}</option>
+              ))}
+            </select>
+            <span className="hint mt-1 block">
+              On covers of videos that show you: you cut out of one of your looks, beside the words on a long video&apos;s
+              thumbnail and below them on a vertical cover. Which covers is fixed per post, so a cover stays the same if remade.
+            </span>
+          </label>
 
           <label className="block text-sm">
             <span className="label">Where the circle sits after the hook</span>
@@ -119,6 +147,7 @@ export function PresenterSettingsCard({ presenter, recordings, videos, isOwner, 
                   </p>
                   <p className="hint">
                     {look.blur ? "Background softened. " : ""}
+                    {look.status === "ready" ? `${look.wideHdAssetId ? "Long videos too" : "Short videos only"}${look.cutoutAssetId ? ", and covers" : ""}. ` : ""}
                     {used ? `Last used ${used}.` : look.status === "ready" ? "Not used yet." : ""}
                     {look.error && look.status !== "ready" ? ` ${look.error}` : ""}
                   </p>
@@ -161,7 +190,10 @@ export function PresenterSettingsCard({ presenter, recordings, videos, isOwner, 
           <p className="hint">
             Best: 8 to 30 seconds of you facing the camera, head and shoulders in view, face well lit, mouth closed or talking
             naturally. Only the first 8 seconds are used, played forwards and back. Use clips without a watermark or another
-            company&apos;s logo. Each look is prepared once (about 40 minutes) and then reused.
+            company&apos;s logo. For long videos, a landscape clip, or a vertical one filmed from a little further away, gives
+            the best 16:9 close-up; a plain wall behind your head gives the cleanest cut-out for covers. Each look is prepared
+            once (about an hour and a quarter, with its 16:9 close-up for long videos and a cut-out of you for covers) and then
+            reused.
           </p>
         </form>
       )}

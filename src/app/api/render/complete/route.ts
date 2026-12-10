@@ -46,7 +46,7 @@ type CompleteBody = {
   mirror?: { storage_path?: string; storage_target_id?: string | null; size?: number; etag?: string } | null;
   // The owner as presenter: the look the video used, or why it was made
   // without the presenter (the lip-sync could not be made).
-  presenter?: { lookId?: string | null; problem?: string | null } | null;
+  presenter?: { lookId?: string | null; lipsyncId?: string | null; problem?: string | null } | null;
 };
 
 // The worker reports the outcome of a render here. On success it registers the
@@ -132,9 +132,20 @@ export async function POST(request: NextRequest) {
       brand_id: item.brand_id,
       type: "video",
       title: "Video made without you as presenter",
-      body: `The lip-sync could not be made (${String(body.presenter.problem).slice(0, 200)}), so this video has the usual pictures only. Ask for a new video to try again.`,
+      body: `Your lip-sync could not be laid into the video (${String(body.presenter.problem).slice(0, 200)}), so this video has the usual pictures only. Regenerate the voiceover to try again.`,
       link: `/content/${body.contentId}`,
     });
+  }
+  // The lip-sync's parts are in the video now (or of no further use): removed
+  // from storage. A new voiceover makes a new lip-sync.
+  const lipsyncId = typeof body.presenter?.lipsyncId === "string" && /^[0-9a-f-]{36}$/i.test(body.presenter.lipsyncId) ? body.presenter.lipsyncId : null;
+  if (lipsyncId) {
+    try {
+      const { removeParts } = await import("@/lib/media/presenter-lipsync");
+      await removeParts(admin, { id: lipsyncId, brand_id: item.brand_id });
+    } catch (error) {
+      console.error(`lip-sync parts of ${body.contentId.slice(0, 8)}: ${error instanceof Error ? error.message : "not removed"}`);
+    }
   }
 
   // The identical second copy in the other storage account: kept only once

@@ -18,6 +18,7 @@ export const UPKEEP_EVERY_MINUTES = {
   course: 360, // course episodes written ahead of their dates
   long: 360, // the weekly long video
   cleanup: 360, // the storage clean-up
+  inbox: 180, // the presenter's drop folder in Supabase Storage, moved to the usual storage (presenter-inbox-core.ts)
   hindi: 720, // Hindi versions of the best posts
   // Publisher
   results: 180, // how published videos are doing

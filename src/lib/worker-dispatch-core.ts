@@ -12,6 +12,8 @@ export type Env = Record<string, string | undefined>;
 export type DispatchTarget = { repo: string; ref: string; token: string };
 
 export const RENDER_WORKFLOW = "render.yml";
+// The owner as presenter: looks prepared and lip-sync made in parts, side by side.
+export const PRESENTER_WORKFLOW = "presenter.yml";
 
 // Where and how to start a workflow, or null when it is not set up. The
 // repository and branch come from Vercel's own variables for the connected

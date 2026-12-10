@@ -9,6 +9,7 @@ import {
   cleanLabel,
   MAX_LOOKS,
   PRESENTER_CORNERS,
+  PRESENTER_COVERS,
   PRESENTER_SCOPES,
   PRESENTER_TAG,
   PRESENTER_VOICE_SCOPES,
@@ -41,13 +42,13 @@ async function save(supabase: Awaited<ReturnType<typeof createClient>>, brandId:
   }
 }
 
-// Starts the worker at once (the owner asked), for a look to prepare.
+// Starts the presenter workflow at once (the owner asked), for a look to prepare.
 async function startWorker(): Promise<void> {
   try {
-    const { startRenderWorker } = await import("@/lib/worker-dispatch");
-    await startRenderWorker({ now: true });
+    const { startPresenterWorker } = await import("@/lib/worker-dispatch");
+    await startPresenterWorker();
   } catch {
-    // The worker's own timer takes it later.
+    // The next lip-sync, or the owner's next look, starts it later.
   }
 }
 
@@ -61,7 +62,8 @@ export async function savePresenterSettings(formData: FormData) {
   const scope = oneOf(formData.get("scope"), PRESENTER_SCOPES);
   const voiceScope = oneOf(formData.get("voice_scope"), PRESENTER_VOICE_SCOPES);
   const corner = oneOf(formData.get("corner"), PRESENTER_CORNERS);
-  if (!scope || !voiceScope || !corner) go("error", "Choose which videos show you, where your voice is used and the corner.");
+  const covers = oneOf(formData.get("covers"), PRESENTER_COVERS);
+  if (!scope || !voiceScope || !corner || !covers) go("error", "Choose which videos show you, where your voice is used, the corner and the covers.");
   if (enabled && !consent) go("error", "Tick the box to confirm the clips and the recording are of you, then save again.");
 
   const recording = String(formData.get("voice_asset") ?? "");
@@ -73,15 +75,15 @@ export async function savePresenterSettings(formData: FormData) {
   }
   if (enabled && !voiceAssetId) go("error", "Choose the recording of your voice: a presenter video speaks in your cloned voice.");
 
-  const next = await save(supabase, brand.id, (p) => ({ ...p, enabled, consent, scope, voiceScope, corner, voiceAssetId }));
+  const next = await save(supabase, brand.id, (p) => ({ ...p, enabled, consent, scope, voiceScope, corner, covers, voiceAssetId }));
   revalidatePath("/settings");
   const ready = next.looks.filter((l) => l.status === "ready" && !l.paused).length;
   if (!enabled) go("notice", "Saved. The presenter is off: new videos are made as before.");
   go(
     "notice",
     ready > 0
-      ? `Saved. New ${scope === "shorts" ? "short videos" : "posts you switch on"} show you in one of your ${ready} look(s), in your cloned voice.`
-      : "Saved. Add a look below: once it is prepared (about 40 minutes), new videos show you.",
+      ? `Saved. New ${scope === "all" ? "videos" : scope === "shorts" ? "short videos" : "posts you switch on"} show you in one of your ${ready} look(s), in your cloned voice.`
+      : "Saved. Add a look below: once it is prepared (about an hour and a quarter), new videos show you.",
   );
 }
 
@@ -106,7 +108,7 @@ export async function addPresenterLook(formData: FormData) {
   await supabase.from("media_assets").update({ tags: [...tags, PRESENTER_TAG] }).eq("id", assetId).eq("brand_id", brand.id);
   await startWorker();
   revalidatePath("/settings");
-  go("notice", `Look “${label}” added. The worker prepares it now (about 40 minutes); you will be told when it is ready.`);
+  go("notice", `Look “${label}” added. The worker prepares it now (about an hour and a quarter); you will be told when it is ready.`);
 }
 
 export async function changePresenterLook(formData: FormData) {
@@ -126,7 +128,7 @@ export async function changePresenterLook(formData: FormData) {
     await save(supabase, brand.id, (p) => redoLook(p, lookId));
     await startWorker();
     revalidatePath("/settings");
-    go("notice", `“${look.label}” will be prepared again (about 40 minutes). Until then it is left out of new videos.`);
+    go("notice", `“${look.label}” will be prepared again (about an hour and a quarter). Until then it is left out of new videos.`);
   }
   if (op === "remove") {
     await save(supabase, brand.id, (p) => removeLook(p, lookId));

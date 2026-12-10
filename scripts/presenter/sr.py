@@ -1,4 +1,5 @@
-"""Sharpening with Real-ESRGAN general x4 v3 (BSD-3-Clause weights), on the CPU.
+"""Sharpening with Real-ESRGAN general x4 v3 (BSD-3-Clause weights), on the CPU
+(or a graphics card, for the lip-sync on Modal, Kaggle or Colab).
 
 The network's layout (SRVGGNetCompact) is written out here so no extra package
 is needed. Used when a look is prepared (every frame of the clip, once) and
@@ -53,10 +54,11 @@ def load_sr(weights, denoise=0.2):
 
 def sr_image(net, bgr, tile=360, pad=10):
     """Upscale a BGR uint8 image 4x, in overlapping tiles so memory stays small."""
-    img = torch.from_numpy(bgr[:, :, ::-1].astype(np.float32) / 255.0).permute(2, 0, 1)[None]
+    device = next(net.parameters()).device
+    img = torch.from_numpy(bgr[:, :, ::-1].astype(np.float32) / 255.0).permute(2, 0, 1)[None].to(device)
     _, _, h, w = img.shape
     s = net.upscale
-    out = torch.zeros(1, 3, h * s, w * s)
+    out = torch.zeros(1, 3, h * s, w * s, device=device)
     for y in range(0, h, tile):
         for x in range(0, w, tile):
             y0, x0 = max(0, y - pad), max(0, x - pad)
@@ -65,4 +67,4 @@ def sr_image(net, bgr, tile=360, pad=10):
                 o = net(img[:, :, y0:y1, x0:x1])
             ty1, tx1 = min(h, y + tile), min(w, x + tile)
             out[:, :, y * s:ty1 * s, x * s:tx1 * s] = o[:, :, (y - y0) * s:(ty1 - y0) * s, (x - x0) * s:(tx1 - x0) * s]
-    return (out[0].clamp(0, 1).permute(1, 2, 0).numpy()[:, :, ::-1] * 255.0).round().astype(np.uint8)
+    return (out[0].clamp(0, 1).permute(1, 2, 0).cpu().numpy()[:, :, ::-1] * 255.0).round().astype(np.uint8)

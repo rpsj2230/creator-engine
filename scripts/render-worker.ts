@@ -10,7 +10,7 @@
  */
 import { createHash } from "node:crypto";
 import { spawnSync } from "node:child_process";
-import { closeSync, copyFileSync, existsSync, mkdtempSync, openSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdtempSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -22,8 +22,7 @@ import { generateImage, imagePrompt } from "../src/lib/media/image-gen";
 import { isPictureLimit, type ScenePicture } from "../src/lib/media/pictures";
 import { coverrDownloadUrl, coverrVideoSearchUrl, coverrVideoUrl, downloadStock, isStockUrl, isStockVideoUrl, parseCoverrVideos, parsePexelsVideos, parsePixabayVideos, pexelsVideoSearchUrl, pixabayVideoSearchUrl, pickStock, pickStockVideo, searchStockDetailed, stockAvailable, stockQueries, stockReportLine, stockWasBusy, type StockOptions, type StockPhoto, type StockSearch, type StockVideo } from "../src/lib/media/stock";
 import { withImageStyle } from "../src/lib/brand-kit/identity";
-import type { FootageJob, PresenterLookJob, RenderJob, SlidesJob, StoryJob, VoiceJob } from "../src/lib/media/render-job";
-import { hookSeconds } from "../src/lib/media/presenter-core";
+import type { FootageJob, RenderJob, RenderPresenter, SlidesJob, StoryJob, VoiceJob } from "../src/lib/media/render-job";
 import { canGhost, parseBbox, placeBlock, SLIDE_FRAME, SLIDE_SCALES, slideAlphaArgs, slideAss, slideMeasureArgs, slideRenderArgs } from "../src/lib/media/slides";
 import type { RenderSpec } from "../src/lib/media/render-spec";
 import { buildCaptions, captionsAss, chunkWords, parseSilences, timeWords, type Silence } from "../src/lib/media/captions";
@@ -31,7 +30,7 @@ import { PACE, previewArgs, punchIns, topicWords } from "../src/lib/media/pace";
 import { matchLibrary, type LibraryClip } from "../src/lib/media/clip-library-core";
 import { allowedVisuals, safePicturePrompt, safeQuery, visualTerms } from "../src/lib/media/visual-rules";
 import { COVER_FRAME, COVER_MAX_BYTES, coverArgs, coverAss, THUMBNAIL_FRAME, TITLE_CARD, titleCardEvent, withTitleCard, type CoverTheme } from "../src/lib/media/cover";
-import { boardEvents, PRESENTER_BOARD_AREA } from "../src/lib/media/boards";
+import { boardEvents } from "../src/lib/media/boards";
 import { WHITEBOARD_PAPER, whiteboardEvents, whiteboardTheme } from "../src/lib/media/whiteboard";
 import { spanListBoards } from "../src/lib/media/board-timing";
 import { storyCuts, storyPartArgs } from "../src/lib/media/story-cuts";
@@ -104,46 +103,14 @@ function offlineReady(): boolean {
   return kokoroReady() || piperReady() || pocketReady();
 }
 
-// The owner as presenter (scripts/presenter, presenter-core.ts): set up by the
-// workflow only when presenter work is waiting (PRESENTER_ROOT). Lip-sync and
-// look preparation run in one Python environment, the cloned voice in another.
+// The owner's cloned voice (scripts/presenter, presenter-core.ts): set up by
+// the workflow only when such a voiceover is waiting (PRESENTER_ROOT). The
+// lip-sync and the looks run in their own workflow (presenter.yml,
+// scripts/presenter-worker.ts); this worker lays the finished parts on.
 const PRESENTER_ROOT = process.env.PRESENTER_ROOT ?? "";
 const PRESENTER_DIR = join(dirname(fileURLToPath(import.meta.url)), "presenter");
-const presenterPython = (part: "lipsync" | "voice") => join(PRESENTER_ROOT, `venv-${part}`, "bin", "python");
 // setup.sh marks each part ready only once all of it has worked.
-const lipsyncReady = () => Boolean(PRESENTER_ROOT) && existsSync(join(PRESENTER_ROOT, ".ready-lipsync"));
 const cloneReady = () => Boolean(PRESENTER_ROOT) && existsSync(join(PRESENTER_ROOT, ".ready-voice"));
-// Lip-sync and look preparation stop by this point of the run, so it ends
-// within the workflow's time limit and a post is never left half made.
-const PRESENTER_DEADLINE = RUN_STARTED + (Number(process.env.PRESENTER_RUN_MINUTES ?? "185") || 185) * 60_000;
-
-// Runs a presenter step (presenter.py) and returns its result line (JSON).
-// Its log (counts and timings only) is kept in a file and its last lines
-// printed, so the reason for a failure is known.
-function runPresenter(args: string[], dir: string, what: string): Record<string, unknown> {
-  const timeout = PRESENTER_DEADLINE - Date.now();
-  if (timeout < 5 * 60_000) throw new Error(`not enough time left in this run for ${what}`);
-  const logPath = join(dir, `${what.replace(/\W+/g, "-")}.log`);
-  const fd = openSync(logPath, "w");
-  let run;
-  try {
-    run = spawnSync(presenterPython("lipsync"), [join(PRESENTER_DIR, "presenter.py"), ...args], { stdio: ["ignore", "pipe", fd], encoding: "utf8", maxBuffer: 16 * 1024 * 1024, timeout });
-  } finally {
-    closeSync(fd);
-  }
-  const log = existsSync(logPath) ? readFileSync(logPath, "utf8").trim().split(/\r?\n/).filter(Boolean) : [];
-  for (const line of log.slice(-6)) console.log(`  ${what}: ${line.slice(0, 200)}`);
-  if (run.status !== 0) {
-    const reason = run.signal === "SIGTERM" ? "it ran out of time" : (log.pop() ?? `it exited ${run.status ?? run.signal}`).replace(/^presenter:\s*/, "");
-    throw new Error(reason.slice(0, 300));
-  }
-  const last = (run.stdout ?? "").trim().split(/\r?\n/).pop() ?? "";
-  try {
-    return JSON.parse(last) as Record<string, unknown>;
-  } catch {
-    throw new Error(`${what} gave no result`);
-  }
-}
 
 // Synthesizes the voiceover to a wav with whichever offline engine is set up
 // (Kokoro preferred), and returns which engine ran. Throws on failure.
@@ -165,10 +132,11 @@ async function synthOffline(job: VoiceJob, outWav: string, lines?: string[]): Pr
       if (!job.voice.cloneAssetId) throw new Error("no recording of your voice is chosen in Settings → Presenter");
       const raw = `${outWav}.clone-source`;
       const ref = `${outWav}.clone-ref.wav`;
-      await downloadAsset(job.voice.cloneAssetId, raw);
+      // Not kept in the run's cache: the recording is removed once read.
+      await fetchAsset(job.voice.cloneAssetId, raw);
       // Twenty seconds of the recording, one channel, as the model reads it.
       ffmpegOrThrow(["-y", "-hide_banner", "-t", "20", "-i", raw, "-vn", "-ac", "1", "-ar", "24000", "-c:a", "pcm_s16le", ref], "reading your voice recording");
-      const run = spawnSync(presenterPython("voice"), [join(PRESENTER_DIR, "voice.py"), "--models", join(PRESENTER_ROOT, "chatterbox-turbo"), "--ref", ref, "--out", outWav], {
+      const run = spawnSync(join(PRESENTER_ROOT, "venv-voice", "bin", "python"), [join(PRESENTER_DIR, "voice.py"), "--models", join(PRESENTER_ROOT, "chatterbox-turbo"), "--ref", ref, "--out", outWav], {
         input: partsInput,
         encoding: "utf8",
         maxBuffer: 64 * 1024 * 1024,
@@ -208,7 +176,8 @@ async function synthOffline(job: VoiceJob, outWav: string, lines?: string[]): Pr
         if (!job.voice.cloneAssetId) throw new Error("no recording of your voice has been chosen in Settings");
         if (!process.env.HF_TOKEN) throw new Error("the HF_TOKEN secret is not set, which copying a voice needs");
         const raw = `${outWav}.own-source`;
-        await downloadAsset(job.voice.cloneAssetId, raw);
+        // Not kept in the run's cache: the recording is removed once read.
+      await fetchAsset(job.voice.cloneAssetId, raw);
         voice = `${outWav}.own.wav`;
         // At most half a minute, one channel, as the engine expects.
         ffmpegOrThrow(["-y", "-hide_banner", "-t", "30", "-i", raw, "-vn", "-ac", "1", "-ar", "24000", "-c:a", "pcm_s16le", voice], "reading your voice recording");
@@ -527,6 +496,42 @@ async function fetchAsset(id: string, dest: string, purpose: "render" | "backgro
     throw new Error(`asset ${id}: HTTP ${res.status} ${said}`.trim());
   }
   writeFileSync(dest, Buffer.from(await res.arrayBuffer()));
+}
+
+// The owner's lip-synced parts (presenter workflow), downloaded into the
+// job's own folder (never the run's cache) and joined in order: "full" parts
+// into the full-screen hook, "circle" parts into the round close-up. Parts of
+// one kind follow on frame for frame (presenter-core.ts plans them so); the
+// close-up's file starts at its first frame's time.
+async function joinPresenterParts(presenter: RenderPresenter, dir: string): Promise<{ hook: string | null; circle: string | null; circleStart: number }> {
+  const joined = async (kind: "full" | "circle") => {
+    const parts = presenter.parts.filter((p) => p.kind === kind).sort((a, b) => a.start - b.start);
+    if (parts.length === 0) return null;
+    for (let i = 1; i < parts.length; i++) {
+      if (parts[i].start !== parts[i - 1].end || parts[i].fps !== parts[0].fps) throw new Error(`the lip-sync's ${kind} parts do not join`);
+    }
+    const paths: string[] = [];
+    for (const [i, part] of parts.entries()) {
+      const path = join(dir, `presenter-${kind}-${i}.mp4`);
+      await fetchAsset(part.assetId, path);
+      paths.push(path);
+    }
+    const out = join(dir, `presenter-${kind}.mp4`);
+    if (paths.length === 1) {
+      renameSync(paths[0], out);
+    } else {
+      const list = join(dir, `presenter-${kind}.txt`);
+      writeFileSync(list, paths.map((p) => `file '${p.replace(/'/g, "'\\''")}'`).join("\n") + "\n");
+      ffmpegOrThrow(["-y", "-hide_banner", "-loglevel", "error", "-f", "concat", "-safe", "0", "-i", list, "-an", "-c", "copy", out], `joining the lip-sync's ${kind} parts`);
+      for (const p of paths) rmSync(p, { force: true });
+    }
+    if (!(probeSeconds(out) > 0)) throw new Error(`the lip-sync's ${kind} parts are empty`);
+    return { path: out, start: parts[0].start / parts[0].fps };
+  };
+  const hook = await joined("full");
+  const circle = await joined("circle");
+  if (!hook && !circle) throw new Error("the lip-sync has no parts");
+  return { hook: hook?.path ?? null, circle: circle?.path ?? null, circleStart: circle?.start ?? 0 };
 }
 
 // Built-in music ships in the repository (public/music). The worker reads it
@@ -892,44 +897,35 @@ async function renderJob(job: RenderJob): Promise<void> {
         const cues = (spanned.cues.get(index) ?? []).map((c) => (c === undefined ? undefined : Math.max(0, sceneStarts[index] + c - start)));
         return style === "whiteboard"
           ? whiteboardEvents(board, { start, end, theme: whiteboardTheme({ accent: job.colors.accent }), cues })
-          : boardEvents(board, { start, end, frame: job.frame, theme: { accent: job.colors.accent, text: job.colors.text, font: CAPTION_FONT, hindiFont: CAPTION_FONT_HINDI }, cues, area: presenterPath ? PRESENTER_BOARD_AREA : undefined });
+          : boardEvents(board, { start, end, frame: job.frame, theme: { accent: job.colors.accent, text: job.colors.text, font: CAPTION_FONT, hindiFont: CAPTION_FONT_HINDI }, cues, area: presenterOn && job.presenter ? job.presenter.boardArea : undefined });
       });
       return `${ass.replace(/\s*$/, "")}\n${events.join("\n")}\n`;
     };
-    // The owner as presenter: their look lip-synced to this voice (a few
-    // seconds a frame), full screen for the hook and in a circle after it.
-    // If it cannot be made, the video is made without it and the owner told.
-    let presenterPath: string | null = null;
-    let presenterReport: { lookId: string | null; problem: string | null } | null = null;
-    if (job.presenter && !WIDE) {
+    // The owner as presenter: the lip-synced parts, made by the presenter
+    // workflow, joined into the full-screen hook and the round close-up. If
+    // they cannot be laid on, the video is made without them and the owner told.
+    let presenterFiles: { hook: string | null; circle: string | null } = { hook: null, circle: null };
+    let presenterOn = false;
+    let presenterReport: { lookId: string | null; lipsyncId: string | null; problem: string | null } | null = null;
+    if (job.presenter) {
       try {
-        if (!lipsyncReady()) throw new Error("the presenter is not set up in this run");
-        const hd = join(dir, "look.mp4");
-        const data = join(dir, "look.npz");
-        await downloadAsset(job.presenter.hdAssetId, hd);
-        await downloadAsset(job.presenter.dataAssetId, data);
-        const hook = hookSeconds(spec.scenes.map((scene) => scene.seconds));
-        const videoSeconds = spec.scenes.reduce((sum, scene) => sum + Math.max(1, scene.seconds), 0);
-        const out = join(dir, "presenter.mp4");
-        const started = Date.now();
-        const result = runPresenter(["lipsync", "--root", PRESENTER_ROOT, "--hd", hd, "--data", data, "--voice", audioPath, "--out", out, "--seconds", videoSeconds.toFixed(3), "--sharpen-until", hook.toFixed(3)], dir, "lip-sync");
-        const circle = Array.isArray(result.circle) ? result.circle.map(Number) : [];
-        if (circle.length !== 3 || !circle.every((n) => Number.isFinite(n) && n >= 0) || circle[2] < 16) throw new Error("the look's face position is missing");
-        spec.presenter = { hookSeconds: hook, circle: job.presenter.circle, ring: job.presenter.ring, crop: { x: Math.round(circle[0]), y: Math.round(circle[1]), side: Math.round(circle[2]) } };
-        presenterPath = out;
-        hookEnd = hook;
-        presenterReport = { lookId: job.presenter.lookId, problem: null };
-        console.log(`render ${job.contentId}: presenter lip-synced (${result.frames ?? "?"} frames in ${Math.round((Date.now() - started) / 60_000)} min), full screen for ${hook.toFixed(1)} s`);
+        const { hook, circle, circleStart } = await joinPresenterParts(job.presenter, dir);
+        spec.presenter = { hookSeconds: job.presenter.hookSeconds, circleStart, circle: job.presenter.circle, ring: job.presenter.ring };
+        presenterFiles = { hook, circle };
+        presenterOn = true;
+        hookEnd = hook ? job.presenter.hookSeconds : 0;
+        presenterReport = { lookId: job.presenter.lookId, lipsyncId: job.presenter.lipsyncId, problem: null };
+        console.log(`render ${job.contentId}: presenter laid on (${job.presenter.parts.length} part(s)), full screen for ${job.presenter.hookSeconds.toFixed(1)} s`);
       } catch (error) {
-        const problem = error instanceof Error ? error.message : "the lip-sync failed";
+        const problem = error instanceof Error ? error.message : "the lip-sync could not be laid on";
         console.error(`render ${job.contentId}: made without the presenter (${problem})`);
-        presenterReport = { lookId: null, problem };
+        presenterReport = { lookId: null, lipsyncId: job.presenter.lipsyncId, problem };
       }
     }
 
     // The cover's words open the video, except when the owner fills the
     // frame for the hook: the card would dim and cover their face.
-    const openWith = (ass: string) => (presenterPath ? ass : titleCard(ass));
+    const openWith = (ass: string) => (presenterFiles.hook ? ass : titleCard(ass));
     if (captionsAssPath) writeFileSync(
       captionsAssPath,
       withBoards(openWith(withoutBoardCaptions(buildCaptions({
@@ -942,11 +938,13 @@ async function renderJob(job: RenderJob): Promise<void> {
         accentColor: job.colors.accent,
         font: CAPTION_FONT,
         hindiFont: CAPTION_FONT_HINDI,
+        // The owner's circle goes below the words (circleLayout).
+        presenter: presenterOn,
       })))),
     );
 
     const outPath = join(dir, "out.mp4");
-    const files: RenderFiles = { scenePaths, captionFiles, audioPath, watermarkPath, musicPath, fontPath: FONT, fontPathBold: FONT_BOLD, fontPathDevanagari: FONT_HINDI, captionsAssPath, captionFontsDir: existsSync(FONTS_DIR) ? FONTS_DIR : null, presenterPath, outPath };
+    const files: RenderFiles = { scenePaths, captionFiles, audioPath, watermarkPath, musicPath, fontPath: FONT, fontPathBold: FONT_BOLD, fontPathDevanagari: FONT_HINDI, captionsAssPath, captionFontsDir: existsSync(FONTS_DIR) ? FONTS_DIR : null, presenterHookPath: presenterFiles.hook, presenterCirclePath: presenterFiles.circle, outPath };
     const args = buildFfmpegArgs(spec, files);
 
     const run = spawnSync("ffmpeg", args, { encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
@@ -980,14 +978,27 @@ async function renderJob(job: RenderJob): Promise<void> {
     if (job.cover) {
       try {
         const coverPath = join(dir, "cover.jpg");
+        // The owner beside the words on some covers (Settings → Presenter):
+        // their cut-out, downloaded into this job's folder only. Without it
+        // (or if it cannot be had), the usual cover.
+        let person: { path: string } | null = null;
+        if (job.coverPerson?.cutoutAssetId && job.cover.line) {
+          try {
+            const path = join(dir, "cover-person.png");
+            await fetchAsset(job.coverPerson.cutoutAssetId, path);
+            person = { path };
+          } catch (error) {
+            console.error(`cover for ${job.contentId}: made without you (${error instanceof Error ? error.message : "the cut-out could not be had"})`);
+          }
+        }
         let assPath: string | null = null;
         if (job.cover.line) {
           assPath = join(dir, "cover.ass");
-          writeFileSync(assPath, coverAss(job.cover.line, coverTheme, { label: job.cover.label, keys: job.cover.keys ?? [], frame: coverFrame }));
+          writeFileSync(assPath, coverAss(job.cover.line, coverTheme, { label: job.cover.label, keys: job.cover.keys ?? [], frame: coverFrame, person: Boolean(person) }));
         }
         const first = scenePaths[0] && sceneKinds[0] ? { path: scenePaths[0] as string, kind: sceneKinds[0] as "image" | "video", fit: spec.scenes[0]?.fit } : null;
         const watermark = job.watermark && watermarkPath ? { path: watermarkPath, position: job.watermark.position, scale: job.watermark.scale, opacity: job.watermark.opacity, margin: job.watermark.margin } : null;
-        ffmpegOrThrow(coverArgs({ picture: first, assPath, fontsDir: existsSync(FONTS_DIR) ? FONTS_DIR : null, background: job.colors.background, watermark, outPath: coverPath, frame: coverFrame }), "drawing the cover");
+        ffmpegOrThrow(coverArgs({ picture: first, assPath, fontsDir: existsSync(FONTS_DIR) ? FONTS_DIR : null, background: job.colors.background, watermark, outPath: coverPath, frame: coverFrame, person, accent: job.colors.accent }), "drawing the cover");
         if (statSync(coverPath).size > COVER_MAX_BYTES) {
           const smaller = join(dir, "cover-small.jpg");
           ffmpegOrThrow(["-y", "-hide_banner", "-loglevel", "error", "-i", coverPath, "-q:v", "8", smaller], "making the cover smaller");
@@ -1596,43 +1607,6 @@ async function runSlidesJob(job: SlidesJob): Promise<void> {
   }
 }
 
-// ------------------------------------------------------------------ presenter looks
-// Prepares one of the owner's looks: the clip sharpened to 1080x1920 and the
-// face found in every frame (about 40 minutes), both uploaded for later videos.
-async function runLookJob(job: PresenterLookJob): Promise<void> {
-  const dir = mkdtempSync(join(tmpdir(), "look-"));
-  const report = async (body: Record<string, unknown>) => {
-    const res = await post("/api/render/presenter-complete", { brandId: job.brandId, lookId: job.lookId, ...body });
-    if (!res.ok) console.error(`presenter-complete failed: HTTP ${res.status} ${(await res.text()).slice(0, 200)}`);
-  };
-  try {
-    if (!lipsyncReady()) throw new Error("the presenter is not set up in this run");
-    const source = join(dir, "source");
-    await downloadAsset(job.sourceAssetId, source);
-    const hd = join(dir, "look.mp4");
-    const data = join(dir, "look.npz");
-    const started = Date.now();
-    const result = runPresenter(["prepare", "--root", PRESENTER_ROOT, "--source", source, "--hd", hd, "--data", data, ...(job.blur ? ["--blur"] : [])], dir, "look");
-    const upload = async (path: string, target: PresenterLookJob["hdOutput"]) => {
-      const put = await putWithRetry(target.url, { method: target.method, headers: target.headers, body: readFileSync(path) });
-      if (!put.ok) throw new Error(`upload failed: HTTP ${put.status} ${(await put.text()).slice(0, 200)}`);
-      return { storage_path: target.storage_path, storage_target_id: target.storage_target_id, size: statSync(path).size };
-    };
-    const hdStored = await upload(hd, job.hdOutput);
-    const dataStored = await upload(data, job.dataOutput);
-    await report({ ok: true, hd: hdStored, data: dataStored, frames: result.frames, seconds: result.seconds });
-    console.log(`look ${job.lookId.slice(0, 8)} prepared (${result.frames ?? "?"} frames in ${Math.round((Date.now() - started) / 60_000)} min)`);
-  } catch (error) {
-    const message = error instanceof Error ? error.message : "the look could not be prepared";
-    // A clip with no face, or too short, fails the same way every time.
-    const retry = !/no face|too short|another version|do not match/i.test(message);
-    console.error(`look ${job.lookId.slice(0, 8)} failed: ${message}`);
-    await report({ ok: false, error: message, retry });
-  } finally {
-    rmSync(dir, { recursive: true, force: true });
-  }
-}
-
 async function main(): Promise<void> {
   if (!APP_URL || !SECRET) die("APP_URL and CRON_SECRET must be set.");
   let voiced = 0;
@@ -1739,29 +1713,6 @@ async function main(): Promise<void> {
     if (await runStoryJob(result.storyJob)) storyCutsMade++;
   }
   if (storyCutsMade > 0) console.log(`${storyCutsMade} video(s) cut into Instagram Story parts.`);
-  // The owner's looks for the presenter, last: each takes about 40 minutes,
-  // and posts that are due come first.
-  let looks = 0;
-  if (lipsyncReady()) {
-    for (let i = 0; i < 2 && timeLeft(); i++) {
-      let result: { lookJob?: PresenterLookJob; empty?: boolean; error?: string };
-      try {
-        const res = await fetch(`${APP_URL}/api/render/presenter-claim`, { method: "POST", headers: auth });
-        if (!res.ok) throw new Error(`presenter-claim failed: HTTP ${res.status} ${(await res.text()).slice(0, 200)}`);
-        result = (await res.json()) as { lookJob?: PresenterLookJob; empty?: boolean; error?: string };
-      } catch (error) {
-        console.error(error instanceof Error ? error.message : "presenter-claim error");
-        break;
-      }
-      if (result.empty || !result.lookJob) {
-        if (result.error) console.error(`presenter-claim reported: ${result.error}`);
-        break;
-      }
-      await runLookJob(result.lookJob);
-      looks++;
-    }
-  }
-  if (looks > 0) console.log(`${looks} presenter look(s) prepared.`);
   console.log(`worker finished: ${voiced} voiced, ${rendered - videosWaitingForPictures} rendered, ${edited} footage edit(s), ${slideSets} slide set(s) drawn.${videosWaitingForPictures > 0 ? ` ${videosWaitingForPictures} video(s) waiting for the picture allowance to renew.` : ""}`);
   console.log(`storage reads: ${assetReads} file(s) downloaded, ${assetReuses} reused from this run's earlier downloads.`);
   rmSync(ASSET_CACHE_DIR, { recursive: true, force: true });

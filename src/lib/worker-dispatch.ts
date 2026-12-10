@@ -3,7 +3,7 @@ import { machineOrder } from "./app-addresses";
 import { readAppAddresses } from "./app-addresses-server";
 import { adminConfigured, createAdminClient } from "./supabase/admin";
 import { APP_AGENT } from "./system-check-core";
-import { activeRunsRequest, appBase, dispatchProblem, dispatchRequest, dispatchTarget, latestRunRequest, refusedByGitHub, REFUSED_RETRY_MS, RENDER_WORKFLOW, runJobsRequest, type JobInfo, type RunInfo } from "./worker-dispatch-core";
+import { activeRunsRequest, appBase, dispatchProblem, dispatchRequest, dispatchTarget, latestRunRequest, PRESENTER_WORKFLOW, refusedByGitHub, REFUSED_RETRY_MS, RENDER_WORKFLOW, runJobsRequest, type JobInfo, type RunInfo } from "./worker-dispatch-core";
 
 // refused: GitHub would not start the last run (minutes used up or billing).
 export type StartResult = { started: boolean; reason?: string; refused?: boolean };
@@ -32,6 +32,49 @@ export async function startWorkflow(workflow: string, inputs?: Record<string, st
     return res.ok ? { started: true } : { started: false, reason: dispatchProblem(res.status) };
   } catch (error) {
     return { started: false, reason: error instanceof Error ? error.message : "Could not reach GitHub." };
+  }
+}
+
+// Starts the presenter workflow (presenter.yml): it prepares the owner's looks
+// and makes lip-sync parts, several jobs side by side, each taking the next
+// piece of work from the app. Skipped when a run is already waiting to start:
+// that run takes the new work too. Never throws.
+export async function startPresenterWorker(): Promise<StartResult> {
+  const target = dispatchTarget(process.env);
+  if (!target) return { started: false, reason: "No GITHUB_DISPATCH_TOKEN is set; start it by hand: GitHub → Actions → presenter → Run workflow." };
+  try {
+    const waiting = activeRunsRequest(target, PRESENTER_WORKFLOW, "queued");
+    const res = await quick(waiting.url, waiting.init, 4000);
+    if (res.ok && (((await res.json()) as { total_count?: number }).total_count ?? 0) > 0) return { started: false, reason: "A presenter run is already waiting to start." };
+    const request = dispatchRequest(target, PRESENTER_WORKFLOW);
+    const started = await quick(request.url, request.init, 6000);
+    return started.status === 204 ? { started: true } : { started: false, reason: dispatchProblem(started.status) };
+  } catch (error) {
+    return { started: false, reason: error instanceof Error ? error.message : "Could not reach GitHub." };
+  }
+}
+
+// Why the hourly safety net should not start the presenter workflow now: a
+// run is going, or one started within PRESENTER_RETRY_MS (so a run that keeps
+// failing, for example while setting up, is tried again only every few
+// hours). null when it may start. Never throws: if GitHub cannot be asked,
+// the start itself decides.
+export const PRESENTER_RETRY_MS = 3 * 3_600_000;
+export async function presenterRunHold(now: number = Date.now()): Promise<string | null> {
+  const target = dispatchTarget(process.env);
+  if (!target) return null;
+  try {
+    const going = activeRunsRequest(target, PRESENTER_WORKFLOW, "in_progress");
+    const res = await quick(going.url, going.init, 4000);
+    if (res.ok && (((await res.json()) as { total_count?: number }).total_count ?? 0) > 0) return "A presenter run is going.";
+    const latest = latestRunRequest(target, PRESENTER_WORKFLOW);
+    const last = await quick(latest.url, latest.init, 4000);
+    if (!last.ok) return null;
+    const run = (((await last.json()) as { workflow_runs?: RunInfo[] }).workflow_runs ?? [])[0];
+    if (run && now - Date.parse(run.created_at) < PRESENTER_RETRY_MS) return "A presenter run started less than 3 hours ago.";
+    return null;
+  } catch {
+    return null;
   }
 }
 

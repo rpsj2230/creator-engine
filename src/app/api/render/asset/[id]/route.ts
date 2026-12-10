@@ -7,6 +7,7 @@ import { presignRead } from "@/lib/storage/s3";
 import { isSafeDriveId } from "@/lib/storage/drive-core";
 import { downloadBoxFile } from "@/lib/storage/box";
 import { isSafeBoxId } from "@/lib/storage/box-core";
+import { gpuMayRead, gpuWorker } from "@/lib/media/presenter-gpu";
 
 export const maxDuration = 120;
 
@@ -17,11 +18,17 @@ export const maxDuration = 120;
 // worker downloads straight from the storage and nothing passes through or
 // stays in the app. Google Drive and Box need the app's own sign-in, so
 // those bytes are streamed through (never stored).
+//
+// A graphics card's worker (presenter-gpu.ts) uses its own key and may read
+// only the voice and look files of the lip-sync parts its run holds.
 export async function GET(request: NextRequest, { params }: { params: Promise<{ id: string }> }) {
-  if (!cronAuthorized(request)) return new NextResponse("Unauthorized", { status: 401 });
+  const cron = cronAuthorized(request);
+  const gpu = cron ? null : gpuWorker(request);
+  if (!cron && !gpu) return new NextResponse("Unauthorized", { status: 401 });
   if (!adminConfigured()) return new NextResponse("SUPABASE_SECRET_KEY is not set", { status: 503 });
   const { id } = await params;
   const admin = createAdminClient();
+  if (gpu && !(await gpuMayRead(admin, gpu.runId, id))) return new NextResponse("Unauthorized", { status: 401 });
   const { data: asset } = await admin
     .from("media_assets")
     .select("storage_path, storage_target_id, external_id, mime_type, size_bytes")

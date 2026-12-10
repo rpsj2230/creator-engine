@@ -2,9 +2,11 @@ import "server-only";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { isWaitingForPictures, videoClaimable } from "./pictures";
 import { waitsForSlides } from "./video-queue-core";
+import { lipsyncBusy } from "./presenter-lipsync";
 
 // Posts whose voiceover is ready and whose video is still to be built. A post
-// that waits for the free picture allowance is left out until it has renewed.
+// that waits for the free picture allowance is left out until it has renewed,
+// and one whose presenter lip-sync is still being made until it is done.
 export type VideoWork = {
   id: string;
   brand_id: string;
@@ -30,7 +32,9 @@ export async function waitingVideos(admin: SupabaseClient, limit = 5, now = new 
     .not("voiceover_asset_id", "is", null)
     .order("updated_at", { ascending: true })
     .limit(60);
-  return ((data ?? []) as VideoWork[]).filter((row) => videoClaimable(row.render_error, row.updated_at, now) && !waitsForSlides(row)).slice(0, limit);
+  const open = ((data ?? []) as VideoWork[]).filter((row) => videoClaimable(row.render_error, row.updated_at, now) && !waitsForSlides(row));
+  const busy = await lipsyncBusy(admin, open.map((row) => row.id));
+  return open.filter((row) => !busy.has(row.id)).slice(0, limit);
 }
 
 // How many posts are waiting for the picture allowance to renew.

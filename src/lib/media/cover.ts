@@ -289,8 +289,8 @@ function roundedBox(cx: number, cy: number, w: number, h: number, r: number): st
 
 // The cover's words as ASS events (boxes on layer 1, words on layer 2), in
 // the given frame. `extra` is added to every event's override (e.g. a fade).
-export function coverEvents(layout: CoverLayout, theme: CoverTheme, opts: { start: string; end: string; style: string; width: number; extra?: string }): string[] {
-  const cx = Math.round(opts.width / 2);
+export function coverEvents(layout: CoverLayout, theme: CoverTheme, opts: { start: string; end: string; style: string; width: number; extra?: string; cx?: number }): string[] {
+  const cx = Math.round(opts.cx ?? opts.width / 2);
   const accent = assColor(theme.accent);
   const main = assColor(theme.text);
   const onAccent = assColor(onColor(theme.accent));
@@ -336,11 +336,55 @@ const assHeader = (font: string, width: number, height: number, margin: number) 
   "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text",
 ];
 
-// The whole ASS document for a cover: the words centred in the safe square.
-export function coverAss(line: string, theme: CoverTheme, opts: { label?: string; keys?: string[]; frame?: CoverFrame } = {}): string {
+// The owner beside the words (about half the covers of presenter videos,
+// Settings → Presenter): cut out of one of their looks, with a soft shadow
+// behind them (a white outline looked like a sticker on a real photo).
+// On a landscape thumbnail they stand on the right and the words fill the
+// left; on a vertical cover the words sit above them and their face stays
+// inside the middle square every crop shows. Shares of the frame.
+export const COVER_PERSON = {
+  wide: { box: { width: 0.46, height: 0.97 }, words: { left: 0.035, right: 0.58, top: 0.1, bottom: 0.9 } },
+  tall: { box: { width: 1, height: 0.6 }, words: { top: COVER_SAFE.top - 30, bottom: 800 } },
+  // The shadow: how far it spreads (a share of the frame's shorter side) and
+  // how dark it is at its darkest.
+  shadow: { spread: 0.014, opacity: 0.6 },
+} as const;
+
+// Where the owner goes on a cover of this frame: the box their cut-out is
+// fitted into (in pixels, even), and its place (FFmpeg overlay expressions).
+// The cut-out (presenter.py cut_out) ends where the body is cut, and has a
+// clear margin only on the sides that are not cut; it sits on the bottom
+// edge, against the right edge of a thumbnail, so every cut runs along an
+// edge of the cover and no cut shows: the head and shoulders stand free.
+export function coverPersonPlacement(frame: CoverFrame): { boxW: number; boxH: number; shadow: number; x: string; y: string } {
+  const even = (n: number) => Math.round(n / 2) * 2;
+  const shadow = Math.max(4, Math.round(Math.min(frame.width, frame.height) * COVER_PERSON.shadow.spread));
+  if (isWide(frame)) {
+    const p = COVER_PERSON.wide;
+    return { boxW: even(frame.width * p.box.width), boxH: even(frame.height * p.box.height), shadow, x: "W-w", y: "H-h" };
+  }
+  const p = COVER_PERSON.tall;
+  return { boxW: even(frame.width * p.box.width), boxH: even(frame.height * p.box.height), shadow, x: "(W-w)/2", y: "H-h" };
+}
+
+// The whole ASS document for a cover: the words centred in the safe square
+// (or, with the owner on the cover, beside or above them).
+export function coverAss(line: string, theme: CoverTheme, opts: { label?: string; keys?: string[]; frame?: CoverFrame; person?: boolean } = {}): string {
   const frame = opts.frame ?? COVER_FRAME;
   const { width } = frame;
   const header = assHeader(theme.font, frame.width, frame.height, COVER_MARGIN);
+  if (opts.person && !isDevanagari(line)) {
+    if (isWide(frame)) {
+      const w = COVER_PERSON.wide.words;
+      const left = Math.round(frame.width * w.left);
+      const right = Math.round(frame.width * w.right);
+      const layout = layoutCover(line, { label: opts.label, keys: opts.keys, width: right - left, top: Math.round(frame.height * w.top), bottom: Math.round(frame.height * w.bottom), margin: Math.round(frame.width * 0.01), maxSize: Math.round(frame.height * 0.3) });
+      return [...header, ...coverEvents(layout, theme, { start: "0:00:00.00", end: "0:01:00.00", style: "Cover", width, cx: (left + right) / 2 }), ""].join("\n");
+    }
+    const w = COVER_PERSON.tall.words;
+    const layout = layoutCover(line, { label: opts.label, keys: opts.keys, top: w.top, bottom: w.bottom, maxSize: 300 });
+    return [...header, ...coverEvents(layout, theme, { start: "0:00:00.00", end: "0:01:00.00", style: "Cover", width }), ""].join("\n");
+  }
   if (isWide(frame) && !isDevanagari(line)) {
     // A landscape thumbnail: the same bold words, filling the middle of the frame.
     const layout = layoutCover(line, { label: opts.label, keys: opts.keys, width, top: Math.round(frame.height * 0.1), bottom: Math.round(frame.height * 0.9), margin: Math.round(frame.width * 0.06), maxSize: Math.round(frame.height * 0.36) });
@@ -377,10 +421,46 @@ export function titleCardEvent(line: string, theme: CoverTheme, frame: { width: 
   return [dim, ...coverEvents(layout, theme, { start: "0:00:00.00", end, style, width: frame.width, extra: fade }).map((e) => e.replace(/^Dialogue: (\d)/, (_, l: string) => `Dialogue: ${Number(l) + 1}`))].join("\n");
 }
 
+// The brand's own backdrop, behind the owner on a cover: the brand's
+// background colour with a soft glow of its accent colour in the upper right,
+// as on the brand's own frames and channel art (a cut-out over a blurred stock
+// picture looked pasted on). Shares of the frame; strength is how far the
+// glow's middle moves from the background towards the accent.
+export const COVER_BACKDROP = { x: 0.7, y: 0.24, radius: 0.6, strength: 0.14, falloff: 1.6 } as const;
+
+const rgbOf = (hex: string): [number, number, number] => {
+  const h = /^#[0-9a-fA-F]{6}$/.test(hex) ? hex.slice(1) : "000000";
+  return [0, 2, 4].map((i) => parseInt(h.slice(i, i + 2), 16)) as [number, number, number];
+};
+
+// The FFmpeg filter that paints the backdrop over a frame of the background
+// colour (an RGB frame of this size).
+export function backdropFilter(background: string, accent: string, frame: CoverFrame): string {
+  const b = COVER_BACKDROP;
+  const cx = Math.round(frame.width * b.x);
+  const cy = Math.round(frame.height * b.y);
+  const r = Math.round(Math.hypot(frame.width, frame.height) * b.radius);
+  const glow = `pow(max(0\\,1-hypot(X-${cx}\\,Y-${cy})/${r})\\,${b.falloff})`;
+  const base = rgbOf(background);
+  const top = rgbOf(accent);
+  const channel = (i: number) => `${base[i]}+${((top[i] - base[i]) * b.strength).toFixed(2)}*${glow}`;
+  return `format=rgb24,geq=r='${channel(0)}':g='${channel(1)}':b='${channel(2)}'`;
+}
+
+// Where the watermark goes on a cover. On a vertical cover the owner fills
+// the bottom edge from side to side, so a watermark set at the bottom moves to
+// the top corner on the same side, clear of them and of the words.
+export function coverWatermarkPosition(position: "top_left" | "top_right" | "bottom_left" | "bottom_right", frame: CoverFrame, person: boolean): "top_left" | "top_right" | "bottom_left" | "bottom_right" {
+  if (!person || isWide(frame) || !position.startsWith("bottom")) return position;
+  return position === "bottom_left" ? "top_left" : "top_right";
+}
+
 // The FFmpeg arguments that draw the cover as a JPEG: the picture filling the
 // frame (a carousel's first slide is shown whole, over a blurred copy of
 // itself, and carries its own words), darkened a little so the words stand
-// out, the words, and the brand's watermark in its corner.
+// out, the words, and the brand's watermark in its corner. With the owner on
+// the cover (and the accent colour given), the brand's backdrop takes the
+// picture's place.
 export function coverArgs(opts: {
   picture: { path: string; kind: "image" | "video"; fit?: "cover" | "contain" } | null;
   assPath: string | null;
@@ -390,14 +470,24 @@ export function coverArgs(opts: {
   outPath: string;
   // The thumbnail's size: the vertical cover unless given (a landscape thumbnail for long videos).
   frame?: CoverFrame;
+  // The owner cut out (a PNG with a clear background), placed by
+  // coverPersonPlacement under the words; the words then go beside them
+  // (coverAss with person: true).
+  person?: { path: string } | null;
+  // The brand's accent colour, for the backdrop behind the owner.
+  accent?: string | null;
 }): string[] {
-  const { width: W, height: H } = opts.frame ?? COVER_FRAME;
+  const frame = opts.frame ?? COVER_FRAME;
+  const { width: W, height: H } = frame;
   const args = ["-y", "-hide_banner", "-loglevel", "error"];
-  if (!opts.picture) args.push("-f", "lavfi", "-i", `color=c=${ffColor(opts.background)}:s=${W}x${H}:r=1`);
+  const backdrop = Boolean(opts.person && opts.accent && opts.picture?.fit !== "contain");
+  if (!opts.picture || backdrop) args.push("-f", "lavfi", "-i", `color=c=${ffColor(opts.background)}:s=${W}x${H}:r=1`);
   else if (opts.picture.kind === "video") args.push("-ss", "1", "-i", opts.picture.path);
   else args.push("-i", opts.picture.path);
   const steps: string[] = [];
-  if (opts.picture?.fit === "contain") {
+  if (backdrop) {
+    steps.push(`[0:v]${backdropFilter(opts.background, opts.accent as string, frame)},setsar=1,format=yuv420p[pic]`);
+  } else if (opts.picture?.fit === "contain") {
     const bw = Math.round(W / 8 / 2) * 2;
     const bh = Math.round(H / 8 / 2) * 2;
     steps.push(
@@ -416,19 +506,36 @@ export function coverArgs(opts: {
     steps.push(`[0:v]scale=${W}:${H}:force_original_aspect_ratio=increase,crop=${W}:${H},setsar=1,format=yuv420p${shade}[pic]`);
   }
   let last = "pic";
+  let next = 1;
+  if (opts.person) {
+    const index = next++;
+    args.push("-i", opts.person.path);
+    const p = coverPersonPlacement({ width: W, height: H });
+    // The shadow: the cut-out's shape in black, softened, under it. It
+    // spreads into the cut-out's clear margins (none along a cut).
+    steps.push(
+      `[${index}:v]format=rgba,scale=${p.boxW}:${p.boxH}:force_original_aspect_ratio=decrease:flags=lanczos,setsar=1,split=2[pc][pe]`,
+      `[pe]format=yuva444p,lutyuv=y=16:u=128:v=128:a=val*${COVER_PERSON.shadow.opacity},gblur=sigma=${(p.shadow / 2).toFixed(1)}:planes=8[ps]`,
+      `[${last}][ps]overlay=${p.x}:${p.y}:format=auto[pol]`,
+      `[pol][pc]overlay=${p.x}:${p.y}:format=auto,format=yuv420p[pp]`,
+    );
+    last = "pp";
+  }
   if (opts.assPath) {
     steps.push(`[${last}]ass=${opts.assPath}${opts.fontsDir ? `:fontsdir=${opts.fontsDir}` : ""}[txt]`);
     last = "txt";
   }
   if (opts.watermark) {
+    const index = next++;
     args.push("-i", opts.watermark.path);
     const wmWidth = Math.max(8, Math.round(W * opts.watermark.scale));
     const m = Math.round(Math.min(W, H) * Math.max(0, opts.watermark.margin));
-    const left = opts.watermark.position.endsWith("left");
-    const top = opts.watermark.position.startsWith("top");
+    const position = coverWatermarkPosition(opts.watermark.position, frame, Boolean(opts.person));
+    const left = position.endsWith("left");
+    const top = position.startsWith("top");
     const x = left ? `${m}` : `main_w-overlay_w-${m}`;
     const y = top ? `${m}` : `main_h-overlay_h-${m}`;
-    steps.push(`[1:v]scale=${wmWidth}:-1,format=rgba,colorchannelmixer=aa=${Math.min(1, Math.max(0, opts.watermark.opacity))}[wm]`, `[${last}][wm]overlay=${x}:${y}:format=auto[out]`);
+    steps.push(`[${index}:v]scale=${wmWidth}:-1,format=rgba,colorchannelmixer=aa=${Math.min(1, Math.max(0, opts.watermark.opacity))}[wm]`, `[${last}][wm]overlay=${x}:${y}:format=auto[out]`);
     last = "out";
   }
   args.push("-filter_complex", steps.join(";"), "-map", `[${last}]`, "-frames:v", "1", "-q:v", "3", "-pix_fmt", "yuvj420p", opts.outPath);
