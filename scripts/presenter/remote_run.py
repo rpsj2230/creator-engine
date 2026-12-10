@@ -31,6 +31,18 @@ import urllib.request
 CONFIG = {}  # filled in by gpu_chain.py
 
 SETUP_MINUTES = 40
+# A notebook's own settings, left out of the set-up's and the worker's
+# environment: Colab points matplotlib at its inline backend (MPLBACKEND),
+# which the lip-sync's own Python does not have, and adds its own packages.
+NOTEBOOK_ONLY = ("MPLBACKEND", "PYTHONPATH", "PYTHONHOME", "PYTHONSTARTUP")
+
+
+def job_env(**extra):
+    """The environment for the set-up and the worker: the machine's, without
+    the notebook's own settings, with matplotlib drawing off screen."""
+    env = {name: value for name, value in os.environ.items() if name not in NOTEBOOK_ONLY}
+    env.update(MPLBACKEND="Agg", **extra)
+    return env
 
 
 def log(message):
@@ -145,7 +157,7 @@ def main():
         code = fetch_scripts(base)
         ensure_ffmpeg()
         root = os.path.join(base, "root")
-        env = dict(os.environ, PRESENTER_DEVICE="cuda", PRESENTER_ENGINE="torch")
+        env = job_env(PRESENTER_DEVICE="cuda", PRESENTER_ENGINE="torch")
         log("setting up the lip-sync for the graphics card")
         began = time.time()
         try:
