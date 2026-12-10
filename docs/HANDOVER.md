@@ -13,7 +13,7 @@ described here (section 3 and 4 above all).
    characters), never its title.
 2. Read `AGENTS.md`: this is Next.js 16, which differs from older versions.
    Read the guide in `node_modules/next/dist/docs/` before writing app code.
-3. Install and check: `npm ci`, then `npm test` (154 test files, 1,598 tests,
+3. Install and check: `npm ci`, then `npm test` (154 test files, 1,599 tests,
    all passing at handover), `npm run typecheck`, `npm run lint` (6 errors
    and 5 warnings at handover, all older than this note and left alone on
    purpose; do not "fix" them unasked).
@@ -154,14 +154,16 @@ start from a registered address (`signInOrigin`), never a preview address.
   kept in GitHub's cache; option 2, a faster engine for the same lip-sync
   model (OpenVINO), used only when its first batch matches PyTorch's
   (section 10). Then, the same day and agreed by the owner: free graphics
-  cards first, in the order Modal, Kaggle, Google Colab, with GitHub's own
-  workers as the fallback ("Graphics cards" in section 10; needs migration
-  `0041` and the app live). The owner accepted that the look and the
-  voiceover are sent to these three for the lip-sync (deleted after each
-  job), and the risk under Kaggle's terms. Secrets on 10 December: the owner
-  added `KAGGLE_USERNAME` and `KAGGLE_API_TOKEN` (Kaggle's new single
-  token), and the Kaggle test passed the same day (section 10). Colab (`COLAB_CREDENTIALS`, from a separate Google account) waits
-  for the owner. Modal (`MODAL_TOKEN_ID`, `MODAL_TOKEN_SECRET`) asks for a
+  cards first, with GitHub's own workers as the fallback ("Graphics cards"
+  in section 10; needs migration `0041` and the app live). Agreed order
+  Modal, Kaggle, Colab; after the tests the same day, Colab comes before
+  Kaggle (Colab starts at once, Kaggle's queue held each run about 30
+  minutes). The owner accepted that the look and the voiceover are sent to
+  these three for the lip-sync (deleted after each job), and the risk under
+  Kaggle's terms. Secrets on 10 December: the owner added `KAGGLE_USERNAME`
+  and `KAGGLE_API_TOKEN` (Kaggle's new single token) and
+  `COLAB_CREDENTIALS` (from a separate Google account); both tests passed
+  the same day (section 10). Modal (`MODAL_TOKEN_ID`, `MODAL_TOKEN_SECRET`) asks for a
   payment card on file, which the owner does not want to add, so it is
   likely to stay unused; with a card, its spend limit should be set to $0.
 
@@ -569,8 +571,9 @@ at the owner's request; not deployed yet (Vercel is paused).
     with the cut-out (`src/lib/media/cover.ts`).
 - **Graphics cards (built 10 December, not deployed; needs migration
   `0041`):**
-  - Order: Modal, then Kaggle, then Google Colab, then GitHub's workers
-    above. A provider is tried only when its repository secrets are set
+  - Order: Modal, then Google Colab, then Kaggle, then GitHub's workers
+    above (`GPU_PROVIDERS`). Colab comes before Kaggle because it starts at
+    once; Kaggle keeps a run in its queue for about 30 minutes first. A provider is tried only when its repository secrets are set
     (Modal: `MODAL_TOKEN_ID`, `MODAL_TOKEN_SECRET`; Kaggle:
     `KAGGLE_USERNAME` and `KAGGLE_API_TOKEN`, or the older `KAGGLE_KEY`;
     Colab: `COLAB_CREDENTIALS`). The repository variable `PRESENTER_GPU` =
@@ -599,8 +602,8 @@ at the owner's request; not deployed yet (Vercel is paused).
     the worker's output line by line (`relay`): Colab shows only what the
     script itself prints and stops a run that is silent for 30 minutes. A
     step that runs out of time is stopped with everything it started.
-  - Watching: a provider that has not claimed within 30 minutes, falls
-    silent for 20, or ends with parts left is stopped (its parts go back) and
+  - Watching: a provider that has not claimed within 30 minutes (Kaggle:
+    60, for its queue; `GPU_START_MINUTES`), falls silent for 20, or ends with parts left is stopped (its parts go back) and
     the next is tried. A part that fails on a card for a reason of the
     machine goes back without using a try. A run takes no new part after 4
     hours, and the job hands over by about 5 hours. GitHub's workers then
@@ -610,22 +613,35 @@ at the owner's request; not deployed yet (Vercel is paused).
   - Test (no app, no likeness): Actions → presenter → Run workflow with
     `gpu_test` = `kaggle`, `colab` or `modal`. It sets up that provider and
     times the models on random numbers (`presenter.py bench`), printing a
-    `BENCH` line. Kaggle, 10 December: a Tesla T4, set-up 2.4 minutes, about
-    0.2 seconds a frame (0.15 for the model, 0.04 to sharpen the mouth),
-    about 13 times GitHub's CPU; the whole test took 30 minutes, much of it
-    waiting on Kaggle's side (the log now shows each change in the
-    notebook's state, with the minutes since the push). With `gh`: `gh api -X POST
+    `BENCH` line. Results on 10 December, both a Tesla T4 at about 0.2
+    seconds a frame (0.15 for the model, 0.04 to 0.05 to sharpen the
+    mouth), about 13 times GitHub's CPU:
+    - Kaggle: set-up 2.3 to 2.4 minutes, but the notebook waited in
+      Kaggle's queue for about 30 minutes first (second test: queued 3
+      minutes after the push, running at 33, complete at 37; the log shows
+      each change in the notebook's state).
+    - Colab: the card at once, set-up 2.8 minutes, the whole test 4
+      minutes. Its notebook settings (`MPLBACKEND` pointing at Colab's
+      inline charts) are kept out of the set-up (`job_env` in
+      `remote_run.py`); with them, the set-up failed.
+    - Modal: not tested (no card on file).
+    With `gh`: `gh api -X POST
     repos/rpsj2230/creator-engine/actions/workflows/presenter.yml/dispatches
     -f ref=main -f 'inputs[gpu_test]=kaggle'`.
   - The owner's set-up steps (given on 10 December): Kaggle: an account
     with the phone number verified, an API token from Settings → API, and
     the secrets `KAGGLE_USERNAME` and `KAGGLE_API_TOKEN`. Colab: a separate
     Google account; open a notebook once with a T4 to accept Colab's terms
-    (not a TPU: the lip-sync needs an NVIDIA card); in Google Cloud Shell run
+    (not a TPU: the lip-sync needs an NVIDIA card; the runtime chosen in
+    the browser does not matter to the app, which asks for its own T4 each
+    time, but a runtime left connected should be ended: Runtime → Manage
+    sessions → Terminate); in Google Cloud Shell run
     `gcloud auth application-default login
     --scopes=openid,https://www.googleapis.com/auth/cloud-platform,https://www.googleapis.com/auth/userinfo.email,https://www.googleapis.com/auth/colaboratory`,
-    add the contents of `~/.config/gcloud/application_default_credentials.json`
-    as the secret `COLAB_CREDENTIALS`, then delete that file. Modal: needs a
+    add the contents of the credentials file it names (in Cloud Shell, a
+    temporary folder; elsewhere
+    `~/.config/gcloud/application_default_credentials.json`) as the secret
+    `COLAB_CREDENTIALS`, then delete that file. Modal: needs a
     payment card on file; with one, a $0 spend limit at Settings → Usage.
     Secrets: GitHub → the repository → Settings → Secrets and variables →
     Actions → New repository secret (the owner adds them, not Claude).

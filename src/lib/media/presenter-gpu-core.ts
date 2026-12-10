@@ -8,15 +8,19 @@ import { createHmac, timingSafeEqual } from "node:crypto";
 // providers in this order, each only when its keys are set as repository
 // secrets, it is within its free allowance and it has not just failed:
 //
-//   Modal (about US$30 of free use a month), Kaggle (about 30 hours a week),
-//   Google Colab (a few hours a day on the free tier),
+//   Modal (about US$30 of free use a month), Google Colab (a few hours a day
+//   on the free tier), Kaggle (about 30 hours a week),
+//
+// Colab comes before Kaggle because it starts at once: measured on 10
+// December, Colab gave a card and finished the set-up in about 4 minutes,
+// while Kaggle kept each run in its queue for about 30 minutes first.
 //
 // then GitHub's own runners (OpenVINO or PyTorch on the CPU), which take over
 // whatever the graphics cards did not make. A provider's worker takes parts
 // with a lease (GPU_LEASE_MINUTES); a part whose lease ran out, or whose run
 // stopped, is offered again, to the next provider or to GitHub.
 
-export const GPU_PROVIDERS = ["modal", "kaggle", "colab"] as const;
+export const GPU_PROVIDERS = ["modal", "colab", "kaggle"] as const;
 export type GpuProvider = (typeof GPU_PROVIDERS)[number];
 export const isGpuProvider = (v: unknown): v is GpuProvider => typeof v === "string" && (GPU_PROVIDERS as readonly string[]).includes(v);
 export const GPU_PROVIDER_NAMES: Record<GpuProvider, string> = { modal: "Modal", kaggle: "Kaggle", colab: "Google Colab" };
@@ -31,9 +35,10 @@ export const GPU_LIMITS: Record<GpuProvider, { windowDays: number; hours: number
 };
 // A provider whose run failed rests this long before it is tried again.
 export const GPU_REST_HOURS = 6;
-// A new run that has not taken its first part after this long did not start
-// (set-up included: about 10 minutes on Kaggle and Colab, 2 on Modal).
-export const GPU_START_MINUTES = 30;
+// A new run that has not taken its first part after this long did not start.
+// Measured on 10 December: Colab about 4 minutes (the card at once, set-up
+// 2.8); Kaggle about 33 (about 30 in its queue, set-up 2.3).
+export const GPU_START_MINUTES: Record<GpuProvider, number> = { modal: 30, colab: 30, kaggle: 60 };
 // A run that has not been heard from (a part taken or reported) for this long
 // has stopped; its parts are offered again.
 export const GPU_SILENT_MINUTES = 20;
@@ -68,13 +73,15 @@ export function runHours(run: GpuRun, now: Date = new Date()): number {
   return Math.min(12, Math.max(0, (end - start) / HOUR));
 }
 
+const startMinutes = (run: GpuRun): number => GPU_START_MINUTES[run.provider] ?? 30;
+
 // A run still going: started recently and not yet heard from, or heard from
 // recently.
 export function runActive(run: GpuRun, now: Date = new Date()): boolean {
   if (run.status === "finished" || run.status === "failed" || run.ended_at) return false;
   const t = now.getTime();
   if (run.seen_at) return t - Date.parse(run.seen_at) < GPU_SILENT_MINUTES * MINUTE;
-  return t - Date.parse(run.started_at) < GPU_START_MINUTES * MINUTE;
+  return t - Date.parse(run.started_at) < startMinutes(run) * MINUTE;
 }
 
 // Why a run that is still marked as going is over: it never took a part, or
@@ -83,7 +90,7 @@ export function runOverReason(run: GpuRun, now: Date = new Date()): string | nul
   if (run.status === "finished" || run.status === "failed" || run.ended_at || runActive(run, now)) return null;
   return run.seen_at
     ? `nothing heard from it for ${GPU_SILENT_MINUTES} minutes`
-    : `it did not take a part within ${GPU_START_MINUTES} minutes`;
+    : `it did not take a part within ${startMinutes(run)} minutes`;
 }
 
 export type GpuPlan = {

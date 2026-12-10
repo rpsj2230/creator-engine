@@ -5,13 +5,16 @@ free graphics cards, in this order, each only when its repository secrets are
 set (GPU_PROVIDERS, worked out by the workflow from the secrets' presence):
 
   Modal  (MODAL_TOKEN_ID, MODAL_TOKEN_SECRET)    modal run modal_app.py
-  Kaggle (KAGGLE_USERNAME, KAGGLE_API_TOKEN)      a private notebook, pushed
   Colab  (COLAB_CREDENTIALS)                      colab run --gpu T4
+  Kaggle (KAGGLE_USERNAME, KAGGLE_API_TOKEN)      a private notebook, pushed
+
+(the order comes from the app: Colab starts at once, Kaggle's queue holds a
+run for about 30 minutes first)
 
 For each, the app (/api/render/presenter-gpu) decides whether it is tried now
 (its keys, its free allowance, a rest after a failure) and gives a key for
 that run only. The step then watches: when every part is made, it ends; when
-the provider does not start within GPU_START_MINUTES, goes silent, or ends
+the provider does not start in time (START_MINUTES), goes silent, or ends
 with parts left, the run is ended (its parts are offered again) and the next
 provider is tried. Whatever is left goes to GitHub's runners: the number of
 jobs they need is written to the step's outputs (workers, matrix).
@@ -41,7 +44,7 @@ STARTED = time.time()
 WATCH_UNTIL = STARTED + float(os.environ.get("GPU_WATCH_MINUTES") or 290) * 60
 POLL_SECONDS = 60
 # Keep in step with src/lib/media/presenter-gpu-core.ts.
-START_MINUTES = 30
+START_MINUTES = {"modal": 30, "colab": 30, "kaggle": 60}
 SILENT_MINUTES = 20
 RUN_MINUTES = 240
 NAMES = {"modal": "Modal", "kaggle": "Kaggle", "colab": "Google Colab"}
@@ -199,7 +202,7 @@ def launch(provider, run, key, mode="work"):
                 json.dump(meta, f)
             push = subprocess.run([tool("kaggle"), "kernels", "push", "-p", folder, "--accelerator", "NvidiaTeslaT4",
                                    # A ceiling, should the worker not end itself: its time and the set-up.
-                                   "-t", str((RUN_MINUTES + START_MINUTES) * 60)],
+                                   "-t", str((RUN_MINUTES + START_MINUTES["kaggle"]) * 60)],
                                   capture_output=True, text=True, env=env, timeout=300)
             said = (push.stdout + push.stderr).strip()
             if push.returncode != 0 or re.search(r"error|invalid|unauthori[sz]ed|forbidden", said, re.I):
@@ -216,7 +219,7 @@ def launch(provider, run, key, mode="work"):
                 started.process = subprocess.Popen([tool("colab"), "--auth", "adc", "run", "--gpu", "T4",
                                                     # Its default fails a script silent for 30 seconds;
                                                     # the set-up can be quiet for minutes.
-                                                    "--timeout", str(START_MINUTES * 60), script],
+                                                    "--timeout", str(START_MINUTES["colab"] * 60), script],
                                                    stdout=out, stderr=subprocess.STDOUT, env=env)
         else:
             raise RuntimeError("unknown provider")

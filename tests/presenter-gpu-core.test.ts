@@ -78,8 +78,8 @@ describe("providers", () => {
     expect(isGpuProvider("github")).toBe(false);
   });
 
-  it("tries Modal, then Kaggle, then Colab, only those with keys", () => {
-    expect(gpuOrder(["colab", "kaggle", "modal"], [], NOW).order).toEqual(["modal", "kaggle", "colab"]);
+  it("tries Modal, then Colab, then Kaggle, only those with keys", () => {
+    expect(gpuOrder(["kaggle", "colab", "modal"], [], NOW).order).toEqual(["modal", "colab", "kaggle"]);
     const plan = gpuOrder(["kaggle"], [], NOW);
     expect(plan.order).toEqual(["kaggle"]);
     expect(plan.skipped.map((s) => s.provider)).toEqual(["modal", "colab"]);
@@ -120,17 +120,25 @@ describe("runs", () => {
   });
 
   it("is active until it misses its start or goes silent", () => {
-    const starting = run({ status: "starting", started_at: ago(GPU_START_MINUTES - 1), seen_at: null, ended_at: null });
+    const starting = run({ status: "starting", started_at: ago(GPU_START_MINUTES.kaggle - 1), seen_at: null, ended_at: null });
     expect(runActive(starting, NOW)).toBe(true);
     expect(runOverReason(starting, NOW)).toBeNull();
-    const late = { ...starting, started_at: ago(GPU_START_MINUTES + 1) };
+    const late = { ...starting, started_at: ago(GPU_START_MINUTES.kaggle + 1) };
     expect(runActive(late, NOW)).toBe(false);
-    expect(runOverReason(late, NOW)).toMatch(/did not take a part/);
+    expect(runOverReason(late, NOW)).toMatch(/did not take a part within 60 minutes/);
     const silent = run({ status: "working", started_at: ago(90), seen_at: ago(GPU_SILENT_MINUTES + 1), ended_at: null });
     expect(runActive(silent, NOW)).toBe(false);
     expect(runOverReason(silent, NOW)).toMatch(/nothing heard/);
     expect(runActive(run({}), NOW)).toBe(false);
     expect(runOverReason(run({}), NOW)).toBeNull();
+  });
+
+  it("waits longer for Kaggle, whose queue holds a run for about 30 minutes", () => {
+    expect(GPU_START_MINUTES.kaggle).toBeGreaterThan(GPU_START_MINUTES.colab);
+    const queued = { status: "starting" as const, started_at: ago(45), seen_at: null, ended_at: null };
+    expect(runActive(run({ ...queued, provider: "kaggle" }), NOW)).toBe(true);
+    expect(runActive(run({ ...queued, provider: "colab" }), NOW)).toBe(false);
+    expect(runOverReason(run({ ...queued, provider: "colab" }), NOW)).toMatch(/within 30 minutes/);
   });
 });
 
