@@ -27,12 +27,14 @@ name: presenter
 # Graphics cards first (scripts/presenter/gpu_chain.py): when lip-sync parts
 # wait, they are offered to free graphics cards, in this order, each only
 # when its keys are set as repository secrets: Modal (MODAL_TOKEN_ID,
-# MODAL_TOKEN_SECRET), Kaggle (KAGGLE_USERNAME with KAGGLE_API_TOKEN or
-# KAGGLE_KEY), Google Colab (COLAB_CREDENTIALS). The app decides which are
-# tried (free allowance, a rest after a failure) and gives each run a key of
-# its own, valid for a few hours, never the app's secret. A provider that
-# does not start, stops or goes silent hands its parts on to the next; what
-# is left goes to GitHub's runners (the "work" jobs) as before. The owner
+# MODAL_TOKEN_SECRET), Google Colab (COLAB_CREDENTIALS), Kaggle
+# (KAGGLE_USERNAME with KAGGLE_API_TOKEN or KAGGLE_KEY). The app decides which
+# are tried (free allowance, a rest after a failure) and gives each run a key
+# of its own, valid for a few hours, never the app's secret. One works at a
+# time; for more than about an hour of card work, two side by side. A
+# provider that does not start, stops or goes silent hands its parts on to
+# the next; what is left goes to GitHub's runners (the "work" jobs) as
+# before. The owner
 # agreed on 10 December that these providers may receive the look and the
 # voice for the lip-sync, deleted after each run. Repository variable
 # PRESENTER_GPU = off turns this step off.

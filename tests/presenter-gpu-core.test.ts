@@ -2,6 +2,10 @@ import { describe, expect, it } from "vitest";
 import {
   bearerToken,
   GPU_LIMITS,
+  GPU_SIDE_BY_SIDE,
+  GPU_SIDE_BY_SIDE_MINUTES,
+  gpuCardMinutes,
+  gpuSlots,
   GPU_REST_HOURS,
   GPU_SILENT_MINUTES,
   GPU_START_MINUTES,
@@ -109,6 +113,44 @@ describe("providers", () => {
   it("reports a run still going", () => {
     const going = run({ status: "working", ended_at: null, seen_at: ago(5) });
     expect(gpuOrder(["kaggle"], [going], NOW).active?.id).toBe(RUN);
+    expect(gpuOrder(["kaggle"], [going], NOW).running.map((r) => r.id)).toEqual([RUN]);
+  });
+
+  it("reports every run still going when two ran side by side", () => {
+    const colab = run({ id: "c1", provider: "colab", status: "working", ended_at: null, seen_at: ago(2) });
+    const kaggle = run({ id: "k1", provider: "kaggle", status: "starting", started_at: ago(20), ended_at: null, seen_at: null });
+    const done = run({ id: "d1", provider: "colab" });
+    const plan = gpuOrder(["colab", "kaggle"], [colab, kaggle, done], NOW);
+    expect(plan.running.map((r) => r.id)).toEqual(["c1", "k1"]);
+    expect(plan.active?.id).toBe("c1");
+  });
+});
+
+describe("side by side", () => {
+  it("counts a card's minutes from the work and the parts", () => {
+    // 3,000 frames at 0.2 s and 4 parts at 30 s: 10 + 2 minutes.
+    expect(gpuCardMinutes(3000, 4)).toBeCloseTo(12);
+    expect(gpuCardMinutes(0, 0)).toBe(0);
+    expect(gpuCardMinutes(-10, -1)).toBe(0);
+  });
+
+  it("keeps one card for a short video or one long video", () => {
+    // A 60-second short: a 4-second hook at 30 frames a second, the rest in
+    // the circle at 25, in 7 parts: about 9 minutes of card time.
+    const short = gpuCardMinutes(120 * 1.5 + 56 * 25, 7);
+    expect(short).toBeLessThan(10);
+    expect(gpuSlots(short)).toBe(1);
+    // An 8-minute long video: a 90-second hook, in 16 parts: under an hour.
+    const long = gpuCardMinutes(90 * 30 * 1.5 + 390 * 25, 16);
+    expect(long).toBeGreaterThan(45);
+    expect(gpuSlots(long)).toBe(1);
+    // Two long videos waiting: two cards side by side.
+    expect(gpuSlots(2 * long)).toBe(GPU_SIDE_BY_SIDE);
+  });
+
+  it("runs two providers only above the threshold", () => {
+    expect(gpuSlots(GPU_SIDE_BY_SIDE_MINUTES)).toBe(1);
+    expect(gpuSlots(GPU_SIDE_BY_SIDE_MINUTES + 1)).toBe(2);
   });
 });
 

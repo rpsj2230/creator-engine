@@ -9,6 +9,7 @@ import {
   hookSeconds,
   LIPSYNC_FPS,
   FULL_FRAME_WORK,
+  partWork,
   LIPSYNC_WORKERS,
   lipsyncPartWork,
   lipsyncPlan,
@@ -503,6 +504,12 @@ describe("lipsyncPlan", () => {
       expect(p.end - p.start).toBeGreaterThanOrEqual(PART_MIN_FRAMES);
       expect(p.end - p.start).toBeLessThan(2 * PART_MIN_FRAMES);
     }
+  });
+
+  it("counts a part's work in circle frames, a full-screen frame as more", () => {
+    expect(partWork("circle", 400)).toBe(400);
+    expect(partWork("full", 100)).toBe(100 * FULL_FRAME_WORK);
+    expect(partWork("circle", -5)).toBe(0);
   });
 
   it("sizes parts so a video fits the jobs, between the smallest and the largest size", () => {

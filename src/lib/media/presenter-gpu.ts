@@ -30,7 +30,7 @@ export async function gpuRun(admin: SupabaseClient, runId: string): Promise<GpuR
 
 // Which providers to try now. Without migration 0041, none.
 export async function gpuPlan(admin: SupabaseClient, have: readonly string[], now: Date = new Date()): Promise<GpuPlan & { ready: boolean }> {
-  if (!(await partsHaveLeases(admin))) return { order: [], active: null, skipped: [], ready: false };
+  if (!(await partsHaveLeases(admin))) return { order: [], active: null, running: [], skipped: [], ready: false };
   return { ...gpuOrder(have, await recentRuns(admin, now), now), ready: true };
 }
 

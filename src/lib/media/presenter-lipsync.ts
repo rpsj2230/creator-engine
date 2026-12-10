@@ -3,7 +3,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { FRAME_SIZES } from "@/lib/brand-kit/overlay";
 import { prepareGeneratedUpload, registerGeneratedAsset, removeStored } from "@/lib/storage";
 import { parseIdentity } from "@/lib/brand-kit/identity";
-import { circleLayout, lipsyncPlan, lipsyncWorkers, lookWaiting, pickLook, presenterBoardArea, PRESENTER_TAG, withLookChange, type LipsyncKind, type LipsyncPlan, type PresenterSettings } from "./presenter-core";
+import { circleLayout, lipsyncPlan, lipsyncWorkers, lookWaiting, partWork, pickLook, presenterBoardArea, PRESENTER_TAG, withLookChange, type LipsyncKind, type LipsyncPlan, type PresenterSettings } from "./presenter-core";
 import { updatePresenter } from "./presenter";
 import { GPU_LEASE_MINUTES, partAbandoned, partOpen, type GpuProvider } from "./presenter-gpu-core";
 import type { PresenterPartJob, RenderPresenter } from "./render-job";
@@ -160,14 +160,19 @@ export async function lipsyncWaiting(admin: SupabaseClient, now: Date = new Date
 }
 
 // Parts waiting (or abandoned) and parts being made now, for the workflow
-// that watches a graphics card's run.
-export async function lipsyncProgress(admin: SupabaseClient, now: Date = new Date()): Promise<{ open: number; working: number }> {
+// that watches the graphics cards' runs; `openWork` is the waiting parts'
+// work in circle frames (presenter-core's partWork).
+export async function lipsyncProgress(admin: SupabaseClient, now: Date = new Date()): Promise<{ open: number; working: number; openWork: number }> {
   const { data: working, error } = await admin.from("presenter_lipsync").select("id").eq("status", "working").limit(20);
-  if (error || !working?.length) return { open: 0, working: 0 };
+  if (error || !working?.length) return { open: 0, working: 0, openWork: 0 };
   const { data } = await admin.from("presenter_lipsync_parts").select(await partColumns(admin)).in("lipsync_id", working.map((r) => r.id)).in("status", ["waiting", "working"]);
   const parts = (data ?? []) as unknown as LipsyncPartRow[];
-  const open = parts.filter((p) => partOpen(p, now, PART_STUCK_MINUTES, PART_MAX_TRIES)).length;
-  return { open, working: parts.filter((p) => p.status === "working" && !partAbandoned(p, now, PART_STUCK_MINUTES)).length };
+  const open = parts.filter((p) => partOpen(p, now, PART_STUCK_MINUTES, PART_MAX_TRIES));
+  return {
+    open: open.length,
+    working: parts.filter((p) => p.status === "working" && !partAbandoned(p, now, PART_STUCK_MINUTES)).length,
+    openWork: open.reduce((sum, p) => sum + partWork(p.kind, p.end_frame - p.start_frame), 0),
+  };
 }
 
 // A graphics card's run ended (or was given up): the parts it still held are

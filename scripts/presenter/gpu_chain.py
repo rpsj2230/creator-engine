@@ -13,10 +13,13 @@ run for about 30 minutes first)
 
 For each, the app (/api/render/presenter-gpu) decides whether it is tried now
 (its keys, its free allowance, a rest after a failure) and gives a key for
-that run only. The step then watches: when every part is made, it ends; when
-the provider does not start in time (START_MINUTES), goes silent, or ends
-with parts left, the run is ended (its parts are offered again) and the next
-provider is tried. Whatever is left goes to GitHub's runners: the number of
+that run only. One provider works at a time; when the waiting parts need more
+than about an hour of a card's time (the app's "slots"), the first two are
+started side by side, each taking the next part waiting. The step then
+watches every run in one status call a minute: when every part is made, it
+ends; when a provider does not start in time (START_MINUTES), goes silent,
+or ends with parts left, its run is ended (its parts are offered again) and
+the next provider is tried. Whatever is left goes to GitHub's runners: the number of
 jobs they need is written to the step's outputs (workers, matrix).
 
 The log shows providers, counts, times and the first 8 characters of ids,
@@ -42,7 +45,9 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 STARTED = time.time()
 # The job may run 330 minutes; watching stops in time to hand over to GitHub.
 WATCH_UNTIL = STARTED + float(os.environ.get("GPU_WATCH_MINUTES") or 290) * 60
-POLL_SECONDS = 60
+POLL_SECONDS = float(os.environ.get("GPU_POLL_SECONDS") or 60)
+# No provider is started later than this: it would have too little time.
+LAST_START = WATCH_UNTIL - 90 * 60
 # Keep in step with src/lib/media/presenter-gpu-core.ts.
 START_MINUTES = {"modal": 30, "colab": 30, "kaggle": 60}
 SILENT_MINUTES = 20
@@ -229,38 +234,76 @@ def launch(provider, run, key, mode="work"):
     return started
 
 
-def watch(run_id, started):
-    """Until every part is made ("done"), the run's worker ends of itself with
-    nothing left for it ("finished"), the run stops ("stopped", with a
-    reason), or this step's time is up ("time")."""
-    ended_at = None
-    while True:
-        if time.time() > WATCH_UNTIL:
-            return "time", None
-        try:
-            status = app("status", runId=run_id)
-        except Exception as error:  # noqa: BLE001 - the app may be briefly unreachable
-            log(f"  status: {error}")
-            time.sleep(POLL_SECONDS)
-            continue
-        run = status.get("run") or {}
-        if status.get("open", 0) == 0 and status.get("working", 0) == 0:
-            return "done", None
+class Watched:
+    """A run this step watches, alone or side by side with another: its
+    provider, its id and its launch (None for a run an earlier workflow run
+    started)."""
+
+    def __init__(self, provider, run_id, started=None):
+        self.provider = provider
+        self.name = NAMES.get(provider, provider)
+        self.run_id = run_id
+        self.started = started
+        self.begun = time.time()
+        self.ended_at = None
+
+    def outcome(self, entry):
+        """("finished" | "stopped", reason) once the run is over, else None.
+        `entry` is the app's word on it: {run, over}."""
+        entry = entry or {}
+        run = entry.get("run") or {}
         if run.get("status") == "finished":
             return "finished", None
         if run.get("ended_at") or run.get("status") == "failed":
             return "stopped", run.get("error") or "the run ended with parts left"
-        if status.get("over"):
-            return "stopped", status["over"]
-        reason = started.ended() if started else None
+        if entry.get("over"):
+            return "stopped", entry["over"]
+        reason = self.started.ended() if self.started else None
         if not reason:
-            ended_at = None
-        else:
-            # Its worker may still report its last part: a little grace.
-            ended_at = ended_at or time.time()
-            if time.time() - ended_at > 3 * 60:
-                return "stopped", reason
-        time.sleep(POLL_SECONDS)
+            self.ended_at = None
+            return None
+        # Its worker may still report its last part: a little grace.
+        self.ended_at = self.ended_at or time.time()
+        return ("stopped", reason) if time.time() - self.ended_at > 3 * 60 else None
+
+    def close(self, ok, error=None):
+        """Stops the launch and ends the run (its parts are offered again);
+        returns the minutes it ran."""
+        try:
+            if self.started:
+                self.started.stop()
+        except Exception as failure:  # noqa: BLE001 - the run is ended all the same
+            log(f"  {self.name}: could not stop its machine: {str(failure)[:200]}")
+        try:
+            app("end", runId=self.run_id, ok=ok, **({} if ok else {"error": error}))
+        except Exception as failure:  # noqa: BLE001 - its lease ends it anyway
+            log(f"  {self.name}: could not end the run: {failure}")
+        return round((time.time() - self.begun) / 60)
+
+
+def start(provider):
+    """A new run on a provider, launched: a Watched, or None if it could not
+    start (then the next provider is tried)."""
+    name = NAMES.get(provider, provider)
+    try:
+        begun = app("start", provider=provider)
+    except Exception as error:  # noqa: BLE001
+        log(f"{name}: {error}")
+        return None
+    key, run_id = begun["key"], begun["runId"]
+    mask(key)
+    try:
+        started = launch(provider, run_id, key)
+    except Exception as error:  # noqa: BLE001
+        reason = str(error)[:300]
+        log(f"{name}: could not start: {reason}")
+        try:
+            app("end", runId=run_id, ok=False, error=reason)
+        except Exception:  # noqa: BLE001
+            pass
+        return None
+    log(f"{name}: run {run_id[:8]} started.")
+    return Watched(provider, run_id, started)
 
 
 def write_outputs(workers):
@@ -330,6 +373,7 @@ def main():
         log("APP_URL and CRON_SECRET must be set.")
         write_outputs(fallback)
         return 0
+    running = []
     try:
         tried = set()
         plan = app("plan", have=HAVE)
@@ -338,64 +382,76 @@ def main():
         for skip in plan.get("skipped", []):
             if skip.get("provider") in HAVE:
                 log(f"{NAMES.get(skip['provider'], skip['provider'])} is not tried now: {skip.get('reason')}.")
-        active = plan.get("active")
-        if active:
-            log(f"A run on {NAMES.get(active['provider'], active['provider'])} ({active['id'][:8]}) is still going: watching it.")
-            outcome, reason = watch(active["id"], None)
-            if outcome == "stopped":
-                app("end", runId=active["id"], ok=False, error=reason)
-                log(f"  it stopped: {reason}.")
-            elif outcome == "time":
-                app("end", runId=active["id"], ok=True)
-            tried.add(active["provider"])
-            plan = app("plan", have=HAVE)
-        # A provider is started only for parts nobody holds.
-        while plan.get("open", 0) > 0 and time.time() < WATCH_UNTIL:
-            order = [p for p in plan.get("order", []) if p not in tried]
-            if not order:
+        for run in plan.get("running") or ([plan["active"]] if plan.get("active") else []):
+            watched = Watched(run["provider"], run["id"])
+            log(f"A run on {watched.name} ({run['id'][:8]}) is still going: watching it.")
+            running.append(watched)
+            tried.add(run["provider"])
+        state = plan
+        # After a run's worker ended of itself (its time, or the day's
+        # storage allowance), no other provider is started: GitHub's runners
+        # take what is left.
+        more = True
+        announced = False
+        while True:
+            # Start providers while a slot is free and parts wait for one:
+            # one at a time, or two side by side for a lot of work (slots).
+            slots = max(1, int(state.get("slots") or 1))
+            while more and len(running) < slots and state.get("open", 0) > 0 and time.time() < LAST_START:
+                order = [p for p in plan.get("order", []) if p not in tried]
+                if not order:
+                    break
+                provider = order[0]
+                tried.add(provider)
+                if slots > 1 and not announced:
+                    log(f"About {state.get('cardMinutes')} minutes of card time wait: up to {slots} providers side by side.")
+                    announced = True
+                log(f"{NAMES.get(provider, provider)}: starting ({state.get('open', 0)} part(s) waiting).")
+                watched = start(provider)
+                if watched:
+                    running.append(watched)
+                else:
+                    plan = state = app("plan", have=HAVE)
+            if not running:
                 break
-            provider = order[0]
-            tried.add(provider)
-            name = NAMES.get(provider, provider)
+            if time.time() > WATCH_UNTIL:
+                # Not a failure: the runs end and GitHub's runners take their parts now.
+                for watched in running:
+                    log(f"{watched.name}: still working after {watched.close(True)} min; GitHub's runners take what is left.")
+                running = []
+                break
+            time.sleep(POLL_SECONDS)
             try:
-                start = app("start", provider=provider)
-            except Exception as error:  # noqa: BLE001
-                log(f"{name}: {error}")
+                state = app("status", runIds=[w.run_id for w in running])
+            except Exception as error:  # noqa: BLE001 - the app may be briefly unreachable
+                log(f"  status: {error}")
                 continue
-            key, run_id = start["key"], start["runId"]
-            mask(key)
-            log(f"{name}: run {run_id[:8]} starting ({plan.get('open', 0)} part(s) waiting).")
-            begun = time.time()
-            try:
-                started = launch(provider, run_id, key)
-            except Exception as error:  # noqa: BLE001
-                reason = str(error)[:300]
-                log(f"{name}: could not start: {reason}")
-                app("end", runId=run_id, ok=False, error=reason)
-                plan = app("plan", have=HAVE)
-                continue
-            outcome, reason = "stopped", "watching it failed"
-            try:
-                outcome, reason = watch(run_id, started)
-            finally:
-                started.stop()
-            minutes = round((time.time() - begun) / 60)
-            if outcome in ("done", "finished"):
-                app("end", runId=run_id, ok=True)
-                log(f"{name}: {'every part is made' if outcome == 'done' else 'its worker finished'} ({minutes} min).")
+            if state.get("open", 0) == 0 and state.get("working", 0) == 0:
+                for watched in running:
+                    log(f"{watched.name}: every part is made ({watched.close(True)} min).")
+                running = []
                 break
-            if outcome == "time":
-                # Not a failure: the run ends and GitHub's runners take its parts now.
-                app("end", runId=run_id, ok=True)
-                log(f"{name}: still working after {minutes} min; GitHub's runners take what is left.")
-                break
-            app("end", runId=run_id, ok=False, error=reason)
-            log(f"{name}: stopped after {minutes} min ({reason}); its parts are offered again.")
-            plan = app("plan", have=HAVE)
+            stopped = False
+            for watched in list(running):
+                over = watched.outcome((state.get("runs") or {}).get(watched.run_id))
+                if not over:
+                    continue
+                running.remove(watched)
+                outcome, reason = over
+                if outcome == "finished":
+                    more = False
+                    log(f"{watched.name}: its worker finished ({watched.close(True)} min).")
+                else:
+                    stopped = True
+                    log(f"{watched.name}: stopped after {watched.close(False, reason)} min ({reason}); its parts are offered again.")
+            if stopped:
+                plan = state = app("plan", have=HAVE)
         status = app("status")
         write_outputs(min(14, status.get("open", 0) + status.get("looks", 0)))
     except Exception as error:  # noqa: BLE001 - GitHub's runners take everything
         log(f"Graphics cards not used: {str(error)[:300]}")
+        for watched in running:
+            watched.close(True)
         write_outputs(fallback)
     return 0
 

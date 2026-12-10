@@ -13,7 +13,7 @@ described here (section 3 and 4 above all).
    characters), never its title.
 2. Read `AGENTS.md`: this is Next.js 16, which differs from older versions.
    Read the guide in `node_modules/next/dist/docs/` before writing app code.
-3. Install and check: `npm ci`, then `npm test` (154 test files, 1,599 tests,
+3. Install and check: `npm ci`, then `npm test` (154 test files, 1,604 tests,
    all passing at handover), `npm run typecheck`, `npm run lint` (6 errors
    and 5 warnings at handover, all older than this note and left alone on
    purpose; do not "fix" them unasked).
@@ -158,7 +158,9 @@ start from a registered address (`signInOrigin`), never a preview address.
   in section 10; needs migration `0041` and the app live). Agreed order
   Modal, Kaggle, Colab; after the tests the same day, Colab comes before
   Kaggle (Colab starts at once, Kaggle's queue held each run about 30
-  minutes). The owner accepted that the look and the voiceover are sent to
+  minutes); for more than about an hour of card work, Colab and Kaggle run
+  side by side (asked for by the owner the same day). The owner accepted
+  that the look and the voiceover are sent to
   these three for the lip-sync (deleted after each job), and the risk under
   Kaggle's terms. Secrets on 10 December: the owner added `KAGGLE_USERNAME`
   and `KAGGLE_API_TOKEN` (Kaggle's new single token) and
@@ -602,6 +604,25 @@ at the owner's request; not deployed yet (Vercel is paused).
     the worker's output line by line (`relay`): Colab shows only what the
     script itself prints and stops a run that is silent for 30 minutes. A
     step that runs out of time is stopped with everything it started.
+  - Side by side (built 10 December at the owner's request): one provider
+    works at a time, unless the waiting parts need more than about an hour
+    of one card's time (`GPU_SIDE_BY_SIDE_MINUTES`; reckoned at 0.2 seconds
+    a frame and half a minute a part, `gpuCardMinutes`). Then the first two
+    in the order start together (`GPU_SIDE_BY_SIDE`; Colab and Kaggle while
+    Modal is unused), each taking the next part waiting, so they can work on
+    different videos or different parts of one; no part is made twice (each
+    is held by one run's lease). A single short (about 9 minutes of card
+    time) or one 8-minute long video (about 54) stays on one card; two long
+    videos or more go side by side. The app gives `cardMinutes` and `slots`
+    with `plan` and `status`; the step watches every run in one `status`
+    call a minute (`runIds`), so two runs cost the app no more. If one of
+    the two stops, its parts go back and the other takes them; no provider
+    is started in the step's last 90 minutes, nor after a run's worker ended
+    of itself (its time, or the day's storage allowance), when GitHub's
+    runners take what is left. Checked on 10 December against a stand-in
+    app with fake Colab and Kaggle tools: a big batch (both start, all made),
+    a small one (Colab only), Colab failing in each mode (Kaggle finishes),
+    and Colab's worker ending early (GitHub takes the rest).
   - Watching: a provider that has not claimed within 30 minutes (Kaggle:
     60, for its queue; `GPU_START_MINUTES`), falls silent for 20, or ends with parts left is stopped (its parts go back) and
     the next is tried. A part that fails on a card for a reason of the

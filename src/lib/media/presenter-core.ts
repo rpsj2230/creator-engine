@@ -358,6 +358,8 @@ export const FULL_TAIL_SECONDS = 0.5;
 // is sharpened and written at full size (about 3.8 seconds a frame on the
 // runner's CPU, against 2.6 for the circle; measured 10 December 2026).
 export const FULL_FRAME_WORK = 1.5;
+// The work of `frames` of a kind, counted in circle frames.
+export const partWork = (kind: LipsyncKind, frames: number): number => Math.max(0, frames) * (kind === "full" ? FULL_FRAME_WORK : 1);
 // A part is at most this many circle frames' work (about 45 minutes)...
 export const PART_FRAMES = 900;
 // ...and at least this many (about 10 minutes) while there are jobs to spare:
