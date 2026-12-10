@@ -44,7 +44,7 @@ export function PresenterSettingsCard({ presenter, recordings, videos, isOwner, 
         You in your own videos: full screen for the opening (3 to 5 seconds in a short video, 1 to 2 minutes in a long one),
         then in a circle in a corner to the end, your lips moving with your cloned voice. Your looks (clips of you in different
         outfits) take turns, so videos do not all look the same. Everything is made by the free GitHub worker with open-source
-        tools, several parts side by side: a short video takes about an hour, a long one about three hours.
+        tools, in up to 14 parts side by side: a short video takes about half an hour, a long one about an hour and a half.
       </p>
 
       <form action={savePresenterSettings} className="mt-4 space-y-4">

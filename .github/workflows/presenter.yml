@@ -3,19 +3,26 @@ name: presenter
 # The owner as presenter (scripts/presenter, src/lib/media/presenter-*.ts):
 # lip-syncs videos to the owner's voice and prepares the owner's looks, with
 # open models (MuseTalk, MIT; Real-ESRGAN, BSD) on the CPU of GitHub's free
-# runners. Uses the repository secrets APP_URL and CRON_SECRET.
+# runners, run by OpenVINO where it gives the same pictures as PyTorch
+# (scripts/presenter/fast.py). Uses the repository secrets APP_URL and
+# CRON_SECRET.
 #
 # Started by the app when there is work (no schedule, so no empty runs). The
-# plan job asks the app how much is waiting; then up to 6 jobs run side by
-# side, each taking one piece after another (a few hundred frames of one
-# video, or one look) until its time is up. A long video's lip-sync is split
-# into parts this way, so it takes hours rather than a day. When a video's
-# last part is in, the app starts the video renderer, which lays it on.
+# plan job asks the app how much is waiting; then up to 14 jobs run side by
+# side (GitHub runs 20 at a time for a free account; the rest are left for
+# publishing and the other workflows), each taking one piece after another
+# (a few hundred frames of one video, or one look) until its time is up. A
+# video's lip-sync is split into about as many parts as there are jobs, so a
+# short takes well under an hour and a long video about an hour and a half.
+# When a video's last part is in, the app starts the video renderer, which
+# lays it on.
 #
 # The owner's likeness: clips, looks, the voice and the lip-synced frames are
 # downloaded or made in temporary folders on the runner and removed when the
 # job ends. Nothing of them is cached, kept as an artifact, or printed in the
-# log (which shows counts, times and the first 8 characters of ids only).
+# log (which shows counts, times and the first 8 characters of ids only). Only
+# the public model files are kept in GitHub's cache, saved right after the
+# set-up, before the job has fetched anything of the owner's.
 on:
   workflow_dispatch:
 
@@ -47,7 +54,7 @@ jobs:
           except Exception:
               d = {}
           n = lambda k: max(0, int(d.get(k, 0) or 0))
-          print(n('looks'), n('parts'), min(6, n('workers')))" 2>/dev/null || echo "0 0 0")"
+          print(n('looks'), n('parts'), min(14, n('workers')))" 2>/dev/null || echo "0 0 0")"
           echo "workers=${workers:-0}" >> "$GITHUB_OUTPUT"
           # The matrix is never empty (GitHub refuses one); with no work the
           # jobs are skipped instead.
@@ -61,7 +68,8 @@ jobs:
     runs-on: ubuntu-24.04
     # GitHub allows 360 minutes a job. The worker takes no new piece after
     # about 235 minutes of its own and stops a piece still running by 290,
-    # reporting it so another job makes it; set-up takes about 15 minutes.
+    # reporting it so another job makes it; set-up takes a few minutes with
+    # the models from the cache, up to about 15 without.
     timeout-minutes: 330
     strategy:
       fail-fast: false
@@ -94,16 +102,40 @@ jobs:
             sudo apt-get install -y -o Acquire::Retries=2 ffmpeg
           fi
           ffmpeg -version | head -1
-      # About 4 GB of model files at fixed versions, each checked against a
-      # checksum (scripts/presenter/models.py). Not cached: too large.
       - name: Make room
         continue-on-error: true
         run: |
           sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
           df -h / | tail -1
+      # About 4 GB of public model files at fixed versions (MuseTalk, the
+      # face finder, the sharpener), kept in GitHub's cache so each job does
+      # not download them again. The set-up still checks every file against
+      # its checksum (scripts/presenter/models.py) and downloads any that does
+      # not match. The key changes whenever that list of models changes.
+      - name: Restore the model files
+        id: models
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            .presenter/musetalk/models
+            .presenter/facexlib
+            .presenter/esrgan
+          key: presenter-models-lipsync-${{ hashFiles('scripts/presenter/models.py') }}
       - name: Set up the lip-sync
         timeout-minutes: 30
         run: bash scripts/presenter/setup.sh "${{ github.workspace }}/.presenter" lipsync
+      # Saved by one job only, when the cache had none, and before the worker
+      # runs: these folders hold the public models and nothing else.
+      - name: Keep the model files
+        if: ${{ steps.models.outputs.cache-hit != 'true' && matrix.worker == 1 }}
+        continue-on-error: true
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            .presenter/musetalk/models
+            .presenter/facexlib
+            .presenter/esrgan
+          key: presenter-models-lipsync-${{ hashFiles('scripts/presenter/models.py') }}
       - name: Make lip-sync parts and looks
         env:
           APP_URL: ${{ secrets.APP_URL }}

@@ -354,10 +354,19 @@ export const LOOK_FPS = 30;
 export const LIPSYNC_FPS = { full: 30, circle: 25 } as const;
 // The full-screen part runs on past the hook while it dissolves into the video.
 export const FULL_TAIL_SECONDS = 0.5;
-// A part of about 45 minutes' work (some 3 seconds a frame on the runner's CPU).
+// A full-screen frame is about half as much work again as a circle frame: it
+// is sharpened and written at full size (about 3.8 seconds a frame on the
+// runner's CPU, against 2.6 for the circle; measured 10 December 2026).
+export const FULL_FRAME_WORK = 1.5;
+// A part is at most this many circle frames' work (about 45 minutes)...
 export const PART_FRAMES = 900;
-// At most this many parts are made at once (each downloads the look and the voice).
-export const LIPSYNC_WORKERS = 6;
+// ...and at least this many (about 10 minutes) while there are jobs to spare:
+// each part also loads the models and reads the voice (about 2 minutes), and
+// each job downloads the look and the voice (about 16 MB) once per video.
+export const PART_MIN_FRAMES = 240;
+// At most this many jobs at once. GitHub runs 20 jobs at a time for a free
+// account; the rest are left for publishing, the video renderer and the others.
+export const LIPSYNC_WORKERS = 14;
 
 export type LipsyncKind = "full" | "circle";
 // A part: frames [start, end) on its kind's frame grid, counted from the
@@ -373,10 +382,36 @@ export type LipsyncPlan = {
   parts: LipsyncPartPlan[];
 };
 
-function splitFrames(kind: LipsyncKind, fps: number, start: number, end: number, first: number): LipsyncPartPlan[] {
+// The frames of a kind that make `work` (counted in circle frames).
+const kindFrames = (kind: LipsyncKind, work: number) => (kind === "full" ? Math.max(1, Math.floor(work / FULL_FRAME_WORK)) : work);
+
+// How many parts `frames` of a kind make, for parts of about `work` each:
+// never more than PART_FRAMES' work, and never split into parts of less than
+// PART_MIN_FRAMES' work (a short hook stays one part).
+function partCount(kind: LipsyncKind, frames: number, work: number): number {
+  if (frames <= 0) return 0;
+  const most = Math.ceil(frames / kindFrames(kind, work));
+  const fewest = Math.ceil(frames / kindFrames(kind, PART_FRAMES));
+  return Math.max(1, fewest, Math.min(most, Math.floor(frames / kindFrames(kind, PART_MIN_FRAMES))));
+}
+
+// The work in each part, in circle frames: the video's work shared by the
+// jobs, so every part can start at once on a job of its own, as long as no
+// part is larger than PART_FRAMES; never less than PART_MIN_FRAMES.
+export function lipsyncPartWork(fullFrames: number, circleFrames: number): number {
+  const count = (work: number) => partCount("full", fullFrames, work) + partCount("circle", circleFrames, work);
+  const total = Math.max(0, fullFrames) * FULL_FRAME_WORK + Math.max(0, circleFrames);
+  let work = Math.min(PART_FRAMES, Math.max(PART_MIN_FRAMES, Math.ceil(total / LIPSYNC_WORKERS)));
+  // Two kinds of part, each rounded up, can come to more parts than there
+  // are jobs: a little more work in each part instead.
+  while (work < PART_FRAMES && count(work) > LIPSYNC_WORKERS) work++;
+  return work;
+}
+
+function splitFrames(kind: LipsyncKind, fps: number, start: number, end: number, first: number, work: number): LipsyncPartPlan[] {
   const frames = end - start;
   if (frames <= 0) return [];
-  const n = Math.ceil(frames / PART_FRAMES);
+  const n = partCount(kind, frames, work);
   const size = Math.ceil(frames / n);
   const out: LipsyncPartPlan[] = [];
   for (let k = 0; k < n; k++) {
@@ -389,15 +424,17 @@ function splitFrames(kind: LipsyncKind, fps: number, start: number, end: number,
 
 // The lip-sync to make for a video: the full-screen hook, then the circle to
 // the end (a little past the planned length: the last part runs on to the end
-// of the recorded voice anyway), each split into parts of similar size.
+// of the recorded voice anyway), each split into parts of similar work.
 export function lipsyncPlan(opts: { sceneSeconds: number[]; chapters?: boolean[]; frame: Frame; corner: PresenterCorner }): LipsyncPlan {
   const wide = opts.frame.width > opts.frame.height;
   const seconds = Math.round((opts.sceneSeconds.reduce((sum, s) => sum + Math.max(1, s), 0) + 1) * 1000) / 1000;
   const hook = hookSeconds(opts.sceneSeconds, { long: wide, chapters: opts.chapters });
-  const full = Math.ceil(Math.min(seconds, hook + FULL_TAIL_SECONDS) * LIPSYNC_FPS.full);
-  const parts = hook > 0 ? splitFrames("full", LIPSYNC_FPS.full, 0, full, 0) : [];
+  const full = hook > 0 ? Math.ceil(Math.min(seconds, hook + FULL_TAIL_SECONDS) * LIPSYNC_FPS.full) : 0;
   const circleFrom = Math.floor(hook * LIPSYNC_FPS.circle);
-  parts.push(...splitFrames("circle", LIPSYNC_FPS.circle, circleFrom, Math.ceil(seconds * LIPSYNC_FPS.circle), parts.length));
+  const circleTo = Math.ceil(seconds * LIPSYNC_FPS.circle);
+  const work = lipsyncPartWork(full, circleTo - circleFrom);
+  const parts = splitFrames("full", LIPSYNC_FPS.full, 0, full, 0, work);
+  parts.push(...splitFrames("circle", LIPSYNC_FPS.circle, circleFrom, circleTo, parts.length, work));
   return { wide, seconds, hook, circle: circleLayout(opts.frame, opts.corner).d, parts };
 }
 

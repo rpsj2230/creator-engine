@@ -59,7 +59,7 @@ The owner reads times in IST; Singapore time is sometimes useful too.
 |---|---|---|
 | Vercel (Hobby plan) | The app, project `creator-engine`, region Mumbai `bom1` | Hobby allows about 4 hours of Active CPU a month for all the owner's projects together. Exceeding it pauses the app for the rest of the month. The app's CPU guard (section 6) slows and then stops background work from 70% and 80%, so the pages stay up. |
 | Supabase (Mumbai) | Postgres with row-level security, Auth, Vault (all keys and tokens), `pg_cron` and `pg_net` timers | Migrations in `supabase/migrations`, applied in order by the owner (SQL Editor). Latest: `0040` (the presenter's lip-sync parts) and `0039` (the presenter's per-post choice), both run by the owner on 9 December. |
-| GitHub Actions | `render.yml` (videos), `presenter.yml` (the owner as presenter: looks and lip-sync, up to 6 jobs side by side), `worker.yml`, `local-writer.yml`, `evergreen.yml`, `publish.yml`, `publish-direct.yml` (publishing without Vercel), `db-backup.yml` / `db-restore.yml`, `template-sync.yml` and `push-to-client.yml` (client copies), `vercel-usage.yml` (tells the CPU guard Vercel's figure, or shows where it stands) | Free while the repository is public. |
+| GitHub Actions | `render.yml` (videos), `presenter.yml` (the owner as presenter: looks and lip-sync, up to 14 jobs side by side), `worker.yml`, `local-writer.yml`, `evergreen.yml`, `publish.yml`, `publish-direct.yml` (publishing without Vercel), `db-backup.yml` / `db-restore.yml`, `template-sync.yml` and `push-to-client.yml` (client copies), `vercel-usage.yml` (tells the CPU guard Vercel's figure, or shows where it stands) | Free while the repository is public. |
 | Backblaze B2 (two accounts) | Finished videos, covers, voiceovers | 1 GB of free downloads a day per account. Each finished video has a copy in both; publishing reads from whichever has allowance left; the extra copy is deleted once the post is out everywhere. |
 | TeraBox (unofficial API) | Archive of published videos older than 7 days | Moves only at night, 1 to 5 am brand time. Runs inside the app, so not while Vercel is paused. |
 | YouTube, Meta (Facebook + Instagram), LinkedIn | Publishing and results | Sign-ins stored in Supabase Vault. |
@@ -131,8 +131,8 @@ start from a registered address (`signInOrigin`), never a preview address.
   presenter in the database straight away (section 10). **Done on 9
   December:** the owner's folder holds 2 voice recordings, 7 clips and 7
   photos; the presenter is on with the defaults, the voice is the larger
-  recording ("Voice 2"), and 7 looks wait to be prepared (up to 6 at once,
-  about 2.5 hours in all, once the app is live). Three other files (a test
+  recording ("Voice 2"), and 7 looks wait to be prepared (all at once, up
+  to 14 jobs side by side, about 1.5 hours in all, once the app is live). Three other files (a test
   video made in the session, a clip run through a third-party remover, and
   an unnamed clip) were left out on purpose; do not add them as looks
   without asking the owner; the owner deleted the loose copies at the
@@ -147,6 +147,19 @@ start from a registered address (`signInOrigin`), never a preview address.
   remake keeps the narrator anyway (its voiceover is kept), and since 9
   December its cover does not change either: the owner is shown on a cover
   only when the video is in their cloned voice (`coverShowsOwner`).
+- **Faster presenter videos (10 December, at the owner's request; not
+  deployed yet).** The owner wants their own face, voice, motion and
+  lip-sync kept in every option. Built: option 1, up to 14 jobs side by
+  side with parts sized to share each video, and the public model files
+  kept in GitHub's cache; option 2, a faster engine for the same lip-sync
+  model (OpenVINO), used only when its first batch matches PyTorch's
+  (section 10). Option 4, a rented graphics card on Modal (about US$30 of
+  free use a month), is agreed by the owner but not built: they do not want
+  to add a payment card, so it waits for them to open a Modal account
+  without one and add its two keys as repository secrets
+  (`MODAL_TOKEN_ID`, `MODAL_TOKEN_SECRET`). Then Modal goes first and the
+  GitHub workers stay as the fallback (when Modal is unavailable or the
+  free use is spent).
 
 ## 4. Open items
 
@@ -380,7 +393,10 @@ owner whether each is still wanted before continuing.
   never sent to outside services, and never kept in GitHub Actions caches,
   artifacts or logs. The worker downloads them into temporary folders and
   removes them after each job. Never remove or crop away a watermark from
-  someone else's footage; use only clips without one.
+  someone else's footage; use only clips without one. One exception, agreed
+  by the owner on 10 December: a rented graphics card on Modal (option 4,
+  section 3) may receive the look and the voice for a lip-sync, deleted
+  after each job. Not built yet.
 - **Updates:** keep this file up to date for the next session.
 
 ## 9. Key files
@@ -395,7 +411,7 @@ owner whether each is still wanted before continuing.
 | Owner's to-dos | `src/lib/owner-todos-core.ts` (items, "Mark as done", "Check now") |
 | Bulk actions | `src/lib/content/bulk-core.ts`, `src/components/in-place-bulk-bar.tsx`, `src/app/row-actions.ts` |
 | CPU guard | `src/lib/cpu-guard-core.ts` (stages, pure, tested), `cpu-guard.ts`, `cpu-meter.ts`, `src/proxy.ts`, `src/components/cpu-guard-banner.tsx`, `supabase/migrations/0038_cpu_guard.sql`, `scripts/vercel-usage.ts`, `.github/workflows/vercel-usage.yml` |
-| Presenter | `src/lib/media/presenter-core.ts` (rules, pure, tested), `presenter.ts`, `presenter-lipsync.ts` (parts, safety net), `src/app/presenter-actions.ts`, `src/components/presenter-settings.tsx`, `src/app/api/render/presenter-waiting`, `presenter-claim`, `presenter-part-complete`, `presenter-complete`, `.github/workflows/presenter.yml`, `scripts/presenter-worker.ts`, `scripts/presenter/*` (set-up, lip-sync, sharpening, cut-out, cloned voice), `scripts/render-worker.ts` (cloned voice, `joinPresenterParts`, covers), `src/lib/media/cover.ts` (covers with the owner), `supabase/migrations/0039_presenter_choice.sql`, `0040_presenter_lipsync.sql`, `supabase/one-off/presenter-from-storage.sql` (set-up without the app), `src/lib/storage/presenter-inbox-core.ts` and `presenter-inbox.ts` (emptying its folder once the app runs) |
+| Presenter | `src/lib/media/presenter-core.ts` (rules, pure, tested), `presenter.ts`, `presenter-lipsync.ts` (parts, safety net), `src/app/presenter-actions.ts`, `src/components/presenter-settings.tsx`, `src/app/api/render/presenter-waiting`, `presenter-claim`, `presenter-part-complete`, `presenter-complete`, `.github/workflows/presenter.yml`, `scripts/presenter-worker.ts`, `scripts/presenter/*` (set-up, lip-sync, sharpening, cut-out, cloned voice; `fast.py` the faster engine), `scripts/render-worker.ts` (cloned voice, `joinPresenterParts`, covers), `src/lib/media/cover.ts` (covers with the owner), `supabase/migrations/0039_presenter_choice.sql`, `0040_presenter_lipsync.sql`, `supabase/one-off/presenter-from-storage.sql` (set-up without the app), `src/lib/storage/presenter-inbox-core.ts` and `presenter-inbox.ts` (emptying its folder once the app runs) |
 | Clients | `template/`, `scripts/build-template.sh`, `docs/clients/` |
 
 ## 10. The owner as presenter
@@ -481,13 +497,32 @@ at the owner's request; not deployed yet (Vercel is paused).
     voiceover in the cloned voice waits, voices the post with
     `scripts/presenter/voice.py` and tags it `cloned-voice`. If cloning
     fails, the brand's narrator reads it and the video has no presenter.
+  - Lip-sync engine (since 10 December): the set-up converts MuseTalk's two
+    networks to OpenVINO (Apache 2.0, installed without its usage-reporting
+    package) and checks them against PyTorch (`presenter.py convert`,
+    `scripts/presenter/fast.py`). Each part then makes its first batch with
+    both and uses OpenVINO only when the faces match (at most 0.5 levels of
+    255 on average and 16 on any pixel); otherwise, or if OpenVINO fails at
+    any point, it carries on with PyTorch as before. The part's result says
+    which (`engine`). `PRESENTER_ENGINE=torch` turns it off.
   - Lip-sync: when such a video is claimed, the app plans it
     (`lipsyncPlan`): a full-screen part at 30 frames a second over the hook,
-    then circle parts at 25 a second, each at most 900 frames
-    (`presenter_lipsync`, `presenter_lipsync_parts`, migration `0040`). The
-    video waits until every part is done.
+    then circle parts at 25 a second (`presenter_lipsync`,
+    `presenter_lipsync_parts`, migration `0040`). Since 10 December the parts
+    are sized so a video's work is shared by all the jobs
+    (`lipsyncPartWork`): each part is between 240 (`PART_MIN_FRAMES`, about
+    10 minutes) and 900 (`PART_FRAMES`, about 45 minutes) circle frames'
+    work, a full-screen frame counting 1.5 (`FULL_FRAME_WORK`), and a short
+    hook stays one part. The video waits until every part is done.
   - The presenter workflow (`presenter.yml`) asks `presenter-waiting`, then
-    starts up to 6 jobs side by side. Each runs `scripts/presenter/setup.sh`
+    starts up to 14 jobs side by side (`LIPSYNC_WORKERS`, also capped in the
+    workflow; GitHub runs 20 jobs at a time for a free account, the rest are
+    left for publishing and the other workflows). The public model files
+    (about 4 GB) are kept in GitHub's cache (key from `models.py`), saved by
+    one job right after the set-up, before anything of the owner's is
+    fetched; the cache holds 10 GB for the repository, shared with the local
+    writer's model (4.7 GB) and the voices, so the least used may be dropped
+    and downloaded again. Each runs `scripts/presenter/setup.sh`
     (MuseTalk, Real-ESRGAN, MediaPipe at fixed versions, checked by checksum;
     the 1 GB portrait model for cut-outs is fetched only by a job that
     prepares a look, which needs about 8 GB of memory for it)
@@ -508,11 +543,18 @@ at the owner's request; not deployed yet (Vercel is paused).
   - The render worker downloads the finished parts, joins them and lays
     them on with FFmpeg (`src/lib/media/ffmpeg.ts`), and draws the cover
     with the cut-out (`src/lib/media/cover.ts`).
-- **Timings measured on 9 December (4-core CPU, as on GitHub's runner):**
-  lip-sync about 3 seconds a frame; preparing a look about 11.5 seconds a
+- **Timings measured on 9 and 10 December (4-core CPU, as on GitHub's
+  runner):** lip-sync about 2.6 seconds a circle frame and 3.8 a full-screen
+  frame, plus about 2 minutes a part to load the models and read the voice;
+  preparing a look about 11.5 seconds a
   frame for the 9:16 look plus the 16:9 close-up and cut-out (about an hour
   and a quarter for the 8 seconds used). A 60-second short is about 1,500
-  frames in 3 parts (about 1 hour 15 minutes of computer time, finished in
-  about an hour once the jobs start); an 8-minute long video about 12,500
-  frames in 14 parts (about 10 hours, about 3 hours over 6 jobs). Composing
-  the video takes under a minute.
+  frames in 6 to 9 parts of about 13 minutes each (finished in about half an
+  hour once the jobs start, set-up included); an 8-minute long video about
+  12,500 frames in about 16 parts of up to 45 minutes (about 10 hours of
+  computer time, about 1.5 hours over 14 jobs). Each job downloads the
+  look and the voice once per video (about 16 MB), so a short uses about
+  150 MB of the day's Backblaze downloads. These are estimates from
+  the measured speeds: the first runs on GitHub (after 31 December) will
+  show the real figures, set-up time above all. Composing the video takes
+  under a minute.

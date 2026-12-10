@@ -21,6 +21,7 @@ MUSETALK_COMMIT="c7513c27150a86d8c11222a5058940269fd06196"
 CHATTERBOX_COMMIT="ab55923c27757c90cfcc407baa57dc25a7d25217"
 PERTH_COMMIT="ff1c8ac55a976971245cdd53c18d6131ca00d993"
 TORCH_INDEX="https://download.pytorch.org/whl/cpu"
+OPENVINO_VERSION="2026.4.1"
 
 UV="$ROOT/bin/uv"
 if [ ! -x "$UV" ]; then
@@ -42,6 +43,9 @@ for part in "$@"; do
       "$UV" pip install --quiet --python "$PY" --index-url "$TORCH_INDEX" "torch==2.4.1+cpu" "torchvision==0.19.1+cpu"
       "$UV" pip install --quiet --python "$PY" -r "$HERE/requirements-lipsync.txt"
       "$UV" pip install --quiet --python "$PY" --no-deps "facexlib==0.3.0" "mediapipe==0.10.21"
+      # OpenVINO, the faster engine for the lip-sync (fast.py), without its
+      # usage-reporting package (openvino-telemetry), which it does not need.
+      "$UV" pip install --quiet --python "$PY" --no-deps "openvino==$OPENVINO_VERSION"
       # MuseTalk's code (MIT) at a fixed commit: only its musetalk/ folder.
       if [ ! -d "$ROOT/musetalk/musetalk" ]; then
         mkdir -p "$ROOT/musetalk"
@@ -54,6 +58,11 @@ for part in "$@"; do
       python3 "$HERE/models.py" --root "$ROOT" lipsync
       # Every module prepare and lipsync import, not only the main ones.
       "$PY" "$HERE/presenter.py" check --root "$ROOT"
+      # The faster engine, converted and checked against PyTorch once per job.
+      # Optional: if it fails or differs, the lip-sync runs on PyTorch.
+      if [ "${PRESENTER_ENGINE:-auto}" != "torch" ]; then
+        "$PY" "$HERE/presenter.py" convert --root "$ROOT" || echo "faster engine not prepared; PyTorch is used"
+      fi
       echo "lip-sync ready"
       touch "$ROOT/.ready-lipsync"
       ;;

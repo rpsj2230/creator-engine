@@ -8,8 +8,9 @@ export const maxDuration = 30;
 
 // What waits for the presenter workflow (presenter.yml): looks to prepare and
 // lip-sync parts to make. The workflow asks this first and starts as many
-// jobs side by side as there is work for (at most LIPSYNC_WORKERS); each job
-// then takes one piece after another from presenter-claim. A lip-sync left
+// jobs side by side as there is work for (at most LIPSYNC_WORKERS, which the
+// workflow also caps); each job then takes one piece after another from
+// presenter-claim. A lip-sync left
 // unfinished far too long is given up here (the video is made without it).
 export async function GET(request: NextRequest) {
   if (!cronAuthorized(request)) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });

@@ -650,6 +650,8 @@ def lipsync(args):
     from musetalk.utils.audio_processor import AudioProcessor
     from musetalk.utils.blending import get_image_blending
 
+    from fast import Faces
+
     started = time.time()
     fps = args.fps
     if fps <= 0 or args.start < 0 or (args.end <= args.start and not args.until_voice):
@@ -674,6 +676,9 @@ def lipsync(args):
     whisper = WhisperModel.from_pretrained("./models/whisper").eval()
     feats, voice_frames = encode_voice(torch, audio, whisper, wav, fps)
     os.remove(wav)
+    del whisper
+    # The mouths: OpenVINO when it matches PyTorch, PyTorch otherwise (fast.py).
+    make_faces = Faces(torch, unet, vae, args.root, BATCH, log)
     # The last part runs to the end of the voice, whatever its length.
     end = max(args.end, voice_frames) if args.until_voice else args.end
     chunks = voice_chunks(torch, feats, fps, args.start, end)
@@ -702,7 +707,6 @@ def lipsync(args):
         enc = encoder(out, args.circle_size, args.circle_size, crf=16, fps=fps)
     else:
         enc = encoder(out, width, height, crf=14, fps=fps)
-    step = torch.tensor([0])
     t_model = t_paste = 0.0
     for at in range(0, count, BATCH):
         frame_numbers = range(args.start + at, args.start + min(at + BATCH, count))
@@ -710,8 +714,7 @@ def lipsync(args):
         ta = time.time()
         with torch.no_grad():
             sound = positions(chunks[at:at + len(index)])
-            predicted = unet.model(latents[index], step, encoder_hidden_states=sound).sample
-            faces = vae.decode_latents(predicted)
+        faces = make_faces(latents[index], sound)
         tb = time.time()
         for k, fi in enumerate(index):
             x1, y1, x2, y2 = (int(v) for v in look["boxes"][fi])
@@ -743,7 +746,29 @@ def lipsync(args):
         "model_seconds": round(t_model, 1),
         "paste_seconds": round(t_paste, 1),
         "total_seconds": round(time.time() - started, 1),
+        "engine": make_faces.engine,
     }))
+
+
+def convert(args):
+    """Prepares the faster engine (fast.py) for this job: converts MuseTalk's
+    networks once and checks them against PyTorch. Never fails the set-up:
+    without it, the lip-sync runs on PyTorch as before."""
+    try:
+        torch = setup_torch(args.root)
+        from musetalk.models.unet import UNet
+        from musetalk.models.vae import VAE
+
+        from fast import convert as convert_networks
+
+        vae = VAE(model_path="./models/sd-vae", resized_img=256)
+        unet = UNet(unet_config="./models/musetalkV15/musetalk.json", model_path="./models/musetalkV15/unet.pth",
+                    device=torch.device("cpu"))
+        summary = convert_networks(torch, unet, vae, args.root, BATCH, log)
+    except Exception as error:  # noqa: BLE001 - optional: PyTorch is used without it
+        summary = {"ok": False, "error": str(error)[:200]}
+        log(f"faster engine not prepared: {summary['error']}")
+    print(json.dumps(summary))
 
 
 def check(args):
@@ -794,10 +819,14 @@ def main():
     s.add_argument("--until-voice", action="store_true")
     c = sub.add_parser("check")
     c.add_argument("--root", required=True)
+    v = sub.add_parser("convert")
+    v.add_argument("--root", required=True)
     args = parser.parse_args()
     args.root = os.path.abspath(args.root)
     if args.command == "check":
         check(args)
+    elif args.command == "convert":
+        convert(args)
     elif args.command == "prepare":
         prepare(args)
     else:

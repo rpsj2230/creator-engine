@@ -8,7 +8,9 @@ import {
   FULL_TAIL_SECONDS,
   hookSeconds,
   LIPSYNC_FPS,
+  FULL_FRAME_WORK,
   LIPSYNC_WORKERS,
+  lipsyncPartWork,
   lipsyncPlan,
   lipsyncWorkers,
   LONG_HOOK,
@@ -22,6 +24,7 @@ import {
   parsePresenter,
   pickLook,
   PART_FRAMES,
+  PART_MIN_FRAMES,
   presenterBoardArea,
   PRESENTER_CIRCLE_FOOT,
   PRESENTER_CORNERS,
@@ -481,9 +484,37 @@ describe("lipsyncPlan", () => {
     expect(plan.hook).toBeLessThanOrEqual(120);
     // An 8-minute video: 15 or so parts of about 45 minutes' work each.
     expect(plan.parts.length).toBeGreaterThan(10);
+    for (const p of plan.parts.filter((x) => x.kind === "full")) expect(p.end - p.start).toBeLessThanOrEqual(Math.floor(PART_FRAMES / FULL_FRAME_WORK));
     expect(lipsyncWorkers(plan.parts.length)).toBe(LIPSYNC_WORKERS);
     expect(lipsyncWorkers(2)).toBe(2);
     expect(lipsyncWorkers(0)).toBe(0);
+  });
+
+  it("shares a short video among the jobs, in parts of at least the smallest size", () => {
+    // 82 seconds: a 5-second hook, then the circle.
+    const plan = lipsyncPlan({ sceneSeconds: [5.36, 9.4, 9.64, 9.08, 10.56, 10.56, 6.64, 8.84, 12.16], frame: vertical, corner: "lower_left" });
+    const full = plan.parts.filter((p) => p.kind === "full");
+    const circle = plan.parts.filter((p) => p.kind === "circle");
+    // The hook stays one part (two small ones would each load the models).
+    expect(full).toHaveLength(1);
+    expect(circle.length).toBeGreaterThan(4);
+    expect(plan.parts.length).toBeLessThanOrEqual(LIPSYNC_WORKERS);
+    for (const p of circle) {
+      expect(p.end - p.start).toBeGreaterThanOrEqual(PART_MIN_FRAMES);
+      expect(p.end - p.start).toBeLessThan(2 * PART_MIN_FRAMES);
+    }
+  });
+
+  it("sizes parts so a video fits the jobs, between the smallest and the largest size", () => {
+    expect(lipsyncPartWork(100, 200)).toBe(PART_MIN_FRAMES);
+    expect(lipsyncPartWork(0, 0)).toBe(PART_MIN_FRAMES);
+    expect(lipsyncPartWork(3000, 20000)).toBe(PART_FRAMES);
+    // A video of 6 minutes: every part starts at once on a job of its own.
+    const plan = lipsyncPlan({ sceneSeconds: Array.from({ length: 36 }, () => 10), frame: wide, corner: "lower_left" });
+    expect(plan.parts.length).toBeLessThanOrEqual(LIPSYNC_WORKERS);
+    expect(plan.parts.length).toBeGreaterThan(LIPSYNC_WORKERS - 3);
+    // No hook: circle parts only.
+    expect(lipsyncPartWork(0, 2000)).toBe(PART_MIN_FRAMES);
   });
 });
 
