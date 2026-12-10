@@ -515,7 +515,20 @@ at the owner's request; not deployed yet (Vercel is paused).
     both and uses OpenVINO only when the faces match (at most 0.5 levels of
     255 on average and 16 on any pixel); otherwise, or if OpenVINO fails at
     any point, it carries on with PyTorch as before. The part's result says
-    which (`engine`). `PRESENTER_ENGINE=torch` turns it off.
+    which (`engine`). `PRESENTER_ENGINE=torch` turns it off. Measured on
+    the real model on 10 December (4-core CPU): the conversion takes about
+    2.5 minutes, needs up to 13 GB of memory (GitHub's runners have 16) and
+    3.6 GB of disk (removed again if it fails); the faces match PyTorch
+    (0.0002 levels on average, 1 at most; the finished clips PSNR 49 dB);
+    a circle frame takes about 2.0 seconds against PyTorch's 2.8 (about 30%
+    less).
+  - Further speed ideas tried on 10 December, with samples sent to the
+    owner (the same 4 seconds made each way); none is built, the owner
+    decides: A, a lighter picture decoder (TAESD, MIT, 10 MB): about 1.1
+    seconds a frame even with PyTorch, slightly greyer stubble and softer
+    teeth up close; B, 8-bit weights for OpenVINO: no faster here, dropped;
+    C, the circle at 20 frames a second instead of 25: a fifth fewer frames,
+    slightly less smooth.
   - Lip-sync: when such a video is claimed, the app plans it
     (`lipsyncPlan`): a full-screen part at 30 frames a second over the hook,
     then circle parts at 25 a second (`presenter_lipsync`,

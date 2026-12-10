@@ -70,7 +70,12 @@ for part in "$@"; do
       # The faster engine, converted and checked against PyTorch once per job.
       # Optional: if it fails or differs, the lip-sync runs on PyTorch.
       if [ "${PRESENTER_ENGINE:-auto}" != "torch" ] && [ "${PRESENTER_DEVICE:-cpu}" != "cuda" ]; then
-        "$PY" "$HERE/presenter.py" convert --root "$ROOT" || echo "faster engine not prepared; PyTorch is used"
+        # About 3.6 GB on disk and up to 13 GB of memory while converting; a
+        # failed or stopped conversion leaves no half-written files behind.
+        "$PY" "$HERE/presenter.py" convert --root "$ROOT" || {
+          echo "faster engine not prepared; PyTorch is used"
+          rm -rf "$ROOT/openvino"
+        }
       fi
       echo "lip-sync ready"
       touch "$ROOT/.ready-lipsync"
