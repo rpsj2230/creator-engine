@@ -1,4 +1,6 @@
 import type { WatermarkPosition } from "@/lib/brand-kit/overlay";
+import type { CoverStyleSpec } from "./cover-style-core";
+import type { FacePlace } from "./presenter-core";
 import type { SceneVisual } from "./visual-plan";
 
 // The job the render worker claims and executes. It carries asset *ids* (the
@@ -111,10 +113,22 @@ export type RenderJob = {
   // is the owner's cloned voice and every part is made. Optional so a worker
   // and server on different versions agree.
   presenter?: RenderPresenter | null;
-  // The owner cut out (a PNG with a clear background), for a cover that shows
-  // them beside its words (about half the covers, Settings → Presenter).
-  coverPerson?: { cutoutAssetId: string } | null;
+  // A cover that shows the owner (Settings → Presenter, cover-style-core.ts).
+  // `spec` is the chosen style; `stillAssetId` is a full picture of the owner
+  // and `cutoutAssetId` the owner cut out (a PNG with a clear background),
+  // each with where the face is. A job from an older server has only
+  // `cutoutAssetId` and is drawn in the old style.
+  coverPerson?: RenderCoverPerson | null;
   output: RenderOutputTarget;
+};
+
+export type RenderCoverPerson = {
+  style?: string;
+  spec?: CoverStyleSpec;
+  cutoutAssetId: string | null;
+  cutoutFace?: FacePlace | null;
+  stillAssetId?: string | null;
+  stillFace?: FacePlace | null;
 };
 
 export type RenderPresenter = {
@@ -137,8 +151,8 @@ export type RenderPresenter = {
 
 // A job to prepare one of the owner's looks (presenter-core.ts): the worker
 // downloads the clip, sharpens it to 1080x1920 (and a 16:9 close-up at
-// 1920x1080), finds the face in every frame, cuts the owner out of one frame
-// for covers, and uploads each file to its output.
+// 1920x1080), finds the face in every frame, keeps one calm frame for covers
+// (whole, and the owner cut out of it), and uploads each file to its output.
 export type PresenterLookJob = {
   brandId: string;
   lookId: string;
@@ -151,6 +165,20 @@ export type PresenterLookJob = {
   wideHdOutput?: RenderOutputTarget | null;
   wideDataOutput?: RenderOutputTarget | null;
   cutoutOutput?: RenderOutputTarget | null;
+  // The calm frame whole (a JPEG), for covers.
+  stillOutput?: RenderOutputTarget | null;
+};
+
+// A job to prepare one of the owner's photos for covers (presenter-core.ts):
+// the worker downloads the picture, turns it upright, makes it at most 2160
+// pixels on its long side (a JPEG), cuts the owner out of it (a PNG), finds
+// where the face is in each, and uploads both files to their outputs.
+export type PresenterPhotoJob = {
+  brandId: string;
+  photoId: string;
+  sourceAssetId: string;
+  stillOutput: RenderOutputTarget;
+  cutoutOutput: RenderOutputTarget;
 };
 
 // A job to make one part of a video's lip-sync (presenter-lipsync.ts): the

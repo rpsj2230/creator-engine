@@ -13,8 +13,8 @@ export const maxDuration = 30;
 
 // A safety net, called by the database timer every few minutes: if a
 // voiceover, a video or a set of slide images is waiting, make sure the render
-// worker is started; if lip-sync parts or looks of the owner wait, the
-// presenter workflow.
+// worker is started; if lip-sync parts, looks or photos of the owner wait,
+// the presenter workflow.
 // Work is normally started the moment it is queued; this catches anything that
 // was missed (for example while GitHub was unreachable).
 export async function GET(request: NextRequest) {

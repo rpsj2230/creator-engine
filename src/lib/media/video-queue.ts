@@ -22,12 +22,13 @@ export type VideoWork = {
   slide_asset_ids?: string[] | null;
   slides_status?: string | null;
   language?: string | null;
+  campaign_id?: string | null;
 };
 
 export async function waitingVideos(admin: SupabaseClient, limit = 5, now = new Date()): Promise<VideoWork[]> {
   const { data } = await admin
     .from("content_items")
-    .select("id, brand_id, pillar_id, title, hook, script, voiceover_asset_id, scene_plan, render_error, updated_at, format, slide_asset_ids, slides_status, language")
+    .select("id, brand_id, pillar_id, title, hook, script, voiceover_asset_id, scene_plan, render_error, updated_at, format, slide_asset_ids, slides_status, language, campaign_id")
     .eq("render_status", "voiced")
     .not("voiceover_asset_id", "is", null)
     .order("updated_at", { ascending: true })

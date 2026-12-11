@@ -11,12 +11,17 @@
  *     when the last part is in, the app starts the render worker, which lays
  *     the parts on (scripts/render-worker.ts).
  *   - a look: one of the owner's clips prepared once (presenter.py prepare):
- *     the 9:16 look, the 16:9 close-up for long videos and the cut-out for
- *     covers, uploaded and reported to /api/render/presenter-complete.
+ *     the 9:16 look, the 16:9 close-up for long videos, and for covers one
+ *     calm frame whole and the owner cut out of it, uploaded and reported to
+ *     /api/render/presenter-complete.
+ *   - a photo: one of the owner's photos prepared once for covers
+ *     (presenter.py photo): turned upright and cut out, uploaded and reported
+ *     to /api/render/presenter-complete.
  *
- * The owner's likeness: clips, looks and the voice are downloaded into this
- * run's own temporary folder (looks and the voice are reused between parts of
- * the same video) and removed when the run ends, also when it is stopped.
+ * The owner's likeness: clips, photos, looks and the voice are downloaded
+ * into this run's own temporary folder (looks and the voice are reused
+ * between parts of the same video; a clip or photo is removed after its job)
+ * and removed when the run ends, also when it is stopped.
  * Nothing is kept in GitHub's caches or artifacts, and the log shows counts,
  * times and the first 8 characters of ids only.
  *
@@ -29,7 +34,7 @@ import { closeSync, existsSync, mkdtempSync, openSync, readFileSync, rmSync, sta
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import type { PresenterLookJob, PresenterPartJob, RenderOutputTarget } from "../src/lib/media/render-job";
+import type { PresenterLookJob, PresenterPartJob, PresenterPhotoJob, RenderOutputTarget } from "../src/lib/media/render-job";
 
 const APP_URL = (process.env.APP_URL ?? "").replace(/\/$/, "");
 const SECRET = process.env.CRON_SECRET ?? "";
@@ -43,7 +48,8 @@ const minutes = (name: string, fallback: number) => (Number(process.env[name] ??
 const NEW_WORK_UNTIL = RUN_STARTED + minutes("PRESENTER_RUN_MINUTES", 235);
 const STOP_AT = RUN_STARTED + minutes("PRESENTER_STOP_MINUTES", 300);
 // About what each piece takes on a 4-core runner (measured 9 December 2026):
-// a part of up to 900 frames about 45 to 50 minutes; a look about 70.
+// a part of up to 900 frames about 45 to 50 minutes; a look about 70; a
+// photo a minute or two (claimed only after the looks, with the same margin).
 const PART_NEEDS_MS = 60 * 60_000;
 const LOOK_NEEDS_MS = 85 * 60_000;
 
@@ -153,7 +159,7 @@ function runPresenter(args: string[], dir: string, what: string): Record<string,
 }
 
 // Failures that would happen again the same way: not tried again.
-const PERMANENT = /no face|too short|another version|do not match|not valid|size is missing|has no frames/i;
+const PERMANENT = /no face|too short|too small|could not be read|another version|do not match|not valid|size is missing|has no frames/i;
 
 async function runPart(job: PresenterPartJob): Promise<"done" | "failed" | "budget"> {
   const dir = mkdtempSync(join(RUN_DIR, "part-"));
@@ -211,6 +217,7 @@ async function runLook(job: PresenterLookJob): Promise<"done" | "failed" | "budg
       wideHd: join(dir, "wide.mp4"),
       wideData: join(dir, "wide.npz"),
       cutout: join(dir, "person.png"),
+      still: join(dir, "still.jpg"),
     };
     const wide = Boolean(job.wideHdOutput && job.wideDataOutput);
     const started = Date.now();
@@ -219,15 +226,17 @@ async function runLook(job: PresenterLookJob): Promise<"done" | "failed" | "budg
       ...(job.blur ? ["--blur"] : []),
       ...(wide ? ["--wide-hd", files.wideHd, "--wide-data", files.wideData] : []),
       ...(job.cutoutOutput ? ["--cutout", files.cutout] : []),
+      ...(job.stillOutput ? ["--still", files.still] : []),
     ], dir, what);
     rmSync(source, { force: true });
     const hd = await putWithRetry(job.hdOutput, files.hd);
     const data = await putWithRetry(job.dataOutput, files.data);
     // The extras: a look without them still serves short videos.
-    const problems = [result.wide_error, result.cutout_error].filter((v): v is string => typeof v === "string" && v.length > 0);
+    const problems = [result.wide_error, result.cutout_error, result.still_error].filter((v): v is string => typeof v === "string" && v.length > 0);
     let wideHd = null;
     let wideData = null;
     let cutout = null;
+    let still = null;
     try {
       if (wide && job.wideHdOutput && job.wideDataOutput && existsSync(files.wideHd) && existsSync(files.wideData) && !result.wide_error) {
         wideHd = await putWithRetry(job.wideHdOutput, files.wideHd);
@@ -242,8 +251,18 @@ async function runLook(job: PresenterLookJob): Promise<"done" | "failed" | "budg
     } catch (error) {
       problems.push(`the cut-out did not upload (${error instanceof Error ? error.message : "failed"})`);
     }
-    await report({ ok: true, hd, data, wideHd, wideData, cutout, extrasError: problems.join("; ").slice(0, 300) || undefined, frames: result.frames, seconds: result.seconds });
-    console.log(`${what} prepared (${result.frames ?? "?"} frames in ${Math.round((Date.now() - started) / 60_000)} min${wideHd ? ", with the 16:9 close-up" : ""}${cutout ? ", with the cut-out" : ""})`);
+    try {
+      if (job.stillOutput && existsSync(files.still) && !result.still_error) still = await putWithRetry(job.stillOutput, files.still);
+    } catch (error) {
+      problems.push(`the still did not upload (${error instanceof Error ? error.message : "failed"})`);
+    }
+    await report({
+      ok: true, hd, data, wideHd, wideData, cutout, still,
+      stillFace: still ? result.still_face : undefined,
+      cutoutFace: cutout ? result.cutout_face : undefined,
+      extrasError: problems.join("; ").slice(0, 300) || undefined, frames: result.frames, seconds: result.seconds,
+    });
+    console.log(`${what} prepared (${result.frames ?? "?"} frames in ${Math.round((Date.now() - started) / 60_000)} min${wideHd ? ", with the 16:9 close-up" : ""}${cutout ? ", with the cut-out" : ""}${still ? ", with the still" : ""})`);
     return "done";
   } catch (error) {
     if (error instanceof BudgetRefusal) {
@@ -260,18 +279,64 @@ async function runLook(job: PresenterLookJob): Promise<"done" | "failed" | "budg
   }
 }
 
+async function runPhoto(job: PresenterPhotoJob): Promise<"done" | "failed" | "budget"> {
+  const dir = mkdtempSync(join(RUN_DIR, "photo-"));
+  const what = `photo ${short(job.photoId)}`;
+  const report = async (body: Record<string, unknown>) => {
+    const res = await post("/api/render/presenter-complete", { brandId: job.brandId, photoId: job.photoId, ...body });
+    if (!res.ok) console.error(`presenter-complete failed: HTTP ${res.status} ${(await res.text()).slice(0, 200)}`);
+  };
+  try {
+    const source = join(dir, "source");
+    await fetchAsset(job.sourceAssetId, source);
+    const files = { still: join(dir, "still.jpg"), cutout: join(dir, "person.png") };
+    const started = Date.now();
+    const result = runPresenter(["photo", "--root", PRESENTER_ROOT, "--source", source, "--still", files.still, "--cutout", files.cutout], dir, what);
+    rmSync(source, { force: true });
+    const still = await putWithRetry(job.stillOutput, files.still);
+    // The cut-out is an extra: covers use the whole photo without it.
+    const problems = [result.cutout_error].filter((v): v is string => typeof v === "string" && v.length > 0);
+    let cutout = null;
+    try {
+      if (existsSync(files.cutout) && !result.cutout_error) cutout = await putWithRetry(job.cutoutOutput, files.cutout);
+    } catch (error) {
+      problems.push(`the cut-out did not upload (${error instanceof Error ? error.message : "failed"})`);
+    }
+    await report({
+      ok: true, still, stillFace: result.still_face, cutout,
+      cutoutFace: cutout ? result.cutout_face : undefined,
+      extrasError: problems.join("; ").slice(0, 300) || undefined,
+    });
+    console.log(`${what} prepared (in ${Math.round((Date.now() - started) / 60_000)} min${cutout ? ", with the cut-out" : ""})`);
+    return "done";
+  } catch (error) {
+    if (error instanceof BudgetRefusal) {
+      console.log(`${what} waits: ${error.message}`);
+      await report({ ok: false, wait: true, error: error.message });
+      return "budget";
+    }
+    const message = error instanceof Error ? error.message : "the photo could not be prepared";
+    console.error(`${what} failed: ${message}`);
+    await report({ ok: false, error: message, retry: !PERMANENT.test(message) });
+    return "failed";
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
 async function main(): Promise<void> {
   if (!APP_URL || !SECRET) die("APP_URL and CRON_SECRET must be set.");
   if (!lipsyncReady()) die("The presenter is not set up in this run (scripts/presenter/setup.sh lipsync did not finish).");
   let parts = 0;
   let looks = 0;
+  let photos = 0;
   let failed = 0;
   while (Date.now() < NEW_WORK_UNTIL) {
     const left = STOP_AT - Date.now();
     if (left < PART_NEEDS_MS) break;
     // Near the end of the run, only parts: a look would not finish in time.
     const looksToo = left >= LOOK_NEEDS_MS;
-    let result: { partJob?: PresenterPartJob; lookJob?: PresenterLookJob; empty?: boolean; error?: string };
+    let result: { partJob?: PresenterPartJob; lookJob?: PresenterLookJob; photoJob?: PresenterPhotoJob; empty?: boolean; error?: string };
     try {
       const res = await fetch(`${APP_URL}/api/render/presenter-claim${looksToo ? "" : "?looks=0"}`, { method: "POST", headers: auth });
       if (!res.ok) throw new Error(`presenter-claim failed: HTTP ${res.status} ${(await res.text()).slice(0, 200)}`);
@@ -287,6 +352,9 @@ async function main(): Promise<void> {
     } else if (result.lookJob) {
       outcome = await runLook(result.lookJob);
       if (outcome === "done") looks++;
+    } else if (result.photoJob) {
+      outcome = await runPhoto(result.photoJob);
+      if (outcome === "done") photos++;
     } else {
       if (result.error) console.error(`presenter-claim reported: ${result.error}`);
       break;
@@ -295,7 +363,7 @@ async function main(): Promise<void> {
     // Today's downloads are kept for the posts due: the rest waits for tomorrow.
     if (outcome === "budget") break;
   }
-  console.log(`presenter worker finished: ${parts} lip-sync part(s) made, ${looks} look(s) prepared${failed ? `, ${failed} failed` : ""}, in ${Math.round((Date.now() - RUN_STARTED) / 60_000)} min.`);
+  console.log(`presenter worker finished: ${parts} lip-sync part(s) made, ${looks} look(s) and ${photos} photo(s) prepared${failed ? `, ${failed} failed` : ""}, in ${Math.round((Date.now() - RUN_STARTED) / 60_000)} min.`);
   cleanUp();
 }
 

@@ -26,6 +26,8 @@ import { AiTaskStatus } from "@/components/ai-task-status";
 import { ASSET_KIND_LABEL, CAMPAIGN_STATUS_LABEL, campaignColor, type Campaign, type MediaAsset } from "@/lib/campaigns/types";
 import { postStage, STAGE_LABEL, STAGE_TONE } from "@/lib/content/stage";
 import { FORMAT_LABEL } from "@/lib/content/labels";
+import { CampaignCoverStyle } from "@/components/campaign-cover-style";
+import { parsePresenter } from "@/lib/media/presenter-core";
 import type { Pillar } from "@/lib/types";
 
 export const metadata: Metadata = { title: "Campaign" };
@@ -130,6 +132,10 @@ export default async function CampaignPage({ params, searchParams }: { params: P
   const dateFit = await campaignDates(supabase, brand, { id: c.id, name: c.name, starts_on: c.starts_on, ends_on: c.ends_on }).catch(() => null);
   const fmt = (d: string) => new Date(`${d}T00:00:00Z`).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" });
   const dateRange = c.starts_on || c.ends_on ? `${c.starts_on ? fmt(c.starts_on) : "today"} – ${c.ends_on ? fmt(c.ends_on) : "30 days later"}` : "not set (posts are spread over the next 30 days)";
+  // The style of this campaign's covers that show the owner: owner only, once the presenter is on.
+  const coverKit = brand.role === "owner" ? (await supabase.from("brand_kits").select("identity, accent_color, background_color, text_color").eq("brand_id", brand.id).maybeSingle()).data : null;
+  const kit = coverKit as { identity?: { presenter?: unknown } | null; accent_color?: string | null; background_color?: string | null; text_color?: string | null } | null;
+  const presenter = kit ? parsePresenter(kit.identity?.presenter) : null;
 
   return (
     <div>
@@ -405,7 +411,7 @@ export default async function CampaignPage({ params, searchParams }: { params: P
           {editable && (
             <section>
               <h2 className="mb-1 text-lg font-semibold">4. Campaign settings</h2>
-              <p className="hint mb-3">The brief the AI writes from, the dates posts are spread over, and the target number of posts.</p>
+              <p className="hint mb-3">The brief the AI writes from, the dates posts are spread over, the target number of posts{kit && presenter?.enabled ? " and the style of the covers that show you" : ""}.</p>
               <details className="card">
                 <summary className="cursor-pointer text-sm font-semibold">Edit the brief, dates and target</summary>
                 <form action={updateCampaign} className="mt-3 space-y-4">
@@ -416,6 +422,9 @@ export default async function CampaignPage({ params, searchParams }: { params: P
                   </div>
                 </form>
               </details>
+              {kit && presenter?.enabled && (
+                <CampaignCoverStyle campaignId={c.id} presenter={presenter} colors={{ accent: kit.accent_color ?? null, background: kit.background_color ?? null, text: kit.text_color ?? null }} />
+              )}
               <form action={deleteCampaign} className="mt-2">
                 <input type="hidden" name="id" value={c.id} />
                 <button className="text-sm font-medium text-danger">Delete campaign (posts are kept)</button>

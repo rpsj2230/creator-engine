@@ -19,6 +19,7 @@ import {
   LOOK_STUCK_MINUTES,
   lookTag,
   lookWaiting,
+  prepareJobs,
   MAX_LOOKS,
   nextLookToPrepare,
   parseChoice,
@@ -58,6 +59,9 @@ const look = (n: number, over: Partial<PresenterLook> = {}): PresenterLook => ({
   wideHdAssetId: id(300 + n),
   wideDataAssetId: id(400 + n),
   cutoutAssetId: id(500 + n),
+  cutoutFace: { x: 0.5, y: 0.45, size: 0.3, width: 1080, height: 913 },
+  stillAssetId: id(600 + n),
+  stillFace: { x: 0.5, y: 0.25, size: 0.15, width: 1080, height: 1920 },
   error: null,
   claimedAt: null,
   tries: 1,
@@ -93,13 +97,22 @@ describe("parsePresenter", () => {
     expect(p.scope).toBe("all");
     expect(p.voiceScope).toBe("presenter");
     expect(p.corner).toBe("lower_right");
-    expect(p.covers).toBe("half");
+    expect(p.coverShare).toBe(80);
     expect(p.voiceAssetId).toBeNull();
-    expect(parsePresenter({ scope: "shorts", covers: "none" })).toMatchObject({ scope: "shorts", covers: "none" });
+    expect(parsePresenter({ scope: "shorts", covers: "none" })).toMatchObject({ scope: "shorts", coverShare: 0 });
   });
 
-  it("shows the owner in every video, in their voice, on about half the covers by default", () => {
-    expect(DEFAULT_PRESENTER).toMatchObject({ scope: "all", voiceScope: "all", covers: "half" });
+  it("reads the cover share, or the older covers setting, and keeps it within 0 to 100", () => {
+    expect(parsePresenter({ covers: "all" }).coverShare).toBe(100);
+    expect(parsePresenter({ covers: "half" }).coverShare).toBe(80);
+    expect(parsePresenter({ coverShare: 50, covers: "all" }).coverShare).toBe(50);
+    expect(parsePresenter({ coverShare: 140 }).coverShare).toBe(100);
+    expect(parsePresenter({ coverShare: -5 }).coverShare).toBe(0);
+    expect(parsePresenter({}).coverShare).toBe(80);
+  });
+
+  it("shows the owner in every video, in their voice, on 80% of the covers by default", () => {
+    expect(DEFAULT_PRESENTER).toMatchObject({ scope: "all", voiceScope: "all", coverShare: 80 });
   });
 
   it("keeps a look's 16:9 close-up only with both of its files", () => {
@@ -272,6 +285,16 @@ describe("nextLookToPrepare", () => {
     expect(nextLookToPrepare(settings({ looks: [look(1, { status: "preparing", claimedAt: old })] }), now)?.id).toBe(id(1));
   });
 
+  it("counts a job for each look waiting and one for all the photos", () => {
+    const old = new Date(now.getTime() - (LOOK_STUCK_MINUTES + 1) * 60_000).toISOString();
+    const waiting = (n: number) => look(n, { status: "waiting", tries: 0 });
+    const photo = (n: number, status: "waiting" | "ready") => ({ id: id(n), label: "P", status, stillAssetId: null, stillFace: null, cutoutAssetId: null, cutoutFace: null, error: null, claimedAt: null, tries: 0, preparedAt: null, lastUsedAt: null, paused: false });
+    expect(prepareJobs(settings({ looks: [look(1)] }), now)).toBe(0);
+    expect(prepareJobs(settings({ looks: Array.from({ length: 7 }, (_, i) => waiting(i + 1)) }), now)).toBe(7);
+    expect(prepareJobs(settings({ looks: [waiting(1), look(2, { status: "preparing", claimedAt: old }), look(3, { paused: true, status: "waiting" })], photos: [photo(40, "waiting"), photo(41, "waiting"), photo(42, "ready")] }), now)).toBe(3);
+    expect(prepareJobs(settings({ looks: [waiting(1)], enabled: false }), now)).toBe(0);
+  });
+
   it("gives up after the last try, and leaves paused looks alone", () => {
     expect(nextLookToPrepare(settings({ looks: [look(1, { status: "waiting", tries: LOOK_MAX_TRIES })] }), now)).toBeNull();
     expect(nextLookToPrepare(settings({ looks: [look(1, { status: "waiting", tries: 0, paused: true })] }), now)).toBeNull();
@@ -324,33 +347,37 @@ describe("coverShowsOwner", () => {
   const ids = Array.from({ length: 400 }, (_, i) => id(10_000 + i * 7919));
   const voiced = { ownersVoice: true, choice: null };
 
-  it("shows the owner on about half the covers, the same answer every time for a post", () => {
+  it("shows the owner on about 80% of the covers, the same answer every time for a post", () => {
     const p = settings();
-    const shown = ids.filter((c) => coverShowsOwner(p, c, look(1), voiced)).length;
-    expect(shown).toBeGreaterThan(150);
-    expect(shown).toBeLessThan(250);
-    for (const c of ids.slice(0, 20)) expect(coverShowsOwner(p, c, look(1), voiced)).toBe(coverShowsOwner(p, c, look(1), voiced));
+    const shown = ids.filter((c) => coverShowsOwner(p, c, true, voiced)).length;
+    expect(shown).toBeGreaterThan(290);
+    expect(shown).toBeLessThan(350);
+    for (const c of ids.slice(0, 20)) expect(coverShowsOwner(p, c, true, voiced)).toBe(coverShowsOwner(p, c, true, voiced));
   });
 
-  it("on every cover or none, as chosen", () => {
-    expect(ids.every((c) => coverShowsOwner(settings({ covers: "all" }), c, look(1), voiced))).toBe(true);
-    expect(ids.some((c) => coverShowsOwner(settings({ covers: "none" }), c, look(1), voiced))).toBe(false);
+  it("follows the share chosen, from none to every cover", () => {
+    expect(ids.every((c) => coverShowsOwner(settings({ coverShare: 100 }), c, true, voiced))).toBe(true);
+    expect(ids.some((c) => coverShowsOwner(settings({ coverShare: 0 }), c, true, voiced))).toBe(false);
+    const half = ids.filter((c) => coverShowsOwner(settings({ coverShare: 50 }), c, true, voiced)).length;
+    expect(half).toBeGreaterThan(160);
+    expect(half).toBeLessThan(240);
+    // A post shown at a lower share is shown at every higher share too.
+    for (const c of ids) if (coverShowsOwner(settings({ coverShare: 20 }), c, true, voiced)) expect(coverShowsOwner(settings({ coverShare: 80 }), c, true, voiced)).toBe(true);
   });
 
-  it("needs the look's cut-out, the switch and the owner's word", () => {
-    const all = settings({ covers: "all" });
-    expect(coverShowsOwner(all, ids[0], look(1, { cutoutAssetId: null }), voiced)).toBe(false);
-    expect(coverShowsOwner(all, ids[0], null, voiced)).toBe(false);
-    expect(coverShowsOwner({ ...all, enabled: false }, ids[0], look(1), voiced)).toBe(false);
-    expect(coverShowsOwner({ ...all, consent: false }, ids[0], look(1), voiced)).toBe(false);
+  it("needs a picture ready, the switch and the owner's word", () => {
+    const all = settings({ coverShare: 100 });
+    expect(coverShowsOwner(all, ids[0], false, voiced)).toBe(false);
+    expect(coverShowsOwner({ ...all, enabled: false }, ids[0], true, voiced)).toBe(false);
+    expect(coverShowsOwner({ ...all, consent: false }, ids[0], true, voiced)).toBe(false);
   });
 
   it("leaves videos voiced before the presenter, and posts set to Do not show me, with their usual cover", () => {
-    const all = settings({ covers: "all" });
-    expect(coverShowsOwner(all, ids[0], look(1), { ownersVoice: false, choice: null })).toBe(false);
-    expect(coverShowsOwner(all, ids[0], look(1), { ownersVoice: false, choice: "on" })).toBe(false);
-    expect(coverShowsOwner(all, ids[0], look(1), { ownersVoice: true, choice: "off" })).toBe(false);
-    expect(coverShowsOwner(all, ids[0], look(1), { ownersVoice: true, choice: "on" })).toBe(true);
+    const all = settings({ coverShare: 100 });
+    expect(coverShowsOwner(all, ids[0], true, { ownersVoice: false, choice: null })).toBe(false);
+    expect(coverShowsOwner(all, ids[0], true, { ownersVoice: false, choice: "on" })).toBe(false);
+    expect(coverShowsOwner(all, ids[0], true, { ownersVoice: true, choice: "off" })).toBe(false);
+    expect(coverShowsOwner(all, ids[0], true, { ownersVoice: true, choice: "on" })).toBe(true);
   });
 });
 

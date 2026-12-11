@@ -1,6 +1,6 @@
 # Handover: the Social Media app (repository `creator-engine`)
 
-Last updated: 10 December 2026. Written for a new Claude Code session, in any
+Last updated: 11 December 2026. Written for a new Claude Code session, in any
 Claude account, that continues work for the owner. Read all of it before
 changing anything. Update it at the end of any session that changes the state
 described here (section 3 and 4 above all).
@@ -168,6 +168,14 @@ start from a registered address (`signInOrigin`), never a preview address.
   the same day (section 10). Modal (`MODAL_TOKEN_ID`, `MODAL_TOKEN_SECRET`) asks for a
   payment card on file, which the owner does not want to add, so it is
   likely to stay unused; with a card, its spend limit should be set to $0.
+- **Cover styles (11 December, at the owner's request; not deployed
+  yet).** Covers that show the owner no longer look the same each time:
+  ten styles (samples approved by the owner on 11 December), taken in turn,
+  one style through a whole campaign (the owner's choice on the campaign
+  page, otherwise the campaign's first cover's), 80% of covers show the
+  owner and 20% keep the usual cover (the owner's choice), more styles can
+  be added in Settings → Presenter, and the owner's photos are used as well
+  as the looks (section 10, "Covers"). No migration needed.
 
 ## 4. Open items
 
@@ -183,6 +191,12 @@ start from a registered address (`signInOrigin`), never a preview address.
     See `docs/BACKUP.md`; the app's To-do page has the steps.
   - Point the own domain's DNS at Vercel: a CNAME to `cname.vercel-dns.com`,
     or an A record to `76.76.21.21`.
+  - Run the updated `supabase/one-off/presenter-from-storage.sql` again
+    (11 December version), so the 7 photos in the presenter folder become
+    cover photos and covers show the owner on 80%. It must run before the
+    unpause: within a few hours of it, the files move to Backblaze and the
+    file no longer finds them (they can still be added in Settings →
+    Presenter → Photos). It keeps everything already saved.
 
 ### On 31 December 2026, after the unpause (about 15:30 Singapore, 13:00 IST)
 The previous session scheduled a reminder for this in the old Claude account.
@@ -219,7 +233,9 @@ If it did not run, do these steps:
    If it is on with looks, they were saved with
    `supabase/one-off/presenter-from-storage.sql`: check in Settings →
    Presenter that the looks move from "waiting" to "ready" (about an hour
-   and a quarter each; the hourly dispatcher starts the presenter workflow).
+   and a quarter each, side by side, one job per look; the hourly dispatcher
+   starts the presenter workflow), and the photos too (a minute or two
+   each, taken before the looks).
    If not, ask the owner to set it up, either with that file or in Settings
    → Presenter: upload their voice recording (they sent two on 9 December;
    20 to 30 seconds of clear speech) and clips without any third party's
@@ -426,7 +442,7 @@ owner whether each is still wanted before continuing.
 | Owner's to-dos | `src/lib/owner-todos-core.ts` (items, "Mark as done", "Check now") |
 | Bulk actions | `src/lib/content/bulk-core.ts`, `src/components/in-place-bulk-bar.tsx`, `src/app/row-actions.ts` |
 | CPU guard | `src/lib/cpu-guard-core.ts` (stages, pure, tested), `cpu-guard.ts`, `cpu-meter.ts`, `src/proxy.ts`, `src/components/cpu-guard-banner.tsx`, `supabase/migrations/0038_cpu_guard.sql`, `scripts/vercel-usage.ts`, `.github/workflows/vercel-usage.yml` |
-| Presenter | `src/lib/media/presenter-core.ts` (rules, pure, tested), `presenter.ts`, `presenter-lipsync.ts` (parts, safety net), `src/app/presenter-actions.ts`, `src/components/presenter-settings.tsx`, `src/app/api/render/presenter-waiting`, `presenter-claim`, `presenter-part-complete`, `presenter-complete`, `.github/workflows/presenter.yml`, `scripts/presenter-worker.ts`, `scripts/presenter/*` (set-up, lip-sync, sharpening, cut-out, cloned voice; `fast.py` the faster engine), `scripts/render-worker.ts` (cloned voice, `joinPresenterParts`, covers), `src/lib/media/cover.ts` (covers with the owner), `supabase/migrations/0039_presenter_choice.sql`, `0040_presenter_lipsync.sql`, `supabase/one-off/presenter-from-storage.sql` (set-up without the app), `src/lib/storage/presenter-inbox-core.ts` and `presenter-inbox.ts` (emptying its folder once the app runs); graphics cards: `src/lib/media/presenter-gpu-core.ts` (order, allowances, leases, run keys; pure, tested), `presenter-gpu.ts`, `src/app/api/render/presenter-gpu`, `scripts/presenter/gpu_chain.py` (the workflow's `gpu` job), `remote_run.py` (Kaggle, Colab), `modal_app.py`, `remote_worker.py`, `supabase/migrations/0041_presenter_gpu.sql` |
+| Presenter | `src/lib/media/presenter-core.ts` (rules, pure, tested), `presenter.ts`, `presenter-lipsync.ts` (parts, safety net), `src/app/presenter-actions.ts`, `src/components/presenter-settings.tsx`, `src/app/api/render/presenter-waiting`, `presenter-claim`, `presenter-part-complete`, `presenter-complete`, `.github/workflows/presenter.yml`, `scripts/presenter-worker.ts`, `scripts/presenter/*` (set-up, lip-sync, sharpening, cut-out, cloned voice; `fast.py` the faster engine), `scripts/render-worker.ts` (cloned voice, `joinPresenterParts`, covers), `src/lib/media/cover.ts` (covers with the owner: `coverPlan`, `styledCoverAss`, `styledCoverArgs`), `src/lib/media/cover-style-core.ts` (the ten styles, rotation, campaigns; pure, tested), `presenter-settings-core.ts` (the settings forms' rules), `src/components/cover-style-preview.tsx`, `cover-style-form.tsx`, `campaign-cover-style.tsx`, `supabase/migrations/0039_presenter_choice.sql`, `0040_presenter_lipsync.sql`, `supabase/one-off/presenter-from-storage.sql` (set-up without the app), `src/lib/storage/presenter-inbox-core.ts` and `presenter-inbox.ts` (emptying its folder once the app runs); graphics cards: `src/lib/media/presenter-gpu-core.ts` (order, allowances, leases, run keys; pure, tested), `presenter-gpu.ts`, `src/app/api/render/presenter-gpu`, `scripts/presenter/gpu_chain.py` (the workflow's `gpu` job), `remote_run.py` (Kaggle, Colab), `modal_app.py`, `remote_worker.py`, `supabase/migrations/0041_presenter_gpu.sql` |
 | Clients | `template/`, `scripts/build-template.sh`, `docs/clients/` |
 
 ## 10. The owner as presenter
@@ -438,12 +454,12 @@ at the owner's request; not deployed yet (Vercel is paused).
   their cloned voice: full screen for the hook (3 to 5 seconds of a short
   video; 1 to 2 minutes of a long one, ending at a scene or chapter break),
   then in a circle with a ring in the brand's accent colour to the end. The
-  outfit changes from video to video. Covers mix both styles: about half
-  show the owner cut out, head and shoulders with a soft shadow, beside the
-  words (the style of the thumbnail the owner sent; the owner found a white
-  outline and a cut-off hand unnatural on a photo, so neither is used), the
-  rest are the usual covers. Only a video in the owner's cloned voice can
-  have such a cover, and "Do not show me" on a post rules it out too. The outline is traced by a portrait model
+  outfit changes from video to video. Covers show the owner on 80% of posts
+  in ten styles (see "Covers" below), the rest are the usual covers. Only a
+  video in the owner's cloned voice can have such a cover, and "Do not show
+  me" on a post rules it out too. Cut-outs are head and shoulders with a
+  soft shadow (the owner found a white outline and a cut-off hand unnatural
+  on a photo, so neither is used). The outline is traced by a portrait model
   (BiRefNet, MIT, run on the worker; the owner found MediaPipe's own outline
   too soft at the sides), so ears, jaw and hair have crisp edges and a door
   edge beside the head is left out. Since 10 December (the owner found the
@@ -466,7 +482,11 @@ at the owner's request; not deployed yet (Vercel is paused).
     default); short videos only; or only posts switched on one by one;
   - where the cloned voice is used: every English video (the default), or
     only presenter videos;
-  - covers: about half (the default; a stable choice per post), all or none;
+  - covers that show the owner: 80% (the default; the owner's choice on 11
+    December), or none, 20%, 50% or all; a stable choice per post
+    (`coverShare`; the older `covers` setting is read as none 0, half 80,
+    all 100);
+  - cover styles and photos (below, "Covers");
   - the side of the circle: lower left (the default) or lower right. In
     short videos it sits below the captions, its foot at 81% of the height
     (`PRESENTER_CIRCLE_FOOT`, the owner's choice on 10 December; on 11
@@ -485,7 +505,39 @@ at the owner's request; not deployed yet (Vercel is paused).
     close-up for long videos (`wideHdAssetId`) and a cut-out for covers
     (`cutoutAssetId`). "Blur the background" is for busy backgrounds. Looks
     can be paused, prepared again or removed. Videos take the look used
-    longest ago.
+    longest ago. Since 11 December a look also gets a still (the calm
+    frame, `stillAssetId`) and where the face is in it and in the cut-out
+    (`stillFace`, `cutoutFace`); looks prepared before then have neither
+    and draw only the older cover until prepared again.
+- **Covers (built 11 December at the owner's request; not deployed):**
+  - Ten styles (`BUILT_IN_STYLES` in `src/lib/media/cover-style-core.ts`;
+    samples approved by the owner): full photo with a dark fade, words
+    behind me, me left with words right, colour pop, photo above with words
+    below, big face close-up, black and white, circle like the video,
+    poster card, brand-colour duotone. Each is drawn for the vertical cover
+    (1080×1920, words inside the middle every crop shows) and the 16:9
+    thumbnail (1280×720, the owner on one side, words and watermark on the
+    other; "words behind me" becomes words beside). Drawing:
+    `coverPlan`, `styledCoverAss`, `styledCoverArgs` in `cover.ts`; the
+    render worker falls back to the usual cover if a style cannot be drawn.
+  - In Settings → Presenter → Cover styles the owner switches styles on or
+    off and adds their own (`customStyles`, up to 20) from parts: how they
+    appear (photo, close-up, cut-out, circle, card, split), side, words,
+    backdrop, colours, key words; parts that do not go together are settled
+    the same way every time (`fixStyle`), and a sketch shows the result.
+  - Which style: a post made again keeps its cover; a campaign keeps one
+    style, the owner's choice on the campaign page (Cover style; stored in
+    `campaignStyles`) or else its first cover's; otherwise the style used
+    longest ago (`pickCover`, history of the last 40 covers in
+    `coverHistory`). The claim route records each choice.
+  - Which picture: the video's own look when it shows the owner, otherwise
+    any ready look, and the owner's photos, the one used longest ago first.
+  - **Photos** (Settings → Presenter → Photos of me for covers, up to 24,
+    `photos`): images the owner uploaded; each is prepared once on the
+    presenter workflow (`presenter.py photo`: upright, at most 2160 px, the
+    face found, a cut-out), before any look. They are tagged `presenter`,
+    so never used as scene pictures, also after removal. HEIC cannot be
+    read (JPEG, PNG or WebP only).
 - **Without the app** (`supabase/one-off/presenter-from-storage.sql`, run by
   the owner in the SQL Editor): a drop folder for while the app is down. The
   owner uploads one voice recording, their clips and any photos to the

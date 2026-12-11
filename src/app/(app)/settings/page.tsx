@@ -25,6 +25,7 @@ import { publicAppName, publicSiteGaps } from "@/lib/public-site-core";
 import { MusicPreview } from "@/components/music-preview";
 import { PresenterSettingsCard } from "@/components/presenter-settings";
 import { isSystemMade } from "@/lib/media/system-media";
+import type { LibraryPicture } from "@/lib/media/presenter-settings-core";
 import { parseIdentity } from "@/lib/brand-kit/identity";
 import { azureConfigured } from "@/lib/media/azure-tts";
 import { builtInVoice, OWN_VOICE_KEY, voiceSampleUrl, voicesFor } from "@/lib/media/builtin-voices";
@@ -121,6 +122,10 @@ export default async function SettingsPage({ searchParams }: { searchParams: Fla
   // The presenter: the owner's own videos (not the system's) to choose looks from.
   const { data: videoRows } = await supabase.from("media_assets").select("id, title, tags").eq("brand_id", active.id).eq("kind", "video").order("created_at", { ascending: false }).limit(150);
   const ownVideos = ((videoRows ?? []) as { id: string; title: string; tags: string[] | null }[]).filter((v) => !isSystemMade(v.tags));
+  // ...and the pictures to choose photos for covers from (the card keeps the owner's own).
+  const { data: pictureRows } = await supabase.from("media_assets").select("id, title, tags, uploaded_by").eq("brand_id", active.id).eq("kind", "image").order("created_at", { ascending: false }).limit(200);
+  const kitColors = kitRow as { accent_color?: string | null; background_color?: string | null; text_color?: string | null } | null;
+  const coverColors = { accent: kitColors?.accent_color ?? null, background: kitColors?.background_color ?? null, text: kitColors?.text_color ?? null };
 
   // What the public pages show, and what Google's review still needs.
   const facts = await publicFacts();
@@ -721,7 +726,7 @@ export default async function SettingsPage({ searchParams }: { searchParams: Fla
         </p>
       </section>
 
-      <PresenterSettingsCard presenter={identity.presenter} recordings={recordings} videos={ownVideos} isOwner={active.role === "owner"} timezone={active.timezone} />
+      <PresenterSettingsCard presenter={identity.presenter} recordings={recordings} videos={ownVideos} pictures={(pictureRows ?? []) as LibraryPicture[]} colors={coverColors} isOwner={active.role === "owner"} timezone={active.timezone} />
 
       <section className="card mb-6">
         <div className="mb-2 flex items-center justify-between gap-2">

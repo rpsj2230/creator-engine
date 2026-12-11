@@ -3,7 +3,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { FRAME_SIZES } from "@/lib/brand-kit/overlay";
 import { prepareGeneratedUpload, registerGeneratedAsset, removeStored } from "@/lib/storage";
 import { parseIdentity } from "@/lib/brand-kit/identity";
-import { circleLayout, lipsyncPlan, lipsyncWorkers, lookWaiting, partWork, pickLook, presenterBoardArea, PRESENTER_TAG, withLookChange, type LipsyncKind, type LipsyncPlan, type PresenterSettings } from "./presenter-core";
+import { circleLayout, lipsyncPlan, lipsyncWorkers, partWork, pickLook, prepareJobs, presenterBoardArea, PRESENTER_TAG, withLookChange, type LipsyncKind, type LipsyncPlan, type PresenterSettings } from "./presenter-core";
 import { updatePresenter } from "./presenter";
 import { GPU_LEASE_MINUTES, partAbandoned, partOpen, type GpuProvider } from "./presenter-gpu-core";
 import type { PresenterPartJob, RenderPresenter } from "./render-job";
@@ -370,8 +370,8 @@ export async function giveUpStale(admin: SupabaseClient, now: Date = new Date())
   return given;
 }
 
-// The hourly safety net (/api/cron/dispatch): lip-sync parts or looks are
-// waiting and no presenter run is going (its start was missed, or GitHub was
+// The hourly safety net (/api/cron/dispatch): lip-sync parts, looks or
+// photos are waiting and no presenter run is going (its start was missed, or GitHub was
 // unreachable), so one is started.
 export async function presenterSafetyNet(admin: SupabaseClient): Promise<{ parts: number; looks: number; started: boolean; reason?: string }> {
   await giveUpStale(admin).catch(() => 0);
@@ -384,11 +384,13 @@ export async function presenterSafetyNet(admin: SupabaseClient): Promise<{ parts
   return { parts, looks, ...(await startPresenterWorker()) };
 }
 
-// How many brands have a look waiting to be prepared.
+// How many jobs the looks and photos (for covers) waiting to be prepared
+// would keep busy, over every brand: one per look, so several looks are
+// prepared side by side, and one for a brand's photos (prepareJobs).
 export async function looksWaiting(admin: SupabaseClient): Promise<number> {
   const { data: kits, error } = await admin.from("brand_kits").select("identity");
   if (error) return 0;
-  return ((kits ?? []) as { identity?: unknown }[]).filter((k) => lookWaiting(parseIdentity(k.identity).presenter)).length;
+  return ((kits ?? []) as { identity?: unknown }[]).reduce((sum, k) => sum + prepareJobs(parseIdentity(k.identity).presenter), 0);
 }
 
 // Once the video is made, the parts are no longer needed.

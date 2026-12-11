@@ -32,10 +32,23 @@ export type PresenterVoiceScope = (typeof PRESENTER_VOICE_SCOPES)[number];
 export const PRESENTER_CORNERS = ["lower_left", "lower_right"] as const;
 export type PresenterCorner = (typeof PRESENTER_CORNERS)[number];
 
-// How many covers show the owner (cut out, beside the cover's words): about
-// half (a stable choice per post, so the mix holds), every cover, or none.
-export const PRESENTER_COVERS = ["half", "all", "none"] as const;
-export type PresenterCovers = (typeof PRESENTER_COVERS)[number];
+// How many covers show the owner, in percent (a stable choice per post, so
+// the mix holds): 80 by default, the owner's choice on 11 December 2026; the
+// rest keep the usual cover (the words over the video's first picture).
+// Before then the setting was "half", "all" or "none" (the app was paused, so
+// "half" was only ever the default and now reads as the new default).
+export const COVER_SHARE_DEFAULT = 80;
+export const COVER_SHARE_STEPS = [0, 20, 50, 80, 100] as const;
+const LEGACY_COVERS: Record<string, number> = { all: 100, none: 0, half: COVER_SHARE_DEFAULT };
+
+// Where the owner's face is in a picture of them, for placing it on a cover:
+// the middle of the face (x: the bridge of the nose; y: midway between the
+// brows and the chin), its height (brows to chin), as shares of the
+// picture's width and height, and the picture's size in pixels. On a cut-out,
+// cutLeft and cutRight say the body runs off that side (the frame cut it
+// there), so a cover keeps that side on or past its own edge; its bottom is
+// always such a cut.
+export type FacePlace = { x: number; y: number; size: number; width: number; height: number; cutLeft?: boolean; cutRight?: boolean };
 
 export type LookStatus = "waiting" | "preparing" | "ready" | "failed";
 
@@ -55,6 +68,12 @@ export type PresenterLook = {
   wideDataAssetId: string | null;
   // The owner cut out from one frame (a PNG with a clear background), for covers.
   cutoutAssetId: string | null;
+  // Covers: that calm frame whole (a JPEG), and where the face is in it and
+  // in the cut-out. Looks prepared before 11 December 2026 have none of these
+  // and serve only the cut-out styles until prepared again.
+  stillAssetId: string | null;
+  stillFace: FacePlace | null;
+  cutoutFace: FacePlace | null;
   error: string | null;
   // When a worker took it on, how many times, and when it was finished.
   claimedAt: string | null;
@@ -66,6 +85,35 @@ export type PresenterLook = {
   paused: boolean;
 };
 
+// A photo of the owner for covers (a picture in the Media library), prepared
+// once by the presenter worker: the photo itself (turned upright, at most
+// 2160 pixels on its long side), the owner cut out of it, and where the face is.
+export type PresenterPhoto = {
+  id: string;
+  label: string;
+  status: LookStatus;
+  stillAssetId: string | null;
+  stillFace: FacePlace | null;
+  cutoutAssetId: string | null;
+  cutoutFace: FacePlace | null;
+  error: string | null;
+  claimedAt: string | null;
+  tries: number;
+  preparedAt: string | null;
+  // When a cover last used it, so the photos take turns.
+  lastUsedAt: string | null;
+  paused: boolean;
+};
+
+// A cover style the owner added (Settings → Presenter → Cover styles): a
+// name and the parts it is made of (cover-style-core.ts).
+export type CustomCoverStyle = { id: string; name: string; spec: Record<string, unknown> };
+
+// Which cover each post got: the style and the picture of the owner, so the
+// styles and pictures take turns, a campaign keeps its style, and a post
+// made again keeps its cover. The newest first, COVER_HISTORY_MAX at most.
+export type CoverRecord = { contentId: string; campaignId: string | null; style: string; source: string | null; at: string };
+
 export type PresenterSettings = {
   enabled: boolean;
   // The owner's word that the clips and the recording are of them.
@@ -75,14 +123,26 @@ export type PresenterSettings = {
   // The recording the cloned voice is made from (an audio media asset).
   voiceAssetId: string | null;
   corner: PresenterCorner;
-  covers: PresenterCovers;
+  // Of every hundred covers of presenter videos, how many show the owner.
+  coverShare: number;
+  // Cover styles switched off (built-in keys or custom ids).
+  coverStylesOff: string[];
+  customStyles: CustomCoverStyle[];
+  // The style the owner chose for a campaign (campaign id → style); a
+  // campaign without one gets the next style in turn, kept by all its posts.
+  campaignStyles: Record<string, string>;
+  coverHistory: CoverRecord[];
   looks: PresenterLook[];
+  photos: PresenterPhoto[];
 };
 
 // A post's own choice: shown or not, whatever the settings say; null follows them.
 export type PresenterChoice = "on" | "off" | null;
 
 export const MAX_LOOKS = 12;
+export const MAX_PHOTOS = 24;
+export const MAX_CUSTOM_STYLES = 20;
+export const COVER_HISTORY_MAX = 40;
 export const LOOK_LABEL_MAX = 40;
 // A look a worker took on but never finished is offered again after this long
 // (a preparation takes about 40 minutes), at most this many times.
@@ -105,8 +165,13 @@ export const DEFAULT_PRESENTER: PresenterSettings = {
   voiceScope: "all",
   voiceAssetId: null,
   corner: "lower_left",
-  covers: "half",
+  coverShare: COVER_SHARE_DEFAULT,
+  coverStylesOff: [],
+  customStyles: [],
+  campaignStyles: {},
+  coverHistory: [],
   looks: [],
+  photos: [],
 };
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -116,6 +181,72 @@ const oneOf = <T extends string>(v: unknown, options: readonly T[], fallback: T)
 
 export function cleanLabel(v: unknown): string {
   return typeof v === "string" ? v.replace(/\s+/g, " ").trim().slice(0, LOOK_LABEL_MAX) : "";
+}
+
+const share = (v: unknown): number | null => (typeof v === "number" && Number.isFinite(v) && v >= 0 && v <= 1 ? v : null);
+export function parseFace(raw: unknown): FacePlace | null {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+  const r = raw as Record<string, unknown>;
+  const x = share(r.x);
+  const y = share(r.y);
+  const size = share(r.size);
+  const width = Number(r.width);
+  const height = Number(r.height);
+  if (x === null || y === null || size === null || !(size > 0.02)) return null;
+  if (!Number.isInteger(width) || !Number.isInteger(height) || width < 64 || height < 64 || width > 10000 || height > 10000) return null;
+  const place: FacePlace = { x, y, size, width, height };
+  if (r.cutLeft === true) place.cutLeft = true;
+  if (r.cutRight === true) place.cutRight = true;
+  return place;
+}
+
+// A style key or custom id: letters, digits and dashes.
+const STYLE_KEY = /^[a-z0-9][a-z0-9-]{0,31}$/;
+export const styleKey = (v: unknown): string | null => (typeof v === "string" && STYLE_KEY.test(v) ? v : null);
+
+function parseHistory(raw: unknown): CoverRecord[] {
+  const out: CoverRecord[] = [];
+  for (const item of Array.isArray(raw) ? raw : []) {
+    if (!item || typeof item !== "object") continue;
+    const r = item as Record<string, unknown>;
+    const contentId = uuid(r.contentId);
+    const style = styleKey(r.style);
+    const at = when(r.at);
+    if (!contentId || !style || !at || out.some((h) => h.contentId === contentId)) continue;
+    const source = typeof r.source === "string" && /^(look|photo):[0-9a-f-]{36}$/i.test(r.source) ? r.source.toLowerCase() : null;
+    out.push({ contentId, campaignId: uuid(r.campaignId), style, source, at });
+    if (out.length >= COVER_HISTORY_MAX) break;
+  }
+  return out;
+}
+
+function parsePhoto(raw: unknown): PresenterPhoto | null {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+  const r = raw as Record<string, unknown>;
+  const id = uuid(r.id);
+  if (!id) return null;
+  const stillAssetId = uuid(r.stillAssetId);
+  const stillFace = parseFace(r.stillFace);
+  let status = oneOf<LookStatus>(r.status, ["waiting", "preparing", "ready", "failed"], "waiting");
+  // "Ready" needs the photo and where the face is in it.
+  if (status === "ready" && (!stillAssetId || !stillFace)) status = "waiting";
+  const cutoutAssetId = uuid(r.cutoutAssetId);
+  const cutoutFace = parseFace(r.cutoutFace);
+  return {
+    id,
+    label: cleanLabel(r.label) || "Photo",
+    status,
+    stillAssetId,
+    stillFace,
+    cutoutAssetId: cutoutAssetId && cutoutFace ? cutoutAssetId : null,
+    cutoutFace: cutoutAssetId && cutoutFace ? cutoutFace : null,
+    error: typeof r.error === "string" && r.error.trim() ? r.error.trim().slice(0, 300) : null,
+    claimedAt: when(r.claimedAt),
+    tries: Number.isInteger(r.tries) && (r.tries as number) > 0 ? Math.min(99, r.tries as number) : 0,
+    preparedAt: when(r.preparedAt),
+    lastUsedAt: when(r.lastUsedAt),
+    paused: r.paused === true,
+  };
 }
 
 function parseLook(raw: unknown): PresenterLook | null {
@@ -141,6 +272,11 @@ function parseLook(raw: unknown): PresenterLook | null {
     wideHdAssetId: wideHdAssetId && wideDataAssetId ? wideHdAssetId : null,
     wideDataAssetId: wideHdAssetId && wideDataAssetId ? wideDataAssetId : null,
     cutoutAssetId: uuid(r.cutoutAssetId),
+    // The whole frame needs its face's place to be of use; so does the cut-out
+    // for the new styles (without it, it is centred as before).
+    stillAssetId: uuid(r.stillAssetId) && parseFace(r.stillFace) ? uuid(r.stillAssetId) : null,
+    stillFace: uuid(r.stillAssetId) ? parseFace(r.stillFace) : null,
+    cutoutFace: uuid(r.cutoutAssetId) ? parseFace(r.cutoutFace) : null,
     error: typeof r.error === "string" && r.error.trim() ? r.error.trim().slice(0, 300) : null,
     claimedAt: when(r.claimedAt),
     tries: Number.isInteger(r.tries) && (r.tries as number) > 0 ? Math.min(99, r.tries as number) : 0,
@@ -159,6 +295,31 @@ export function parsePresenter(raw: unknown): PresenterSettings {
     if (look && !looks.some((l) => l.id === look.id)) looks.push(look);
     if (looks.length >= MAX_LOOKS) break;
   }
+  const photos: PresenterPhoto[] = [];
+  for (const item of Array.isArray(r.photos) ? r.photos : []) {
+    const photo = parsePhoto(item);
+    if (photo && !photos.some((x) => x.id === photo.id)) photos.push(photo);
+    if (photos.length >= MAX_PHOTOS) break;
+  }
+  const rawShare = Number.isFinite(r.coverShare) ? Math.round(r.coverShare as number) : typeof r.covers === "string" && r.covers in LEGACY_COVERS ? LEGACY_COVERS[r.covers] : COVER_SHARE_DEFAULT;
+  const customStyles: CustomCoverStyle[] = [];
+  for (const item of Array.isArray(r.customStyles) ? r.customStyles : []) {
+    if (!item || typeof item !== "object") continue;
+    const c = item as Record<string, unknown>;
+    const id = styleKey(c.id);
+    const name = cleanLabel(c.name);
+    if (!id || !id.startsWith("c-") || !name || !c.spec || typeof c.spec !== "object" || Array.isArray(c.spec) || customStyles.some((x) => x.id === id)) continue;
+    customStyles.push({ id, name, spec: c.spec as Record<string, unknown> });
+    if (customStyles.length >= MAX_CUSTOM_STYLES) break;
+  }
+  const campaignStyles: Record<string, string> = {};
+  if (r.campaignStyles && typeof r.campaignStyles === "object" && !Array.isArray(r.campaignStyles)) {
+    for (const [k, v] of Object.entries(r.campaignStyles as Record<string, unknown>)) {
+      const id = uuid(k);
+      const style = styleKey(v);
+      if (id && style) campaignStyles[id] = style;
+    }
+  }
   return {
     enabled: r.enabled === true,
     consent: r.consent === true,
@@ -166,8 +327,13 @@ export function parsePresenter(raw: unknown): PresenterSettings {
     voiceScope: oneOf(r.voiceScope, PRESENTER_VOICE_SCOPES, DEFAULT_PRESENTER.voiceScope),
     voiceAssetId: uuid(r.voiceAssetId),
     corner: oneOf(r.corner, PRESENTER_CORNERS, DEFAULT_PRESENTER.corner),
-    covers: oneOf(r.covers, PRESENTER_COVERS, DEFAULT_PRESENTER.covers),
+    coverShare: Math.min(100, Math.max(0, rawShare)),
+    coverStylesOff: (Array.isArray(r.coverStylesOff) ? r.coverStylesOff : []).map(styleKey).filter((k): k is string => Boolean(k)).slice(0, 60),
+    customStyles,
+    campaignStyles,
+    coverHistory: parseHistory(r.coverHistory),
     looks,
+    photos,
   };
 }
 
@@ -229,20 +395,72 @@ export function pickLook(p: PresenterSettings, opts: { wide?: boolean } = {}): P
   })[0];
 }
 
-// Does this post's cover show the owner (cut out, beside the words)? About
-// half the covers when the owner chose a mix: decided by the post's id, so
-// the same post always gets the same kind of cover. Only a video voiced in the
-// owner's cloned voice qualifies: a video made before the presenter keeps its
-// narrator and, if it is ever made again, its usual cover too (the owner's
-// decision, 9 December 2026). "Do not show me" on the post covers the cover.
-export function coverShowsOwner(p: PresenterSettings, contentId: string, look: PresenterLook | null, post: { ownersVoice: boolean; choice: PresenterChoice }): boolean {
-  if (!p.enabled || !p.consent || !look?.cutoutAssetId) return false;
-  if (!post.ownersVoice || post.choice === "off") return false;
-  if (p.covers === "none") return false;
-  if (p.covers === "all") return true;
+// A number from 0 to 99 that a post always gets (from its id).
+export function postPercentile(contentId: string): number {
   let h = 2166136261;
   for (const ch of contentId) h = Math.imul(h ^ ch.charCodeAt(0), 16777619) >>> 0;
-  return h % 2 === 0;
+  return h % 100;
+}
+
+// Does this post's cover show the owner? coverShare of every hundred covers
+// (80 by default), decided by the post's id, so the same post always gets the
+// same kind of cover; `hasPicture` says a prepared picture of the owner is
+// there to show. Only a video voiced in the owner's cloned voice qualifies: a
+// video made before the presenter keeps its narrator and, if it is ever made
+// again, its usual cover too (the owner's decision, 9 December 2026). "Do not
+// show me" on the post covers the cover.
+export function coverShowsOwner(p: PresenterSettings, contentId: string, hasPicture: boolean, post: { ownersVoice: boolean; choice: PresenterChoice }): boolean {
+  if (!p.enabled || !p.consent || !hasPicture) return false;
+  if (!post.ownersVoice || post.choice === "off") return false;
+  return postPercentile(contentId) < p.coverShare;
+}
+
+// Photos ready for covers.
+export const readyPhotos = (p: PresenterSettings): PresenterPhoto[] => p.photos.filter((x) => x.status === "ready" && !x.paused && x.stillAssetId && x.stillFace);
+
+// The next photo a worker should prepare (as nextLookToPrepare, for looks).
+export function nextPhotoToPrepare(p: PresenterSettings, now: Date = new Date()): PresenterPhoto | null {
+  if (!p.enabled || !p.consent) return null;
+  const stuckBefore = now.getTime() - LOOK_STUCK_MINUTES * 60_000;
+  return (
+    p.photos.find((x) => !x.paused && x.status === "waiting" && x.tries < LOOK_MAX_TRIES) ??
+    p.photos.find((x) => !x.paused && x.status === "preparing" && x.tries < LOOK_MAX_TRIES && (!x.claimedAt || Date.parse(x.claimedAt) < stuckBefore)) ??
+    null
+  );
+}
+
+export const photoWaiting = (p: PresenterSettings, now: Date = new Date()): boolean => nextPhotoToPrepare(p, now) !== null;
+
+// How many presenter jobs the looks and photos waiting would keep busy: one
+// per look (about an hour and a quarter each), so they are prepared side by
+// side, and one for all the photos (a minute or two each).
+export function prepareJobs(p: PresenterSettings, now: Date = new Date()): number {
+  if (!p.enabled || !p.consent) return 0;
+  const stuckBefore = now.getTime() - LOOK_STUCK_MINUTES * 60_000;
+  const open = (x: { paused: boolean; status: string; tries: number; claimedAt: string | null }) =>
+    !x.paused && x.tries < LOOK_MAX_TRIES && (x.status === "waiting" || (x.status === "preparing" && (!x.claimedAt || Date.parse(x.claimedAt) < stuckBefore)));
+  return p.looks.filter(open).length + (p.photos.some(open) ? 1 : 0);
+}
+
+export function withPhotoChange(p: PresenterSettings, id: string, change: Partial<PresenterPhoto>): PresenterSettings {
+  return { ...p, photos: p.photos.map((x) => (x.id === id ? { ...x, ...change, id: x.id } : x)) };
+}
+
+export function addPhoto(p: PresenterSettings, photo: { id: string; label?: string }): PresenterSettings {
+  const id = uuid(photo.id);
+  if (!id || p.photos.some((x) => x.id === id) || p.photos.length >= MAX_PHOTOS) return p;
+  const fresh: PresenterPhoto = { id, label: cleanLabel(photo.label) || "Photo", status: "waiting", stillAssetId: null, stillFace: null, cutoutAssetId: null, cutoutFace: null, error: null, claimedAt: null, tries: 0, preparedAt: null, lastUsedAt: null, paused: false };
+  return { ...p, photos: [...p.photos, fresh] };
+}
+
+export const removePhoto = (p: PresenterSettings, id: string): PresenterSettings => ({ ...p, photos: p.photos.filter((x) => x.id !== id) });
+
+export const redoPhoto = (p: PresenterSettings, id: string): PresenterSettings => withPhotoChange(p, id, { status: "waiting", tries: 0, error: null, claimedAt: null });
+
+// Records which cover a post got (newest first; a post appears once).
+export function withCoverRecord(p: PresenterSettings, record: CoverRecord): PresenterSettings {
+  const rest = p.coverHistory.filter((h) => h.contentId !== record.contentId);
+  return { ...p, coverHistory: [record, ...rest].slice(0, COVER_HISTORY_MAX) };
 }
 
 // The next look a worker should prepare: one waiting, or one a worker took
@@ -268,7 +486,7 @@ export function withLookChange(p: PresenterSettings, id: string, change: Partial
 export function addLook(p: PresenterSettings, look: { id: string; label: string; blur: boolean }): PresenterSettings {
   const id = uuid(look.id);
   if (!id || p.looks.some((l) => l.id === id) || p.looks.length >= MAX_LOOKS) return p;
-  const fresh: PresenterLook = { id, label: cleanLabel(look.label) || "Look", blur: look.blur, status: "waiting", hdAssetId: null, dataAssetId: null, wideHdAssetId: null, wideDataAssetId: null, cutoutAssetId: null, error: null, claimedAt: null, tries: 0, preparedAt: null, lastUsedAt: null, paused: false };
+  const fresh: PresenterLook = { id, label: cleanLabel(look.label) || "Look", blur: look.blur, status: "waiting", hdAssetId: null, dataAssetId: null, wideHdAssetId: null, wideDataAssetId: null, cutoutAssetId: null, stillAssetId: null, stillFace: null, cutoutFace: null, error: null, claimedAt: null, tries: 0, preparedAt: null, lastUsedAt: null, paused: false };
   return { ...p, looks: [...p.looks, fresh] };
 }
 

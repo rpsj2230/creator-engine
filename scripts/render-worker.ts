@@ -29,7 +29,8 @@ import { buildCaptions, captionsAss, chunkWords, parseSilences, timeWords, type 
 import { PACE, previewArgs, punchIns, topicWords } from "../src/lib/media/pace";
 import { matchLibrary, type LibraryClip } from "../src/lib/media/clip-library-core";
 import { allowedVisuals, safePicturePrompt, safeQuery, visualTerms } from "../src/lib/media/visual-rules";
-import { COVER_FRAME, COVER_MAX_BYTES, coverArgs, coverAss, THUMBNAIL_FRAME, TITLE_CARD, titleCardEvent, withTitleCard, type CoverTheme } from "../src/lib/media/cover";
+import { COVER_FRAME, COVER_MAX_BYTES, coverArgs, coverAss, coverPlan, isDevanagari, styledCoverArgs, styledCoverAss, THUMBNAIL_FRAME, TITLE_CARD, titleCardEvent, withTitleCard, type CoverFrame, type CoverTheme } from "../src/lib/media/cover";
+import { fixStyle } from "../src/lib/media/cover-style-core";
 import { boardEvents } from "../src/lib/media/boards";
 import { WHITEBOARD_PAPER, whiteboardEvents, whiteboardTheme } from "../src/lib/media/whiteboard";
 import { spanListBoards } from "../src/lib/media/board-timing";
@@ -534,6 +535,41 @@ async function joinPresenterParts(presenter: RenderPresenter, dir: string): Prom
   return { hook: hook?.path ?? null, circle: circle?.path ?? null, circleStart: circle?.start ?? 0 };
 }
 
+// A cover in one of the styles that show the owner (cover-style-core.ts):
+// downloads the picture and the cut-out the style needs into the job's own
+// folder and draws it. False when it cannot be drawn (a missing face place,
+// a file that cannot be had, FFmpeg failing), so the caller draws the usual
+// cover instead. The owner's files stay in that folder, removed with it.
+async function drawStyledCover(job: RenderJob, frame: CoverFrame, theme: CoverTheme, watermark: Parameters<typeof styledCoverArgs>[0]["watermark"], outPath: string): Promise<boolean> {
+  const person = job.coverPerson;
+  if (!person?.spec || !job.cover?.line) return false;
+  const dir = dirname(outPath);
+  try {
+    const plan = coverPlan(fixStyle(person.spec), frame, { still: person.stillFace ?? null, cutout: person.cutoutFace ?? null });
+    if (!plan) throw new Error("the style does not fit this picture");
+    let still: { path: string } | null = null;
+    if (plan.photo || plan.blur || plan.crop) {
+      if (!person.stillAssetId) throw new Error("no picture for this style");
+      still = { path: join(dir, "cover-still.jpg") };
+      await fetchAsset(person.stillAssetId, still.path);
+    }
+    let cutout: { path: string } | null = null;
+    if (plan.person) {
+      if (!person.cutoutAssetId) throw new Error("no cut-out for this style");
+      cutout = { path: join(dir, "cover-person.png") };
+      await fetchAsset(person.cutoutAssetId, cutout.path);
+    }
+    const assPath = join(dir, "cover.ass");
+    writeFileSync(assPath, styledCoverAss(job.cover.line, theme, plan, { label: job.cover.label, keys: job.cover.keys ?? [], background: job.colors.background }));
+    ffmpegOrThrow(styledCoverArgs({ plan, still, cutout, assPath, fontsDir: existsSync(FONTS_DIR) ? FONTS_DIR : null, background: job.colors.background, accent: job.colors.accent, watermark, outPath }), "drawing the cover");
+    console.log(`cover for ${job.contentId.slice(0, 8)}: style ${person.style ?? "custom"}`);
+    return true;
+  } catch (error) {
+    console.error(`cover for ${job.contentId.slice(0, 8)}: made in the usual style (${error instanceof Error ? error.message : "the style could not be drawn"})`);
+    return false;
+  }
+}
+
 // Built-in music ships in the repository (public/music). The worker reads it
 // from its own checkout, and falls back to the deployed app's copy.
 const MUSIC_DIR = process.env.MUSIC_DIR || join(dirname(fileURLToPath(import.meta.url)), "..", "public", "music");
@@ -978,11 +1014,15 @@ async function renderJob(job: RenderJob): Promise<void> {
     if (job.cover) {
       try {
         const coverPath = join(dir, "cover.jpg");
-        // The owner beside the words on some covers (Settings → Presenter):
-        // their cut-out, downloaded into this job's folder only. Without it
-        // (or if it cannot be had), the usual cover.
+        const watermark = job.watermark && watermarkPath ? { path: watermarkPath, position: job.watermark.position, scale: job.watermark.scale, opacity: job.watermark.opacity, margin: job.watermark.margin } : null;
+        // Most covers show the owner in one of the cover styles (Settings →
+        // Presenter, cover-style-core.ts): a picture of them and their
+        // cut-out, downloaded into this job's folder only. If that cannot be
+        // drawn, the usual cover below.
+        const styled = job.coverPerson?.spec && job.cover.line && !isDevanagari(job.cover.line) ? await drawStyledCover(job, coverFrame, coverTheme, watermark, coverPath) : false;
+        // A job from an older server: the owner cut out beside the words.
         let person: { path: string } | null = null;
-        if (job.coverPerson?.cutoutAssetId && job.cover.line) {
+        if (!styled && !job.coverPerson?.spec && job.coverPerson?.cutoutAssetId && job.cover.line) {
           try {
             const path = join(dir, "cover-person.png");
             await fetchAsset(job.coverPerson.cutoutAssetId, path);
@@ -991,14 +1031,15 @@ async function renderJob(job: RenderJob): Promise<void> {
             console.error(`cover for ${job.contentId}: made without you (${error instanceof Error ? error.message : "the cut-out could not be had"})`);
           }
         }
-        let assPath: string | null = null;
-        if (job.cover.line) {
-          assPath = join(dir, "cover.ass");
-          writeFileSync(assPath, coverAss(job.cover.line, coverTheme, { label: job.cover.label, keys: job.cover.keys ?? [], frame: coverFrame, person: Boolean(person) }));
+        if (!styled) {
+          let assPath: string | null = null;
+          if (job.cover.line) {
+            assPath = join(dir, "cover.ass");
+            writeFileSync(assPath, coverAss(job.cover.line, coverTheme, { label: job.cover.label, keys: job.cover.keys ?? [], frame: coverFrame, person: Boolean(person) }));
+          }
+          const first = scenePaths[0] && sceneKinds[0] ? { path: scenePaths[0] as string, kind: sceneKinds[0] as "image" | "video", fit: spec.scenes[0]?.fit } : null;
+          ffmpegOrThrow(coverArgs({ picture: first, assPath, fontsDir: existsSync(FONTS_DIR) ? FONTS_DIR : null, background: job.colors.background, watermark, outPath: coverPath, frame: coverFrame, person, accent: job.colors.accent }), "drawing the cover");
         }
-        const first = scenePaths[0] && sceneKinds[0] ? { path: scenePaths[0] as string, kind: sceneKinds[0] as "image" | "video", fit: spec.scenes[0]?.fit } : null;
-        const watermark = job.watermark && watermarkPath ? { path: watermarkPath, position: job.watermark.position, scale: job.watermark.scale, opacity: job.watermark.opacity, margin: job.watermark.margin } : null;
-        ffmpegOrThrow(coverArgs({ picture: first, assPath, fontsDir: existsSync(FONTS_DIR) ? FONTS_DIR : null, background: job.colors.background, watermark, outPath: coverPath, frame: coverFrame, person, accent: job.colors.accent }), "drawing the cover");
         if (statSync(coverPath).size > COVER_MAX_BYTES) {
           const smaller = join(dir, "cover-small.jpg");
           ffmpegOrThrow(["-y", "-hide_banner", "-loglevel", "error", "-i", coverPath, "-q:v", "8", smaller], "making the cover smaller");
