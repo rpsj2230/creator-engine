@@ -48,6 +48,27 @@ export const GPU_LEASE_MINUTES = 30;
 // A run's worker takes no new part after this long.
 export const GPU_RUN_MINUTES = 240;
 
+// Measured on 10 December on a T4 (Kaggle and Colab): about 0.2 seconds a
+// frame, the model and the mouth's sharpening together, and about half a
+// minute a part to load the models and fetch the look and the voice.
+export const GPU_SECONDS_A_FRAME = 0.2;
+export const GPU_SECONDS_A_PART = 30;
+// When the work waiting would keep one card busy for longer than this, two
+// providers are started side by side (the first two in the order: Colab and
+// Kaggle while Modal is unused), each taking the next part waiting. For less,
+// one card does it all: Kaggle's queue holds a run for about 30 minutes, so
+// it would arrive with little left to do.
+export const GPU_SIDE_BY_SIDE_MINUTES = 60;
+export const GPU_SIDE_BY_SIDE = 2;
+
+// Minutes of one card's time for `work` circle frames in `parts` parts.
+export function gpuCardMinutes(work: number, parts: number): number {
+  return (Math.max(0, work) * GPU_SECONDS_A_FRAME + Math.max(0, parts) * GPU_SECONDS_A_PART) / 60;
+}
+
+// How many providers to run at once for that much work.
+export const gpuSlots = (cardMinutes: number): number => (cardMinutes > GPU_SIDE_BY_SIDE_MINUTES ? GPU_SIDE_BY_SIDE : 1);
+
 export type GpuRunStatus = "starting" | "working" | "finished" | "failed";
 export type GpuRun = {
   id: string;
@@ -98,6 +119,8 @@ export type GpuPlan = {
   order: GpuProvider[];
   // A run already going (from an earlier workflow run), if any.
   active: GpuRun | null;
+  // Every run still going (two when they ran side by side).
+  running: GpuRun[];
   // Providers left out, and why (for the workflow's log).
   skipped: { provider: GpuProvider; reason: string }[];
 };
@@ -106,7 +129,8 @@ export type GpuPlan = {
 // runs of the last 30 days.
 export function gpuOrder(have: readonly string[], runs: readonly GpuRun[], now: Date = new Date()): GpuPlan {
   const t = now.getTime();
-  const active = runs.find((r) => runActive(r, now)) ?? null;
+  const running = runs.filter((r) => runActive(r, now));
+  const active = running[0] ?? null;
   const order: GpuProvider[] = [];
   const skipped: GpuPlan["skipped"] = [];
   for (const provider of GPU_PROVIDERS) {
@@ -132,7 +156,7 @@ export function gpuOrder(have: readonly string[], runs: readonly GpuRun[], now: 
     }
     order.push(provider);
   }
-  return { order, active, skipped };
+  return { order, active, running, skipped };
 }
 
 // A lip-sync part that may be taken: waiting, or taken and abandoned (its

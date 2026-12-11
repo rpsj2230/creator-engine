@@ -1,9 +1,15 @@
-import { addPresenterLook, changePresenterLook, savePresenterSettings } from "@/app/presenter-actions";
-import { MAX_LOOKS, readyLooks, type LookStatus, type PresenterCorner, type PresenterCovers, type PresenterSettings } from "@/lib/media/presenter-core";
+import { addPresenterLook, addPresenterPhoto, changeCoverStyle, changePresenterLook, changePresenterPhoto, savePresenterSettings } from "@/app/presenter-actions";
+import { allCoverStyles, styleSummary } from "@/lib/media/cover-style-core";
+import { COVER_SHARE_STEPS, LOOK_LABEL_MAX, MAX_CUSTOM_STYLES, MAX_LOOKS, MAX_PHOTOS, readyLooks, type LookStatus, type PresenterCorner, type PresenterSettings } from "@/lib/media/presenter-core";
+import { coverShareLabel, everyStyleOff, photoChoices, shareStep, type LibraryPicture } from "@/lib/media/presenter-settings-core";
+import { CoverStyleForm } from "./cover-style-form";
+import { CoverStylePreview, type CoverColors } from "./cover-style-preview";
 
 // Settings → Presenter: the owner in their own videos. Their looks (clips of
 // them in different outfits) take turns, their lips are synced to their
-// cloned voice, and the work is done by the free GitHub worker.
+// cloned voice, and the work is done by the free GitHub worker. Covers of
+// those videos can show them too: from their looks or their photos, in the
+// cover styles they keep switched on.
 
 type Asset = { id: string; title: string };
 
@@ -12,27 +18,44 @@ const CORNER_LABEL: Record<PresenterCorner, string> = {
   lower_right: "Lower right, below the captions (Instagram's buttons run down this side)",
 };
 
-const COVERS_LABEL: Record<PresenterCovers, string> = {
-  half: "About half of them (a mix: the rest keep the usual cover)",
-  all: "Every cover",
-  none: "None (covers show only the words)",
-};
-
 const STATUS: Record<LookStatus, { label: string; tone: string }> = {
   waiting: { label: "Waiting to be prepared", tone: "border-warn text-warn" },
   preparing: { label: "Being prepared", tone: "border-warn text-warn" },
   ready: { label: "Ready", tone: "border-accent text-accent" },
   failed: { label: "Could not be prepared", tone: "border-danger text-danger" },
 };
+const PAUSED = { label: "Paused", tone: "border-border text-muted" };
 
 const when = (iso: string | null, zone: string) =>
   iso ? new Date(iso).toLocaleString("en-GB", { timeZone: zone, day: "numeric", month: "short", hour: "numeric", minute: "2-digit" }) : null;
 
-export function PresenterSettingsCard({ presenter, recordings, videos, isOwner, timezone }: { presenter: PresenterSettings; recordings: Asset[]; videos: Asset[]; isOwner: boolean; timezone: string }) {
+export function PresenterSettingsCard({
+  presenter,
+  recordings,
+  videos,
+  pictures,
+  colors,
+  isOwner,
+  timezone,
+}: {
+  presenter: PresenterSettings;
+  recordings: Asset[];
+  videos: Asset[];
+  // Pictures in the Media library, offered as photos for covers when the owner put them there.
+  pictures: LibraryPicture[];
+  // The Brand Kit's colours, for the sketches of the cover styles.
+  colors: CoverColors;
+  isOwner: boolean;
+  timezone: string;
+}) {
   const ready = readyLooks(presenter).length;
   const badge = !presenter.enabled ? { text: "Off", tone: "border-border text-muted" } : ready > 0 ? { text: `On · ${ready} look${ready === 1 ? "" : "s"} ready`, tone: "border-accent text-accent" } : { text: "Waiting for a look", tone: "border-warn text-warn" };
   const lookIds = new Set(presenter.looks.map((l) => l.id));
   const freeVideos = videos.filter((v) => !lookIds.has(v.id));
+  const freePictures = photoChoices(pictures, presenter);
+  const styles = allCoverStyles(presenter);
+  const styleList = styles.map((s) => ({ key: s.key, name: s.name, spec: s.spec }));
+  const allOff = everyStyleOff(presenter);
 
   return (
     <section className="card mb-6" id="presenter">
@@ -58,7 +81,7 @@ export function PresenterSettingsCard({ presenter, recordings, videos, isOwner, 
           </label>
           <label className="flex items-start gap-2 text-sm">
             <input type="checkbox" name="consent" className="mt-1" defaultChecked={presenter.consent} />
-            <span>The clips and the recording are of me, and I agree to their use to make videos of me speaking words I approve.</span>
+            <span>The clips, the photos and the recording are of me, and I agree to their use to make videos of me speaking words I approve, and covers that show me.</span>
           </label>
 
           <label className="block text-sm">
@@ -106,15 +129,15 @@ export function PresenterSettingsCard({ presenter, recordings, videos, isOwner, 
           </div>
 
           <label className="block text-sm">
-            <span className="label">Covers that show you</span>
-            <select name="covers" className="input" defaultValue={presenter.covers}>
-              {(Object.keys(COVERS_LABEL) as PresenterCovers[]).map((c) => (
-                <option key={c} value={c}>{COVERS_LABEL[c]}</option>
+            <span className="label">Covers that show me</span>
+            <select name="cover_share" className="input" defaultValue={String(shareStep(presenter.coverShare))}>
+              {COVER_SHARE_STEPS.map((s) => (
+                <option key={s} value={s}>{coverShareLabel(s)}</option>
               ))}
             </select>
             <span className="hint mt-1 block">
-              On covers of videos that show you: you cut out of one of your looks, beside the words on a long video&apos;s
-              thumbnail and below them on a vertical cover. Which covers is fixed per post, so a cover stays the same if remade.
+              The rest keep the usual cover (the words over the video&apos;s first picture), and only videos in your cloned voice can
+              have a cover that shows you; each post keeps its kind of cover if its video is made again.
             </span>
           </label>
 
@@ -137,7 +160,7 @@ export function PresenterSettingsCard({ presenter, recordings, videos, isOwner, 
       ) : (
         <ul className="mt-2 divide-y divide-border rounded-lg border border-border">
           {presenter.looks.map((look) => {
-            const status = look.paused ? { label: "Paused", tone: "border-border text-muted" } : STATUS[look.status];
+            const status = look.paused ? PAUSED : STATUS[look.status];
             const used = when(look.lastUsedAt, timezone);
             return (
               <li key={look.id} className="flex flex-wrap items-center justify-between gap-3 px-3 py-2 text-sm">
@@ -180,7 +203,7 @@ export function PresenterSettingsCard({ presenter, recordings, videos, isOwner, 
           </label>
           <label className="block text-sm">
             <span className="label">What you wear in it</span>
-            <input name="look_label" className="input" maxLength={40} placeholder="Navy shirt" />
+            <input name="look_label" className="input" maxLength={LOOK_LABEL_MAX} placeholder="Navy shirt" />
           </label>
           <label className="flex items-start gap-2 text-sm">
             <input type="checkbox" name="look_blur" className="mt-1" />
@@ -196,6 +219,119 @@ export function PresenterSettingsCard({ presenter, recordings, videos, isOwner, 
             reused.
           </p>
         </form>
+      )}
+
+      <h3 className="mt-6 scroll-mt-4 font-semibold" id="presenter-photos">Photos of me for covers</h3>
+      <p className="hint mt-1">Photos are prepared on the worker (your face found, a cut-out made) and then take turns with your looks on covers.</p>
+      {presenter.photos.length === 0 ? (
+        <p className="hint mt-1">No photos yet. Covers use your looks; add a photo below for more variety.</p>
+      ) : (
+        <ul className="mt-2 divide-y divide-border rounded-lg border border-border">
+          {presenter.photos.map((photo) => {
+            const status = photo.paused ? PAUSED : STATUS[photo.status];
+            const used = when(photo.lastUsedAt, timezone);
+            return (
+              <li key={photo.id} className="flex flex-wrap items-center justify-between gap-3 px-3 py-2 text-sm">
+                <div className="min-w-0">
+                  <p className="font-medium">
+                    {photo.label} <span className={`badge ml-1 ${status.tone}`}>{status.label}</span>
+                  </p>
+                  <p className="hint">
+                    {photo.status === "ready" ? (photo.cutoutAssetId ? "The whole photo and a cut-out of you. " : "The whole photo only (no cut-out, so not in the cut-out styles). ") : ""}
+                    {used ? `Last used ${used}.` : photo.status === "ready" ? "Not used yet." : ""}
+                    {photo.error && photo.status !== "ready" ? ` ${photo.error}` : ""}
+                  </p>
+                </div>
+                {isOwner && (
+                  <form action={changePresenterPhoto} className="flex flex-wrap gap-2">
+                    <input type="hidden" name="photo_id" value={photo.id} />
+                    <button className="btn-secondary" name="op" value={photo.paused ? "resume" : "pause"}>{photo.paused ? "Resume" : "Pause"}</button>
+                    {(photo.status === "failed" || photo.status === "ready") && <button className="btn-secondary" name="op" value="redo">Prepare again</button>}
+                    <button className="btn-secondary text-danger" name="op" value="remove">Remove</button>
+                  </form>
+                )}
+              </li>
+            );
+          })}
+        </ul>
+      )}
+
+      {isOwner && presenter.photos.length < MAX_PHOTOS && (
+        <form action={addPresenterPhoto} className="mt-4 space-y-3 rounded-lg border border-border p-3">
+          <p className="font-medium">Add a photo</p>
+          <label className="block text-sm">
+            <span className="label">A photo of you, from the Media library</span>
+            <select name="photo_asset" className="input" defaultValue="" required>
+              <option value="">Choose a photo</option>
+              {freePictures.map((v) => (
+                <option key={v.id} value={v.id}>{v.title}</option>
+              ))}
+            </select>
+          </label>
+          <label className="block text-sm">
+            <span className="label">A name for it (optional)</span>
+            <input name="photo_label" className="input" maxLength={LOOK_LABEL_MAX} placeholder="Blue jacket, outdoors" />
+          </label>
+          <button className="btn">Add photo</button>
+          <p className="hint">
+            Best: a sharp, well-lit photo of you facing the camera, head and shoulders in view, without a watermark or another
+            company&apos;s logo. A plain background behind your head gives the cleanest cut-out. At most {MAX_PHOTOS} photos.
+          </p>
+        </form>
+      )}
+
+      <h3 className="mt-6 scroll-mt-4 font-semibold" id="cover-styles">Cover styles</h3>
+      <p className="hint mt-1">How covers that show you are drawn. The built-in styles can be switched off; styles you add can also be changed or removed.</p>
+      <ul className="mt-2 grid gap-2 sm:grid-cols-2">
+        {styles.map((s) => (
+          <li key={s.key} className="flex flex-wrap gap-3 rounded-lg border border-border p-2">
+            <CoverStylePreview spec={s.spec} colors={colors} label={`Sketch of “${s.name}”: ${styleSummary(s.spec)}`} dim={!s.on} />
+            <div className="min-w-0 flex-1 text-sm">
+              <p className="font-medium">
+                {s.name}
+                {!s.builtIn && <span className="badge ml-1">Added</span>}
+              </p>
+              <p className="hint mt-0.5 text-xs">{styleSummary(s.spec)}.</p>
+              <div className="mt-2 flex flex-wrap items-center gap-3">
+                {isOwner ? (
+                  <form action={changeCoverStyle}>
+                    <input type="hidden" name="style" value={s.key} />
+                    <button name="op" value={s.on ? "off" : "on"} role="switch" aria-checked={s.on} aria-label={s.name} title={s.on ? "Switch off" : "Switch on"} className="inline-flex min-h-8 cursor-pointer items-center gap-2 text-xs font-medium">
+                      <span className={`relative inline-block h-5 w-9 shrink-0 rounded-full transition ${s.on ? "bg-accent" : "bg-border"}`}>
+                        <span className={`absolute top-0.5 h-4 w-4 rounded-full bg-white shadow transition-all ${s.on ? "left-[1.125rem]" : "left-0.5"}`} />
+                      </span>
+                      {s.on ? "On" : "Off"}
+                    </button>
+                  </form>
+                ) : (
+                  <span className={`badge ${s.on ? "border-accent text-accent" : ""}`}>{s.on ? "On" : "Off"}</span>
+                )}
+                {isOwner && !s.builtIn && (
+                  <form action={changeCoverStyle}>
+                    <input type="hidden" name="style" value={s.key} />
+                    <button name="op" value="remove" className="min-h-8 cursor-pointer text-xs font-medium text-danger">Remove</button>
+                  </form>
+                )}
+              </div>
+            </div>
+            {isOwner && !s.builtIn && (
+              <details className="basis-full">
+                <summary className="cursor-pointer text-xs font-medium text-accent">Change this style</summary>
+                <div className="mt-2">
+                  <CoverStyleForm key={`${s.name}:${JSON.stringify(s.spec)}`} initial={{ key: s.key, name: s.name, spec: s.spec }} others={styleList} colors={colors} submitLabel="Save style" />
+                </div>
+              </details>
+            )}
+          </li>
+        ))}
+      </ul>
+      <p className={`mt-2 text-sm ${allOff ? "font-medium text-warn" : "text-muted"}`}>Styles take turns; a campaign keeps one style. If every style is off, covers do not show you.</p>
+
+      {isOwner && presenter.customStyles.length < MAX_CUSTOM_STYLES && (
+        <div className="mt-4 space-y-3 rounded-lg border border-border p-3">
+          <p className="font-medium">Add a style</p>
+          <CoverStyleForm key={presenter.customStyles.map((c) => c.id).join(",")} others={styleList} colors={colors} submitLabel="Add style" />
+        </div>
       )}
     </section>
   );

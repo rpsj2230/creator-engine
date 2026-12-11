@@ -18,8 +18,9 @@ import { ensureVisualPlan } from "@/lib/media/visual-plan-server";
 import { placeMedia, type SceneVisual } from "@/lib/media/visual-plan";
 import { boardStyleFor, parseVideoStyle, VIDEO_STYLE_ACTION } from "@/lib/media/video-style";
 import { stockQueries } from "@/lib/media/stock";
-import { CLONED_VOICE_TAG, coverShowsOwner, pickLook, showsPresenter, type PresenterChoice } from "@/lib/media/presenter-core";
-import { assetHasTag, postPresenterChoice } from "@/lib/media/presenter";
+import { CLONED_VOICE_TAG, coverShowsOwner, pickLook, showsPresenter, withCoverRecord, withPhotoChange, type PresenterChoice } from "@/lib/media/presenter-core";
+import { coverReady, coverRecord, pickCover } from "@/lib/media/cover-style-core";
+import { assetHasTag, postPresenterChoice, updatePresenter } from "@/lib/media/presenter";
 import { failLipsync, LIPSYNC_GIVE_UP_HOURS, lipsyncFor, presenterForRender, startLipsync, type LipsyncRow } from "@/lib/media/presenter-lipsync";
 
 // Long videos plan many scenes in one request, so the claim may take minutes.
@@ -273,10 +274,42 @@ export async function POST(request: NextRequest) {
   } catch (error) {
     console.error(`presenter for ${candidate.id}: ${error instanceof Error ? error.message : "failed"}`);
   }
-  // About half the covers show the owner, cut out beside the words (in the
-  // outfit of this video when it shows them).
-  const coverLook = presenter ? (identity.presenter.looks.find((l) => l.id === presenter?.lookId) ?? null) : pickLook(identity.presenter);
-  const coverPerson = cover && coverLook?.cutoutAssetId && coverShowsOwner(identity.presenter, candidate.id, coverLook, { ownersVoice, choice }) ? { cutoutAssetId: coverLook.cutoutAssetId } : null;
+  // Most covers show the owner (Settings → Presenter, 80% by default), in one
+  // of the cover styles: the same style through a campaign, otherwise the one
+  // used longest ago, with the outfit of this video when it shows them, or
+  // one of the owner's photos (cover-style-core.ts). The choice is recorded,
+  // so the same post made again keeps its cover. A look prepared before the
+  // styles (a cut-out without its face) keeps the old cover.
+  let coverPerson: RenderJob["coverPerson"] = null;
+  try {
+    const p = identity.presenter;
+    const lookId = presenter?.lookId ?? null;
+    const campaignId = candidate.campaign_id ?? null;
+    if (cover && coverShowsOwner(p, candidate.id, coverReady(p, lookId), { ownersVoice, choice })) {
+      const pick = pickCover(p, { contentId: candidate.id, campaignId, lookId });
+      if (pick) {
+        coverPerson = {
+          style: pick.style.key,
+          spec: pick.style.spec,
+          stillAssetId: pick.source.still?.assetId ?? null,
+          stillFace: pick.source.still?.face ?? null,
+          cutoutAssetId: pick.source.cutout?.assetId ?? null,
+          cutoutFace: pick.source.cutout?.face ?? null,
+        };
+        const now = new Date();
+        const photoId = pick.source.id.startsWith("photo:") ? pick.source.id.slice("photo:".length) : null;
+        await updatePresenter(admin, candidate.brand_id, (q) => {
+          const next = withCoverRecord(q, coverRecord(pick, { contentId: candidate.id, campaignId }, now));
+          return photoId ? withPhotoChange(next, photoId, { lastUsedAt: now.toISOString() }) : next;
+        });
+      }
+    } else if (cover) {
+      const legacy = presenter ? (p.looks.find((l) => l.id === presenter?.lookId) ?? null) : pickLook(p);
+      if (legacy?.cutoutAssetId && !legacy.cutoutFace && coverShowsOwner(p, candidate.id, true, { ownersVoice, choice })) coverPerson = { cutoutAssetId: legacy.cutoutAssetId };
+    }
+  } catch (error) {
+    console.error(`cover style for ${candidate.id}: ${error instanceof Error ? error.message : "failed"}`);
+  }
 
   const job: RenderJob = {
     contentId: candidate.id,

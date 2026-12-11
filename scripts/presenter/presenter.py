@@ -3,10 +3,10 @@
 to each video's voice.
 
   check --root R
-      Imports every module the other two use (run by setup.sh).
+      Imports every module the others use (run by setup.sh).
 
   prepare --root R --source clip.mp4 --hd look.mp4 --data look.npz [--blur] [--max-seconds 8]
-          [--wide-hd wide.mp4 --wide-data wide.npz] [--cutout person.png]
+          [--wide-hd wide.mp4 --wide-data wide.npz] [--cutout person.png] [--still still.jpg]
       Turns a clip of the owner into a sharp 1080x1920 look at 30 frames a
       second: cut to 9:16 around the face, sharpened with Real-ESRGAN (sr.py),
       the background optionally softened. Then finds the face in every frame,
@@ -14,9 +14,20 @@ to each video's voice.
       With --wide-hd/--wide-data, the same for a 16:9 close-up at 1920x1080
       (for long videos); with --cutout, the owner cut out of one calm frame
       as a PNG with a clear background (for covers; the portrait model is
-      fetched the first time it is needed). The extras are optional:
-      if one fails, the result line says so and the look itself still counts.
-      Slow (about 10 s a frame), so it runs once per look.
+      fetched the first time it is needed); with --still, that calm frame
+      whole as a JPEG (for covers too). The result says where the face is in
+      the still and in the cut-out ("still_face", "cutout_face"; see
+      face_place). The extras are optional: if one fails, the result line
+      says so and the look itself still counts. Slow (about 10 s a frame),
+      so it runs once per look.
+
+  photo --root R --source picture.jpg --still still.jpg [--cutout person.png]
+      Prepares a photo of the owner for covers: the photo turned upright (as
+      its camera recorded), at most 2160 pixels on its long side, as a JPEG;
+      the owner cut out of it as with --cutout above; and where the face is
+      in each. The largest face counts. No face is a failure; a cut-out that
+      fails is reported ("cutout_error") and the still still counts. About a
+      minute.
 
   lipsync --root R --hd look.mp4 --data look.npz --voice voice.mp3 --out part.mp4
           --start F --end F --fps N --kind full|circle [--circle-size D]
@@ -32,7 +43,7 @@ to each video's voice.
       writes only the square around the head, at D x D (the corner circle).
       Writes video only; the render adds the sound.
 
-Both print a JSON line last, for the worker. R is the folder models.py
+Each prints a JSON line last, for the worker. R is the folder models.py
 filled; the MuseTalk code is checked out in R/musetalk. Weight files are
 loaded with PyTorch's safe loader (TORCH_FORCE_WEIGHTS_ONLY_LOAD=1).
 
@@ -58,6 +69,13 @@ TEXTURE = 0.2  # share of the plain upscale mixed back, for natural skin
 CUTOUT_SIZE = 1024
 CUTOUT_MEAN = np.array([0.485, 0.456, 0.406], np.float32)
 CUTOUT_STD = np.array([0.229, 0.224, 0.225], np.float32)
+# Covers: the stills' JPEG quality, a photo's longest side (never enlarged),
+# the smallest photo worth using, and the smallest face (brows to chin, as a
+# share of the picture's height) a cover can place.
+STILL_QUALITY = 92
+PHOTO_MAX_SIDE = 2160
+PHOTO_MIN_SIDE = 480
+FACE_MIN_SHARE = 0.03
 
 
 def log(message):
@@ -149,23 +167,39 @@ def face_models(root):
     return detector, aligner
 
 
-def find_face(detector, frame):
-    """The largest face's box, found on a half-size copy (four times faster)."""
+def find_face(detector, frame, shrink=2):
+    """The largest face's box, found on a copy shrunk this many times (half
+    size by default: four times faster)."""
     import torch
 
-    small = cv2.resize(frame, (frame.shape[1] // 2, frame.shape[0] // 2), interpolation=cv2.INTER_AREA)
+    small = frame if shrink == 1 else cv2.resize(frame, (frame.shape[1] // shrink, frame.shape[0] // shrink), interpolation=cv2.INTER_AREA)
     with torch.no_grad():
         boxes = detector.detect_faces(small, 0.97)
     if not len(boxes):
         return None
     best = max(boxes, key=lambda b: (b[2] - b[0]) * (b[3] - b[1]))
-    return np.array(best[:4], dtype=np.float64) * 2
+    return np.array(best[:4], dtype=np.float64) * shrink
 
 
-def landmarks_68(detector, aligner, frames):
+def face_points(aligner, frame, box):
+    """The 68 face points in the detector's box, in the frame's pixels."""
     import torch
     from facexlib.alignment import landmark_98_to_68
 
+    # A little wider than the detector's box, so the whole jaw is inside.
+    x1, y1, x2, y2 = box
+    w, h = x2 - x1, y2 - y1
+    x1, x2 = max(0, x1 - 0.1 * w), min(frame.shape[1], x2 + 0.1 * w)
+    y1, y2 = max(0, y1 - 0.05 * h), min(frame.shape[0], y2 + 0.1 * h)
+    crop = frame[int(y1):int(y2), int(x1):int(x2)]
+    with torch.no_grad():
+        points = landmark_98_to_68(aligner.get_landmarks(crop))
+    points[:, 0] += int(x1)
+    points[:, 1] += int(y1)
+    return points
+
+
+def landmarks_68(detector, aligner, frames):
     out, last = [], None
     for i, frame in enumerate(frames):
         box = find_face(detector, frame)
@@ -174,20 +208,31 @@ def landmarks_68(detector, aligner, frames):
         if box is None:
             raise SystemExit(f"presenter: no face found in frame {i} of the look")
         last = box
-        # A little wider than the detector's box, so the whole jaw is inside.
-        x1, y1, x2, y2 = box
-        w, h = x2 - x1, y2 - y1
-        x1, x2 = max(0, x1 - 0.1 * w), min(frame.shape[1], x2 + 0.1 * w)
-        y1, y2 = max(0, y1 - 0.05 * h), min(frame.shape[0], y2 + 0.1 * h)
-        crop = frame[int(y1):int(y2), int(x1):int(x2)]
-        with torch.no_grad():
-            points = landmark_98_to_68(aligner.get_landmarks(crop))
-        points[:, 0] += int(x1)
-        points[:, 1] += int(y1)
-        out.append(points)
+        out.append(face_points(aligner, frame, box))
         if i % 60 == 0:
             log(f"  face points {i}/{len(frames)}")
     return np.stack(out)
+
+
+def face_place(points, width, height):
+    """Where the face is in a picture of width x height pixels, for placing it
+    on a cover (FacePlace in presenter-core.ts): x, the bridge of the nose
+    (points 27 to 30); y, midway between the brows (19, 24) and the chin (8);
+    size, brows to chin; each a share of the picture's width or height."""
+    lm = np.asarray(points, dtype=np.float64)
+    brow = min(lm[19, 1], lm[24, 1])
+    chin = lm[8, 1]
+
+    def share(value):
+        return round(float(min(1.0, max(0.0, value))), 4)
+
+    return {
+        "x": share(lm[27:31, 0].mean() / width),
+        "y": share((brow + chin) / 2 / height),
+        "size": share((chin - brow) / height),
+        "width": int(width),
+        "height": int(height),
+    }
 
 
 def mouth_boxes(points, height):
@@ -438,7 +483,11 @@ def cut_out(frame, path, landmarks, root):
     The picture ends at the bottom where the frame first cuts the body at a
     side, so the cover never shows a straight cut down an arm; the bottom
     itself sits on the cover's bottom edge. A clear margin is left on every
-    other side, where the cover's soft shadow spreads (none along a cut)."""
+    other side, where the cover's soft shadow spreads (none along a cut).
+
+    Returns the PNG's size [width, height] and where the face is in it
+    (face_place, with cutLeft / cutRight when the frame cuts the body at that
+    side), or None for the face without landmarks."""
     import mediapipe as mp
 
     h, w = frame.shape[:2]
@@ -492,10 +541,21 @@ def cut_out(frame, path, landmarks, root):
     margin = max(8, int(round(min(w, h) * 0.04)))
     left = 0 if (part[:, :edge].max() > 0.5 and x1 == 0) else margin
     right = 0 if (part[:, -edge:].max() > 0.5 and x2 == w) else margin
-    rgba = np.pad(rgba, ((0 if top == 0 else margin, 0), (left, right), (0, 0)))
+    above = 0 if top == 0 else margin
+    rgba = np.pad(rgba, ((above, 0), (left, right), (0, 0)))
     if not cv2.imwrite(path, rgba, [cv2.IMWRITE_PNG_COMPRESSION, 9]):
         raise SystemExit("presenter: could not write the cut-out")
-    return [int(rgba.shape[1]), int(rgba.shape[0])]
+    size = [int(rgba.shape[1]), int(rgba.shape[0])]
+    face = None
+    if landmarks is not None:
+        # The frame's face points, moved as the picture was cropped and padded.
+        moved = np.asarray(landmarks, dtype=np.float64) + np.array([left - x1, above - top], dtype=np.float64)
+        face = face_place(moved, size[0], size[1])
+        if left == 0:
+            face["cutLeft"] = True
+        if right == 0:
+            face["cutRight"] = True
+    return size, face
 
 
 def prepare(args):
@@ -561,21 +621,31 @@ def prepare(args):
         "sharpen_seconds": round(sharpen_s, 1),
     }
 
-    # The owner cut out of one calm frame, for covers. The look's frames are
-    # let go first: the portrait model needs about 8 GB of memory.
+    # For covers: one calm frame whole, and the owner cut out of it. The
+    # look's frames are let go first: the portrait model needs about 8 GB of
+    # memory.
     still = None
-    if args.cutout:
+    if args.cutout or args.still:
         pick = calm_frame(points)
         still = (pick, hd[pick].copy(), points[pick])
     del hd, points
-    if still is not None:
+    if still is not None and args.still:
         try:
-            result["cutout"] = cut_out(still[1], os.path.abspath(args.cutout), still[2], args.root)
+            result["still"], result["still_face"] = write_still(still[1], os.path.abspath(args.still), still[2])
+            log(f"still: frame {still[0]}")
+        except (Exception, SystemExit) as error:  # noqa: BLE001 - an extra; the look still counts
+            result["still_error"] = str(error).replace("presenter: ", "")[:200]
+            log(f"still failed: {result['still_error']}")
+    if still is not None and args.cutout:
+        try:
+            result["cutout"], cutout_face = cut_out(still[1], os.path.abspath(args.cutout), still[2], args.root)
+            if cutout_face is not None:
+                result["cutout_face"] = cutout_face
             log(f"cut-out: frame {still[0]}")
         except (Exception, SystemExit) as error:  # noqa: BLE001 - an extra; the look still counts
             result["cutout_error"] = str(error).replace("presenter: ", "")[:200]
             log(f"cut-out failed: {result['cutout_error']}")
-        del still
+    del still
 
     # The 16:9 close-up for long videos: the same clip, cut around the face.
     if args.wide_hd and args.wide_data:
@@ -590,6 +660,78 @@ def prepare(args):
             result["wide_error"] = str(error).replace("presenter: ", "")[:200]
             log(f"wide look failed: {result['wide_error']}")
 
+    result["total_seconds"] = round(time.time() - started, 1)
+    print(json.dumps(result))
+
+
+def write_still(picture, path, points):
+    """A picture whole as a JPEG, for covers (no camera data is kept). Returns
+    its size [width, height] and where the face is in it."""
+    h, w = picture.shape[:2]
+    if not cv2.imwrite(path, picture, [cv2.IMWRITE_JPEG_QUALITY, STILL_QUALITY]):
+        raise SystemExit("presenter: could not write the still")
+    return [int(w), int(h)], face_place(points, w, h)
+
+
+def read_photo(path):
+    """A photo as the camera meant it to be seen: turned upright from its
+    EXIF orientation (OpenCV alone may not), on white where it is
+    transparent, and at most PHOTO_MAX_SIDE pixels on its long side (never
+    enlarged). Returns BGR pixels, as OpenCV uses."""
+    from PIL import Image, ImageOps
+
+    try:
+        with Image.open(path) as image:
+            image = ImageOps.exif_transpose(image)
+            if image.mode in ("RGBA", "LA", "PA") or (image.mode == "P" and "transparency" in image.info):
+                rgba = image.convert("RGBA")
+                image = Image.alpha_composite(Image.new("RGBA", rgba.size, (255, 255, 255, 255)), rgba)
+            rgb = np.asarray(image.convert("RGB"))
+    except (OSError, ValueError, Image.DecompressionBombError) as error:
+        log(f"photo not read: {type(error).__name__}")
+        raise SystemExit("presenter: the photo's file could not be read (use a JPEG, PNG or WebP picture)") from None
+    picture = cv2.cvtColor(rgb, cv2.COLOR_RGB2BGR)
+    h, w = picture.shape[:2]
+    if max(h, w) < PHOTO_MIN_SIDE:
+        raise SystemExit(f"presenter: the photo is too small (under {PHOTO_MIN_SIDE} pixels on its long side)")
+    scale = PHOTO_MAX_SIDE / max(h, w)
+    if scale < 1:
+        size = (max(1, int(round(w * scale))), max(1, int(round(h * scale))))
+        picture = cv2.resize(picture, size, interpolation=cv2.INTER_AREA)
+    return picture
+
+
+def photo(args):
+    """A photo of the owner prepared for covers (see the usage above)."""
+    source, still_path = os.path.abspath(args.source), os.path.abspath(args.still)
+    cutout_path = os.path.abspath(args.cutout) if args.cutout else ""
+    setup_torch(args.root)
+    started = time.time()
+    picture = read_photo(source)
+    h, w = picture.shape[:2]
+    log(f"photo: {w}x{h}")
+    detector, aligner = face_models(args.root)
+    # Half size first (as for the looks), then full size for a small face.
+    box = find_face(detector, picture) if min(h, w) >= 720 else None
+    if box is None:
+        box = find_face(detector, picture, shrink=1)
+    if box is None:
+        raise SystemExit("presenter: no face found in the photo")
+    points = face_points(aligner, picture, box)
+    del detector, aligner
+    if face_place(points, w, h)["size"] < FACE_MIN_SHARE:
+        raise SystemExit("presenter: the face is too small in the photo (use one taken closer)")
+    result = {}
+    result["still"], result["still_face"] = write_still(picture, still_path, points)
+    if cutout_path:
+        try:
+            result["cutout"], cutout_face = cut_out(picture, cutout_path, points, args.root)
+            if cutout_face is not None:
+                result["cutout_face"] = cutout_face
+            log("cut-out: made")
+        except (Exception, SystemExit) as error:  # noqa: BLE001 - an extra; the photo still counts
+            result["cutout_error"] = str(error).replace("presenter: ", "")[:200]
+            log(f"cut-out failed: {result['cutout_error']}")
     result["total_seconds"] = round(time.time() - started, 1)
     print(json.dumps(result))
 
@@ -829,13 +971,14 @@ def bench(args):
 
 
 def check(args):
-    """Imports everything prepare and lipsync use, so the set-up step finds a
-    missing package before a video needs it."""
+    """Imports everything prepare, photo and lipsync use, so the set-up step
+    finds a missing package before a video needs it."""
     setup_torch(args.root)
     import diffusers  # noqa: F401
     import librosa  # noqa: F401
     import mediapipe  # noqa: F401
     import onnxruntime  # noqa: F401
+    from PIL import Image, ImageOps  # noqa: F401
     from facexlib.alignment import init_alignment_model, landmark_98_to_68  # noqa: F401
     from facexlib.detection import init_detection_model  # noqa: F401
     from transformers import WhisperModel  # noqa: F401
@@ -859,8 +1002,14 @@ def main():
     p.add_argument("--wide-hd", default="")
     p.add_argument("--wide-data", default="")
     p.add_argument("--cutout", default="")
+    p.add_argument("--still", default="")
     p.add_argument("--blur", action="store_true")
     p.add_argument("--max-seconds", type=float, default=8.0)
+    f = sub.add_parser("photo")
+    f.add_argument("--root", required=True)
+    f.add_argument("--source", required=True)
+    f.add_argument("--still", required=True)
+    f.add_argument("--cutout", default="")
     s = sub.add_parser("lipsync")
     s.add_argument("--root", required=True)
     s.add_argument("--hd", required=True)
@@ -891,6 +1040,8 @@ def main():
         convert(args)
     elif args.command == "prepare":
         prepare(args)
+    elif args.command == "photo":
+        photo(args)
     else:
         lipsync(args)
     return 0
