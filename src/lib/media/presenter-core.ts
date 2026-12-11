@@ -287,7 +287,8 @@ type Frame = { width: number; height: number };
 // the board in presenter videos (CAPTION_LAYOUT.presenterBottom); its foot
 // stays at 81% of the height, above the account name and caption Instagram,
 // Facebook and YouTube print at the bottom (the owner's choice, 10 December
-// 2026). In a landscape frame: in its own column beside the board
+// 2026, kept on 11 December after comparing it with the bottom-left corner,
+// where that text would cover the circle in the feed). In a landscape frame: in its own column beside the board
 // (presenterBoardArea), its foot just above the captions. The left is the
 // default: Instagram and Facebook lay their buttons down the right-hand side.
 export const PRESENTER_CIRCLE_FOOT = 0.81;

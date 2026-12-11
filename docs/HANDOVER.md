@@ -469,7 +469,10 @@ at the owner's request; not deployed yet (Vercel is paused).
   - covers: about half (the default; a stable choice per post), all or none;
   - the side of the circle: lower left (the default) or lower right. In
     short videos it sits below the captions, its foot at 81% of the height
-    (`PRESENTER_CIRCLE_FOOT`, the owner's choice on 10 December), and the
+    (`PRESENTER_CIRCLE_FOOT`, the owner's choice on 10 December; on 11
+    December they compared it with the bottom-left corner and kept 81%,
+    because in the feed the apps' name and caption would cover the
+    circle; do not move it lower), and the
     captions of a presenter video run higher, just under the board
     (`CAPTION_LAYOUT.presenterBottom`); the boards are
     drawn a little higher and smaller (`PRESENTER_BOARD_AREA`), board scenes
