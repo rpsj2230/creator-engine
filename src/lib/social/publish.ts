@@ -27,6 +27,8 @@ import { hasSlides } from "@/lib/media/slides-queue";
 import { partsFor } from "@/lib/content/default-channels";
 import { dateInZone, parseSchedule } from "@/lib/content/posting-schedule";
 import { parseIdentity, withBrandHashtags, withSignOff } from "@/lib/brand-kit/identity";
+import { ownAccountWriter } from "./handles";
+import type { HandleChannel } from "./handles-core";
 
 type Admin = ReturnType<typeof createAdminClient>;
 
@@ -175,7 +177,7 @@ async function publishWith(admin: Admin, job: JobRow, noteConnection: (id: strin
 
   const { data: conn } = await admin
     .from("social_connections")
-    .select("id, external_id, enabled")
+    .select("id, external_id, enabled, account_name")
     .eq("brand_id", job.brand_id)
     .eq("platform", job.platform)
     .maybeSingle();
@@ -205,19 +207,38 @@ async function publishWith(admin: Admin, job: JobRow, noteConnection: (id: strin
 
   // The brand's own hashtags and sign-off are added to every post. (The
   // identity column arrives with migration 0028; before it nothing is added.)
-  const { data: kitRow } = await admin.from("brand_kits").select("identity").eq("brand_id", job.brand_id).maybeSingle();
+  const [{ data: kitRow }, { data: brandRow }] = await Promise.all([
+    admin.from("brand_kits").select("identity, handle").eq("brand_id", job.brand_id).maybeSingle(),
+    admin.from("brands").select("name").eq("id", job.brand_id).maybeSingle(),
+  ]);
   const identity = parseIdentity((kitRow as { identity?: unknown } | null)?.identity);
+  // The brand's own account, named as this channel has it (the Instagram
+  // username, the YouTube handle, the Facebook Page's name), in the words and
+  // in the sign-off: one caption is written for every channel.
+  const ownAccount = await ownAccountWriter({
+    platform: job.platform as HandleChannel,
+    identity,
+    kitHandle: ((kitRow as { handle?: string | null } | null)?.handle ?? null) || null,
+    brandName: ((brandRow as { name?: string | null } | null)?.name ?? "").trim(),
+    accountName: (conn.account_name as string | null) ?? null,
+    accessToken,
+    igUserId: job.platform === "instagram" ? account : null,
+    igHost,
+  });
+  const words = ownAccount.fix(item.caption ?? "");
+  const signed = withSignOff(words, { ...identity, signOff: ownAccount.fix(identity.signOff) });
   // A series episode also carries its series hashtag, first.
   const seriesTag = seriesHashtag(item.title ?? "");
   const hashtags = withBrandHashtags([...(seriesTag ? [seriesTag] : []), ...((item.hashtags ?? []) as string[]).filter((h) => h.replace(/^#/, "").toLowerCase() !== seriesTag?.toLowerCase())], identity);
   // Clips from Coverr's free tier must be credited: one line, only when used.
   const footageCredit = coverrCaptionLine(Array.isArray(item.scene_plan) ? (item.scene_plan as { credit?: unknown }[]).map((scene) => scene.credit) : []);
-  const caption = socialCaption(withLine(withSignOff(item.caption ?? "", identity), footageCredit), hashtags);
+  const caption = socialCaption(withLine(signed, footageCredit), hashtags);
 
   // Collaborators who join posts in this pillar (set in Settings). A channel
   // that refuses them never stops the post; the owner is told.
   const collaborators = await postCollaborators(admin, job.brand_id, (item as { pillar_id?: string | null }).pillar_id ?? null, item as { id: string; title: string; caption?: string | null; hashtags?: string[] | null });
   const notes: string[] = [];
+  if (ownAccount.note) notes.push(ownAccount.note);
   const withNotes = (published: Published): Published => {
     const all = [published.note, ...notes].filter(Boolean);
     return all.length > 0 ? { ...published, note: all.join(" ") } : published;
@@ -278,7 +299,7 @@ async function publishWith(admin: Admin, job: JobRow, noteConnection: (id: strin
     // A course episode links to its build-along page and the whole course.
     const { courseDescriptionLines } = await import("@/lib/content/course-companion");
     const courseLines = await courseDescriptionLines(admin, { id: item.id, title: item.title });
-    const { snippet, status } = youtubeSnippet({ title: item.title, caption: withLine(withLine(withLine(withLine(item.caption ?? "", courseLines), chapters), footageCredit), collaborators.youtubeLine), hashtags });
+    const { snippet, status } = youtubeSnippet({ title: item.title, caption: withLine(withLine(withLine(withLine(words, courseLines), chapters), footageCredit), collaborators.youtubeLine), hashtags });
     // YouTube Collabs are added per video in YouTube Studio (no API); the
     // link opens this video's page there, so only the posts that have a
     // collaborator ever get one.
@@ -316,7 +337,7 @@ async function publishWith(admin: Admin, job: JobRow, noteConnection: (id: strin
 
   if (!conn.external_id) throw new Error(`The ${job.platform} connection is missing its account id; reconnect it.`);
   const externalId = conn.external_id as string;
-  const commentary = linkedinCommentary(withLine(withLine(withSignOff(item.caption ?? "", identity), footageCredit), collaborators.linkedinLine), hashtags);
+  const commentary = linkedinCommentary(withLine(withLine(signed, footageCredit), collaborators.linkedinLine), hashtags);
 
   // The slide images as one post.
   const sendSlides = async (): Promise<Published> => {

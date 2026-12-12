@@ -24,7 +24,7 @@ cd "$ROOT"
 # The owner's own addresses and names, never copied.
 OWNER_HOST="social.rupash.indevs.in"
 OWNER_BACKUP_HOST="creator-engine-beta.vercel.app"
-FORBIDDEN='rupash|indevs\.in|creator-engine-beta|ragini|thenritechie|nri techie'
+FORBIDDEN='rupash|indevs\.in|creator-engine-beta|ragini|thenritechie|nri techie|nri_techie'
 
 rm -rf "$OUT"
 mkdir -p "$OUT"

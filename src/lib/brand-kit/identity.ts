@@ -228,10 +228,23 @@ export function withBrandHashtags(hashtags: string[], identity: BrandIdentity, m
   return out;
 }
 
+// Whether the caption already signs off the brand's way: the sign-off itself,
+// or, for a sign-off of five words or more, a line opening with its first
+// four words ("Follow @brand for practical AI tips." for "Follow @brand for
+// practical AI tips and more."), so a caption never asks twice.
+export function hasSignOff(caption: string, signOff: string): boolean {
+  const squash = (text: string) => text.toLowerCase().replace(/\s+/g, " ").trim();
+  const line = squash(signOff);
+  const text = squash(caption);
+  if (!line || text.includes(line)) return true;
+  const words = line.split(" ");
+  return words.length >= 5 && text.includes(words.slice(0, 4).join(" "));
+}
+
 // A caption with the brand's sign-off as its last line, unless it is already there.
 export function withSignOff(caption: string, identity: BrandIdentity): string {
   const line = identity.signOff.trim();
-  if (!line || caption.toLowerCase().includes(line.toLowerCase())) return caption;
+  if (!line || hasSignOff(caption, line)) return caption;
   return [caption.trim(), line].filter(Boolean).join("\n\n");
 }
 

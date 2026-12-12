@@ -1,6 +1,6 @@
 # Handover: the Social Media app (repository `creator-engine`)
 
-Last updated: 11 December 2026. Written for a new Claude Code session, in any
+Last updated: 12 December 2026. Written for a new Claude Code session, in any
 Claude account, that continues work for the owner. Read all of it before
 changing anything. Update it at the end of any session that changes the state
 described here (section 3 and 4 above all).
@@ -13,7 +13,7 @@ described here (section 3 and 4 above all).
    characters), never its title.
 2. Read `AGENTS.md`: this is Next.js 16, which differs from older versions.
    Read the guide in `node_modules/next/dist/docs/` before writing app code.
-3. Install and check: `npm ci`, then `npm test` (154 test files, 1,604 tests,
+3. Install and check: `npm ci`, then `npm test` (159 test files, 1,675 tests,
    all passing at handover), `npm run typecheck`, `npm run lint` (6 errors
    and 5 warnings at handover, all older than this note and left alone on
    purpose; do not "fix" them unasked).
@@ -176,6 +176,22 @@ start from a registered address (`signInOrigin`), never a preview address.
   owner and 20% keep the usual cover (the owner's choice), more styles can
   be added in Settings → Presenter, and the owner's photos are used as well
   as the looks (section 10, "Covers"). No migration needed.
+- **Account names per channel (12 December, at the owner's request; in
+  effect for publishing at once, as GitHub publishes with `main`).** The
+  owner's accounts: Instagram **@the_nri_techie**; YouTube
+  **@TheNRITechie** (channel "The NRI Techie", checked on 12 December; the
+  handle ignores case, so "@thenritechie" also reached it); Facebook, the
+  Page's name. Captions had said "@thenritechie" on every channel: the Brand
+  Kit's handle and sign-off ("Follow @thenritechie for practical AI tips and
+  honest notes on life abroad."), copied by the writers from the Brand
+  Brain. Now, at publishing, every mention of the brand's own account in the
+  words and the sign-off is put in each channel's form (section 5, "Account
+  names"). Already published posts were not changed. The owner was given SQL
+  on 12 December (not in the repository) that sets the Brand Kit's handle
+  and Instagram profile to @the_nri_techie, the YouTube profile to
+  @TheNRITechie, the sign-off and the two Brand Brain notes made from them
+  (tags `seed:identity`, `seed:signoff`) to @the_nri_techie; captions of
+  posts are never edited for this (that would send them back for approval).
 
 ## 4. Open items
 
@@ -321,6 +337,21 @@ owner whether each is still wanted before continuing.
     minutes later (`src/lib/social/publish-retry-core.ts`). An unprocessed
     container is never published, so this cannot post twice.
   - Errors now include Instagram's own reason (its `status` field).
+- **Account names** (`src/lib/social/handles-core.ts`, pure, tested;
+  `handles.ts`): one caption is written for all channels, so at publishing
+  each mention of the brand's own account (any spelling of the Brand Kit's
+  handle, its profiles, the connected account and the brand's name, e.g.
+  "@thenritechie", "@the_nri_techie", "@TheNRITechie") becomes the
+  channel's own: on Instagram the username Instagram gives for the
+  connected account, on YouTube the channel's handle from YouTube (in the
+  Brand Kit profile's capitals when it is the same), on Facebook the Page's
+  name and on LinkedIn the brand's name (neither links a typed @handle).
+  Without an answer from Instagram or YouTube, the Brand Kit profile for
+  that channel is used, else the words are left as written. Other accounts,
+  email addresses and hashtags are not touched. If the channel names a
+  different account from the Brand Kit profile, the post page says so. The
+  sign-off is not added when the caption already has a line opening with
+  its first four words (`hasSignOff`).
 - **Long videos:** the full 16:9 video goes to YouTube. A vertical teaser
   goes to Instagram and Facebook, pointing to the YouTube video.
 
@@ -434,7 +465,7 @@ owner whether each is still wanted before continuing.
 
 | Area | Files |
 |---|---|
-| Publishing | `src/lib/social/publish.ts`, `queue-publishing.ts`, `meta.ts`, `youtube.ts`, `publish-retry-core.ts`, `publish-direct-core.ts`, `scripts/publish-direct.ts`, `scripts/check-post-video.ts` |
+| Publishing | `src/lib/social/publish.ts`, `queue-publishing.ts`, `meta.ts`, `youtube.ts`, `handles-core.ts` and `handles.ts` (account names per channel), `publish-retry-core.ts`, `publish-direct-core.ts`, `scripts/publish-direct.ts`, `scripts/check-post-video.ts` |
 | Timers | `supabase/migrations/0026_database_timer.sql`, `0036_lighter_timer.sql`, `0037_github_publisher_trigger.sql`, `src/lib/upkeep*.ts`, `src/app/api/cron/*` |
 | Writing and quality | `src/lib/ai/*` (gateway, routing), `src/lib/content/produce.ts`, `quality.ts`, `series.ts`, `long-videos.ts`, `course-ai-decoded.ts` |
 | Video | `scripts/render-worker.ts`, `src/lib/media/*` (ffmpeg, teaser, story cuts, footage, covers) |

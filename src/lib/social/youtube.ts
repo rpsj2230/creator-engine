@@ -82,3 +82,19 @@ export async function setYouTubeThumbnail(accessToken: string, videoId: string, 
   if (res.status === 403) throw new Error("YouTube did not take the cover: this channel cannot set custom thumbnails yet. Verify the channel's phone number at youtube.com/verify, then it is set on the next video.");
   throw new Error(`YouTube did not take the cover: HTTP ${res.status} ${text.slice(0, 160)}`);
 }
+
+// The signed-in channel's handle ("@name"), as YouTube has it, so
+// descriptions name the channel the video goes to. Best effort: null when
+// YouTube does not answer in time or the channel has no handle.
+export async function youtubeChannelHandle(accessToken: string, fetchImpl: typeof fetch = fetch): Promise<string | null> {
+  try {
+    const res = await fetchImpl("https://www.googleapis.com/youtube/v3/channels?part=snippet&mine=true", { headers: { Authorization: `Bearer ${accessToken}` }, signal: AbortSignal.timeout(8_000) });
+    if (!res.ok) return null;
+    const items = ((await res.json()) as { items?: { snippet?: { customUrl?: unknown } }[] }).items;
+    const handle = items?.[0]?.snippet?.customUrl;
+    // An old custom address ("thebrand", from youtube.com/c/...) is not a handle.
+    return typeof handle === "string" && /^@[A-Za-z0-9_.\-]{2,40}$/.test(handle) ? handle : null;
+  } catch {
+    return null;
+  }
+}

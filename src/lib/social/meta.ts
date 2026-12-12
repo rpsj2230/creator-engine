@@ -248,3 +248,17 @@ export async function instagramPermalink(mediaId: string, token: string, fetchIm
     return null;
   }
 }
+
+// The Instagram account's username (without "@"), as Instagram has it, so
+// captions name the account the post goes to. Best effort: null when
+// Instagram does not answer in time.
+export async function instagramUsername(igUserId: string, token: string, fetchImpl: typeof fetch = fetch, host: string = GRAPH): Promise<string | null> {
+  try {
+    const res = await fetchImpl(`${host}/${encodeURIComponent(igUserId)}?fields=username&access_token=${encodeURIComponent(token)}`, { signal: AbortSignal.timeout(8_000) });
+    if (!res.ok) return null;
+    const name = ((await res.json()) as { username?: unknown }).username;
+    return typeof name === "string" && /^[A-Za-z0-9_.]{1,30}$/.test(name) ? name : null;
+  } catch {
+    return null;
+  }
+}
